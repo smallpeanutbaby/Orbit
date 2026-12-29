@@ -1,0 +1,124 @@
+"""SQLite → PostgreSQL → MySQL 离线迁移。仅可显式指定两份全新、独占的测试数据库。"""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from cluster import DLL, Node, RUN, WRITER
+from orbit_http import API, CONFIGS, HISTORY, INSTANCES, OVERVIEW
+from releases import CATALOG, RELEASES, new_key
+
+
+class PortableRecovery(unittest.TestCase):
+    """每次迁移都先停旧源、用同一快照恢复两次，再提升新库并验证下一次写入。"""
+
+    def setUp(self):
+        self.assertTrue(DLL.is_file(), "请先构建 Release 宿主")
+        self.assertFalse(os.getenv("ORBIT_TEST_PROVIDER"), "不能继承常规集群测试的数据库")
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.snapshot = self.root / "shipping.orbit"
+        self.options = dict(Orbit__ConfigKeys=new_key(), Orbit__Recovery__Path=str(self.snapshot),
+                            Orbit__Recovery__Key=new_key(), Orbit__KeyDirectory=str(self.root / "keys"))
+        self.ns = dict(namespaceId="演练-" + RUN)
+        self.key = dict(self.ns, group="商品中心", key="订单.yaml")
+        self.deleted = dict(self.key, key="已撤销")
+        self.host = dict(self.ns, service="配送服务", group="发布测试", zone="华北",
+                         ip="127.0.0.1", port=9123)
+        self.cluster = "portable-" + RUN
+        self.versions = []
+        self.proposals = []
+        self.audit_id = 0
+
+    def node(self, provider):
+        node = Node(str(self.root / provider), self.cluster, provider.lower())
+        self.addCleanup(node.stop)
+        return node
+
+    def command(self, node, action, settings):
+        """执行真实的离线命令，不在日志中输出数据库连接串或配置密钥。"""
+        env = {k: v for k, v in os.environ.items()
+               if not k.lower().startswith(("orbit__", "dotnet_orbit__", "aspnetcore_", "kestrel__"))}
+        env.update(settings, Orbit__ClusterId=node.cluster, Orbit__Mode="Cluster",
+                   Orbit__Recovery__Action=action, Orbit__DataDirectory=node.data,
+                   Orbit__UnhealthyAfterMs="1800", Orbit__ExpireAfterMs="4500")
+        result = subprocess.run([os.getenv("DOTNET", "dotnet"), str(DLL)], env=env,
+                                capture_output=True, timeout=60, cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace")[-2200:])
+        print(settings["Orbit__Provider"], result.stdout.decode().strip(), flush=True)
+
+    def put(self, node, content):
+        revision = self.versions[0]["revision"] if self.versions else 0
+        value = node.call("PUT", CONFIGS, dict(self.key, format="yaml", content=content, expectedRevision=revision))
+        self.assertEqual(value["content"], content)
+        self.assertGreater(value["revision"], revision)
+        self.versions.insert(0, value)
+
+    def propose(self, node, provider):
+        release = node.call("POST", RELEASES, dict(self.key, content="候选 · " + provider,
+                            expectedRevision=self.versions[0]["revision"], percentage=25), token=WRITER)
+        self.assertGreater(release["id"], self.proposals[-1]["id"] if self.proposals else 0)
+        self.proposals.append(release)
+
+    def verify(self, node, provider):
+        """检查正文、修订与时间戳、删除标记、待审正文、持久实例和审计编号。"""
+        overview = node.get(OVERVIEW, self.ns)
+        self.assertEqual(overview["provider"].lower(), provider.lower())
+        self.assertEqual(overview["clusterId"], self.cluster)
+        self.assertEqual(node.get(CONFIGS, self.key), self.versions[0])
+        self.assertEqual(node.get(HISTORY, self.key)["items"], self.versions)
+        node.get(CONFIGS, self.deleted, status=404)
+        self.assertEqual(node.get(HISTORY, self.deleted)["items"], [self.old])
+        self.assertEqual(node.get(CATALOG, dict(self.ns, deleted="true"))["items"], [self.tombstone])
+        self.assertEqual(node.get(INSTANCES, self.host), self.persisted)
+        node.get(INSTANCES, dict(self.host, port=9124), status=404)
+        for release in self.proposals:
+            self.assertEqual(node.get(f"{RELEASES}/{release['id']}", self.ns), release)
+        latest = node.get(API + "/audit", self.ns)["items"][0]["id"]
+        self.assertEqual(latest, self.audit_id)
+        print(provider, "读取已验证，稳定版、删除标记、审批及持久实例均保持一致", flush=True)
+
+    def test_portable_recovery(self):
+        names = ("ORBIT_TEST_FRESH_POSTGRES", "ORBIT_TEST_FRESH_MYSQL")
+        if not all(os.getenv(name) for name in names):
+            self.skipTest("需显式指定独占的 PostgreSQL 和 MySQL 测试空库")
+        source = self.node("SQLite")
+        settings = dict(self.options, Orbit__Provider="SQLite")
+        source.start(**settings)
+        self.put(source, "开关: 是\r\n金额: 35\r\n")
+        self.put(source, "开关: 否\n金额: 28\n")
+        self.old = source.call("PUT", CONFIGS, dict(self.deleted, content="历史记录，确认可读"))
+        source.call("DELETE", CONFIGS, dict(self.deleted, expectedRevision=self.old["revision"]), status=204)
+        self.tombstone = source.get(CATALOG, dict(self.ns, deleted="true"))["items"][0]
+        self.persisted = source.call("POST", INSTANCES, dict(self.host, ephemeral=False, weight=2.5,
+                                     metadata={"班次": "一班 & 二班"}), status=201)
+        source.call("POST", INSTANCES, dict(self.host, port=9124, ephemeral=True), status=201)
+        self.propose(source, "SQLite")
+        self.audit_id = source.get(API + "/audit", self.ns)["items"][0]["id"]
+        for provider, variable in zip(("PostgreSQL", "MySQL"), names):
+            source.stop()
+            self.command(source, "backup", settings)
+            self.assertNotIn("商品中心".encode(), self.snapshot.read_bytes())
+            target = self.node(provider)
+            settings = dict(self.options, Orbit__Provider=provider, Orbit__ConnectionString=os.environ[variable])
+            self.command(target, "restore", settings)
+            self.command(target, "restore", settings)
+            self.command(target, "promote", settings)
+            target.start(**settings)
+            self.verify(target, provider)
+            self.put(target, "当前数据库: " + provider + "\n状态: 已切换\n")
+            self.assertGreater(self.versions[0]["revision"], self.tombstone["revision"])
+            self.propose(target, provider)
+            newest = target.get(API + "/audit", self.ns)["items"][0]["id"]
+            self.assertGreater(newest, self.audit_id)
+            self.audit_id = newest
+            self.verify(target, provider)
+            print(provider, "写入已验证，配置修订、审批和审计编号均正常递增", flush=True)
+            source = target
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

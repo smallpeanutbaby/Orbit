@@ -1,0 +1,194 @@
+"""真实进程测试。先构建 Release，再运行 python3 tests/releases.py。"""
+
+from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import tempfile
+import unittest
+
+from cluster import ADMIN, READER, RUN, WRITER, Node
+from orbit_http import API, CONFIGS, HISTORY, NAMESPACES, WATCH
+
+
+RELEASES = CONFIGS + "/releases"
+RESTORE = CONFIGS + "/restore"
+IMPORT = CONFIGS + "/import"
+EXPORT = CONFIGS + "/export"
+CATALOG = CONFIGS + "/list"
+
+
+def new_key():
+    return b64encode(secrets.token_bytes(32)).decode("ascii")
+
+
+class ReleaseTests(unittest.TestCase):
+    """独立数据库目录和逻辑集群。外部数据库可复用审批、批处理及分页用例。"""
+
+    def setUp(self):
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        self.directory = Path(data.name)
+        self.cluster = "releases-" + secrets.token_hex(8)
+        self.primary = Node(data.name, self.cluster, "primary")
+        self.peer = Node(data.name, self.cluster, "peer")
+        self.addCleanup(self.primary.stop)
+        self.addCleanup(self.peer.stop)
+        self.ns = dict(namespaceId="orders-" + RUN)
+        self.key = dict(self.ns, group="team", key="color")
+
+    def propose(self, value, baseline=0, percentage=100, token=WRITER, **options):
+        body = dict(self.key, content=value, expectedRevision=baseline, percentage=percentage, **options)
+        return self.primary.call("POST", RELEASES, body, token=token)
+
+    def decide(self, row, action, node=None, token=ADMIN, status=200):
+        path = f"{RELEASES}/{row['id']}/{action}?namespaceId={self.ns['namespaceId']}"
+        return (node or self.primary).call("POST", path, token=token, status=status)
+
+    def test_approval_across_nodes(self):
+        """不允许直接写、自己审核、重复审核。监听与单键查询跨节点选择相同灰度版本。"""
+        settings = dict(Orbit__RequireApproval="true", Orbit__ConfigKeys=new_key())
+        self.primary.start(**settings)
+        self.peer.start(**settings)
+        self.primary.call("PUT", CONFIGS, dict(self.key, content="bad"), status=409)
+        self.primary.call("DELETE", CONFIGS, self.key, status=409)
+        self.peer.call("POST", RESTORE, dict(self.key, revision=1, expectedRevision=0), status=409)
+        self.peer.call("POST", IMPORT, dict(self.ns, items=[dict(self.key, content="bad")]), status=409)
+
+        mine = self.propose("draft", token=ADMIN)
+        self.decide(mine, "approve", status=409)
+        self.decide(mine, "cancel")
+        pending = self.propose("blue")
+        self.primary.call("DELETE", NAMESPACES, self.ns, status=409)
+        self.peer.get(CONFIGS, self.key, status=404)
+        self.decide(pending, "approve", token=WRITER, status=403)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(pool.map(lambda node: self.decide(pending, "approve", node=node, status=None),
+                                     (self.primary, self.peer)))
+        self.assertEqual(sorted(statuses), [200, 409])
+        stable = self.peer.get(CONFIGS, self.key)
+        self.assertEqual(stable["content"], "blue")
+        revision = stable["revision"]
+        pending = self.propose("green", revision, 50)
+        other = self.propose("another", revision)
+        self.assertEqual(self.decide(pending, "approve", self.peer)["status"], "canary")
+        self.decide(other, "approve", status=409)
+        self.assertEqual(self.primary.get(CONFIGS, self.key), stable)
+        clients = {}
+        for number in range(60):
+            name = f"client-{number}"
+            query = dict(self.key, clientId=name)
+            chosen = self.peer.get(CONFIGS, query, token=READER)
+            self.assertEqual(self.primary.get(CONFIGS, query), chosen)
+            clients[chosen["content"]] = (name, chosen["revision"])
+            if len(clients) == 2:
+                break
+        self.assertEqual(set(clients), {"blue", "green"})
+        client, cursor = clients["green"]
+
+        def watch(previous):
+            fields = dict(clientId=client, items=[dict(self.key, revision=previous)], timeoutMs=0)
+            return self.primary.call("POST", WATCH, fields, token=READER)["changes"]
+
+        self.assertEqual(watch(revision)[0]["revision"], cursor)
+        self.assertFalse(watch(cursor))
+        self.decide(pending, "cancel", token=WRITER)
+        self.assertEqual(watch(cursor)[0]["revision"], revision)
+        self.decide(pending, "promote", status=409)
+        repeat = self.propose("green", revision, 50)
+        self.decide(repeat, "approve")
+        self.assertEqual(self.peer.get(CONFIGS, dict(self.key, clientId=client))["content"], "green")
+        self.assertEqual(self.decide(repeat, "promote", self.peer)["status"], "published")
+        published = self.primary.get(CONFIGS, self.key)
+        self.assertEqual(published["content"], "green")
+        self.decide(other, "approve", status=409)
+        self.decide(other, "reject")
+        deletion = self.propose(None, published["revision"], delete=True)
+        self.decide(deletion, "approve")
+        self.peer.get(CONFIGS, self.key, status=404)
+
+    def test_catalog_restore_and_import_transaction(self):
+        """批量导入中途出错时整批回滚，按组检索、删除找回、版本冲突与权限过滤均走真实 SQL。"""
+        self.primary.start()
+        fields = dict(group="team", key="color", content="green", expectedRevision=0)
+        broken = dict(group="team", key="prices", format="json", content="{")
+        self.primary.call("POST", IMPORT, dict(self.ns, items=[fields, broken]), status=400)
+        self.primary.get(CONFIGS, self.key, status=404)
+        self.primary.call("POST", IMPORT, dict(self.ns, items=[fields, fields]), status=400)
+        items = [fields, dict(broken, content="{}"), dict(fields, key="hidden")]
+        self.assertEqual(self.primary.call("POST", IMPORT, dict(self.ns, items=items)), {"imported": 3})
+        # 即使文件没有版本条件，批量导入也只能新建。
+        self.primary.call("POST", IMPORT, dict(self.ns, items=[dict(self.key, content="ignored")]), status=409)
+        exported = self.primary.get(EXPORT, self.ns)
+        self.assertEqual(len(exported["items"]), 3)
+        self.primary.call("POST", IMPORT, exported, status=409)
+        copy = dict(exported, namespaceId="copy-" + RUN)
+        self.assertEqual(self.primary.call("POST", IMPORT, copy), {"imported": 3})
+
+        grant = dict(self.ns, resource="config", group="team", name="color", access="write")
+        account = dict(username="alicia", kind="person",
+                       grants=[grant, dict(grant, name="prices", access="metadata")])
+        token = self.primary.call("POST", API + "/accounts", account, status=201)["token"]
+        page = self.primary.get(CATALOG, dict(self.ns, group="team", pageSize=1), token=token)
+        self.assertEqual((page["total"], len(page["items"])), (2, 1))
+        self.assertNotIn("content", page["items"][0])
+        matched = self.primary.get(CATALOG, dict(self.ns, key="olo"), token=token)
+        self.assertEqual(matched["items"][0]["key"], "color")
+        self.assertEqual(self.primary.get(EXPORT, self.ns, token=token)["items"], [dict(fields, format="text")])
+        self.primary.call("POST", IMPORT, exported, token=token, status=403)
+        value = self.primary.get(CONFIGS, self.key)
+        self.primary.call("DELETE", CONFIGS, self.key, status=204)
+        removed = dict(self.ns, deleted="true")
+        self.assertEqual(self.primary.get(CATALOG, removed)["total"], 1)
+        restore = dict(self.key, revision=value["revision"], expectedRevision=0)
+        new = self.primary.call("POST", RESTORE, restore, token=token)
+        self.assertEqual(new["content"], value["content"])
+        self.assertGreater(new["revision"], value["revision"])
+        self.primary.call("POST", RESTORE, restore, status=409)
+        self.assertFalse(self.primary.get(CATALOG, removed)["items"])
+
+    @unittest.skipIf(os.environ.get("ORBIT_TEST_PROVIDER"), "需读取测试专用 SQLite 文件")
+    def test_existing_rows_rotation_and_history(self):
+        """先写明文，再启用密钥，轮换后移除旧密钥。检查数据库本身及客户端读回。"""
+        self.primary.start()
+        rows = [dict(group="team", key=f"extra-{i}", content="sensitive") for i in range(35)]
+        self.primary.call("POST", IMPORT, dict(self.ns, items=rows))
+        old = self.primary.call("PUT", CONFIGS, dict(self.key, content="sensitive-original"))
+        latest = self.primary.call("PUT", CONFIGS, dict(self.key, content="sensitive-current"))
+        proposal = self.propose("sensitive-candidate", latest["revision"])
+        self.primary.stop()
+        first, second = new_key(), new_key()
+        prefixes = []
+        for ring in (first, second + "," + first, second):
+            self.primary.start(Orbit__ConfigKeys=ring)
+            history = self.primary.get(HISTORY, self.key)["items"]
+            self.assertEqual(history, [latest, old])
+            self.assertEqual(self.primary.get(RELEASES + "/" + str(proposal["id"]), self.ns), proposal)
+            index = self.primary.get(RELEASES, self.ns)["items"]
+            self.assertNotIn("content", index[0])
+            self.primary.stop()
+            with closing(sqlite3.connect(self.directory / "orbit.db")) as db:
+                encrypted = db.execute("SELECT digest,content FROM orbit_versions UNION ALL "
+                                       "SELECT digest,content FROM orbit_releases").fetchall()
+                self.assertEqual(len(encrypted), 38)
+                self.assertTrue(all(tag.startswith("g1:") and "sensitive" not in value for tag, value in encrypted))
+                self.assertEqual(len({tag for tag, _ in encrypted}), 1)
+                prefixes.append(encrypted[0][0])
+        self.assertNotEqual(prefixes[0], prefixes[1])
+        self.assertEqual(prefixes[1], prefixes[2])
+        self.primary.start(Orbit__ConfigKeys=second)
+        self.decide(proposal, "approve")
+        self.assertEqual(self.primary.get(CONFIGS, self.key)["content"], "sensitive-candidate")
+        with closing(sqlite3.connect(self.directory / "orbit.db")) as db:
+            raw = db.execute("SELECT content FROM orbit_versions WHERE data_id='color' AND live=1").fetchone()[0]
+            modified = ("A" if raw[0] != "A" else "B") + raw[1:]
+            db.execute("UPDATE orbit_versions SET content=? WHERE data_id='color' AND live=1", (modified,))
+            db.commit()
+        self.primary.get(CONFIGS, self.key, status=500)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

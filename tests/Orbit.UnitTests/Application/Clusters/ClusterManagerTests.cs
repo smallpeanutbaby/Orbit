@@ -38,6 +38,8 @@ public sealed class ClusterManagerTests
         var session = _store.Members[Deployment.NodeId].SessionId;
         _store.Now += Deployment.NodeHeartbeatMs;
 
+        Assert.False(await original.OwnsLease(default));
+        Assert.True(await replacement.OwnsLease(default));
         Assert.False(await original.Renew(sweep: true, default));
         Assert.Equal(session, _store.Members[Deployment.NodeId].SessionId);
         Assert.True(await replacement.Renew(sweep: false, default));
@@ -58,5 +60,20 @@ public sealed class ClusterManagerTests
         Assert.Equal(alpha, Assert.Single(await manager.Clusters(all: false, default)));
         Assert.Equal(new[] { alpha, new ClusterSummary("beta", 1, 1) },
             await manager.Clusters(all: true, default));
+    }
+
+    /// <summary>管理员不能误删在线成员。离线后退役会移除旧会话并写审计。</summary>
+    [Fact]
+    public async Task RetirementUsesTheSameLeaseBoundaryAsRenewal()
+    {
+        var node = new ClusterManager(_store, Deployment);
+        await node.Join(default);
+        await Assert.ThrowsAsync<Orbit.Domain.Common.Fault>(() => node.Retire(new("alpha", "admin"), "one", default));
+        Assert.Empty(_store.AuditLog);
+        _store.Now += Deployment.NodeTimeoutMs;
+        await node.Retire(new("alpha", "admin"), "one", default);
+        Assert.Empty(_store.Members);
+        Assert.Equal("node.retire", Assert.Single(_store.AuditLog).Action);
+        Assert.False(await node.Renew(false, default));
     }
 }

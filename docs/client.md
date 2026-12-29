@@ -1,147 +1,168 @@
 # 用 .NET 10 接入 Orbit
 
-[项目首页](../README.md) · [HTTP API](api.md) · [多节点部署](../deploy/README.md) · [测试说明](testing.md)
+[返回首页](../README.md) · [HTTP 契约](api.md) · [部署示例](../deploy/README.md) · [客户端源码](../src/Orbit.Client)
 
-[Orbit.Client](../src/Orbit.Client/OrbitClient.cs) 通过 JSON 访问 Orbit。SDK 无第三方包依赖，服务发现和配置管理共用同一组节点、连接池与 Bearer 凭据。以下命令从仓库根目录运行。
+[Orbit.Client](../src/Orbit.Client/OrbitClient.cs) 仅依赖 .NET 10 自带的 HTTP、JSON 和文件接口。它负责续约和订阅，应用负责选择流量目标、处理断网策略和管理凭据。
 
-## 先启动演示
+## 跑通一次注册与发现
 
-安装 .NET 10 SDK，在第一个终端运行本机服务。
+从仓库根目录打开两个终端。第一个启动默认单机服务，第二个启动[示例](../examples/DemoClient/Program.cs)。
 
 ```sh
 dotnet restore Orbit.slnx --locked-mode
 dotnet run --project src/Orbit
 ```
 
-在另一个终端启动[示例程序](../examples/DemoClient/Program.cs)。
-
 ```sh
-dotnet run --project examples/DemoClient -- --watch
+export ORBIT_CLUSTER_ID=default
+dotnet run --project examples/DemoClient -- --managed
 ```
 
-记下第一行的 `demo-...` 命名空间。收到“心跳成功，发现 1 个健康实例”后，在[本机控制台](http://127.0.0.1:8848)切换到该空间，应该能看到服务 `demo-orders` 和配置 `orders.json`。示例只注册业务地址，没有在 18080 端口启动业务进程。
+记下第一行的 `demo-...` 命名空间。看到“在线列表 1 个实例”后，在[控制台](http://127.0.0.1:8848)切换到该空间，开启顶部的自动刷新，查看 `demo-orders` 的最近心跳。它应持续更新，终端只在列表变化时再打印。示例注册了 `127.0.0.1:18080`，没有在该地址启动业务服务。
 
-保留两个进程，继续下面的只读示例。验证完成后按 Ctrl+C 退出演示。程序尝试注销原实例并删除本次发布的配置。已被其他操作者修改的配置会保留。去掉 `-- --watch` 可运行一轮后自动清理。
+停掉服务端，示例会提示连接中断。保持数据目录不变，超过默认的 30 秒过期时间后重启服务端。示例会重新注册并恢复订阅。按 Ctrl+C 退出示例，刷新控制台确认实例消失。
 
-## 发现实例、读取和监听配置
+| 启动参数 | 可以观察到的行为 |
+| --- | --- |
+| `--managed` | SDK 托管续约和恢复，同时订阅实例列表。 |
+| `--watch` | 示例自己调用心跳，发布 `orders.json`，打印“心跳成功，发现 1 个健康实例”。退出时仅清理本次创建且未被修改的版本。 |
+| 不传参数 | 手工模式执行一轮后清理退出，适合本地冒烟测试。 |
 
-将以下代码保存到仓库根目录的 `OrbitRead.cs`。开头的 `#:` 指令引用客户端项目，并让单文件程序使用 SDK 所需的反射式 JSON 序列化。普通 .NET 10 控制台项目可参考 [DemoClient.csproj](../examples/DemoClient/DemoClient.csproj) 添加项目引用，再去掉这几行指令。
+启用认证时，从环境注入 `ORBIT_TOKEN` 原值。示例会生成随机空间，需要有对应写权限。强制审批模式下请使用 `--managed`，手工模式中的直接发布会被拒绝。[双集群示例](../deploy/README.md)使用 `ORBIT_CLUSTER_ID=alpha` 和 `ORBIT_URL=http://127.0.0.1:8848,http://127.0.0.1:8849`。
+
+## 在应用里建立连接
+
+从仓库根目录为现有的 .NET 10 项目添加引用，把路径换成自己的项目。
+
+```sh
+dotnet add ./MyApp/MyApp.csproj reference ./src/Orbit.Client/Orbit.Client.csproj
+```
+
+后面的片段共用下面的 `http`、`orbit` 和 `ct`。应用启动时构造一次，先结束订阅和租约，再释放连接池。
 
 ```csharp
-#:project ./src/Orbit.Client/Orbit.Client.csproj
-#:property PublishAot=false
-#:property JsonSerializerIsReflectionEnabledByDefault=true
 using System.Net;
 using Orbit.Client;
 using Orbit.Client.Configuration;
+using Orbit.Client.Services;
+using Orbit.Client.Snapshots;
 
-var ns = args.FirstOrDefault() ?? "public";
-var addresses = Environment.GetEnvironmentVariable("ORBIT_URL") ?? "http://127.0.0.1:8848";
-var nodes = addresses.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-    .Select(value => new Uri(value, UriKind.Absolute));
-
+var urls = Environment.GetEnvironmentVariable("ORBIT_URL") ?? "http://127.0.0.1:8848";
+var nodes = urls.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+    .Select(url => new Uri(url, UriKind.Absolute)).ToArray();
+var token = Environment.GetEnvironmentVariable("ORBIT_TOKEN");
+var cluster = Environment.GetEnvironmentVariable("ORBIT_CLUSTER_ID") ?? "default";
 using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
 {
-    Timeout = TimeSpan.FromSeconds(15)
+    Timeout = TimeSpan.FromSeconds(4)
 };
-var orbit = new OrbitClient(http, nodes, Environment.GetEnvironmentVariable("ORBIT_TOKEN"));
-using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-var ct = budget.Token;
+var orbit = new OrbitClient(http, nodes, token, expectedClusterId: cluster,
+    clientId: Environment.GetEnvironmentVariable("ORBIT_CLIENT_ID"));
+using var stop = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+var ct = stop.Token;
+```
 
-var hosts = await orbit.Services.DiscoverAsync("demo-orders", ns, ct: ct);
-Console.WriteLine($"可用实例数 {hosts.Count}");
+- 只填写可信的 HTTP(S) 根地址。生产环境使用 HTTPS，禁用自动重定向和外层写重试。身份探测本身会携带令牌，不能把陌生地址加入列表。
+- 提供 `expectedClusterId` 后，每次发送业务请求前先读取该节点的 `GET /api/v1/identity`，跳过集群不匹配的地址。所有节点都不匹配会抛出 `InvalidDataException`。如果省略该参数，保留 0.3 的信任地址列表行为。代理后端也要指向同一集群。
+- `clientId` 是灰度分流使用的稳定标识，建议每个部署单元分配一个。它与注册实例的端口、可用区和认证令牌相互独立。令牌轮换后重新构造客户端。
+- `HttpClient.Timeout` 限制一次 HTTP 往返。可用链接的取消令牌为整次操作设置预算。多节点和身份探测可能产生多次往返，超时应结合心跳频率调整。
 
-var key = new ConfigKey("orders.json", ns);
+## 生产者托管租约
+
+在业务端口开始接收请求后再进入以下代码。生产进程应监控 `Completion`，续约永久失败时将自身标为未就绪并记录错误。
+
+```csharp
+var key = new InstanceKey("orders", "127.0.0.1", 18080, Zone: "east");
+await using var lease = await orbit.Services.MaintainAsync(key, ct: ct);
+Console.WriteLine($"已注册 {lease.Current.Service}");
+await lease.Completion;
+```
+
+[托管会话](../src/Orbit.Client/Services/ServiceRegistration.cs)首次只创建一次，冲突返回 409。随后按服务器建议的间隔续约。网络暂时不可用时使用带随机抖动的指数退避，最多等待 5 秒。恢复后先发条件心跳，只有收到租约不存在的 404 才重建。服务端拒绝认证、状态冲突或协议错误会通过 `Completion` 和异步释放报告。
+
+元数据中的 `orbit.registration` 是本次托管生成的随机标识。它参与状态标记计算，使同地址、同设置的不同托管进程能够区分。它公开可见，不能作为授权凭据。编辑托管实例导致状态标记变化时，旧会话会停止续约，避免替新持有者续约或清理。取消令牌停止续约，`await using` 离开作用域时才按原状态尝试注销，注销超时 5 秒。进程异常退出时由服务端租约过期回收。
+
+若应用已有调度器，使用 [RegisterAsync、HeartbeatAsync 和 UnregisterAsync](../examples/DemoClient/DemoRegistration.cs) 手工管理。持久实例通过 `new InstanceSettings(Ephemeral: false)` 创建，需要显式更新健康状态和注销。
+
+## 消费者订阅实例
+
+```csharp
 try
 {
-    var value = await orbit.Configs.GetAsync(key, ct);
-    Console.WriteLine($"当前版本 {value.Revision}，正文长度 {value.Content.Length}");
-    Console.WriteLine("等待 10 秒，可在控制台修改一次配置。");
-
-    var updates = await orbit.Configs.WatchAsync([new ConfigCursor(key, value.Revision)], 10_000, ct);
-    if (updates.Count == 0)
-        Console.WriteLine("等待结束，配置未变化。");
-    else if (updates[0].Deleted)
-        Console.WriteLine("配置已删除。");
-    else
+    await foreach (var result in orbit.Services.SubscribeAsync("orders", zones: ["east"], ct: ct))
     {
-        var latest = await orbit.Configs.GetAsync(key, ct);
-        Console.WriteLine($"已读取新版本 {latest.Revision}");
+        if (result.IsStale)
+        {
+            Console.WriteLine("发现服务暂时不可用，暂停分配新流量。");
+            continue;
+        }
+        Console.WriteLine($"当前可用实例数 {result.Value.Count}");
+        // 在这里原子替换应用的路由表。空列表意味着当前没有可用实例。
     }
 }
-catch (OrbitException error) when (error.StatusCode == HttpStatusCode.NotFound)
+catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+```
+
+订阅每次返回全量快照。默认每 2 秒轮询，最小间隔 100 毫秒。第一次立即返回，此后只报告增删、设置、健康状态或在线状态变化。普通心跳不会产生重复通知。轮询可能略过两个采样点之间的短暂状态，消费端处理完后才会继续采样。
+
+默认只返回健康、启用且权重大于零的实例。`availableOnly: false` 可查看所有未过期实例。网络故障时，没有可用快照会返回 `IsStale=true` 的空列表，采集时间为 `DateTimeOffset.MinValue`。恢复连接后回到实时列表。单次严格读取用 `DiscoverAsync`，允许降级时用 `ReadAsync`。
+
+## 配置读取、灰度和版本保护
+
+先以手工模式运行演示，把下列空间替换成实际输出。示例使用 2 秒长轮询，为 4 秒 HTTP 超时留出余量。
+
+```csharp
+var config = new ConfigKey("orders.json", "demo-0123456789ab");
+try
 {
-    Console.WriteLine("找不到 orders.json，请检查命名空间和演示进程状态。");
+    var current = await orbit.Configs.GetAsync(config, ct);
+    Console.WriteLine($"已读取修订号 {current.Revision}");
+    var updates = await orbit.Configs.WatchAsync([new(config, current.Revision)], 2000, ct);
+    if (updates.Count != 0 && !updates[0].Deleted)
+    {
+        var next = await orbit.Configs.GetAsync(config, ct);
+        Console.WriteLine($"新修订号 {next.Revision}");
+    }
+    else if (updates.Count != 0) Console.WriteLine("配置已删除。");
+}
+catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+{
+    Console.WriteLine("配置不存在，请核对空间或等待创建。");
 }
 ```
 
-在第三个终端运行以下命令，把最后一个参数换成演示程序实际打印的命名空间。
+- `GetAsync` 和 `WatchAsync` 自动使用同一个 `clientId`。省略时读取正式版。灰度转正式或撤销时修订号可能减小，只比较相等性。监听超时返回空集合，删除时对应游标重置为 0。应用成功切换配置后再推进游标。
+- 直接发布允许时，使用 `PutAsync(key, content, "json", expectedRevision: 0)` 仅创建。更新或删除时传入正式版修订号。冲突后重新读取并比较，避免覆盖别人的修改。历史通过 `HistoryAsync` 获取。审批、导入导出入口见 [HTTP 文档](api.md)。
+- GET 和心跳遇到连接、DNS、传输中断、超时或 502、503、504 时切换节点。每个不同地址单轮只尝试一次，后续优先上次成功的节点。写入和单次监听发送后不自动重放。遇到不确定的写入结果先查询实际状态。
+- 非成功响应抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)。按 `StatusCode` 区分认证、权限、缺失和冲突。避免记录令牌、正文或完整错误详情。
 
-```sh
-dotnet run --file OrbitRead.cs -- demo-0123456789ab
+## 可选的离线快照
+
+默认不落盘。只在应用能接受旧数据时启用，并由部署环境提供固定的 32 字节随机密钥，以下示例从 Base64 环境变量读取。不要把密钥和快照放在同一个目录。
+
+```csharp
+var secret = Convert.FromBase64String(Environment.GetEnvironmentVariable("ORBIT_SNAPSHOT_KEY")
+    ?? throw new InvalidOperationException("未配置快照密钥"));
+var policy = new SnapshotOptions("./private/orbit", secret, TimeSpan.FromSeconds(30));
+var offline = new OrbitClient(http, nodes, token, expectedClusterId: cluster, snapshots: policy);
+var hosts = await offline.Services.ReadAsync("orders", ct: ct);
+Console.WriteLine($"离线数据 {hosts.IsStale}，采集于 {hosts.CapturedAt:O}");
 ```
 
-第一次运行应看到 1 个可用实例，初始配置正文长度为 15。等待期间，在控制台把 `pageSize` 改为 50 并发布。只读程序应报告已读取新版本。随后退出演示，再次使用原命名空间运行只读程序，实例数应变为 0，修改过的配置仍可读取。若没有编辑过配置，演示正常退出后读取它将得到 404。
+`Services.ReadAsync`、`Services.SubscribeAsync` 和 `Configs.ReadAsync` 会先请求远端。成功后使用 AES-GCM 加密并原子替换快照。快照按集群、令牌和查询条件隔离，包括配置的灰度标识。应用重启后可以复用相同目录与密钥。目录应限制为应用账号独占，Unix 新建文件权限为 0600。初始化快照时目录必须可创建。运行期间写入或清理失败，当前客户端停用缓存降级，已完成的实时请求仍返回成功。目录恢复后先清理旧快照，再重建客户端。
 
-## SDK 接口
+只有临时网络故障允许读取旧值，必须检查 `IsStale` 和 `CapturedAt`。到达有效期、时钟倒退到采集时间之前、文件损坏或密钥变化时均拒绝使用，单次读取会抛出原网络异常。401、403、404 不触发降级，并使该查询的本地副本失效。断网时无法获知新发生的权限撤销或配置删除，对此敏感的数据请使用严格在线读取。过期和轮换后不再使用的文件需按应用数据保留策略清理。
 
-### 服务发现
+## 验收
 
-通过 [orbit.Services](../src/Orbit.Client/Services/ServiceClient.cs) 调用。注册、更新、续约与注销使用同一个 [InstanceKey](../src/Orbit.Client/Services/InstanceKey.cs)，由服务名、IP、端口、命名空间、分组和可用区共同标识。默认命名空间为 `public`，默认分组为 `DEFAULT_GROUP`，默认可用区为 `DEFAULT`。
-
-| 方法 | 行为 |
-| --- | --- |
-| `RegisterAsync` | 只创建新实例，重复注册返回 409。默认使用临时租约，返回的 `StateTag` 可用于后续条件操作。 |
-| `GetAsync`、`UpdateAsync` | 读取单实例，或通过 `InstanceSettings` 局部更新。省略的字段保持不变，空元数据字典清除原值。 |
-| `HeartbeatAsync` | 续约一次，返回建议的下一次续约间隔，单位为毫秒。收到 404 时，应根据业务进程状态决定是否重新注册。 |
-| `DiscoverAsync` | 默认只返回可用实例。使用 `zones: ["east", "west"]` 限定可用区。传 `availableOnly: false` 还可查看未过期的禁用、零权重或不健康实例。 |
-| `ListAsync` | 分页读取分组内的服务名，页码从 1 开始。 |
-| `UnregisterAsync` | 注销指定实例，可传 `expectedState` 防止误删已经编辑的记录。 |
-
-[演示注册代码](../examples/DemoClient/DemoRegistration.cs)展示了如何预选节点、保存状态标记并续约。应用负责调度心跳和选择流量目标。持久实例使用 `new InstanceSettings(Ephemeral: false)`，不靠心跳过期，需要显式维护健康状态和注销。临时实例在默认租约下每 5 秒续约，15 秒没有续约会变为不健康，30 秒后过期。实际间隔以服务端响应为准。
-
-### 配置版本
-
-通过 [orbit.Configs](../src/Orbit.Client/Configuration/ConfigClient.cs) 调用。`ConfigKey` 参数按键名、命名空间、分组排列。读取和发布都返回 [ConfigSnapshot](../src/Orbit.Client/Configuration/ConfigSnapshot.cs)，其中包含 `Content`、`Format`、`Revision` 及 Unix 毫秒时间 `ModifiedAt`。
-
-| 方法 | 行为 |
-| --- | --- |
-| `GetAsync` | 获取当前快照。空正文有效，配置不存在时返回 HTTP 404。 |
-| `PutAsync` | 以 `expectedRevision: 0` 创建新键，正数要求当前版本一致，省略则无条件写入。直接使用发布响应中的修订号。 |
-| `DeleteAsync` | 传入原修订号做条件删除。遇到 409 时保留其他人的修改，重新读取并决定如何处理。 |
-| `HistoryAsync` | 获取可读历史版本。恢复时将所选旧内容及格式作为一次新发布提交，使用当前修订号做检查。 |
-| `WatchAsync` | 传入配置键及已知修订号，等待一轮变化。当前键不存在时填 0。超时返回空集合，删除通知的 `Deleted` 为 true、`Revision` 为 0。 |
-
-[配置示例](../examples/DemoClient/DemoConfiguration.cs)在创建时保存服务端分配的修订号，清理时提交同一修订号。退出前重新读取再按最新版本删除会丢失并发保护。
-
-需要连续监听时，每次变化后重新读取正文，成功处理后再推进本地版本。删除时清除本地缓存并将对应游标重置为 0。长轮询默认最长等待 30 秒，应为 HTTP 超时预留额外传输时间。
-
-## 生命周期、认证与故障切换
-
-- 复用 `HttpClient` 和 `OrbitClient`，调用方最终释放 `HttpClient`。关闭自动重定向和额外重试。地址、令牌在构造时确定，轮换后重新构造客户端。
-- 示例从环境变量 `ORBIT_URL` 和 `ORBIT_TOKEN` 读取连接设置。启用认证后，令牌填原值，无需添加 Bearer 前缀。只读流程可用 reader，注册和发布需 writer 或 admin。远程连接请使用 HTTPS。
-- 节点列表只填写同一服务端集群的受信任 HTTP(S) 根地址。SDK 检查地址格式，由部署方保证集群归属。[双集群示例](../deploy/README.md)的 alpha 使用端口 8848 和 8849，不能加入 beta 的 8850。服务可用区 `Zone` 与服务端集群无关。
-- 演示首次注册前调用 `await client.GetAsync("/health")` 预选就绪节点。若首地址无法连接，可选择备用节点。检查通过后仍可能发生故障，写入失败时先核对实际状态。
-- `HttpClient.Timeout` 限制每个节点的单次尝试，取消令牌可限制整个调用。调用方取消后停止切换。
-
-| 场景 | 客户端行为 |
-| --- | --- |
-| GET 和 `POST /api/v1/instances/heartbeat` | 连接、域名解析失败、响应提前结束、超时或 HTTP 502/503/504 时切换节点。每个不同地址至多访问一次，后续请求优先使用最近成功的节点。 |
-| 注册、编辑、发布、删除和配置监听 | 每次调用只发送一次。写入结果不明确时，先查询当前状态。监听失败可由应用使用原游标重新发起。 |
-| 非成功 HTTP 响应 | 抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)，保留 `StatusCode` 和可选的 `Detail`。401 表示未认证，403 表示权限不足，409 表示冲突。 |
-| 传输失败 | 节点用尽后抛出最后一次异常，网络失败和请求取消可分别捕获 `HttpRequestException` 与 `OperationCanceledException`。 |
-
-## 验证
-
-[传输测试](../tests/Orbit.UnitTests/Client/OrbitClientTests.cs)、[实例测试](../tests/Orbit.UnitTests/Client/ServiceClientTests.cs)和[配置测试](../tests/Orbit.UnitTests/Client/ConfigSnapshotTests.cs)通过模拟 HTTP 处理器运行，无需启动服务。
-
-```sh
-dotnet test tests/Orbit.UnitTests -c Release --filter "FullyQualifiedName~Orbit.UnitTests.Client"
-```
-
-Linux 或 macOS 下使用 Python 3.10 及以上版本运行[进程测试](../tests/failover.py)，可检查启动时首地址离线、运行中丢失节点、跨节点续约及退出清理。使用默认临时 SQLite 时，请保持 `ORBIT_TEST_PROVIDER` 和 `ORBIT_TEST_CONNECTION_STRING` 未设置。
+以下命令从仓库根目录执行。[单元测试](../tests/Orbit.UnitTests/Client)无需服务端。两个进程测试在 Linux 或 macOS 上使用 Python 3.10+，默认创建临时 SQLite 库。
 
 ```sh
 dotnet build Orbit.slnx -c Release
+dotnet test tests/Orbit.UnitTests -c Release --no-build --filter "FullyQualifiedName~Orbit.UnitTests.Client"
 python3 -B tests/failover.py
+python3 -B tests/sdk.py
 ```
+
+[故障切换测试](../tests/failover.py)检查冷启动和运行时切换。[托管测试](../tests/sdk.py)混入错误集群地址，暂停目标服务超过租约期限，验证恢复注册、再次续约及退出清理。

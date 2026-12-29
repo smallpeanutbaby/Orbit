@@ -1,3 +1,4 @@
+using Orbit.Application.Naming;
 using System.Text.Json;
 using Orbit.Domain.Naming;
 using Orbit.Infrastructure.Database;
@@ -13,6 +14,30 @@ internal sealed class InstanceRepository(SqlSessionContext context)
         SELECT ns AS NamespaceId,grp AS GroupName,service_name AS ServiceName,zone_name AS ClusterName,
         ip,port,weight,enabled,healthy,ephemeral,metadata,last_beat AS LastBeat FROM orbit_hosts
         """;
+
+    /// <summary>先在数据库限定授权、分组及租约，再对服务名去重、计数和分页。</summary>
+    public async Task<ServicePage> Services(ServiceFilter filter, long cutoff)
+    {
+        var names = filter.AllowedNames();
+        if (names is { Length: 0 }) return new(0, []);
+        var where = """
+             FROM orbit_hosts WHERE cluster_id=@cluster AND ns=@ns AND grp=@grp
+             AND (ephemeral=0 OR last_beat>@cutoff)
+            """;
+        // PostgreSQL 驱动将数组作为单个参数，其余驱动由 Dapper 展开为独立参数。
+        if (names is not null) where += context.Dialect.Engine == Engine.PostgreSQL
+            ? " AND service_name=ANY(@names)" : " AND service_name IN @names";
+        var args = new
+        {
+            cluster = context.Cluster, ns = filter.NamespaceId, grp = filter.Group, names, cutoff,
+            take = filter.PageSize, skip = (filter.Page - 1) * filter.PageSize
+        };
+        var total = await context.Scalar<int>("SELECT COUNT(DISTINCT service_name)" + where, args);
+        if (args.skip >= total) return new(total, []);
+        var items = await context.Query<string>("SELECT DISTINCT service_name" + where +
+            " ORDER BY service_name LIMIT @take OFFSET @skip", args);
+        return new(total, items);
+    }
 
     /// <summary>按完整身份查询实例。写事务中锁定已有行，防止心跳与人工修改相互覆盖。</summary>
     public async Task<Instance?> Find(InstanceKey key)

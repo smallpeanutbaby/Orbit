@@ -30,6 +30,28 @@ internal sealed class DemoRegistration(OrbitClient client, string namespaceId)
         return delay;
     }
 
+    /// <summary>由 SDK 管理续约，并在退出或后台续约出错时停止订阅，释放租约。</summary>
+    internal async Task RunManagedAsync(CancellationToken ct)
+    {
+        await using var registration = await client.Services.MaintainAsync(_key, ct: ct);
+        Console.WriteLine($"已托管 {_key.Service}，按 Ctrl+C 退出。");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var watch = SubscribeAsync(stop.Token);
+        await Task.WhenAny(registration.Completion, watch);
+        await stop.CancelAsync();
+        try { await watch; }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
+    private async Task SubscribeAsync(CancellationToken ct)
+    {
+        await foreach (var result in client.Services.SubscribeAsync(_key.Service, _key.NamespaceId,
+            interval: TimeSpan.FromMilliseconds(500), ct: ct))
+        {
+            Console.WriteLine(result.IsStale ? "连接中断，等待恢复。" : $"在线列表 {result.Value.Count} 个实例。");
+        }
+    }
+
     internal async Task UnregisterAsync()
     {
         if (_state is null) return;

@@ -1,4 +1,6 @@
 using System.Data;
+using System.Diagnostics;
+using Orbit.Application.Operations;
 using Microsoft.Data.Sqlite;
 using Orbit.Application.Abstractions;
 using Orbit.Application.Clusters;
@@ -11,7 +13,7 @@ namespace Orbit.Infrastructure.Database;
 /// 管理数据库初始化和事务边界。每次读写为指定集群建立独立的会话，
 /// 在回调完成且提交成功后才向应用层返回结果。
 /// </summary>
-public sealed class OrbitStore(DatabaseOptions options, Deployment server) : IOrbitStore, IDisposable
+public sealed class OrbitStore(DatabaseOptions options, Deployment server, ConfigProtection protection, RuntimeMetrics metrics) : IOrbitStore, IDisposable
 {
     private readonly SqlDialect _dialect = new(options.Engine);
 
@@ -30,7 +32,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server) : IOr
         }
         await using var db = options.Create();
         await db.OpenAsync(cancel);
-        await new Migrator(_dialect, server).Run(db, cancel);
+        await new Migrator(_dialect, server, protection).Run(db, cancel);
     }
 
     /// <summary>让一次查询中的多次读取使用同一事务快照和租约判断时刻。</summary>
@@ -47,16 +49,40 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server) : IOr
     /// <summary>按数据库能力选择隔离方式。回调异常或取消时，释放未提交的事务并向上抛出错误。</summary>
     private async Task<T> Run<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work, CancellationToken cancel)
     {
+        using var span = RuntimeMetrics.Activities.StartActivity(write ? "store.write" : "store.read");
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            return await Execute(cluster, write, guard, work, cancel);
+        }
+        catch (Exception)
+        {
+            span?.SetStatus(ActivityStatusCode.Error);
+            throw;
+        }
+        finally { metrics.Database.Record(started); }
+    }
+
+    // 连接、锁和 SQL 的生命周期统一限定在该方法内，包括取消和异常路径。
+    private async Task<T> Execute<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work,
+        CancellationToken cancel)
+    {
         await using var db = options.Create();
-        await db.OpenAsync(cancel);
+        var started = Stopwatch.GetTimestamp();
+        try { await db.OpenAsync(cancel); }
+        finally { metrics.Connect.Record(started); }
         // SQLite 写事务提前申请写权限，避免先读后写时升级锁。外部库的写事务搭配显式行锁，
         // 让等锁结束后的业务查询可以读到前一个写入者已提交的结果。
         await using var tx = db is SqliteConnection sqlite
             ? sqlite.BeginTransaction(deferred: !write)
             : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted : IsolationLevel.RepeatableRead, cancel);
 
-        var context = new SqlSessionContext(db, tx, _dialect, cluster, write, cancel);
-        if (guard is not null) await context.LockScope(guard);
+        var context = new SqlSessionContext(db, tx, _dialect, cluster, write, cancel, protection);
+        if (guard is not null)
+        {
+            await context.LockScope(guard);
+            await ClusterProfile.VerifyWrite(context, server);
+        }
         // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
         var session = await SqlSession.Open(context, server);
         var result = await work(session);

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Orbit.Domain.Identity;
 
 namespace Orbit.Security;
 
@@ -34,6 +35,7 @@ public sealed class Access
         return null;
     }
 
-    /// <summary>校验登录票据中的角色是否仍在当前节点启用。</summary>
-    public bool Active(string? role) => role is not null && _tokens.ContainsKey(role);
+    /// <summary>部署令牌轮换后，旧令牌签出的控制台票据也应失效。</summary>
+    internal AuthenticatedAccount? BuiltIn(string role) => _tokens.TryGetValue(role, out var secret)
+        ? new(role, Permissions.BuiltIn(role), Convert.ToHexStringLower(SHA256.HashData(secret))) : null;
 }

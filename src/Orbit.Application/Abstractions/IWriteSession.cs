@@ -1,4 +1,5 @@
 using Orbit.Domain.Clusters;
+using Orbit.Application.Configuration;
 using Orbit.Domain.Configuration;
 using Orbit.Domain.Namespaces;
 using Orbit.Domain.Naming;
@@ -8,6 +9,9 @@ namespace Orbit.Application.Abstractions;
 /// <summary>对同一事务内的查询结果执行变更，提交和回滚由存储入口统一处理。</summary>
 public interface IWriteSession : IReadSession
 {
+    /// <summary>仅在写入会话公开添加和更新申请的能力。</summary>
+    IReleaseStore ReleaseCommands { get; }
+
     /// <summary>按完整实例键插入或覆盖，包括最近一次心跳时间。</summary>
     Task SaveInstance(Instance host);
 
@@ -34,4 +38,7 @@ public interface IWriteSession : IReadSession
 
     /// <summary>清理过期实例和旧审计。仅单机启动时将 resetEphemeral 设为 true，移除全部临时实例。</summary>
     Task Sweep(bool resetEphemeral);
+
+    /// <summary>移除已由应用层确认离线的成员。</summary>
+    Task DropNode(string nodeId);
 }

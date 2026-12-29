@@ -14,6 +14,7 @@ internal sealed class NamespaceRepository(SqlSessionContext context)
         // 有当前配置或未过期实例才视为正在使用。历史修订和待清理的过期实例不会让旧空间重新出现。
         var used = await context.Query<string>("""
             SELECT ns FROM orbit_versions WHERE cluster_id=@cluster AND live=1
+            UNION SELECT ns FROM orbit_releases WHERE cluster_id=@cluster AND state IN ('pending','canary')
             UNION SELECT ns FROM orbit_hosts WHERE cluster_id=@cluster AND (ephemeral=0 OR last_beat>@cutoff)
             """, new { cluster = context.Cluster, cutoff });
         return spaces.Concat(used.Select(id => new Space(id, ""))).DistinctBy(s => s.NamespaceId)
@@ -38,6 +39,7 @@ internal sealed class NamespaceRepository(SqlSessionContext context)
     public async Task<bool> ContainsData(string ns, long cutoff) =>
         await context.Scalar<int>("""
             SELECT CASE WHEN EXISTS(SELECT 1 FROM orbit_versions WHERE cluster_id=@cluster AND ns=@ns AND live=1)
+              OR EXISTS(SELECT 1 FROM orbit_releases WHERE cluster_id=@cluster AND ns=@ns AND state IN ('pending','canary'))
               OR EXISTS(SELECT 1 FROM orbit_hosts WHERE cluster_id=@cluster AND ns=@ns AND (ephemeral=0 OR last_beat>@cutoff))
             THEN 1 ELSE 0 END
             """, new { cluster = context.Cluster, ns, cutoff }) != 0;

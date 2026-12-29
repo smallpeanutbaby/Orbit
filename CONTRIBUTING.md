@@ -1,6 +1,6 @@
 # Orbit 开发约定
 
-目标是让一项需求能从 HTTP 请求一路追踪到用例、事务、测试和文档。先阅读[架构导航](docs/architecture.md)，然后在仓库根目录运行 `python3 tests/verify.py`。验证前端另运行 `node --test tests/config-text.test.cjs tests/console-api.test.cjs`。
+目标是让一项需求能从 HTTP 请求一路追踪到用例、事务、测试和文档。先阅读[架构导航](docs/architecture.md)，然后在仓库根目录运行 `python3 tests/verify.py`。验证前端另运行 `node --test tests/*.test.cjs`。
 
 ## 改哪一层
 
@@ -33,3 +33,9 @@
 2. 跑 [测试与验收](docs/testing.md) 中适用的命令。涉及持久化时分别运行 PostgreSQL 和 MySQL 集群测试。涉及页面时覆盖桌面与窄屏。
 3. 使用 `git diff --check` 与 `git diff --cached --check` 检查改动。确保文档链接、版本和命令在干净目录中可用。
 4. 提交说明包含用户能观察到的变化、验证范围、升级与回退影响。注明未运行的外部依赖测试。
+
+## 修改发布与恢复流程
+
+- 只读路径使用 `IReleaseQueries`。追加和更新申请只能经写会话的 `ReleaseCommands`。配置基线、审批状态与审计需要同一笔事务。
+- 调整持久列时同步核对 [启动结构检查](src/Orbit.Infrastructure/Schema/SchemaCheck.cs) 和 [快照格式](src/Orbit.Infrastructure/Recovery/SnapshotTable.cs)。跨库快照保留表和字段顺序，格式变更应提供版本判定及回退方案。
+- 修改控制台路由、字段和分页时更新 OpenAPI 及前端请求测试。更换首页截图请用独立演示库和真实页面，避免拍入令牌、真实用户和业务配置。

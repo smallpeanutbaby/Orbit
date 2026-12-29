@@ -1,0 +1,74 @@
+using System.Text.Json;
+using System.Xml;
+using Orbit.Domain.Common;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
+
+namespace Orbit.Domain.Configuration;
+
+/// <summary>发布前解析结构化配置。错误仅返回位置，不将正文或凭据放入日志、异常响应。</summary>
+internal static class ConfigSyntax
+{
+    /// <summary>只验证语法，不实例化配置中的类型或解析外部资源。文本及 HTML 作为不透明字符串处理。</summary>
+    public static void Validate(string format, string content)
+    {
+        try
+        {
+            switch (format)
+            {
+                case "text" or "html": return;
+                case "json":
+                    using (JsonDocument.Parse(content, new JsonDocumentOptions { AllowDuplicateProperties = false })) { }
+                    break;
+                case "xml":
+                    using (var reader = XmlReader.Create(new StringReader(content),
+                               new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
+                        while (reader.Read()) { }
+                    break;
+                case "yaml":
+                    ReadYaml(content);
+                    break;
+                case "properties":
+                    ReadProperties(content);
+                    break;
+                default:
+                    throw Fault.Invalid("不支持此配置类型。");
+            }
+        }
+        catch (JsonException ex) { throw Fault.Invalid($"JSON 格式错误，行 {(ex.LineNumber ?? 0) + 1}。"); }
+        catch (XmlException ex) { throw Fault.Invalid($"XML 格式错误，行 {ex.LineNumber}。"); }
+        catch (YamlException ex) { throw Fault.Invalid($"YAML 格式错误，行 {ex.Start.Line}。"); }
+    }
+
+    // 迭代事件流，不展开别名。限制集合深度，避免消费者收到异常深的文档。
+    private static void ReadYaml(string content)
+    {
+        var parser = new Parser(new StringReader(content));
+        var depth = 0;
+        while (parser.MoveNext())
+        {
+            if (parser.Current is MappingStart or SequenceStart) depth++;
+            if (parser.Current is MappingEnd or SequenceEnd) depth--;
+            if (depth > 64) throw Fault.Invalid("YAML 嵌套超过 64 层。");
+        }
+    }
+
+    // Properties 允许无值键和续行，反斜线只对紧随其后的字符生效。
+    private static void ReadProperties(string content)
+    {
+        using var input = new StringReader(content);
+        var number = 0;
+        while (input.ReadLine() is { } line)
+        {
+            number++;
+            if (line.TrimStart() is ['#' or '!', ..]) continue;
+            for (var i = 0; i < line.Length; i++)
+            {
+                if (line[i] != '\\' || ++i == line.Length || line[i] != 'u') continue;
+                for (var j = 0; j < 4; j++)
+                    if (++i == line.Length || !char.IsAsciiHexDigit(line[i]))
+                        throw Fault.Invalid($"Properties Unicode 转义错误，行 {number}。");
+            }
+        }
+    }
+}

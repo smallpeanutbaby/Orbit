@@ -64,7 +64,7 @@ class MigrationTests(unittest.TestCase):
 
     @contextmanager
     # 在临时目录中运行真实宿主，可分别断言成功启动与迁移中止。
-    def server(self, incomplete=False):
+    def server(self, expected_error=None):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.base = f"http://127.0.0.1:{sock.getsockname()[1]}"
@@ -77,10 +77,10 @@ class MigrationTests(unittest.TestCase):
             proc = subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DLL), "--urls", self.base],
                                     cwd=self.directory, env=env, stdout=log, stderr=subprocess.STDOUT)
             try:
-                if incomplete:
+                if expected_error:
                     self.assertNotEqual(proc.wait(timeout=15), 0)
                     log.seek(0)
-                    self.assertIn("旧版数据库不完整", log.read().decode(errors="replace"))
+                    self.assertIn(expected_error, log.read().decode(errors="replace"))
                 else:
                     deadline = time.monotonic() + 20
                     while proc.poll() is None and time.monotonic() < deadline:
@@ -150,13 +150,41 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT content,live FROM orbit_versions WHERE revision=19").fetchone(),
                              (None, 0))
 
+    def test_multi_batch_tombstone_and_schema_guard(self):
+        """同一键跨越多个批次，最新行删除时不得复活。较新库不能由旧程序误改。"""
+        with closing(sqlite3.connect(self.file)) as db:
+            db.executemany("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+                [(i, NS, GROUP, "多批次", "text", str(i) if i < 100 else None, NOW + i, "")
+                 for i in range(20, 101)])
+            db.commit()
+        with self.server():
+            self.call("GET", CONFIGS, dict(KEY, key="多批次"), status=404)
+        with closing(sqlite3.connect(self.file)) as db:
+            stats = db.execute("SELECT COUNT(*),SUM(live) FROM orbit_versions WHERE data_id='多批次'").fetchone()
+            self.assertEqual(stats, (81, 0))
+            db.execute("INSERT INTO orbit_schema (step_id) VALUES (999)")
+            db.commit()
+        with self.server(expected_error="数据库版本高于当前服务"):
+            pass
+
+    def test_required_column_type_aborts_startup(self):
+        """存储类型漂移时停止，保留现场供管理员修复。"""
+        with self.server():
+            pass
+        with closing(sqlite3.connect(self.file)) as db:
+            db.execute("ALTER TABLE orbit_nodes RENAME COLUMN last_seen TO last_seen_backup")
+            db.execute("ALTER TABLE orbit_nodes ADD COLUMN last_seen TEXT")
+            db.commit()
+        with self.server(expected_error="不兼容的列类型 orbit_nodes.last_seen"):
+            pass
+
     # 模拟残缺旧表，确认失败后旧数据及原有结构仍可读取。
     def test_incomplete_schema_stops_without_partial_migration(self):
         with closing(sqlite3.connect(self.file)) as db:
             db.execute("DROP TABLE revisions")
             db.commit()
             before = db.execute("SELECT * FROM instances").fetchall()
-        with self.server(incomplete=True):
+        with self.server(expected_error="旧版数据库不完整"):
             with closing(sqlite3.connect(self.file)) as db:
                 self.assertEqual(db.execute("SELECT * FROM instances").fetchall(), before)
                 self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'orbit_%'").fetchall(), [])

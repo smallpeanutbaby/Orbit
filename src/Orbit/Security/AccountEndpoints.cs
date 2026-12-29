@@ -3,6 +3,8 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
+using Orbit.Application.Identity;
+using Orbit.Infrastructure.Identity;
 
 namespace Orbit.Security;
 
@@ -14,6 +16,10 @@ public static class AccountEndpoints
     /// <summary>按服务端集群划分票据用途，配置固定会话期限和每个来源地址的登录限流。</summary>
     public static void AddOrbitLogin(this IServiceCollection services, ServerOptions settings)
     {
+        services.AddSingleton<IIdentityStore>(new IdentityStore(settings.Database, settings.Server));
+        services.AddSingleton<IdentityService>();
+        services.AddSingleton<RequestAuthenticator>();
+
         var keys = services.AddDataProtection().SetApplicationName("Orbit." + settings.Server.ClusterId);
         // 同集群节点需要相同的应用名、角色配置和密钥目录才能共用登录状态。
         if (settings.KeyDirectory is { } path)
@@ -38,18 +44,23 @@ public static class AccountEndpoints
         });
     }
 
-    /// <summary>登录时只将角色写入票据，注销时清除当前浏览器中的票据。</summary>
+    /// <summary>登录时保存用户名和版本，注销时清除当前浏览器中的票据。</summary>
     public static void MapAccounts(this RouteGroupBuilder api, Access access)
     {
-        api.MapPost("/session", async (HttpContext ctx) =>
+        api.MapAccountManagement();
+        api.MapPost("/session", async (HttpContext ctx, RequestAuthenticator auth) =>
         {
             if (!access.Enabled) throw new ApiError(400, "本地模式无需登录。");
             var login = await ctx.Request.Body<LoginRequest>();
-            var role = access.Resolve(login.Password ?? "");
-            if (role is null || role != login.Username) throw new ApiError(401, "账号或口令不正确。");
-            var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, role)], Scheme));
+            var identity = await auth.Token(login.Password ?? "", true, ctx.RequestAborted);
+            if (identity is null || identity.Username != login.Username)
+                throw new ApiError(401, "账号或口令不正确。");
+            var principal = new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim(ClaimTypes.Name, identity.Username),
+                new Claim(RequestAuthenticator.VersionClaim, identity.Version)
+            ], Scheme));
             await ctx.SignInAsync(Scheme, principal);
-            return Results.Ok(new { username = role, role });
+            return Results.Ok(new { identity.Username, identity.Permissions.Role });
         }).WithMetadata(new PublicOperation()).RequireRateLimiting("login");
 
         api.MapDelete("/session", async (HttpContext ctx) =>

@@ -6,9 +6,10 @@ function createOrbitApi({ getCluster, onUnauthorized, send = globalThis.fetch.bi
   const root = '/api/v1';
 
   // 读取、删除通过查询参数定位资源。其他写入使用 JSON，保留数字、布尔值和元数据对象。
-  async function request(method, path, fields = {}) {
-    const body = method !== 'GET' && method !== 'DELETE';
-    const query = body ? '' : new URLSearchParams(fields).toString();
+  async function request(method, path, fields = {}, options = {}) {
+    const body = method !== 'GET' && method !== 'DELETE' && !options.queryOnly;
+    const values = Object.entries(fields).filter(([,value]) => value !== undefined && value !== null);
+    const query = body ? '' : new URLSearchParams(values).toString();
     const headers = {Accept:'application/json, application/problem+json', 'X-Orbit':'console'};
     const clusterId = getCluster();
     if (clusterId) headers['X-Orbit-Cluster'] = clusterId;
@@ -30,7 +31,9 @@ function createOrbitApi({ getCluster, onUnauthorized, send = globalThis.fetch.bi
     }
     // 删除和命名空间保存返回空响应。其他成功请求返回 JSON，包括新建实例的 201。
     if (response.status === 204) return;
-    return response.json();
+    const result = await response.json();
+    if (options.exportPage) return {...result, total:Number(response.headers.get('X-Orbit-Total'))};
+    return result;
   }
 
   // 仅发送定位实例所需的字段。读取快照中的设置标记供编辑和注销共同校验，
@@ -52,17 +55,44 @@ function createOrbitApi({ getCluster, onUnauthorized, send = globalThis.fetch.bi
     // 登录态、当前范围的快照及管理范围。
     login: ({username,password}) => request('POST', '/session', {username,password}),
     logout: () => request('DELETE', '/session'),
-    overview: namespaceId => request('GET', '/overview', {namespaceId}),
+    identity: () => request('GET', '/identity'),
+    alerts: () => request('GET', '/alerts'),
+    audit: (namespaceId,before) => request('GET', '/audit', {namespaceId,before,pageSize:50}),
+    retire: nodeId => request('DELETE', '/nodes', {nodeId}),
+    overview: (namespaceId,compact = false) => request('GET', '/overview', {namespaceId,compact:compact || undefined}),
     clusters: () => request('GET', '/clusters'),
     saveNamespace: (namespaceId,description) => request('PUT', '/namespaces', {namespaceId,description}),
     deleteNamespace: namespaceId => request('DELETE', '/namespaces', {namespaceId}),
+
+    // 账号变更以读取时的版本为条件。令牌仅在创建和轮换时返回一次。
+    accounts: () => request('GET', '/accounts'),
+    createAccount: ({username,kind,grants}) => request('POST', '/accounts', {username,kind,grants}),
+    updateAccount: ({username,version},enabled,grants) =>
+      request('PUT', '/accounts/' + encodeURIComponent(username), {enabled,grants,version}),
+    rotate: ({username,version}) => request('POST', '/accounts/' + encodeURIComponent(username) + '/rotate', {version}),
+    revoke: ({username,version}) => request('POST', '/accounts/' + encodeURIComponent(username) + '/revoke', {version}),
 
     // 注册仅创建新实例。局部更新保留未指定的属性，注销携带同一份设置标记。
     registerInstance: instance => request('POST', '/instances', instance),
     updateInstance: (instance,patch) => request('PATCH', '/instances', {...patch,...instanceTarget(instance)}),
     deleteInstance: instance => request('DELETE', '/instances', instanceTarget(instance)),
 
-    // 恢复历史也使用发布操作。版本检查针对当前配置，不能使用待恢复的历史版本号。
+    // 概览仅含元数据，进入编辑、历史和审批时才请求正文。
+    config: c => request('GET', '/configs', configTarget(c)),
+    catalog: (namespaceId,page,pageSize,group,key) => request('GET','/configs/list',
+      {namespaceId,page,pageSize,group:group?.trim() || undefined,key:key?.trim() || undefined}),
+    archive: (namespaceId,page) => request('GET', '/configs/list', {namespaceId,deleted:true,page,pageSize:50}),
+    restore: (c,revision,expectedRevision) => request('POST', '/configs/restore',
+      {...configTarget(c),revision,expectedRevision}),
+    exportPage: (namespaceId,page) => request('GET', '/configs/export', {namespaceId,page,pageSize:100}, {exportPage:true}),
+    importConfigs: (namespaceId,items) => request('POST', '/configs/import', {namespaceId,items}),
+    propose: (c,expectedRevision,percentage,remove = false) => request('POST', '/configs/releases', {
+      ...configTarget(c),format:c.format,content:remove ? undefined : c.content,expectedRevision,percentage,delete:remove
+    }),
+    releases: (namespaceId,before) => request('GET', '/configs/releases', {namespaceId,before}),
+    release: ({id,namespaceId}) => request('GET', '/configs/releases/' + id, {namespaceId}),
+    decide: ({id,namespaceId},action) =>
+      request('POST', '/configs/releases/' + id + '/' + action, {namespaceId}, {queryOnly:true}),
     publishConfig: (config,expectedRevision) => request('PUT', '/configs', {
       ...configTarget(config), format:config.format, content:config.content, expectedRevision
     }),

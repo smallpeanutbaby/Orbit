@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: '22'
       - name: Check browser logic and HTTP requests
-        run: node --test tests/config-text.test.cjs tests/console-api.test.cjs
+        run: node --test tests/*.test.cjs
       - name: Check layers, compile, test and exercise real processes
         run: python3 tests/verify.py
       - name: Check Compose and build the server image
@@ -71,14 +71,28 @@ jobs:
         run: |
           dotnet restore src/Orbit/Orbit.csproj --locked-mode
           dotnet build src/Orbit/Orbit.csproj -c Release --no-restore
+      # 首先使用本作业刚创建的两个空库，提升后再运行常规集群测试。
+      - name: Restore SQLite into PostgreSQL and then MySQL
+        env:
+          ORBIT_TEST_FRESH_POSTGRES: "Host=127.0.0.1;Port=${{ job.services.pg.ports[5432] }};Database=orbit;Username=orbit;Password=orbit_ci;SSL Mode=Disable"
+          ORBIT_TEST_FRESH_MYSQL: "Server=127.0.0.1;Port=${{ job.services.mysql.ports[3306] }};Database=orbit;User ID=orbit;Password=orbit_ci;SSL Mode=Preferred"
+        run: python3 tests/portable.py
       - name: PostgreSQL cluster
         env:
           ORBIT_TEST_PROVIDER: PostgreSQL
           ORBIT_TEST_CONNECTION_STRING: "Host=127.0.0.1;Port=${{ job.services.pg.ports[5432] }};Database=orbit;Username=orbit;Password=orbit_ci;SSL Mode=Disable"
-        run: python3 tests/cluster.py
+        run: |
+          python3 tests/cluster.py
+          python3 tests/identity.py
+          python3 tests/releases.py
+          python3 tests/operations.py
       - name: MySQL cluster
         if: success() || failure()
         env:
           ORBIT_TEST_PROVIDER: MySQL
           ORBIT_TEST_CONNECTION_STRING: "Server=127.0.0.1;Port=${{ job.services.mysql.ports[3306] }};Database=orbit;User ID=orbit;Password=orbit_ci;SSL Mode=Preferred"
-        run: python3 tests/cluster.py
+        run: |
+          python3 tests/cluster.py
+          python3 tests/identity.py
+          python3 tests/releases.py
+          python3 tests/operations.py

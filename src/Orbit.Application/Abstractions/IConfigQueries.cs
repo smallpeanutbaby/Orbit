@@ -1,4 +1,5 @@
 using Orbit.Domain.Configuration;
+using Orbit.Application.Configuration;
 
 namespace Orbit.Application.Abstractions;
 
@@ -8,8 +9,14 @@ public interface IConfigQueries
     /// <summary>只查当前版本，未发布或已删除时返回 null。</summary>
     Task<ConfigVersion?> Config(ConfigKey key);
 
-    /// <summary>读取命名空间全部当前配置，包含正文。</summary>
-    Task<List<ConfigVersion>> Configs(string ns);
+    /// <summary>概览仅取当前配置元数据，不载入配置正文。</summary>
+    Task<List<ConfigMetadata>> ConfigMetadata(string ns);
+
+    /// <summary>在数据库按可见范围分页查询配置。</summary>
+    Task<ConfigPage> FindConfigs(ConfigFilter filter);
+
+    /// <summary>仅导出拥有正文权限的稳定版配置，在数据库中先授权再分页。</summary>
+    Task<ExportPage> ExportConfigs(ConfigFilter filter);
 
     /// <summary>按版本号降序列出保留的正文版本，略过删除标记。</summary>
     Task<List<ConfigVersion>> History(ConfigKey key);

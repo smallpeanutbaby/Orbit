@@ -3,6 +3,8 @@ using Orbit.Http.Configuration;
 using Orbit.Http.Management;
 using Orbit.Http.Naming;
 using Orbit.Infrastructure.Database;
+using Orbit.Infrastructure.Persistence;
+using Orbit.Application.Operations;
 
 var builder = WebApplication.CreateBuilder(args);
 var settings = ServerOptions.Read(builder);
@@ -13,8 +15,23 @@ builder.WebHost.UseUrls(settings.Urls).ConfigureKestrel(server =>
     server.Limits.MaxRequestBodySize = 1024 * 1024;
 });
 // 由宿主持有文件锁的生命周期，确保最后一个业务请求结束后再释放。
-using var store = new OrbitStore(settings.Database, settings.Server);
-builder.Services.AddOrbit(settings, store);
+var section = builder.Configuration.GetSection("Orbit");
+var protection = new ConfigProtection(section["ConfigKeys"]);
+var plan = RecoveryOptions.Read(section.GetSection("Recovery"), builder.Environment);
+if (plan.Action != "serve")
+{
+    await RecoveryCommands.Run(plan, settings, protection);
+    return;
+}
+var metrics = new RuntimeMetrics();
+builder.Services.AddSingleton(metrics);
+using var store = new OrbitStore(settings.Database, settings.Server, protection, metrics);
+builder.Services.AddOrbit(settings, store, section);
+if (plan.Interval > 0)
+{
+    builder.Services.AddSingleton(plan);
+    builder.Services.AddHostedService<BackupWorker>();
+}
 // 拒绝未知字段和以字符串传入的数字。避免拼错配置键时仍按缺省值写入。
 builder.Services.ConfigureHttpJsonOptions(json =>
 {
@@ -48,10 +65,7 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseMiddleware<ScopeMiddleware>();
 
-// 负载均衡器可以在不持有角色令牌的情况下检查本节点的续约状态。
-app.MapGet("/health", (NodeWorker worker) => worker.Ready
-    ? Results.Json(new { status = "UP", application = "Orbit" })
-    : Results.StatusCode(503)).WithMetadata(new PublicOperation());
+app.MapGet("/health", Readiness.Check).WithMetadata(new PublicOperation());
 // 所有业务路由在一个版本前缀下注册，健康检查保持独立。
 var api = app.MapGroup("/api/v1");
 api.MapAccounts(settings.Access);
@@ -59,6 +73,8 @@ api.MapInstances();
 api.MapServices();
 api.MapConfigs();
 api.MapManagement();
+api.MapOperations();
+app.MapGet("/metrics", Prometheus.Render).WithMetadata(new AdminOnly());
 app.Lifetime.ApplicationStarted.Register(() =>
     app.Logger.LogInformation("Orbit {Version} {Cluster}/{Node} · {Provider} · {Urls}",
         settings.Server.Version, settings.Server.ClusterId, settings.Server.NodeId,

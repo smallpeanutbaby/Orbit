@@ -10,6 +10,6 @@ namespace Orbit.Application.Operations;
 public sealed record Snapshot(
     List<Space> Spaces,
     Instance[] Instances,
-    List<ConfigVersion> Configs,
+    List<ConfigMetadata> Configs,
     NodeView[] Nodes,
     List<AuditEntry> Events);

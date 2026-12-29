@@ -10,12 +10,22 @@ namespace Orbit.Hosting;
 internal static class ServiceRegistration
 {
     /// <summary>共享无状态用例和节点会话，数据库连接及事务仍按单次用例创建。</summary>
-    internal static void AddOrbit(this IServiceCollection services, ServerOptions settings, IOrbitStore store)
+    internal static void AddOrbit(this IServiceCollection services, ServerOptions settings, IOrbitStore store, IConfigurationSection section)
     {
         services.AddSingleton(settings);
         services.AddSingleton(settings.Server);
         services.AddSingleton(store);
         services.AddSingleton<Registry>();
+        services.AddSingleton<ReleaseService>();
+        var approval = settings.Server.RequireApproval;
+        if (approval && !settings.Access.Enabled)
+            throw new InvalidOperationException("审批必须先启用身份认证，以区分申请人与审批人。");
+        services.AddSingleton(new ReleasePolicy(approval));
+        var probes = section.GetSection("HealthChecks").GetChildren().Select(ProbeTarget.Read).ToArray();
+        if (probes.Length > 256 || probes.Select(t => t.Key).Distinct().Count() != probes.Length)
+            throw new InvalidOperationException("每节点最多配置 256 个探活目标，实例键不可重复。");
+        services.AddSingleton(probes);
+        services.AddHostedService<ProbeWorker>();
         services.AddSingleton<ConfigurationCenter>();
         services.AddSingleton<ConsoleService>();
         services.AddSingleton<NamespaceService>();

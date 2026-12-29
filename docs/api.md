@@ -1,91 +1,195 @@
-# Orbit JSON API
+# Orbit HTTP API
 
-[首页](../README.md) · [OpenAPI 3.0](openapi.yaml) · [C# 客户端](client.md) · [升级说明](upgrade.md)
+[首页](../README.md) · [OpenAPI 3.0](openapi.yaml) · [账号与授权](identity.md) · [配置发布](releases.md) · [C# 客户端](client.md) · [升级说明](upgrade.md)
 
-业务根地址为 `http://127.0.0.1:8848/api/v1`。以下表格省略此前缀。就绪检查独立位于 `GET /health`。请求和响应采用 UTF-8。GET 与 DELETE 从查询串定位资源，POST、PUT、PATCH 接受 `application/json` 对象。数字和布尔值按 JSON 原生类型传递。写入时请勿把读取结果整份回传，服务端会拒绝未声明的 JSON 字段。
+每次请求先选服务端集群，再用命名空间和分组定位业务资源。服务通过 `service` 识别，配置通过 `key` 识别。下文业务路径都省略 `/api/v1`，只有 `/health` 和 `/metrics` 直接挂在站点根路径。
 
-## 请求范围
+| 要做的事 | 从这里开始 |
+| --- | --- |
+| 连接实例、上报存活、接收地址变化 | [注册与发现](#注册与发现) |
+| 保存、读取或恢复一个配置 | [配置与修订](#配置与修订) |
+| 在两个空间之间复制一批配置 | [列表与批量迁移](#列表与批量迁移) |
+| 先审核，逐步推送给客户端 | [审批与灰度](#审批与灰度) |
+| 给团队分配权限或撤销访问 | [会话与账号](#会话与账号) |
+| 检查就绪状态、清理旧节点或翻阅操作记录 | [运行与管理](#运行与管理) |
 
-| 字段 | 缺省 | 含义 |
+## 请求约定
+
+- GET 与 DELETE 使用查询串。包含请求体时发送 UTF-8 的 `application/json` 对象。数字和布尔值要用 JSON 原生类型。服务端会拒绝未知字段，提交修改时只传命令允许的字段。
+- 单次请求体最大 1 MiB。时间戳为 Unix 毫秒。业务标识去掉首尾空白后长度为 1 到 200，禁止控制字符。含空格、加号等特殊字符的查询值应分别编码，可使用 `curl -G --data-urlencode`。
+- 认证开启时，程序通过 `Authorization: Bearer <令牌>` 访问。显式提供认证头时，即使无效也不会回退到浏览器会话。浏览器使用 HttpOnly Cookie，发出受保护的非 GET 请求还须带 `X-Orbit: console`。
+- 下表中的服务端集群与可用区彼此独立。切换集群不会改变实际处理请求的入口节点。
+
+| 字段 | 缺省值 | 用途 |
 | --- | --- | --- |
-| `namespaceId` | `public` | 业务环境。可以显式创建，也可由当前实例和配置推导 |
-| `group` | `DEFAULT_GROUP` | 命名空间内的分组 |
-| `zone` | `DEFAULT` | 业务实例所在的可用区 |
-| `X-Orbit-Cluster` 请求头 | 入口节点所属集群 | 只有开启认证的管理员可以指定同库的其他服务端集群 |
+| 请求头 `X-Orbit-Cluster` | 入口节点所属集群 | 已认证的管理员可指定同库其他集群 |
+| `namespaceId` | `public` | 空间可显式创建，也可由业务数据产生。受限账号读取概览时默认首个授权空间 |
+| `group` | `DEFAULT_GROUP` | 配置列表和导出省略时查询全部授权分组 |
+| `zone` | `DEFAULT` | 实例所在的可用区，名称不能包含逗号 |
 
-业务标识去除两端空白后长度为 1 至 200，不接受控制字符。时间戳按 Unix 毫秒返回。认证启用时，API 客户端附带 `Authorization: Bearer <令牌>`。浏览器登录使用 HttpOnly Cookie，所有非 GET 业务请求还应带 `X-Orbit: console`。角色配置见[参数参考](settings.md)。
-
-## 注册与发现
-
-实例键由 `namespaceId, group, service, zone, ip, port` 组成。可写字段包括 `weight`（0 至 10000，默认 1）、`enabled`、`healthy`、`ephemeral`（均默认 true）和 `metadata`（字符串字典，规范化 JSON 最大 16 KiB）。响应另含 `lastBeat` 与 `stateTag`。
-
-| 方法与资源 | 输入 | 成功结果 |
-| --- | --- | --- |
-| POST `/instances` | 实例键与设置 | 201 实例，键重复返回 409 |
-| GET `/instances` | 实例键 | 200 实例，不存在或过期为 404 |
-| PATCH `/instances` | 实例键、要修改的字段及可选 `expectedState` | 200 更新后的实例。传入 metadata 会整体替换 |
-| DELETE `/instances` | 实例键及可选 `expectedState` | 204 无正文 |
-| POST `/instances/heartbeat` | 实例键 | 200 返回 `intervalMs`，实例丢失返回 404 |
-| GET `/services/instances` | `service`、命名空间、分组、可选 `zones` 和 `availableOnly` | 200 返回 `items` 数组，找不到时为空 |
-| GET `/services` | 命名空间、分组、`page`、`pageSize` | 200 返回 `total` 及服务名数组 `items`。默认第 1 页，每页 20 条，最多 1000 条 |
-
-### 注册、发现、清理
-
-下列 Bash 示例使用默认本机环境。使用临时命名空间，执行完会清理实例。后面的配置示例沿用相同终端中的变量。
+下面的本机 Bash 示例可连续执行，需 curl、Python 3 和一个按默认参数启动的本机节点。使用随机空间，避免覆盖已有业务键。审批示例需另行开启认证。
 
 ```bash
 set -e
 base=http://127.0.0.1:8848/api/v1
 ns="api-$(date +%s)-$$"
-body="{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"zone\":\"east\",\"ip\":\"127.0.0.1\",\"port\":18081}"
-target="namespaceId=$ns&service=orders&zone=east&ip=127.0.0.1&port=18081"
-curl -fsS "$base/instances" -H 'Content-Type: application/json' -d "$body"
-curl -fsS "$base/instances/heartbeat" -H 'Content-Type: application/json' -d "$body"
-curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&zones=east,west&availableOnly=true"
-curl -fsS -X DELETE "$base/instances?$target"
+json='Content-Type: application/json'
+curl -fsS "$base/identity"
 ```
 
-- `availableOnly=true` 仅返回启用、健康且权重大于 0 的实例。缺省为 false，仍然排除已过期实例。调用方负责地址选择。
-- 临时实例应按 `intervalMs` 周期续约。默认每 5 秒续约，距上次心跳满 15 秒变为不健康，满 30 秒移除。404 时先确认目标集群和实例键，再重新注册。持久实例通过 `ephemeral:false` 创建，由管理员维护健康状态。
-- 管理端编辑或注销时，将读取到的 `stateTag` 作为 `expectedState` 提交。目标设置已变化会返回 409，重新读取后再决策。标记忽略心跳时间与临时健康波动。若删除后以完全相同设置重建，标记可能相同。
+## 注册与发现
 
-## 配置发布、监听与恢复
+实例键由 `namespaceId`、`group`、`service`、`zone`、`ip`、`port` 组成。IPv4 或 IPv6 地址与端口分别传入。服务名不能包含 `@@`。以下示例依次执行注册、续约、按可用区发现、条件注销。注册响应中的 `stateTag` 描述实例设置，管理端可以用它检测过期编辑。
 
-配置键由 `namespaceId, group, key` 组成。快照还包括 `format, content, revision, modifiedAt`。正文允许空字符串，不能含空字符，UTF-8 最多 256 KiB。格式支持 text、json、properties、yaml、xml、html，仅保存标记，不检查语法。
+```bash
+body="{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"zone\":\"east\",\"ip\":\"127.0.0.1\",\"port\":18081}"
+target="namespaceId=$ns&service=orders&zone=east&ip=127.0.0.1&port=18081"
+created=$(curl -fsS "$base/instances" -H "$json" -d "$body")
+tag=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["stateTag"])')
+curl -fsS "$base/instances/heartbeat" -H "$json" -d "$body"
+curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&zones=east,west&availableOnly=true"
+curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
+```
 
 | 方法与资源 | 输入 | 成功结果 |
 | --- | --- | --- |
-| PUT `/configs` | 配置键、正文、格式及可选 `expectedRevision` | 200 该次提交的配置快照 |
-| GET `/configs` | 配置键 | 200 当前快照，已删除或未创建为 404 |
-| DELETE `/configs` | 配置键及可选 `expectedRevision` | 204 无正文 |
-| GET `/configs/history` | 配置键 | 200 返回 `items`，按修订号倒序，跳过删除标记 |
-| POST `/configs/watch` | `items` 中每项为配置键及上次读取的 `revision`，`timeoutMs` 为等待毫秒数 | 200 返回 `changes`。即使无变化也返回 JSON |
+| POST `/instances` | 实例键与设置 | 201，返回完整实例。键重复返回 409 |
+| GET `/instances` | 实例键 | 200，返回实例。已过期或不存在返回 404 |
+| PATCH `/instances` | 实例键、待修改字段和可选 `expectedState` | 200，返回新设置。提交 `metadata` 将替换整个字典 |
+| DELETE `/instances` | 实例键及可选 `expectedState` | 204，无正文 |
+| POST `/instances/heartbeat` | 实例键及可选 `expectedState` | 200，返回 `intervalMs`。过期返回 404，设置不匹配返回 409 |
+| GET `/services/instances` | 服务名、空间、分组，可选 `zones`、`availableOnly` | 200，返回 `items` 数组，无匹配项时为空 |
+| GET `/services` | 空间、分组、`page`、`pageSize` | 200，返回可见服务总数 `total` 和服务名数组 `items`。默认第 1 页，每页 20，最多 1000 |
 
-`expectedRevision=0` 要求当前配置不存在。正数要求与当前修订号完全一致。省略则无条件写入。相同正文和格式的重复发布返回原版本。只有格式改变也会生成新版本。版本号全库分配，同一个键的版本号可能不连续。
+**可用性。** `weight` 取 0 到 10000，默认 1。`enabled`、`healthy`、`ephemeral` 默认 true。`metadata` 是字符串字典，规范化 JSON 最大 16 KiB。`availableOnly=true` 筛选启用、健康且权重大于零的实例。默认排除过期实例，保留未过期但不健康的实例。可用区列表用逗号分隔。
+
+**续约。** 临时实例按响应的 `intervalMs` 安排下次续约。默认每 5 秒续约，失联满 15 秒变为不健康，满 30 秒过期。404 时先核对入口集群和实例键，再决定是否重新注册。持久实例设置 `ephemeral:false`，可由管理员配置[主动探活](settings.md)。心跳时间和临时健康变化不会改变 `stateTag`。删除后以完全相同的设置重建可能得到相同标记。
+
+## 配置与修订
+
+配置键由 `namespaceId`、`group`、`key` 组成。快照包含键、`format`、`content`、`revision` 和 `modifiedAt`。正文按 UTF-8 计算，最多 256 KiB，不能含空字符。文本可以为空字符串。发布时检查 JSON、YAML、XML 和 properties 的格式，text 和 html 按普通字符串保存。JSON 禁止重复属性，XML 禁止 DTD，YAML 限制 64 层集合嵌套，properties 检查 Unicode 转义。
+
+| 方法与资源 | 输入 | 结果 |
+| --- | --- | --- |
+| PUT `/configs` | 配置键、`content`、可选 `format`、`expectedRevision` | 200，返回本次提交的快照 |
+| GET `/configs` | 配置键、可选 `clientId` | 200，返回生效快照。已删除或未创建返回 404 |
+| DELETE `/configs` | 配置键和可选 `expectedRevision` | 204，无正文 |
+| GET `/configs/history` | 配置键 | 200，`items` 按修订号倒序，跳过删除记录 |
+| POST `/configs/restore` | 配置键、来源 `revision`、当前 `expectedRevision` | 200，复制历史正文和格式，返回生效快照 |
+| POST `/configs/watch` | `items` 中每项为配置键和上次读取的 `revision`，可选 `timeoutMs`、`clientId` | 200，返回 `changes` 数组 |
+
+`expectedRevision=0` 表示当前键必须不存在，正整数要求与当前稳定版完全一致。直接发布和删除省略时不检查版本。相同正文和格式的重复发布沿用原版本，只改格式也会产生新版本。稳定版修订号在全库分配，同一键的编号可能不连续。每个键保留最近 30 次变更，删除记录也占一个名额。
+
+下面用 0 作为监听起点检查新建的键。删除时提交刚得到的版本号，找回时将历史版本号作为来源，另传 0 防止覆盖已经重建的配置。
 
 ```bash
-created=$(curl -fsS -X PUT "$base/configs" -H 'Content-Type: application/json' \
+created=$(curl -fsS -X PUT "$base/configs" -H "$json" \
   -d "{\"namespaceId\":\"$ns\",\"key\":\"color\",\"content\":\"blue\",\"expectedRevision\":0}")
 rev=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
-curl -fsS "$base/configs/watch" -H 'Content-Type: application/json' \
+curl -fsS "$base/configs/watch" -H "$json" \
   -d "{\"items\":[{\"namespaceId\":\"$ns\",\"key\":\"color\",\"revision\":0}],\"timeoutMs\":0}"
 curl -fsS -X DELETE "$base/configs?namespaceId=$ns&key=color&expectedRevision=$rev"
-curl -fsS "$base/configs/history?namespaceId=$ns&key=color"
+curl -fsS "$base/configs/list?namespaceId=$ns&deleted=true"
+curl -fsS "$base/configs/restore" -H "$json" \
+  -d "{\"namespaceId\":\"$ns\",\"key\":\"color\",\"revision\":$rev,\"expectedRevision\":0}"
 ```
 
-每次可监听 1 至 256 项。等待范围 0 至 30000 毫秒，默认 30000，0 表示立即比较。每个变化项包含配置键、当前 `revision` 和 `deleted`。未持有配置时传 0。服务端当前不存在而客户端仍持有旧值时返回 `revision: 0, deleted: true`。无变化时返回 `{"changes":[]}`。取回最新快照并应用成功后，再携带该快照版本继续监听。长轮询只通知当前差异，不能用于逐条重放所有中间变更。
+每次可监听 1 至 256 项，等待范围 0 到 30000 毫秒，默认 30000。没有变化时响应为 `{"changes":[]}`。删除后对应项为 `revision: 0, deleted: true`。读取新快照并应用成功后再更新本地修订号。长轮询只报告当前差异，无法重放期间的每一次变更。
 
-每个键保留最近 30 次变更，删除标记也占名额。恢复已删除的配置可按原键查询历史，选取保留的 `content` 与 `format`，再用 `expectedRevision: 0` 发布。恢复仍存在的配置应传当前版本。两种情况都要先核对返回状态。
+## 列表与批量迁移
 
-## 管理与会话
+| 方法与资源 | 参数 | 结果 |
+| --- | --- | --- |
+| GET `/configs/list` | `namespaceId`、精确 `group`、键名子串 `key`、`page`、`pageSize`、`deleted` | 默认每页 50 条，返回 `total` 和元数据 `items`。`deleted=true` 只列仍处于删除状态的键 |
+| GET `/configs/export` | 同列表，但不支持查询删除记录 | 默认每页 100 条，返回 `namespaceId` 和带正文的 `items`。响应头 `X-Orbit-Total`、`X-Orbit-Page` 标明可读总量和当前页 |
+| POST `/configs/import` | 同一空间的 `namespaceId` 及 1 到 100 项 `items` | 返回 `imported`。键重复、无权写入或任一项校验失败时整批回滚 |
 
-| 方法与资源 | 权限及返回 |
+列表和导出都从第 1 页开始，每页最多 100 条。只有元数据权限的键不会导出。导出使用稳定版，各项的 `expectedRevision` 为 0。导入时若省略该字段，同样只允许新建。覆盖已有键须显式提交目标库中该键当前的修订号。多页期间如有并发写入，应核对源和目标清单。大正文可能使单页导出超过 1 MiB，请拆分后导入。下面把刚恢复的配置复制到新的空间，正文只通过管道传递。
+
+```bash
+set -o pipefail
+curl -fsS "$base/configs/export?namespaceId=$ns&pageSize=10" |
+  python3 -c 'import json,sys; d=json.load(sys.stdin); d["namespaceId"]+="-copy"; print(json.dumps(d))' |
+  curl -fsS "$base/configs/import" -H "$json" --data-binary @-
+curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
+```
+
+## 审批与灰度
+
+`GET /identity` 返回入口集群的 `requireApproval`。启用强制审批后，直接发布、删除、导入、恢复均返回 409。先由具有目标键写权限的人提交申请，再由另一身份的管理员审核。管理员自行提交的申请不能由本人审批，因此常规流程应由个人或服务账号提交。
+
+| 方法与资源 | 输入与约束 |
 | --- | --- |
-| POST `/session` | 提交 `username` 和 `password`，成功返回角色并设置 Cookie。仅启用认证后可用 |
-| DELETE `/session` | 注销当前浏览器，返回 204 |
-| GET `/overview?namespaceId=public` | 当前空间的实例、配置正文和最近 100 条审计，另含目标集群的节点和命名空间 |
-| GET `/clusters` | 数组，每项含 `clusterId`、`onlineNodes` 和 `totalNodes`。认证管理员可见全部同库集群 |
-| PUT `/namespaces` | 管理员传 `namespaceId` 和可选 `description`，创建或更新描述，返回 204 |
-| DELETE `/namespaces` | 管理员按 `namespaceId` 删除空空间，保留历史和审计，返回 204 |
+| POST `/configs/releases` | 发布内容与必填的 `expectedRevision`。删除时传 `delete:true` 并省略 `content`。默认 `percentage=100`，只有更新已有键时可指定 1 到 99 |
+| GET `/configs/releases` | 指定 `namespaceId`，按编号倒序返回可读申请摘要 `items`。最多 50 条，下一页传 `before=<上一页最后的 id>` |
+| GET `/configs/releases/{id}` | 指定 `namespaceId`，返回申请详情和候选正文 |
+| POST `/configs/releases/{id}/approve` | 管理员批准待审申请。全量申请直接生效，灰度申请进入 `canary` |
+| POST `/configs/releases/{id}/reject` | 管理员驳回待审申请 |
+| POST `/configs/releases/{id}/promote` | 管理员将灰度版本转为稳定版 |
+| POST `/configs/releases/{id}/cancel` | 有写权限的原作者或原审核者可撤销待审或灰度申请。灰度期间稳定版保持原值 |
 
-reader 可读和监听，writer 还可写实例与配置，admin 可额外管理空间并跨集群操作。业务失败的响应是 Problem Details JSON，程序应判断 HTTP 状态码，`detail` 供人阅读。400 为参数错误，401 需认证，403 无权限或请求来源不符，404 未找到，409 并发冲突或资源非空，413 内容过大，415 请求格式错误，429 登录限流，503 存储异常或节点未就绪。写请求超时后先查实际状态，再决定是否重试。
+四个状态变更操作通过查询串传 `namespaceId`，无需正文。审核和放量都会重新校验稳定版，基线过期应重新核对变更后提交申请。一个键同时只能有一个生效中的灰度。查询和监听使用相同的 `clientId` 才能命中相同的灰度结果。省略它时使用稳定版。灰度修订号仅用于相等比较，撤销或全量发布后数值可能变小。
+
+以下独立示例使用启用认证的测试节点。将 `ORBIT_WRITER` 设为可写入 `public` 下默认分组的非管理员令牌，`ORBIT_ADMIN` 设为管理员令牌。先审批新建，再审批 10% 灰度并撤销，最后审批删除演示键。
+
+```bash
+set -e
+base=http://127.0.0.1:8848/api/v1
+key="sample-$(date +%s)-$$"
+writer="Authorization: Bearer ${ORBIT_WRITER:?请设置写入令牌}"
+admin="Authorization: Bearer ${ORBIT_ADMIN:?请设置管理员令牌}"
+submit_release() {
+  curl -fsS "$base/configs/releases" -H "$writer" -H 'Content-Type: application/json' \
+    -d "{\"key\":\"$key\",$1}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])'
+}
+first=$(submit_release '"expectedRevision":0,"content":"blue"')
+curl -fsS -X POST "$base/configs/releases/$first/approve" -H "$admin"
+rev=$(curl -fsS "$base/configs?key=$key" -H "$writer" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
+trial=$(submit_release "\"expectedRevision\":$rev,\"content\":\"green\",\"percentage\":10")
+curl -fsS -X POST "$base/configs/releases/$trial/approve" -H "$admin"
+curl -fsS "$base/configs?key=$key&clientId=worker-7" -H "$writer"
+curl -fsS -X POST "$base/configs/releases/$trial/cancel" -H "$writer"
+cleanup=$(submit_release "\"expectedRevision\":$rev,\"delete\":true")
+curl -fsS -X POST "$base/configs/releases/$cleanup/approve" -H "$admin"
+```
+
+## 会话与账号
+
+| 方法与资源 | 说明 |
+| --- | --- |
+| POST `/session` | 个人或部署账号提交 `username` 和 `password`。返回用户名与角色，设置四小时 Cookie。每来源 IP 每分钟最多 12 次 |
+| DELETE `/session` | 清除当前浏览器 Cookie，返回 204 |
+| GET、POST `/accounts` | 已认证管理员查询账号或创建个人、服务身份，创建时返回 201 和新令牌 |
+| PUT `/accounts/{username}` | 按账号 `version` 整体替换授权和启用状态 |
+| POST `/accounts/{username}/rotate` | 以 `version` 轮换令牌并撤销旧会话 |
+| POST `/accounts/{username}/revoke` | 以 `version` 撤销全部凭据和会话 |
+
+账号授权按空间、分组、资源类型和名称组合。服务账号仅支持 Bearer。完整请求示例和禁用后重新启用的步骤见[账号与授权](identity.md)。
+
+## 运行与管理
+
+| 方法与资源 | 可见范围与结果 |
+| --- | --- |
+| GET `/health`（站点根路径） | 公开就绪检查，同时检查节点续约、数据库会话归属和租约有效期。成功为 200，未就绪为 503 |
+| GET `/metrics`（站点根路径） | 管理员读取入口进程的 Prometheus 文本指标 |
+| GET `/identity` | 入口的 `clusterId`、`nodeId`、`version`、`requireApproval`，不随请求头选择改变 |
+| GET `/overview` | 按 `namespaceId` 返回授权内实例与配置元数据、空间列表、身份和授权。只有管理员有节点及最近 100 条审计。配置正文须按键读取 |
+| GET `/clusters` | 返回含 `clusterId`、`onlineNodes`、`totalNodes` 的数组。认证管理员能列出同库有节点记录的集群 |
+| PUT、DELETE `/namespaces` | 管理员创建或更新描述，也可按 `namespaceId` 删除空空间，成功为 204。默认空间不能删除 |
+| GET `/audit` | 管理员按空间倒序查询审计。默认每页 50 条，`pageSize` 最大 200。下一页将上次的 `nextBefore` 传入 `before`，为 null 时结束 |
+| GET `/alerts` | 管理员读取本节点 `nodeId`、续约状态 `ready` 和当前告警 `items` |
+| DELETE `/nodes` | 管理员通过 `nodeId` 退役已离线节点。成功返回 204，仍在线时返回 409 |
+
+## 错误处理
+
+响应头 `X-Trace-Id` 可用于关联请求与服务日志。业务失败返回 `application/problem+json`，程序应按 HTTP 状态码处理。`detail` 提供给操作人阅读。成功的 204 响应不包含 JSON。若写请求超时，先核对服务端状态，避免重复提交。
+
+| 状态 | 下一步 |
+| --- | --- |
+| 400、413、415 | 检查参数与语法、字节上限、Content-Type |
+| 401、403 | 401 重新认证。403 核对资源授权、目标集群、请求来源及控制台标识 |
+| 404、405 | 检查资源是否存在、临时实例是否过期、方法是否正确 |
+| 409 | 重新读取当前修订、实例设置、账号版本或申请状态，检查审批策略和空间非空约束 |
+| 429、503 | 登录限流时等候下一窗口，节点未就绪或存储异常时检查健康和告警 |

@@ -76,4 +76,31 @@ public sealed class RegistryTests
         var visible = await _registry.Discover(Scope, Key.Service, ["east"], true, default);
         Assert.Equal(Key, Assert.Single(visible).Identity());
     }
+
+    /// <summary>旧注册者续约时的状态冲突不能延长新注册者的租期。</summary>
+    [Fact]
+    public async Task ConditionalHeartbeatChecksBeforeExtendingLease()
+    {
+        var host = _store.Instances[Key];
+        _store.Now += 250;
+        var fault = await Assert.ThrowsAsync<Fault>(() => _registry.Renew(Scope, Key, default, "old"));
+        Assert.Equal(Failure.Conflict, fault.Kind);
+        Assert.Equal(host.LastBeat, _store.Instances[Key].LastBeat);
+        Assert.NotNull(await _registry.Renew(Scope, Key, default, host.StateTag));
+    }
+
+    /// <summary>禁用、重建和探活并发时，旧的请求不能把健康标记落在新对象上。</summary>
+    [Fact]
+    public async Task ProbeResultsRespectRegistrationAndOnlyAuditTransitions()
+    {
+        var host = _store.Instances[Key];
+        Assert.False(await _registry.RecordHealth("alpha", host, false, default));
+        var persisted = host with { Ephemeral = false };
+        _store.Instances[Key] = persisted;
+        Assert.False(await _registry.RecordHealth("alpha", persisted with { LastBeat = 1 }, false, default));
+        Assert.True(await _registry.RecordHealth("alpha", persisted, false, default));
+        Assert.False(await _registry.RecordHealth("alpha", persisted, false, default));
+        Assert.False(_store.Instances[Key].Healthy);
+        Assert.Equal("system:health", Assert.Single(_store.AuditLog).Actor);
+    }
 }

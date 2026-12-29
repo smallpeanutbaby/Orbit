@@ -1,122 +1,171 @@
-# Orbit 架构与工程约束
+# Orbit 0.4.0 架构与代码导航
 
-## 1. 编译期边界
+[首页](../README.md) · [HTTP 契约](api.md) · [部署参数](settings.md) · [测试](testing.md) · [代码审查](review.md)
 
-每个层次对应独立的项目。图中的实线箭头表示项目引用，虚线表示进程间通信。
+Orbit 将服务注册、配置发布、账号管理和集群运维放在同一个 ASP.NET Core 进程里。一个进程就是一个节点。节点之间通过共享关系数据库读取已提交的状态，调用方通过 Orbit 的 HTTP API 使用这些能力。浏览器控制台与 .NET 客户端走同一组业务接口。
+
+如果准备修改代码，从[调用链索引](#调用链索引)找到入口、用例和仓储。如果要判断故障会影响谁，先看[集群与数据边界](#集群与数据边界)和[表与恢复范围](#表与恢复范围)。
+
+## 集群与数据边界
+
+以下例子包含两个服务端集群。订单客户端可以在 alpha 的两个入口间切换。beta 与 alpha 共用数据库，数据分别按集群 ID 限定。快照只导出选定集群的数据。
 
 ```mermaid
 flowchart TD
-    UI["浏览器控制台"] -. HTTP .-> Host
-    Demo["DemoClient"] --> Client["Orbit.Client"]
-    Client -. HTTP .-> Host["Orbit · Web 宿主"]
-    Host --> App["Orbit.Application"]
+    A["订单客户端"] --> A1["alpha-1"]
+    A --> A2["alpha-2"]
+    B["库存客户端"] --> B1["beta-1"]
+    A1 --> DB[("共享可写库")]
+    A2 --> DB
+    B1 --> DB
+    DB --> W["alpha 快照写入器"]
+    W --> F["加密快照文件"]
+    F --> S[("alpha 专用备库")]
+```
+
+| 范围 | 生命周期和约束 |
+| --- | --- |
+| 服务端集群 `clusterId` | 决定数据归属。同一集群的节点使用同一可写库和业务租约策略。认证管理员可选择同库其他集群 |
+| 入口节点 `nodeId` | 每个进程启动时生成会话 ID。入口身份、进程指标和告警始终来自接收请求的节点 |
+| 业务空间 `namespaceId` | 限定服务、配置、发布申请和审计，也是多数业务写操作的互斥范围 |
+| 分组与资源名 | 服务由 `group + service` 定位，配置由 `group + key` 定位。同名服务与配置分别授权 |
+| 实例端点 | 在服务键下用 `zone + ip + port` 定位一个实例。可用区只影响端点选择 |
+
+同库集群共享数据库故障范围和管理员信任范围。需要独立管理或故障隔离时，应分开数据库、访问凭据和密钥。服务端节点故障时，客户端可切换到同集群其他节点。主库不可用时，常规节点都无法继续完成需要访问主库的操作。SDK 可在配置允许的范围内使用带时间戳的旧快照。备库切换需先隔离原写入端，再显式提升，详见[恢复手册](recovery.md)。
+
+## 项目依赖
+
+实线表示 .NET 项目引用，虚线表示 HTTP 调用。业务规则集中在领域层。应用层通过接口定义自己需要的存储操作，Web 宿主在启动时绑定 Dapper 实现。
+
+```mermaid
+flowchart TD
+    Demo["DemoClient"] --> SDK["Orbit.Client"]
+    SDK -.-> Host["Orbit"]
+    UI["浏览器控制台"] -.-> Host
     Host --> Infra["Orbit.Infrastructure"]
+    Host --> App["Orbit.Application"]
     Host --> Domain["Orbit.Domain"]
     Infra --> App
     Infra --> Domain
     App --> Domain
-    Tests["Orbit.UnitTests"] --> App
+    Tests["Orbit.UnitTests"] --> SDK
+    Tests --> App
     Tests --> Domain
-    Tests --> Client
 ```
 
-| 项目 | 决策与职责 | 扩展示例 |
+| 目录 | 负责什么 | 修改时先看 |
 | --- | --- | --- |
-| Orbit.Domain | 实例身份、租约、健康与可用性、配置变更、版本冲突、节点存活 | 修改失联边界时先改领域断言 |
-| Orbit.Application | 注册、续约、发现、发布、监听、命名空间和节点用例。定义数据访问接口 | 新增用例时先确定读写范围与事务边界 |
-| Orbit.Infrastructure | Dapper SQL、数据库连接与事务、表结构、旧库升级、后台清理所需的 SQL | 新库驱动需实现建表、时钟、自增键、写入冲突及锁语义 |
-| Orbit | 唯一装配入口。处理 HTTP 协议、参数、访问控制、登录、后台任务和静态资源 | 新增 HTTP 协议时复用应用用例 |
-| Orbit.Client | 独立的 HttpClient 调用与有限节点切换，无服务端项目依赖 | 对接客户端时只引用该项目 |
-| Orbit.UnitTests | 纯内存测试，假时钟与模拟 HTTP 消息处理器 | 在不启动数据库的情况下覆盖边界与失败路径 |
+| [src/Orbit.Domain](../src/Orbit.Domain) | 实例身份与健康、配置语法与版本条件、申请状态、授权规则 | 规则对临界值、重复输入、缺失资源如何处理 |
+| [src/Orbit.Application](../src/Orbit.Application) | 组织一次业务操作，决定读写范围、事务内执行顺序和审计动作 | [Abstractions](../src/Orbit.Application/Abstractions) 中的会话与仓储接口 |
+| [src/Orbit.Infrastructure](../src/Orbit.Infrastructure) | 连接、Dapper SQL、数据库时钟与锁、正文加密、升级和恢复 | [Database](../src/Orbit.Infrastructure/Database)、[Persistence](../src/Orbit.Infrastructure/Persistence)、[Schema](../src/Orbit.Infrastructure/Schema)、[Recovery](../src/Orbit.Infrastructure/Recovery) |
+| [src/Orbit](../src/Orbit) | Web 入口、中间件、参数绑定、路由、托管任务和静态文件 | [Program.cs](../src/Orbit/Program.cs) 及 [ServiceRegistration.cs](../src/Orbit/Hosting/ServiceRegistration.cs) |
+| [src/Orbit.Client](../src/Orbit.Client) | 独立 .NET SDK，负责节点选择、托管续约、订阅和可选离线读取 | [OrbitClient.cs](../src/Orbit.Client/OrbitClient.cs) 和[客户端说明](client.md) |
+| [examples/DemoClient](../examples/DemoClient) | 注册、配置消费和退出清理的可运行示例 | [Program.cs](../examples/DemoClient/Program.cs) |
+| [tests](../tests) | xUnit 单元测试、真实进程与数据库测试、前端测试及契约检查 | [验证入口](../tests/verify.py)及[测试矩阵](testing.md) |
 
-应用层持有存储接口，基础设施通过实现接口接入。每个读写回调使用自己的连接、事务和数据库时间，不能把事务内的对象保存到请求之外。依赖方向由 `tests/architecture.py` 检查。SDK 选择见 `global.json`，包版本在 `Directory.Packages.props` 中集中维护。变更依赖时运行 `dotnet restore Orbit.slnx --force-evaluate`，评审并一并提交锁文件。
+[Directory.Build.props](../Directory.Build.props) 统一目标框架、版本及编译约束，[Directory.Packages.props](../Directory.Packages.props) 管理包版本。每个手写 C# 文件只声明一个同名顶层类型，命名空间随目录组织。公开接口生成 XML 文档。[架构测试](../tests/architecture.py) 检查解决方案、引用方向和源码布局，[接口契约测试](../tests/openapi_contract.py) 比对注册路由和 [OpenAPI](openapi.yaml)。这些检查不能代替真实数据库上的事务与并发测试。
 
-### 源码导航
+## 调用链索引
 
-| 变更方向 | 输入适配 | 用例与约束 | 存储 |
+按行从左往右读。每个模块的 HTTP 参数、应用用例和 SQL 写在不同文件中，领域对象负责判断规则。跨模块操作通过同一个数据库会话协作。
+
+| 场景 | HTTP 或后台入口 | 应用与领域 | 存储 |
 | --- | --- | --- | --- |
-| 服务实例 | [注册与续约](../src/Orbit/Http/Naming/InstanceEndpoints.cs) · [发现](../src/Orbit/Http/Naming/ServiceEndpoints.cs) | [Registry](../src/Orbit.Application/Naming/Registry.cs) · [Instance](../src/Orbit.Domain/Naming/Instance.cs) | [InstanceRepository](../src/Orbit.Infrastructure/Persistence/InstanceRepository.cs) |
-| 配置版本 | [配置端点](../src/Orbit/Http/Configuration/ConfigEndpoints.cs) | [ConfigurationCenter](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [Change](../src/Orbit.Domain/Configuration/Change.cs) | [ConfigRepository](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |
-| 节点与租约 | [NodeWorker](../src/Orbit/Hosting/NodeWorker.cs) | [ClusterManager](../src/Orbit.Application/Clusters/ClusterManager.cs) · [Member](../src/Orbit.Domain/Clusters/Member.cs) | [NodeRepository](../src/Orbit.Infrastructure/Persistence/NodeRepository.cs) |
-| 命名空间 | [管理端点](../src/Orbit/Http/Management/ManagementEndpoints.cs) | [NamespaceService](../src/Orbit.Application/Namespaces/NamespaceService.cs) · [Space](../src/Orbit.Domain/Namespaces/Space.cs) | [NamespaceRepository](../src/Orbit.Infrastructure/Persistence/NamespaceRepository.cs) |
-| 概览与审计 | [请求范围](../src/Orbit/Security/ScopeMiddleware.cs) | [ConsoleService](../src/Orbit.Application/Operations/ConsoleService.cs) · [AuditEntry](../src/Orbit.Domain/Auditing/AuditEntry.cs) | [AuditRepository](../src/Orbit.Infrastructure/Persistence/AuditRepository.cs) |
+| 账号与授权 | [登录](../src/Orbit/Security/AccountEndpoints.cs) · [管理](../src/Orbit/Security/AccountManagementEndpoints.cs) | [IdentityService](../src/Orbit.Application/Identity/IdentityService.cs) · [Permissions](../src/Orbit.Domain/Identity/Permissions.cs) | [IdentityStore](../src/Orbit.Infrastructure/Identity/IdentityStore.cs) |
+| 注册、续约与发现 | [实例](../src/Orbit/Http/Naming/InstanceEndpoints.cs) · [服务](../src/Orbit/Http/Naming/ServiceEndpoints.cs) | [Registry](../src/Orbit.Application/Naming/Registry.cs) · [Instance](../src/Orbit.Domain/Naming/Instance.cs) | [InstanceRepository](../src/Orbit.Infrastructure/Persistence/InstanceRepository.cs) |
+| 持久实例探活 | [ProbeWorker](../src/Orbit/Hosting/ProbeWorker.cs) | [HealthWindow](../src/Orbit.Domain/Naming/HealthWindow.cs) · [Registry](../src/Orbit.Application/Naming/Registry.cs) | [InstanceRepository](../src/Orbit.Infrastructure/Persistence/InstanceRepository.cs) |
+| 发布、恢复与批量变更 | [配置](../src/Orbit/Http/Configuration/ConfigEndpoints.cs) · [目录](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) | [ConfigurationCenter](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [Change](../src/Orbit.Domain/Configuration/Change.cs) | [ConfigRepository](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |
+| 审批与灰度 | [发布申请](../src/Orbit/Http/Configuration/ReleaseEndpoints.cs) | [ReleaseService](../src/Orbit.Application/Configuration/ReleaseService.cs) · [ConfigRelease](../src/Orbit.Domain/Configuration/ConfigRelease.cs) | [ReleaseRepository](../src/Orbit.Infrastructure/Persistence/ReleaseRepository.cs) |
+| 空间和概览 | [管理](../src/Orbit/Http/Management/ManagementEndpoints.cs) | [NamespaceService](../src/Orbit.Application/Namespaces/NamespaceService.cs) · [ConsoleService](../src/Orbit.Application/Operations/ConsoleService.cs) | [NamespaceRepository](../src/Orbit.Infrastructure/Persistence/NamespaceRepository.cs) |
+| 成员续约与退役 | [NodeWorker](../src/Orbit/Hosting/NodeWorker.cs) · [运维](../src/Orbit/Http/Management/OperationsEndpoints.cs) | [ClusterManager](../src/Orbit.Application/Clusters/ClusterManager.cs) · [Member](../src/Orbit.Domain/Clusters/Member.cs) | [NodeRepository](../src/Orbit.Infrastructure/Persistence/NodeRepository.cs) |
+| 审计分页 | [运维](../src/Orbit/Http/Management/OperationsEndpoints.cs) | [AuditEntry](../src/Orbit.Domain/Auditing/AuditEntry.cs) · [IOperationsQueries](../src/Orbit.Application/Abstractions/IOperationsQueries.cs) | [AuditRepository](../src/Orbit.Infrastructure/Persistence/AuditRepository.cs) |
 
-[Program.cs](../src/Orbit/Program.cs) 确定启动顺序，[ServiceRegistration](../src/Orbit/Hosting/ServiceRegistration.cs) 装配用例和节点任务。[Deployment](../src/Orbit.Application/Clusters/Deployment.cs) 只描述部署参数。可预期业务失败由 [Fault](../src/Orbit.Domain/Common/Fault.cs) 携带原因，在 [RequestBoundary](../src/Orbit/Http/RequestBoundary.cs) 转换为 HTTP 状态和 Problem Details。
+### 请求如何获得身份
 
-[OrbitStore](../src/Orbit.Infrastructure/Database/OrbitStore.cs) 实现 [IOrbitStore](../src/Orbit.Application/Abstractions/IOrbitStore.cs)。写用例只使用一次会话。五个仓储共用 [SqlSessionContext](../src/Orbit.Infrastructure/Persistence/SqlSessionContext.cs) 的连接、事务和取消令牌。[SqlSession](../src/Orbit.Infrastructure/Persistence/SqlSession.cs) 提供本次的数据库时间、目标集群策略和审计来源，阻止一次发布被拆到不同事务。
+1. [RequestBoundary](../src/Orbit/Http/RequestBoundary.cs) 核对连接来源和同源条件，设置响应头与 `X-Trace-Id`。未写出响应时，它把业务失败转换为 Problem Details。
+2. 端点匹配后，[ScopeMiddleware](../src/Orbit/Security/ScopeMiddleware.cs) 检查路由元数据。显式 Bearer 头优先。Cookie 访问受保护的写操作需要控制台标识。动态账号每次访问都重新读取入口集群内的授权，登录票据还要匹配当前账号版本。
+3. 校验管理员切换集群的资格后，入口创建 `UserScope` 保存目标集群和实际操作人，同时保存独立的 `Permissions`。业务端点先把输入解析成资源键，再对同一份键授权和调用用例。账号的最高角色不能替代逐资源授权。
+4. 批量写入和监听逐项检查。服务目录和配置分页查询先在数据库限定可见范围，再计算总数。概览只取配置元数据，按权限筛选实例、配置和空间，只有管理员会加载节点及审计。
 
-## 2. 服务端集群与业务可用区
+动态账号的创建、改权和令牌变更使用独立的身份仓储。凭据以摘要查找，账号资料可直接用于管理响应。变更时按当前版本比较并在同一事务追加审计。禁用和撤销清除旧凭据，已完成授权的在途请求可能继续执行。详见[身份与会话生命周期](identity.md)。
 
-```mermaid
-flowchart TD
-    C["客户端 A"] --> A1["alpha-1"]
-    C --> A2["alpha-2"]
-    D["客户端 B"] --> B1["beta-1"]
-    A1 --> A["cluster_id = alpha"]
-    A2 --> A
-    B1 --> B["cluster_id = beta"]
-    A --> DB[("同一关系数据库")]
-    B --> DB
-```
+## 一次配置变更如何跨节点生效
 
-- **服务端集群**用 ClusterId 划分。alpha 两个节点访问同一组记录。beta 的同名服务、配置和节点使用独立的键。相同数据库中的管理员可通过控制台跨集群管理，普通读写账号固定在入口节点所属集群。独立安全域应使用独立数据库和密钥。
-- **业务可用区**用实例的 `zone` 表示机房或地域。客户端用 `zones` 参数指定候选范围。单个实例的完整身份为服务端集群、命名空间、分组、服务名、可用区、IP 和端口。
-- 服务端多节点与数据库容灾是独立问题。所有节点从同一权威数据库读写。数据库失效时，节点无法继续提供正常读写。不能把异步只读副本当作写入端点。跨主机部署应使用 PostgreSQL 或 MySQL，SQLite 的共享模式只供同机测试。
-
-## 3. 一次发布如何跨节点生效
+下面以允许直接发布的集群为例。消费者持有修订号 7，在节点 B 监听。写入方将修订号 7 作为更新条件发给节点 A。两个节点通过数据库看到同一份提交结果。
 
 ```mermaid
 sequenceDiagram
-    participant W as 写入客户端
+    participant W as 写入方
     participant A as 节点 A
     participant DB as 共享数据库
     participant B as 节点 B
-    participant R as 订阅客户端
-    R->>B: 提交本地修订号
-    B->>DB: 短事务批量查询修订号
-    W->>A: 发布并附带期望版本
-    A->>DB: 锁定命名空间，读取当前版本
-    alt 版本冲突
-        A-->>W: 409
-    else 写入成功
-        A->>DB: 更新版本、裁剪历史、写入审计并提交
-        A-->>W: 已提交的配置快照
-        B->>DB: 下一轮读取当前修订号
-        B-->>R: 返回变化键和当前修订号
-        R->>B: 读取最新正文
+    participant C as 消费者
+    C->>B: 监听修订号 7
+    B->>DB: 短事务读取当前版本
+    W->>A: 提交变更并要求当前版本为 7
+    A->>DB: 锁定空间并读取当前版本
+    alt 基线已经改变
+        A-->>W: 返回 409
+    else 变更有效
+        A->>DB: 同一事务写入修订和审计
+        DB-->>A: 提交成功
+        A-->>W: 返回本次提交的快照
+        B->>DB: 新事务读取版本
+        B-->>C: 返回变化键与修订号
+        C->>B: 取回正文并应用
     end
 ```
 
-PostgreSQL 和 MySQL 在读已提交的写事务中取得作用域行锁，SQLite 写事务在开始时获取写权限。每个命名空间的配置变更、注册和删除顺序执行。已存在实例的心跳仅锁定实例行。快照读取使用可重复读或 SQLite 读事务。不同键处于同一命名空间时写入也会排队，需用实际业务流量评估热点。
+**写入条件。** [Change](../src/Orbit.Domain/Configuration/Change.cs) 先核对期望版本，再检查大小、格式和实际变化。内容与格式都未变化时沿用原修订。删除记录占一个历史名额，当前不存在时对客户端表示为 0。批量导入在同一空间、同一事务执行，任一条失败即回滚。
 
-服务端每轮批量查询当前修订号，间隔最多 400 ms，单次最长等待 30 秒、最多 256 个键，等待期间释放连接。仅更改格式或恢复旧正文也会产生新修订。已删除和从未创建的键都表示为 0。监听返回的是当前差异，一次检查间隔内的多次写入可能合并成一次通知。应用新值后用实际读取到的修订号开始下一轮。
+**审批与灰度。** 强制审批时，直接变更入口拒绝写入。申请固定目标键和基线，审批或放量时重新校验。申请人不能审核或放量自己的申请。部分放量只在已有配置上生效。读取和监听共用[分桶规则](../src/Orbit.Domain/Configuration/Canary.cs)，用配置键与 `clientId` 选择同一候选版本。灰度游标只用于判断是否变化。撤销灰度无需回写稳定版，游标数值可以减小。完整流程见[配置发布](releases.md)。
 
-更新与注销实例时，控制台提交读取时的 `stateTag`。领域层从实例身份、设置和按键排序的元数据生成标记，忽略时间戳和临时实例的心跳健康波动。校验发生在取到写锁之后。由于相同设置可产生相同标记，此机制不能检测内容相同的删除重建。
+**等待与通知。** 每轮监听用短事务批量读取修订号，轮与轮之间最多等待 400 毫秒，等待期间释放连接。单次最多 256 个键、最长 30 秒。多次变更可以合并为一次通知。消费者成功应用后，应拿实际读取到的修订号继续监听。
 
-## 4. 数据表
+## 事务、锁与健康状态
 
-| 表 | 关键列 | 用途 |
+[OrbitStore](../src/Orbit.Infrastructure/Database/OrbitStore.cs) 实现 [IOrbitStore](../src/Orbit.Application/Abstractions/IOrbitStore.cs)。读写回调各自拥有连接和事务。[SqlSessionContext](../src/Orbit.Infrastructure/Persistence/SqlSessionContext.cs) 负责参数化命令、超时和取消，[SqlSession](../src/Orbit.Infrastructure/Persistence/SqlSession.cs) 为多个仓储提供同一数据库时间与租约策略。回调完成后先提交，再把结果返回上层。
+
+| 操作 | 并发控制 | 原因 |
 | --- | --- | --- |
-| orbit_schema | step_id | 结构与旧库导入标记 |
-| orbit_clusters | cluster_id | 集群模式、实例超时策略 |
-| orbit_guards | cluster_id、scope_id | 首次创建及命名空间变更的互斥行 |
-| orbit_nodes | cluster_id、node_id | 地址、版本、启动会话、最近心跳、超时 |
-| orbit_spaces | cluster_id、ns | 显式命名空间和描述 |
-| orbit_hosts | host_key | 实例、服务集群、权重、元数据和心跳 |
-| orbit_versions | revision、record_key、live | 当前内容与历史修订，删除时追加空值记录 |
-| orbit_events | event_id | 角色、动作、目标、节点及时间，保留约 30 天 |
+| 创建或删除空间，变更配置、发布申请、注册与注销实例 | 按集群和空间取得 `orbit_guards` 互斥行 | 目标还不存在也能串行创建，检查空空间与写入数据不会交错 |
+| 节点加入、续约、退役和账号变更 | 以空字符串作为集群管理锁的作用域 | 不同节点对同一集群管理记录的变更依次执行 |
+| 实例心跳 | 直接锁定已有实例行 | 避免频繁续约与整个空间的业务写入争用同一把锁 |
+| 普通读取、总数和当前页 | 外部库采用可重复读，SQLite 使用延迟读事务 | 同一次操作内的多条查询看到一致快照 |
 
-宿主启动时先建表再注册节点。PostgreSQL 用事务级 advisory lock，MySQL 用连接级命名锁，SQLite 用文件写事务。MySQL DDL 会隐式提交，建表采用可重复执行的语句。SQLite 0.1 升级保留原始修订号，先处理最新记录以避免恢复删除项。实例和配置的复合键先按有序字符串数组编码，再计算固定长度标识，查询同时约束服务端集群。参数值由 Dapper 绑定。
+PostgreSQL 与 MySQL 的业务写事务使用读已提交，显式行锁在事务结束时释放。SQLite 写事务在开始时取得写权限。热点空间内不同键的写入仍会排队。概览虽然不加载配置正文，仍会读取空间中的实例和配置元数据。大规模查询优先选择分页接口，实测范围见[性能记录](performance.md)。
 
-## 5. 节点和实例生命周期
+- **节点租约**按节点键读取启动会话。集群内已存在同名在线节点时拒绝加入。进程发现会话已被替换时会停止服务。正常退出尝试释放租约，异常退出后按数据库时间超时。离线记录可由管理员显式退役。
+- **临时实例**的健康和过期状态在读取时计算，不必等清理任务。续约、编辑和注销可使用 `expectedState` 校验原设置。标记忽略时间戳及临时健康波动，同样设置的删除重建可能得到相同标记。
+- **持久实例**可由部署者指定固定 HTTP(S) 探活目标。网络请求期间不持有数据库事务。连续成功或失败达到阈值后，写回时重新检查实例状态，避免覆盖更新的设置。
 
-- 节点加入时生成本次启动的会话 ID。同集群已存在同名在线节点时，新的集群节点拒绝启动。节点停止时释放租约，异常退出时由数据库时间判定离线。旧进程续约发现会话已更换时停止运行。节点列表保留离线记录。
-- 每个节点定时续约，每三轮顺带清理过期实例和审计。请求路径独立判断实例状态，不依赖清理任务是否已运行。持久实例由管理者维护，临时实例需要客户端续约。
-- 同集群节点必须使用相同的实例租约阈值和运行模式。集群模式下策略首次写入后受一致性检查约束。切换策略应在维护窗口内统一规划，不能通过单独修改一个节点完成。
-- 客户端倾向于最近成功的节点。GET 和实例心跳 POST 遇到暂时的连接问题、超时或 502、503、504 时可切换到下一节点。普通写入和配置监听不自动重放。实例续约返回 404 后，调用方需决定是否重新注册。
+## 表与恢复范围
 
-## 6. 前端和访问范围
+| 表 | 负责的数据 | 单集群快照 |
+| --- | --- | --- |
+| `orbit_profiles` | 审批模式与当前正文密钥指纹 | 每个集群启动时登记，写操作核对 |
+| `orbit_schema` | 已完成的升级步骤 | 目标库初始化时建立 |
+| `orbit_replica` | 数据库角色、备库来源和最近应用的快照时间 | 由目标库维护 |
+| `orbit_clusters` | 集群模式、临时实例租约策略 | 在快照头核对来源和租约 |
+| `orbit_guards` | 作用域互斥行 | 按需重建 |
+| `orbit_nodes` | 入口地址、启动会话、最近续约和超时 | 新进程重新入群 |
+| `orbit_spaces` | 显式空间和描述 | 包含 |
+| `orbit_hosts` | 服务、端点、可用区、权重、元数据和最后心跳 | 仅持久实例 |
+| `orbit_versions` | 当前配置、历史和删除记录 | 包含 |
+| `orbit_releases` | 申请正文、基线、比例、作者、审批人和状态 | 包含 |
+| `orbit_accounts` | 账号、凭据摘要、会话版本和授权 | 包含 |
+| `orbit_events` | 操作者、动作、目标、时间和入口节点 | 包含 |
 
-宿主直接提供静态文件。index.html 定义导航，api.js 管理 HTTP 合约，app.js 管理会话和刷新，views.js 渲染列表，editor.js 负责表单和历史，config-text.js 独立处理换行与差异。浏览器默认每 5 秒刷新，编辑窗口打开或页面不可见时暂停。写入权限由服务端校验。
+**启动与升级。** [Migrator](../src/Orbit.Infrastructure/Schema/Migrator.cs) 在接受请求前建立结构并核对数据库角色。SQLite 通过写事务串行迁移，PostgreSQL 使用事务级 advisory lock，MySQL 使用连接级命名锁。MySQL DDL 会隐式提交，建表操作可重复执行。[SchemaCheck](../src/Orbit.Infrastructure/Schema/SchemaCheck.cs) 检查必需列及类型，无法替代对既有库的索引、约束和数据质量核查。
 
-角色令牌由部署环境提供。登录使用 ASP.NET Core 加密 Cookie，最长四小时。密钥目录需保护并备份，轮换令牌不等于撤销已经签发的全部 Cookie。审计中的操作者代表角色，无法区分共享账号下的个人。高频心跳不写入业务审计。配置正文与历史可由具备读权限的账号查看。
+**旧数据与密钥。** [LegacyImporter](../src/Orbit.Infrastructure/Schema/LegacyImporter.cs) 每批读取 64 个旧 SQLite 实例、32 条配置修订。修订倒序导入，最新删除记录会阻止更早的版本重新生效。旧表保留供核对。批次限制内存占用，导入仍在升级事务中执行。中断后未提交的工作需重做。[ReleaseSchema](../src/Orbit.Infrastructure/Schema/ReleaseSchema.cs) 对当前集群分批迁移需要更换正文密钥的行，不改变业务修订号。
+
+**快照与切换。** [SnapshotWriter](../src/Orbit.Infrastructure/Recovery/SnapshotWriter.cs) 在一致的读快照下流式导出一个集群，完成落盘后替换目标文件。[StandbyDatabase](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs) 在独立备库中应用整份快照并记录时间，拒绝回退。备库不会加入在线节点清单。上次快照之后的提交可能丢失，切换前应复核快照时效，切换后需重建临时注册并复查账号撤销记录。
+
+## 控制台、SDK 与运行信号
+
+[控制台目录](../src/Orbit/wwwroot) 随宿主发布。`api.js` 负责 HTTP 调用，`app.js` 管理会话和刷新，`views.js` 与 `editor.js` 负责列表和编辑。账号、发布和运维操作分别放在 `accounts.js`、`releases.js`、`operations.js` 中。自动刷新开启时每 5 秒检查一次，后台标签、弹窗和未完成的请求会暂停刷新。前端权限用于控制可见操作，服务端仍独立校验。
+
+[OrbitTransport](../src/Orbit.Client/Http/OrbitTransport.cs) 可在发出业务请求前核对入口集群。普通 GET 和实例续约遇到暂时故障时可切换入口，已发出的普通写入不会自动重放。[托管注册](../src/Orbit.Client/Services/ServiceRegistration.cs) 按返回间隔续约，确认租约丢失后重新注册。服务订阅通过轮询发现结果报告变化。启用[本地快照](../src/Orbit.Client/Snapshots)时，降级读取返回 `IsStale` 和 `CapturedAt`，由调用者判断能否使用。
+
+`/health` 同时检查本进程最近一次成功续约的时效、数据库中的节点会话归属和租约有效期。[RuntimeMetrics](../src/Orbit.Application/Operations/RuntimeMetrics.cs) 提供进程内计数、耗时分布和名为 `Orbit` 的 ActivitySource。[Prometheus 输出](../src/Orbit/Http/Management/Prometheus.cs)及当前告警只面向管理员。采集和排障步骤见[运行维护](operations.md)。

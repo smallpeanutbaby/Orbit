@@ -1,122 +1,113 @@
-# Orbit 0.3 运维指南
+# Orbit 运行手册
 
-首次搭建可直接使用[双集群部署示例](../deploy/README.md)。各项参数见[配置参考](settings.md)，表结构和事务边界见[架构说明](architecture.md)。
+**值班时先确认范围。** 控制台顶栏显示正在管理的服务端集群与命名空间。节点详情和审计属于所选集群。入口告警、`/health`、`/metrics` 和 `/api/v1/identity` 描述接收这次请求的进程。排查单个节点时直连它的地址，避免负载均衡把连续请求分给不同进程。
 
-**排障时先核对入口节点、服务端集群和数据库。** 同一数据库中可以有多个集群，切换 `ClusterId` 会改变数据范围。若升级后列表突然为空，先暂停写入，检查连接目标和 SQLite 的实际文件路径，保留原库与启动日志。
+## 首次上线
 
-## 1. 确认节点和数据库可用
+本机练习可用[三节点 Compose](../deploy/README.md)。自行部署时，先为 Orbit 准备独立的 PostgreSQL 或 MySQL 库。建表和迁移需要 DDL 权限，日常读取与写入需要相应的表和序列权限。避免将数据库凭据放入命令历史或代码仓库。
 
-以下命令适用于部署示例。在 `deploy` 目录中执行。先通过受保护的环境变量 `ORBIT_TOKEN` 提供示例的管理员令牌。关闭终端命令跟踪，避免把凭据写进日志。
+以 PostgreSQL 为例，下面的服务监听本机，数据库连接串、管理员令牌和配置密钥由运行环境注入。MySQL 使用 `Orbit__Provider=MySQL` 和对应的 MySqlConnector 连接串。参数细节见[部署设置](settings.md)。
 
-```sh
-docker compose ps
-for port in 8848 8849 8850
-do
-  printf '\n端口 %s\n' "$port"
-  curl --max-time 5 -fsS "http://127.0.0.1:$port/health"
-  printf '\n'
-done
-
-printf 'Authorization: Bearer %s\n' "${ORBIT_TOKEN:?请设置管理员令牌}" |
-  curl --max-time 5 -fsS --header @- http://127.0.0.1:8848/api/v1/clusters
+```bash
+export Orbit__Provider=PostgreSQL Orbit__Mode=Cluster
+export Orbit__ClusterId=orders Orbit__NodeId=orders-01
+export Orbit__ConnectionString="${ORBIT_DATABASE:?missing database connection}"
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin token}"
+export Orbit__ConfigKeys="${ORBIT_CONFIG_KEYS:?missing config keyring}"
+export Orbit__AdvertisedAddress=http://127.0.0.1:8848
+dotnet run --project src/Orbit -c Release --no-restore
 ```
 
-| 检查 | 正常结果 | 判断范围 |
-| --- | --- | --- |
-| 逐节点访问 `GET /health` | HTTP 200，`status` 为 `UP` | 进程最近成功加入集群或续约，接口本身不查询数据库 |
-| 管理员访问 `GET /api/v1/clusters` | 返回数组中，`clusterId` 为 `alpha` 的记录有 2 个在线节点，`beta` 有 1 个 | 当前入口可以读共享库。以 `onlineNodes` 为准，`totalNodes` 还包括离线记录 |
-| 在控制台逐节点检查“集群节点” | 地址、节点 ID、版本和在线状态与计划相符 | 记录来自节点自报，仍需从实际访问网络逐一核对地址 |
+1. 启动一个节点，等待 `/health` 返回 200。核对身份、数据库、版本及目标业务数据。建表失败时先看启动日志，避免循环重启。
+2. 增加节点时共用数据库、集群 ID、租期、令牌、审批策略和正文密钥。每个节点单独设置 `NodeId`、监听地址和对外展示地址。需要跨节点复用浏览器会话时，持久化并共享同集群的 `KeyDirectory`。
+3. 需要远程连接时，显式开启 `Orbit__AllowRemote=true`，使用管理网络和 TLS。浏览器的 Origin、Host、协议必须与服务实际接收的请求一致。当前版本不会自动信任代理提交的转发头。
+4. 从不同节点分别登记和读取同一个测试实例。再关停一个节点，确认客户端能从其他节点发现实例。数据库不可用时，同库所有节点都可能同时失去就绪状态，按[容灾手册](recovery.md)处理。
 
-数据库中断后，业务接口可能先返回 503，直到最近一次成功续约超过节点超时，健康检查才变为 503。恢复时应同时检查节点就绪、数据库读请求和一次受控的跨节点写入。日常只读监控不要抓取或记录整个 `/api/v1/overview` 响应，其中含配置正文。
+## 检查节点与告警
 
-## 2. 初始化存储并加入集群
-
-| 存储 | 启动前准备 | 首次启动时的行为 |
-| --- | --- | --- |
-| SQLite | 确认应用可读写数据目录。使用绝对路径可避免工作目录改变后误建空库 | 打开 `orbit.db` 并启用 WAL。Standalone 持有 `server.lock` 的独占句柄，建表和旧库导入在事务内完成 |
-| PostgreSQL | 创建数据库，授予连接、目标模式的使用与建表权限，确保应用可创建索引并读写业务表 | 在事务级咨询锁内建表、建索引并登记集群 |
-| MySQL | 创建数据库，授予建表、索引、读写权限，确认应用可取得命名锁 | 用连接级命名锁串行执行初始化，新表采用 InnoDB 和 utf8mb4。建表会隐式提交，中途失败可能保留已创建的表 |
-
-每次启动都会检查并创建缺失的表。现有表的列类型、约束和索引不一定会被校正，尤其是 MySQL 的索引随新表创建。若首次启动中断，先比对[建表定义](../src/Orbit.Infrastructure/Schema/Migrator.cs)，处理权限或结构差异后再启动。切换数据库驱动不会复制数据。
-
-### 多节点上线和维护
-
-1. 跨主机部署时，让同集群所有节点连接同一 PostgreSQL 或 MySQL 可写库，使用相同的 `ClusterId`、`Cluster` 模式和实例租约阈值。给每个进程分配稳定且唯一的 `NodeId`。SQLite 共享文件模式仅用于同机测试。
-2. 首个节点会将模式和实例租约写入 `orbit_clusters`。集群模式会拒绝与记录不一致的参数，即使一起修改所有节点的环境变量也不会改写原策略。独占的 SQLite 单机模式允许重启时更新实例租约阈值。
-3. 先启动一个节点，确认初始化成功后再启动其余节点。保持同集群的角色令牌一致。需要复用浏览器登录时，共享受保护的密钥目录。不同信任范围应分库并分开保管密钥，同库管理员可跨集群管理。
-4. 在专用测试命名空间选择唯一的配置键。向 8848 的 `PUT /api/v1/configs` 提交 JSON，指定 `namespaceId`、`group`、`key`、无敏感信息的 `content` 和 `expectedRevision: 0`。用同一组查询参数从 8849 读取，应返回相同的 `content` 和 `revision`，从 8850 读取应返回 404。核对完毕后用 `DELETE /api/v1/configs` 附带该键及 `expectedRevision` 删除测试配置，确认响应为 204 且两个 alpha 入口读取均返回 404。接口和参数见 [HTTP 参考](api.md)。
-5. 维护同版本节点时，先从流量入口移除一个节点，确认同集群仍有可用节点，再正常停止它。重新加入后按第 1 节核对并恢复流量，最后处理下一个节点。仅有一个节点的集群需要停机窗口。跨版本升级前先在副本验证兼容性。
-
-`AdvertisedAddress` 用于展示。客户端地址列表需显式配置，只填同一集群的可信根地址。内置客户端仅对 GET 和实例续约 `POST /api/v1/instances/heartbeat` 的部分临时错误尝试下一节点。普通写入超时后，先查当前实例或配置版本，再决定是否重试。详见[客户端说明](client.md)。
-
-## 3. 从 0.1 升级 SQLite
-
-1. **停掉旧进程并备份整个数据目录。** 记录文件路径、目标 `ClusterId`、持久实例数、配置历史行数和最高修订号，选取一个已删除键和一个中文配置作为核对样本。先在备份副本演练，原始备份保持不动。
-2. 让新版单个进程指向待升级的目录，确认该目录已存在 `orbit.db`。不要同时运行新旧进程。旧表缺少集群字段，数据归入首次升级指定的服务端集群。
-3. 升级会读取 `instances` 中的持久实例和 `revisions` 中的修订，保留原始修订号、时间、正文和删除标记。旧表只有一张时，启动失败并回滚升级事务。两张都不存在时按新库处理。
-4. 用下节的只读查询核对行数与最高修订号。通过 `GET /api/v1/services/instances` 抽查 `items` 中的 `zone` 和 `metadata`，通过 `GET /api/v1/configs/history` 核对历史中的 `key`、`format`、`content` 和修订顺序。已删除键在历史中可保留旧正文，读取当前值应返回 404。重启一次，确认历史未重复导入。仅在演练库发布一条新配置，检查修订号高于升级前的最大值。
-5. 核对完成再开放写入。若需回退，先停止新版并保留故障现场，再将升级前的备份恢复到干净目录，用旧版启动。新版只更新新表，回退到旧备份会失去升级后的写入，放行前需明确这些变更如何补录。
-
-SQLite 的 `orbit_schema` 中，步骤 1 表示整个文件已完成旧表检查，空库也会写入该标记。步骤 2 表示已执行新版建表步骤。原表仍保留，后续切换集群 ID 不会触发再次导入。不要手工删除标记强制重跑。
-
-[导入程序](../src/Orbit.Infrastructure/Schema/LegacyImporter.cs)会先将旧实例载入内存，再读取全部历史修订。大库演练时记录耗时、峰值内存和可用磁盘空间，为新表和日志留足容量。回归用例见[迁移测试](../tests/migration.py)。
-
-## 4. 备份与恢复演练
-
-Orbit 未提供整库备份、跨库迁移或自动恢复接口。应根据可接受的数据损失和恢复时间安排备份与演练，并记录每次恢复到的时间点、验证结果和耗时。
-
-| 范围 | 建议备份的内容 |
-| --- | --- |
-| SQLite | 停止使用该目录的所有进程后，完整复制数据目录，包括仍存在的 WAL 等配套文件。不要只复制运行中的主文件 |
-| PostgreSQL / MySQL | 使用现有数据库备份流程，覆盖所有 Orbit 表、索引、自增编号状态及恢复所需的角色授权。整库恢复会影响同库所有集群 |
-| 部署配置和登录 | 保存应用版本、集群和节点参数。按密钥管理流程另行保管凭据、连接信息和 Cookie 保护密钥。备份中可能有明文配置与历史，限制访问和保留期限 |
-
-### 只读核对
-
-用只读账号在备份基准点和恢复副本上执行相同查询。结果只包含标识和统计值。协调业务写入时间后再比对，避免把正常更新当作恢复差异。
-
-```sql
-SELECT step_id FROM orbit_schema ORDER BY step_id;
-SELECT cluster_id, standalone, unhealthy_ms, expire_ms
-FROM orbit_clusters ORDER BY cluster_id;
-
-SELECT cluster_id, ns, COUNT(*) AS persistent_hosts
-FROM orbit_hosts WHERE ephemeral = 0
-GROUP BY cluster_id, ns ORDER BY cluster_id, ns;
-
-SELECT cluster_id, ns, COUNT(*) AS revisions, SUM(live) AS current_configs,
-       MAX(revision) AS latest_revision
-FROM orbit_versions GROUP BY cluster_id, ns ORDER BY cluster_id, ns;
+```bash
+base=http://127.0.0.1:8848
+orbit_admin() { curl -fsS --max-time 5 -H "Authorization: Bearer $ORBIT_ADMIN_TOKEN" "$@"; }
+curl -fsS --max-time 5 "$base/health"
+orbit_admin "$base/api/v1/identity"
+orbit_admin "$base/api/v1/alerts"
+orbit_admin "$base/metrics"
 ```
 
-升级 0.1 时，旧库基准可用 `SELECT COUNT(*) FROM instances` 和 `SELECT COUNT(*), MAX(revision) FROM revisions` 取得。新库按命名空间分组，比较时汇总目标集群的行数并取最高修订号。删除标记也占一个修订号。表级编号可以跳号。
+`/health` 免登录，核对最近续约、本进程会话归属及数据库时间下的租约。存储检查有两秒取消预算，连接或锁等待的实际中止时刻取决于驱动。`orbit_ready` 是本进程最近一次续约的时效，不额外发查询。两个结果暂时不一致时，先以就绪接口为准。
 
-### 恢复顺序
+### 持久实例探活
 
-1. 先恢复到隔离的数据库或新目录，确认测试进程不会连接生产库或接收业务流量。对照备份清单核查表、权限、密钥和集群配置。
-2. 先启动一个匹配备份版本的节点。若快照含同名在线节点，确认没有真实进程仍在使用该身份，等待其租约过期。SQLite 单机启动会清空临时实例，集群模式也会清理过期实例。
-3. 核对持久实例、当前配置、历史、已删除键、命名空间描述和审计样本。在演练副本验证读写及新修订号，确认登录和跨节点读取。不要将演练写入带回业务环境。
-4. 正式切换前停止旧库写入，确认所有入口将连接同一恢复目标。逐节点恢复流量，核对客户端重新注册和心跳，记录备份时间点之后需要补录的变更。
+假设注册资料为 `public / DEFAULT_GROUP / orders`，可用区为 `east`，端点 `127.0.0.1:9080`。只在负责该端点的节点启动前设置以下变量。请先确认该业务应用确实提供了指定健康路径。
 
-## 5. 常见故障
+```bash
+export Orbit__HealthChecks__0__Service=orders
+export Orbit__HealthChecks__0__Zone=east
+export Orbit__HealthChecks__0__Ip=127.0.0.1
+export Orbit__HealthChecks__0__Port=9080
+export Orbit__HealthChecks__0__Path=/ready
+export Orbit__HealthChecks__0__IntervalMs=5000
+export Orbit__HealthChecks__0__TimeoutMs=1500
+export Orbit__HealthChecks__0__Failures=3
+export Orbit__HealthChecks__0__Successes=2
+```
 
-| 现象 | 排查与处理 |
+只有已注册、已启用的持久实例参与检查。HTTP 2xx 算成功，重定向不会被跟随。连续失败三次后，健康标记变为 false，`availableOnly=true` 的查询会排除它。连续成功两次恢复，审计分别记录 `instance.unhealthy`、`instance.recovered`，操作者为 `system:health`。临时实例仍由客户端心跳维持。探活节点停机后，需要在其他节点启用相应检查。
+
+### Prometheus 与请求跟踪
+
+把 [orbit.rules.yml](../deploy/prometheus/orbit.rules.yml) 复制到 Prometheus 的规则目录。在现有配置中合并下面的段落。例中采集进程与 Orbit 在同一主机，使用受限文件注入管理员令牌，远端采集请改用实际 HTTPS 地址。管理令牌还能修改业务数据，需限制读取范围。
+
+```yaml
+rule_files:
+  - /etc/prometheus/rules/orbit.rules.yml
+scrape_configs:
+  - job_name: orbit
+    scrape_interval: 15s
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/orbit
+    static_configs:
+      - targets: ["127.0.0.1:8848", "127.0.0.1:8849"]
+```
+
+| 想确认的情况 | 观察方法 |
 | --- | --- |
-| SQLite 报文件被占用 | 检查实际数据路径、目录权限和仍运行的进程。锁由打开的句柄持有，单凭 `server.lock` 文件存在无法判断进程是否在线。不要删除正在使用的锁文件 |
-| 同名节点无法加入 | 检查节点 ID 与旧进程。正常退出会主动释放租约，异常退出需等待超时，默认 10 秒。旧进程续约发现会话已更换时会停止 |
-| 所有节点同时报 503 | 检查共享库可写性、连接数、网络、锁等待和节点续约日志。多台应用节点仍依赖同一数据库。恢复后重新执行第 1 节检查 |
-| 服务存在但发现结果为空 | 核对服务端集群、`namespaceId`、`group`、`service` 和实例所属的 `zone`。按区域过滤使用 `zones`，可用逗号分隔多个区域。`availableOnly=true` 还要求启用、健康且权重大于零。持久实例需自行维护健康状态 |
-| 续约返回 404 | 实例不存在或已过期。核对实例键，使用 `POST /api/v1/instances` 重新注册，成功返回 201。续约成功后根据 JSON 中的 `intervalMs` 安排下次心跳。默认失联 15 秒判不健康、30 秒过期，查询无需等待后台删除 |
-| 实例更新或注销返回 409 | 用完整实例键重新读取 `GET /api/v1/instances`，比较当前状态。确认后在 PATCH 正文或 DELETE 查询参数中提交最新 `stateTag` 作为 `expectedState` |
-| 配置更新返回 409 | 重新读取 `GET /api/v1/configs` 的 `content` 和 `revision`，比较变更，确认后将最新修订号作为 `expectedRevision` 提交。不要去掉版本条件盲目覆盖 |
-| 切换节点后需要重新登录 | 检查集群 ID、角色配置、密钥目录是否共享且可读写。未指定目录时密钥只在当前进程有效。轮换同角色令牌不会立即撤销已有 Cookie |
-| 命名空间删不掉 | `public` 不能删除。其他空间要先移除当前配置和全部未过期实例，包括已禁用的实例。删除空间不会清除配置历史和审计 |
+| 数据库连接变慢还是整个事务变慢 | 比较 `orbit_connection_seconds` 与 `orbit_database_seconds` 直方图。前者包含打开连接和等待连接池的时间 |
+| 发布冲突与请求失败 | 对 `orbit_conflicts_total`、`orbit_server_errors_total`、`orbit_requests_total` 使用 `rate` |
+| 节点续约、探活或快照异常 | 查看 `orbit_renewal_failures_total`、`orbit_probe_failure_total`、`orbit_backup_failure_total` 和 `orbit_alerts` |
+| 监听变慢 | `orbit_watch_seconds` 含正常长轮询等待。实际发布到通知耗时用[压测脚本](performance.md)分开测量 |
 
-排查接口失败时同时记录 HTTP 状态和错误响应中的 `detail`，不要记录令牌和配置正文。排查配置监听时检查 `POST /api/v1/configs/watch` 的 `items` 中每个键携带的修订号。返回空 `changes` 表示本次未发现变化。若 `deleted` 为 true，应清除本地值，并在下次监听时使用修订号 0。
+告警规则覆盖抓取失败、续约异常、持续告警和数据库延迟。阈值是示例，通知接收人和路由由自己的 Alertmanager 配置。告警和计数保存在进程内，重启后从头统计，长期趋势由采集端保留。
 
-## 6. 保留范围与容量
+请求支持 W3C `traceparent`，响应返回 `X-Trace-Id`。将 `Logging__LogLevel__Orbit.Http.RequestBoundary` 设为 `Debug` 可记录跟踪号、路由模板、状态和耗时。需要数据库子跨度时，在部署的 .NET 跟踪采集器中订阅名为 `Orbit` 的 ActivitySource。仓库不内置跟踪存储。
 
-- 每个配置键追加后最多保留 30 条修订，删除标记也占名额。历史接口只返回有正文的版本，不能替代备份。
-- 每个节点加入时及每三轮续约时清理过期临时实例和超过 30 天的审计。控制台每个命名空间显示最近 100 条事件。操作者以角色记录，实例心跳不写业务审计。
-- 离线节点记录会保留，监控应关注在线数和预期节点身份。同一命名空间的配置和注册变更共用写锁。容量评估应覆盖热点写入、监听请求数、数据库连接和清理耗时。
-- 多节点共享数据库，应用本身不提供数据库复制、自动选主或离线读写。数据库故障切换和恢复时间需要单独演练。
+## 退役和调整租约
+
+注销节点前先从负载均衡移除，等待请求结束并正常停机。异常停止时，等待该节点自己的 `NodeTimeoutMs` 到期。用管理员在 **集群节点** 退役离线成员，或运行下方命令。响应 204 表示记录已移除，409 表示节点仍在线。退役保留历史审计，不会禁止同名进程将来重新入群。
+
+```bash
+orbit_admin -X DELETE "$base/api/v1/nodes?nodeId=orders-02"
+```
+
+变更业务实例租期需要维护窗口。先停目标集群所有服务端节点，切断旧进程的自动重启，确认临时实例能重新注册。对相同目标库和集群运行一次维护命令。
+
+```bash
+export Orbit__UnhealthyAfterMs=20000 Orbit__ExpireAfterMs=45000
+Orbit__Recovery__Action=lease dotnet Orbit.dll
+```
+
+命令拒绝仍有在线节点的集群。策略实际变化时清除原节点会话和临时实例，保留持久实例并记录 `cluster.lease`。所有节点改用相同参数后再启动。
+
+## 根据现象处理
+
+| 现象 | 先核对 | 操作 |
+| --- | --- | --- |
+| 节点启动即退出 | 节点名冲突、运行模式、列类型、迁移版本、备库角色 | 先定位同名节点或数据库版本，避免手工删表。备库需按切主步骤操作 |
+| 401 或 403 | 账号是否仍有效、目标集群、命名空间、资源授权、请求来源 | 核对控制台登录身份和授权版本。服务账号用 Bearer |
+| 409 | `expectedRevision`、`expectedState`、审批或灰度状态、目标集群发布策略 | 重新读取并对比，确认变更后再提交。批量导入省略版本只允许新建 |
+| 就绪返回 503 | 主库读写能力、连接池、节点时钟、会话是否已被替换 | 暂停向故障节点分流。恢复后用身份和读写请求验证 |
+| 有健康实例却发现不到 | 命名空间、分组、可用区、授权、启用开关和权重 | 对比带和不带 `availableOnly` 的结果。健康但权重为 0 的实例不能接流量 |
+| 新部署无法打开历史 | 旧密钥是否仍在密钥环、集群标识是否改变 | 补齐旧密钥后重试。先在隔离副本上按[发布手册](releases.md)验证轮换 |
+
+每个配置键保留最近 30 次变更，删除标记占一条。审计按目标集群清理 30 天之前的记录。发布申请没有自动归档，需单独监测表体积。历史和审计都有保留上限，长期归档另行安排。

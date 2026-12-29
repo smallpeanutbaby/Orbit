@@ -2,6 +2,7 @@ using System.Text.Json;
 using Orbit.Client.Configuration;
 using Orbit.Client.Http;
 using Orbit.Client.Services;
+using Orbit.Client.Snapshots;
 
 namespace Orbit.Client;
 
@@ -16,16 +17,22 @@ public sealed class OrbitClient
     /// <summary>按版本发布、读取、删除、查询历史和监听配置。</summary>
     public ConfigClient Configs { get; }
 
-    /// <summary>创建长生命周期客户端。部署方负责保证地址来自同一个受信任集群。</summary>
+    /// <summary>创建长生命周期客户端。生产环境请提供期望集群标识以校验节点归属。</summary>
     /// <param name="http">由调用方管理连接池和释放。请关闭自动重定向与额外重试，并设置单次超时。</param>
     /// <param name="endpoints">HTTP(S) 根地址，不能带凭据、子路径、查询字符串或片段。</param>
     /// <param name="token">可选的 Bearer 令牌原值。令牌轮换后重新构造客户端。</param>
-    /// <exception cref="ArgumentException">节点列表为空，或包含不合法的根地址。</exception>
-    public OrbitClient(HttpClient http, IEnumerable<Uri> endpoints, string? token = null)
+    /// <param name="expectedClusterId">发送业务请求前核对每个候选节点的本机集群。省略时信任给定地址列表。</param>
+    /// <param name="snapshots">启用离线读取需要显式指定集群和本地快照策略。</param>
+    /// <param name="clientId">灰度配置的稳定客户端标识，普通读取和监听共用。省略时仅读取正式版本。</param>
+    /// <exception cref="ArgumentException">地址、集群或快照策略无效。</exception>
+    public OrbitClient(HttpClient http, IEnumerable<Uri> endpoints, string? token = null,
+        string? expectedClusterId = null, SnapshotOptions? snapshots = null, string? clientId = null)
     {
-        _transport = new(http, endpoints, token);
+        if (expectedClusterId is not null || snapshots is not null)
+            ArgumentException.ThrowIfNullOrWhiteSpace(expectedClusterId);
+        _transport = new(http, endpoints, token, expectedClusterId, snapshots);
         Services = new(_transport);
-        Configs = new(_transport);
+        Configs = new(_transport, clientId);
     }
 
     /// <summary>查询返回 JSON 的只读接口，例如首次注册前调用 /health 预选就绪节点。</summary>

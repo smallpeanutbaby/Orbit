@@ -1,0 +1,94 @@
+'use strict';
+
+// 跨页保留服务端游标。切换空间、集群或页面时失效在途请求并重置页码。
+let remoteRequest = 0, cursors = [undefined], auditKeyword = '';
+function resetRemotePage() {
+  ++remoteRequest;
+  cursors = [undefined];
+  auditKeyword = '';
+  byId('board').replaceChildren();
+}
+
+function retireDialog(node) {
+  dialog('退役离线节点',[el('strong','',node.nodeId),hint('确认此节点已停止运行。退役后将从当前集群的成员列表移除。')],
+    '确认退役',async () => {
+      await api.retire(node.nodeId);
+      return '离线节点已退役';
+    },{destructive:true});
+}
+
+// 入口进程的告警不随管理员切换的数据集群改变，标题始终标明来源。
+async function renderAlerts(board) {
+  const container = el('div','alerts');
+  board.append(container);
+  try {
+    const result = await api.alerts();
+    if (!container.isConnected) return;
+    const list = el('div','alert-list');
+    for (const item of result.items) list.append(el('div','alert-line',
+      el('strong','',item.key),el('span','',item.message)));
+    if (!result.items.length) list.append(hint('当前没有活动告警。'));
+    container.append(panel('入口告警 · ' + data.entryCluster + ' / ' + result.nodeId,
+      el('span','status ' + (result.ready ? 'ok' : 'bad'),result.ready ? '已就绪' : '未就绪'), list));
+  } catch (error) {
+    if (container.isConnected) container.append(hint('告警读取失败 · ' + error.message));
+  }
+}
+
+// 审计的关键词仅作用于当前服务端分页，不改变游标的边界。
+function auditList(items) {
+  const input = el('input');
+  Object.assign(input,{type:'search',value:auditKeyword,placeholder:'在本页搜索操作、目标或操作人'});
+  input.setAttribute('aria-label',input.placeholder);
+  const list = el('div','timeline');
+  input.oninput = () => {
+    auditKeyword = input.value;
+    const keyword = auditKeyword.trim().toLowerCase();
+    const filtered = items.filter(e => [e.action,eventTitles.get(e.action),e.actor,e.target]
+      .some(value => String(value || '').toLowerCase().includes(keyword)));
+    list.replaceChildren(...filtered.map(e => eventRow(e)));
+    if (!filtered.length) list.append(hint('本页没有匹配记录。'));
+  };
+  input.oninput();
+  return el('div','audit-list',el('div','filters',el('div','search',icon('search-icon'),input)),list);
+}
+
+// 每一页单独加载。过期响应不覆盖当前页，自动刷新期间保持用户正在操作的表单和搜索框。
+async function renderRemotePage(board) {
+  const seq = ++remoteRequest;
+  const cursor = cursors.at(-1);
+  const current = cursors.length;
+  const requests = {
+    accounts: () => api.accounts(),
+    events: () => api.audit(ns.value,cursor),
+    archive: () => api.archive(ns.value,current),
+    releases: () => api.releases(ns.value,cursor)
+  };
+  if (!board.childElementCount) board.append(hint('正在读取…'));
+  try {
+    const result = await requests[page]();
+    if (seq !== remoteRequest || !data || board.contains(document.activeElement) && document.activeElement.matches('input,select')) return;
+    const rows = result.items;
+    const row = {accounts:accountRow,archive:archiveRow,releases:releaseRow}[page];
+    const content = !rows.length ? smallEmpty('暂无记录','当前范围内没有可显示的数据。') :
+      page === 'events' ? auditList(rows) : el('div','resource-list',...rows.map(row));
+    const next = page === 'events' ? result.nextBefore : page === 'archive' ?
+      (current * 50 < result.total ? current + 1 : null) :
+      page === 'releases' && rows.length === 50 ? rows.at(-1).id : null;
+    const move = forward => {
+      if (forward) cursors.push(next);
+      else cursors.pop();
+      board.replaceChildren();
+      renderRemotePage(board);
+    };
+    const controls = el('div','actions');
+    if (current > 1) controls.append(button('上一页',() => move(false),''));
+    if (next != null) controls.append(button('下一页',() => move(true),''));
+    const footer = el('footer','between',el('span','','第 ' + current + ' 页 · 本页 ' + rows.length + ' 条'),controls);
+    board.replaceChildren(el('section','panel',content,footer));
+  } catch (error) {
+    if (seq === remoteRequest && data)
+      board.replaceChildren(el('div','error','读取失败 · ' + error.message,
+        button('重试',() => { board.replaceChildren(); renderRemotePage(board); })));
+  }
+}

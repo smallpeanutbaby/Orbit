@@ -11,3 +11,7 @@
 **/*.pfx
 **/*.pem
 **/*.user
+
+**/*.orbit
+**/*.orbit.*.tmp
+**/*.key

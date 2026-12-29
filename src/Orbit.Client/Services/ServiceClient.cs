@@ -1,8 +1,10 @@
+using System.Runtime.CompilerServices;
 using Orbit.Client.Http;
+using Orbit.Client.Snapshots;
 
 namespace Orbit.Client.Services;
 
-/// <summary>管理服务实例与心跳。客户端不会自动启动续约线程，也不代替应用选择业务实例。</summary>
+/// <summary>管理服务注册、心跳和实例发现。仅显式托管时启动自动续约。</summary>
 public sealed class ServiceClient
 {
     private readonly OrbitTransport _transport;
@@ -11,6 +13,24 @@ public sealed class ServiceClient
     /// <summary>仅创建新实例，重复注册返回 409。未指定持久性时使用临时租约。</summary>
     public Task<ServiceInstance> RegisterAsync(InstanceKey key, InstanceSettings? settings = null,
         CancellationToken ct = default) => WriteAsync(HttpMethod.Post, key, settings ?? new(), null, ct);
+
+    /// <summary>注册并托管临时租约。调用方负责异步释放返回的会话，并检查其 Completion。</summary>
+    /// <param name="key">该进程独占的实例地址。</param>
+    /// <param name="settings">注册设置。元数据键 orbit.registration 由 SDK 写入，用于标识本次托管。</param>
+    /// <param name="ct">取消首次注册或停止后台续约。释放时使用独立超时进行条件注销。</param>
+    public async Task<ServiceRegistration> MaintainAsync(InstanceKey key, InstanceSettings? settings = null,
+        CancellationToken ct = default)
+    {
+        settings ??= new();
+        if (settings.Ephemeral is false) throw new ArgumentException("只能托管临时实例。", nameof(settings));
+        // 拷贝调用方的元数据，防止断线重建时意外使用运行中编辑过的字典。
+        var metadata = new Dictionary<string, string>(settings.Metadata ?? new Dictionary<string, string>());
+        if (!metadata.TryAdd(ServiceRegistration.OwnerKey, Guid.NewGuid().ToString("N")))
+            throw new ArgumentException("orbit.registration 是托管实例的保留字段。", nameof(settings));
+        var owned = settings with { Metadata = metadata, Ephemeral = true };
+        var initial = await RegisterAsync(key, owned, ct).ConfigureAwait(false);
+        return new(this, key, owned, initial, ct);
+    }
 
     /// <summary>只更新明确提供的属性。传入读取时的状态标记可以检测并发编辑。</summary>
     public Task<ServiceInstance> UpdateAsync(InstanceKey key, InstanceSettings settings,
@@ -50,11 +70,15 @@ public sealed class ServiceClient
 
     /// <summary>发送一次心跳。404 表示租约已不存在，调用方应按业务状态决定是否重新注册。</summary>
     /// <returns>下一次心跳的建议间隔，单位为毫秒。</returns>
-    public async Task<int> HeartbeatAsync(InstanceKey key, CancellationToken ct = default)
+    public Task<int> HeartbeatAsync(InstanceKey key, CancellationToken ct = default) =>
+        RenewAsync(key, null, ct);
+
+    internal async Task<int> RenewAsync(InstanceKey key, string? expectedState, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(key);
         key.Validate();
-        var result = await _transport.SendAsync<HeartbeatReply>(HttpMethod.Post, ApiRoute.Heartbeat, key, ct)
+        var payload = new { key.NamespaceId, key.Group, key.Service, key.Zone, key.Ip, key.Port, expectedState };
+        var result = await _transport.SendAsync<HeartbeatReply>(HttpMethod.Post, ApiRoute.Heartbeat, payload, ct)
             .ConfigureAwait(false);
         if (result.IntervalMs <= 0) throw new InvalidDataException("服务端返回的心跳间隔必须为正数。");
         return result.IntervalMs;
@@ -67,14 +91,69 @@ public sealed class ServiceClient
     /// <param name="zones">允许的可用区，省略时查询全部可用区。</param>
     /// <param name="availableOnly">设为 false 时也返回暂停、零权重和不健康的未过期实例。</param>
     /// <param name="ct">整个查询及故障切换共享的取消令牌。</param>
-    public async Task<IReadOnlyList<ServiceInstance>> DiscoverAsync(string service, string namespaceId = "public",
+    public Task<IReadOnlyList<ServiceInstance>> DiscoverAsync(string service, string namespaceId = "public",
+        string group = "DEFAULT_GROUP", IEnumerable<string>? zones = null, bool availableOnly = true,
+        CancellationToken ct = default) =>
+        FetchAsync(DiscoveryPath(service, namespaceId, group, zones, availableOnly), ct);
+
+    /// <summary>读取可用实例，断网时允许使用指定有效期内的旧快照。调用方应检查 IsStale。</summary>
+    public Task<ReadResult<IReadOnlyList<ServiceInstance>>> ReadAsync(string service, string namespaceId = "public",
         string group = "DEFAULT_GROUP", IEnumerable<string>? zones = null, bool availableOnly = true,
         CancellationToken ct = default)
     {
+        var path = DiscoveryPath(service, namespaceId, group, zones, availableOnly);
+        return _transport.ReadAsync(path, () => FetchAsync(path, ct), ct);
+    }
+
+    /// <summary>首次返回全量列表，之后仅在实例、可用性或数据来源变化时返回新的全量列表。</summary>
+    /// <remarks>轮询丢失连接时持续重试。没有有效快照时推送标有 IsStale 的空列表，避免继续路由到过期实例。</remarks>
+    public async IAsyncEnumerable<ReadResult<IReadOnlyList<ServiceInstance>>> SubscribeAsync(
+        string service, string namespaceId = "public", string group = "DEFAULT_GROUP",
+        IEnumerable<string>? zones = null, bool availableOnly = true, TimeSpan? interval = null,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var delay = interval ?? TimeSpan.FromSeconds(2);
+        if (delay < TimeSpan.FromMilliseconds(100) || delay.TotalMilliseconds > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(interval), "轮询间隔至少为 100 毫秒。");
+        var path = DiscoveryPath(service, namespaceId, group, zones, availableOnly);
+        (string Tag, bool Healthy)[]? previous = null;
+        var stale = false;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            ReadResult<IReadOnlyList<ServiceInstance>> snapshot;
+            try
+            {
+                snapshot = await _transport.ReadAsync(path, () => FetchAsync(path, ct), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsTransient(ex))
+            {
+                snapshot = new([], DateTimeOffset.MinValue, true);
+            }
+            // 状态标记包含实例身份与可编辑属性。健康状态还会随时间变化，单独比较并忽略纯心跳。
+            var current = snapshot.Value.Select(item => (item.StateTag, item.Healthy))
+                .OrderBy(item => item.StateTag, StringComparer.Ordinal).ToArray();
+            if (previous is null || stale != snapshot.IsStale || !previous.SequenceEqual(current))
+            {
+                previous = current;
+                stale = snapshot.IsStale;
+                yield return snapshot;
+            }
+            await Task.Delay(delay, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static string DiscoveryPath(string service, string namespaceId, string group,
+        IEnumerable<string>? zones, bool availableOnly)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(service);
-        var path = ApiRoute.Query(ApiRoute.Services + "/instances", ("namespaceId", namespaceId), ("group", group),
+        return ApiRoute.Query(ApiRoute.Services + "/instances", ("namespaceId", namespaceId), ("group", group),
             ("service", service), ("zones", zones is null ? null : string.Join(",", zones)),
             ("availableOnly", availableOnly));
+    }
+
+    private async Task<IReadOnlyList<ServiceInstance>> FetchAsync(string path, CancellationToken ct)
+    {
         var result = await _transport.GetAsync<ItemList<ServiceInstance>>(path, ct).ConfigureAwait(false);
         return result.Items;
     }

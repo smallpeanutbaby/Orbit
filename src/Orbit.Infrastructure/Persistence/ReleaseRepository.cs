@@ -1,0 +1,86 @@
+using Dapper;
+using Orbit.Application.Configuration;
+using Orbit.Domain.Configuration;
+using Orbit.Domain.Identity;
+using Orbit.Infrastructure.Database;
+using Orbit.Infrastructure.Persistence.Rows;
+
+namespace Orbit.Infrastructure.Persistence;
+
+/// <summary>保存候选正文和审核状态。提案正文写入后不可更改，状态迁移只更新审批列。</summary>
+internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseStore
+{
+    private const string Projection = """
+        SELECT release_id AS Id,ns AS NamespaceId,grp AS GroupName,data_id AS DataId,kind,
+            baseline,percentage,state,author,reviewer,created_at AS CreatedAt,updated_at AS UpdatedAt
+        """;
+
+    /// <inheritdoc />
+    public async Task<ConfigRelease> Add(ConfigRelease proposal)
+    {
+        var change = proposal.Change;
+        var key = change.Key;
+        var record = RecordKey.Config(context.Cluster, key);
+        var binding = ConfigProtection.Binding(record, change.Format, proposal.CreatedAt,
+            change.ExpectedRevision, proposal.Percentage, proposal.Author);
+        var args = new
+        {
+            record, cluster = context.Cluster, ns = key.NamespaceId, grp = key.Group, key.Name, change.Format,
+            body = context.Protection.Protect(change.Content, binding), digest = context.Protection.Marker,
+            change.ExpectedRevision, proposal.Percentage, proposal.Status, proposal.Author, proposal.CreatedAt
+        };
+        const string insert = """
+            INSERT INTO orbit_releases(record_key,cluster_id,ns,grp,data_id,kind,content,digest,
+                baseline,percentage,state,author,created_at,updated_at)
+            VALUES(@record,@cluster,@ns,@grp,@Name,@Format,@body,@digest,
+                @ExpectedRevision,@Percentage,@Status,@Author,@CreatedAt,@CreatedAt)
+            """;
+        long id;
+        if (context.Dialect.Engine == Engine.MySQL)
+        {
+            await context.Execute(insert, args);
+            id = await context.Scalar<long>("SELECT LAST_INSERT_ID()");
+        }
+        else id = await context.Scalar<long>(insert + " RETURNING release_id", args);
+        return proposal with { Id = id };
+    }
+
+    /// <inheritdoc />
+    public Task Update(ConfigRelease release) =>
+        context.Execute("""
+            UPDATE orbit_releases SET state=@Status,reviewer=@Reviewer,updated_at=@UpdatedAt
+            WHERE cluster_id=@cluster AND ns=@ns AND release_id=@Id
+            """, new { release.Status, release.Reviewer, release.UpdatedAt, cluster = context.Cluster,
+                ns = release.Change.Key.NamespaceId, release.Id });
+
+    /// <inheritdoc />
+    public async Task<ConfigRelease?> Find(string ns, long id) =>
+        (await context.One<ReleaseRow>(Projection + """
+            ,content,digest FROM orbit_releases WHERE cluster_id=@cluster AND ns=@ns AND release_id=@id
+            """ + context.RowLock, new { cluster = context.Cluster, ns, id }))?.Map(context);
+
+    /// <inheritdoc />
+    public async Task<List<ReleaseSummary>> List(string ns, long? before, Permissions permissions)
+    {
+        var args = new DynamicParameters(new { cluster = context.Cluster, ns, before });
+        var visible = ConfigVisibility.Filter(permissions, ns, args, includeMetadata: false);
+        var predicate = before is null ? "" : " AND release_id<@before";
+        var rows = await context.Query<ReleaseRow>(Projection + """
+            ,CASE WHEN content IS NULL THEN 1 ELSE 0 END AS Deleted
+            FROM orbit_releases WHERE cluster_id=@cluster AND ns=@ns
+            """ + predicate + visible + " ORDER BY release_id DESC LIMIT 50", args);
+        return rows.Select(r => r.Summary()).ToList();
+    }
+
+    /// <inheritdoc />
+    public async Task<List<Canary>> Canaries(ConfigKey[] keys)
+    {
+        var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
+        var filter = context.Dialect.Engine == Engine.PostgreSQL ? "= ANY(@ids)" : "IN @ids";
+        var rows = await context.Query<ReleaseRow>("""
+            SELECT release_id AS Id,ns AS NamespaceId,grp AS GroupName,data_id AS DataId,baseline,percentage
+            FROM orbit_releases WHERE cluster_id=@cluster AND state='canary' AND record_key
+            """ + " " + filter, new { cluster = context.Cluster, ids });
+        return rows.Select(r => new Canary(r.Identity(), r.Id, r.Percentage, r.Baseline)).ToList();
+    }
+}

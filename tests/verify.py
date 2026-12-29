@@ -8,14 +8,16 @@ root = Path(__file__).resolve().parents[1]
 dotnet = os.environ.get("DOTNET", "dotnet")
 # 默认验证始终使用独立 SQLite。外部数据库复测须通过单独的 cluster.py 显式选择。
 env = {k: v for k, v in os.environ.items()
-       if not k.lower().startswith(("orbit__", "orbit_test_", "dotnet_orbit__", "aspnetcore_orbit__", "kestrel__"))}
+       if not k.lower().startswith(("orbit__", "orbit_test_", "dotnet_orbit__", "aspnetcore_", "kestrel__"))}
+env["ORBIT_TEST_BUILT"] = "1"
 # 先验证依赖和编译，再运行单元测试与真实进程测试。任何一步失败都停止。
 for cmd in [
     [dotnet, "restore", "Orbit.slnx", "--locked-mode", "-m:1"],
     [dotnet, "build", "Orbit.slnx", "--no-restore", "-c", "Release", "-m:1"],
     [dotnet, "test", "tests/Orbit.UnitTests", "--no-build", "-c", "Release", "-m:1"],
     *[[sys.executable, "-B", f"tests/{name}.py"] for name in
-      ("architecture", "integration", "migration", "cluster", "failover")],
+      ("architecture", "openapi_contract", "documentation", "integration", "migration", "cluster",
+       "identity", "releases", "operations", "recovery", "replication", "failover", "sdk")],
 ]:
     print("+", *cmd, flush=True)
     subprocess.run(cmd, cwd=root, env=env, check=True)

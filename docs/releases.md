@@ -1,0 +1,165 @@
+# 配置发布与恢复
+
+先选一条发布路径。直接发布适合单人开发。上线需要复核时，启用 `Orbit__RequireApproval=true`，由一人提交、另一人批准。两个入口共用配置键、版本校验和审计，稳定版与灰度版共用读取和监听接口。
+
+## 试一次 20% 灰度
+
+以下示例需要 Bash、.NET 10 SDK、curl、jq 和 OpenSSL，使用仓库根目录下的代码以及独立的临时数据库。为便于体验，示例在一个终端中切换两个账号。团队部署时将管理员令牌交给独立审核人，给每位提交者开通有目标配置写权限的个人账号。
+
+```bash
+set -euo pipefail
+export Orbit__DataDirectory="$(mktemp -d)"
+export Orbit__AdminToken="$(openssl rand -hex 32)"
+export Orbit__WriterToken="$(openssl rand -hex 32)"
+export Orbit__ConfigKeys="$(openssl rand -base64 32)"
+export Orbit__RequireApproval=true
+base=http://127.0.0.1:18848
+api="$base/api/v1/configs"
+dotnet build src/Orbit -c Release
+dotnet src/Orbit/bin/Release/net10.0/Orbit.dll --contentRoot "$PWD/src/Orbit" --urls "$base" &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+curl -fsS --retry 60 --retry-connrefused --retry-delay 1 "$base/health"
+writer() { curl -fsS -H "Authorization: Bearer $Orbit__WriterToken" "$@"; }
+admin()  { curl -fsS -H "Authorization: Bearer $Orbit__AdminToken" "$@"; }
+```
+
+第一步，创建 `public / DEFAULT_GROUP / checkout`。`expectedRevision=0` 要求当前键不存在。首次创建不设灰度比例，审批通过后所有客户端可读。
+
+```bash
+first=$(writer "$api/releases" --json \
+  '{"key":"checkout","format":"json","content":"{\"limit\":10}","expectedRevision":0}' |
+  jq -er .id)
+admin "$api/releases/$first" | jq .
+admin -X POST "$api/releases/$first/approve" | jq .status
+revision=$(writer "$api?key=checkout" | jq -er .revision)
+```
+
+第二步，将上限改到 20，让 20% 的客户端先试用。`clientId` 取应用分配的稳定标识，同一客户端在读取和监听时使用同一个值。没有标识的请求始终读稳定版。
+
+```bash
+edit=$(jq -nc --argjson rev "$revision" \
+  '{key:"checkout",format:"json",content:"{\"limit\":20}",expectedRevision:$rev,percentage:20}')
+id=$(writer "$api/releases" --json "$edit" | jq -er .id)
+admin "$api/releases/$id" | jq .
+admin -X POST "$api/releases/$id/approve" | jq .status
+writer "$api?key=checkout" | jq .
+writer "$api?key=checkout&clientId=shop-01" | jq .
+writer "$api/watch" --json "$(jq -nc --argjson rev "$revision" \
+  '{clientId:"shop-01",items:[{key:"checkout",revision:$rev}],timeoutMs:0}')" | jq .
+```
+
+`shop-01` 可能落在任意一组。若它仍读到 10，监听会返回 `{"changes":[]}`。若读到 20，监听会返回候选修订号。灰度比例的分母是哈希桶数量，少量实例的实际比例会有偏差。
+
+第三步，确认效果后全量发布。若决定放弃，在执行 `promote` 之前改用 `writer -X POST "$api/releases/$id/cancel"`。已放量的配置需从历史提交新申请回滚。
+
+```bash
+admin -X POST "$api/releases/$id/promote" | jq .status
+writer "$api?key=checkout" | jq .
+writer "$api/history?key=checkout" | jq '.items[] | {revision, content}'
+```
+
+临时宿主随 Bash 退出而停止。重新打开该数据库需要保留原密钥。以上随机值只用于这一次演练。
+
+## 版本和审批规则
+
+- 一个配置键由 `namespaceId`、`group`、`key` 三部分组成，前两项缺省为 `public` 和 `DEFAULT_GROUP`。不同服务端集群的数据互相隔离。
+- 稳定版修订号由数据库分配。写入时，正数要求当前修订匹配，零要求当前没有生效版本。直接发布可省略条件，申请和找回必须显式提供。内容和格式相同时直接发布不新增修订。
+- `percentage` 接受 1 到 100 的整数，默认 100。1 到 99 只适用于更新既有配置。提交时检查基线，复核和全量发布时在命名空间写锁内重查。基线过期返回 409，先撤销或驳回旧申请，再对最新版本重提。
+- 灰度期间同一键不能并行开启另一份灰度，也不能直接发布、恢复或删除。通过审核但尚未放量的候选不会进入稳定版历史。撤销会让命中的客户端回到原修订。
+- 所有节点用同一组命名空间、分组、键名和客户端标识进行分桶。标识去掉首尾空白，限 1 至 200 个字符，不允许控制字符。不要把客户端标识当成权限凭据。
+- 监听游标按相等性比较。灰度游标为 `2^52 + 申请编号`，撤销和放量后可能减小。收到通知后重新读取，保存读取得到的修订号。监听中 `0` 表示当前已删除或从未存在。
+- 强制审批默认关闭。开启后，所有直接写入、删除、导入和恢复均返回 409，管理员也须提交申请。所有访问同一业务库的入口应统一启用此设置。单机匿名模式下只有一个本机身份，无法完成独立复核。
+
+| 初始状态 | 操作 | 身份 | 结果 |
+| --- | --- | --- | --- |
+| 无 | 提交 | 目标键的写入者 | `pending` |
+| `pending` | `approve` | 非作者的管理员 | 低于 100% 时进入 `canary`，否则 `published` |
+| `pending` | `reject` | 非作者的管理员 | `rejected` |
+| `pending` | `cancel` | 作者 | `cancelled` |
+| `canary` | `promote` | 非作者的管理员 | `published` |
+| `canary` | `cancel` | 作者或原审核人 | `cancelled` |
+
+## 找回已删除的配置
+
+当前键删除后，`GET /configs` 返回 404。删除列表显示删除标记的修订号，不能把它当作正文版本。先查历史，选出含正文的源修订。每个键仅保留最近 30 次稳定版变更，删除标记占用其中一个位置。
+
+以下使用前面创建的 `writer`、`admin` 和 `api`。先通过审批删除，再取出最近的正文。
+
+```bash
+rev=$(writer "$api?key=checkout" | jq -er .revision)
+deletion=$(writer "$api/releases" --json "$(jq -nc --argjson rev "$rev" \
+  '{key:"checkout",delete:true,expectedRevision:$rev}')" | jq -er .id)
+admin -X POST "$api/releases/$deletion/approve" | jq .status
+writer "$api/list?deleted=true&key=checkout" | jq .
+sourceRow=$(writer "$api/history?key=checkout" | jq -ec '.items[0]')
+```
+
+强制审批开启时，将源版本的正文和格式作为新申请提交。审核之前若其他人已重建该键，零版本条件会阻止覆盖。
+
+```bash
+body=$(jq -c '{namespaceId,group,key,format,content,expectedRevision:0}' <<<"$sourceRow")
+restore=$(writer "$api/releases" --json "$body" | jq -er .id)
+admin -X POST "$api/releases/$restore/approve" | jq .status
+```
+
+允许直接写入时，可在删除后改用 `POST /restore`，请求体例如 `{"key":"checkout","revision":7,"expectedRevision":0}`。其中 7 替换为历史中的来源修订。也可把仍存在的配置恢复到旧值，此时将 `expectedRevision` 设为当前生效的稳定版修订。
+
+## 批量导入导出
+
+`GET /export` 按修订号降序输出调用者有正文读取权限的稳定版。每页最多 100 项，响应头 `X-Orbit-Total` 和 `X-Orbit-Page` 指示总数和页码。导出期间若有写入，跨页结果可能移动。需要一致的完整备份时请使用数据库备份流程。
+
+```bash
+umask 077
+writer "$api/export?namespaceId=public&page=1&pageSize=50" \
+  -D export.headers -o checkout.json
+jq '.namespaceId="staging"' checkout.json > staging.json
+```
+
+在允许直接发布的目标环境，使用具有对应权限的令牌执行 `writer "$api/import" --json @staging.json`。导出文件带有 `expectedRevision: 0`，导入时省略该字段也按零处理，重复导入到已有同名配置的空间会被拒绝。要覆盖时，为各条目填写目标环境的最新修订号。导出文件含明文，请限制文件权限并及时移除。
+
+单批仅允许同一空间的 1 到 100 个不同的键。任一项格式错误、越权、基线过期或遇到灰度，整批不落库。成功返回 `{"imported":2}`，计数包括无变化的条目。单条配置限 256 KiB UTF-8，请求体总计上限 1 MiB，JSON 转义也占空间。大文件请减小页长，按字节大小拆批。
+
+## 路由速查
+
+所有路径相对 `/api/v1/configs`。读取单个配置、历史和监听需要正文权限。列表先应用授权再计数和分页，元数据权限不能换取正文。请求体使用 JSON。
+
+| 方法与路径 | 输入 | 成功结果 |
+| --- | --- | --- |
+| `GET /list` | `namespaceId`、`group`、`key`、`deleted`、`page`、`pageSize` | `{total,items}`，分组精确匹配，键名按子串查找。默认只列生效键，每页 50 项，最多 100 项 |
+| `GET` 根路径 | 配置键和可选 `clientId` | `{namespaceId,group,key,format,content,revision,modifiedAt}` |
+| `PUT` 根路径 | 配置键、`content`、可选 `format` 和 `expectedRevision` | 发布后的稳定版 |
+| `DELETE` 根路径 | 查询参数为配置键、可选 `expectedRevision` | 204 |
+| `POST /watch` | `{items:[{key,namespaceId,group,revision}],timeoutMs,clientId}` | `{changes}`，1 到 256 项，最长等待 30 秒 |
+| `GET /history` | 配置键 | `{items}`，按修订倒序列出正文，忽略删除标记 |
+| `POST /restore` | 配置键、`revision`、`expectedRevision` | 恢复后的稳定版 |
+| `POST /releases` | 配置键、`expectedRevision`、正文和格式或 `delete:true`，可选 `percentage` | 含申请编号和正文的申请详情 |
+| `GET /releases` | `namespaceId`，可选 `before` 为上一页末项编号 | `{items}`，按编号倒序，最多 50 项，无正文 |
+| `GET /releases/{id}` | `namespaceId` | 含正文的申请详情 |
+| `POST /releases/{id}/{action}` | 查询参数 `namespaceId`，无请求体。操作见审批表 | 更新后的申请详情 |
+| `GET /export` | `namespaceId`、`group`、`key`、`page`、`pageSize` | `{namespaceId,items}`，默认每页 100 项 |
+| `POST /import` | `{namespaceId,items:[{key,group,format,content,expectedRevision}]}` | `{imported}` |
+
+正文允许空字符串，不允许空字符。`json` 按严格 JSON 解析并拒绝重复属性。`yaml` 使用事件流检查语法，集合深度上限 64 层。`xml` 必须为完整文档，禁用 DTD。`properties` 检查 Unicode 转义。`text` 与 `html` 作为原始文本处理。解析后保留原始换行和空白。业务字段类型、必填字段和取值范围由消费方验证。
+
+## 存储密钥和轮换
+
+`Orbit__ConfigKeys` 接受逗号分隔的 Base64 密钥，每个解码后必须恰好 32 字节。第一项用于新写入，其余用于旧数据解密。推荐由部署系统的密钥管理服务注入。未配置时新库默认明文。启用后，稳定版、历史和审批正文均使用 AES-256-GCM 存储，数据库只保留密钥指纹及解密所需的随机 nonce 和认证标签。
+
+1. 先备份数据库与原密钥，暂停写入并停止使用旧密钥配置的节点。不要在服务中同时使用两个不同顺序的密钥环。
+2. 首次加密时只提供新密钥。轮换时将新密钥放在旧密钥之前，如 `Orbit__ConfigKeys="$newKey,$oldKey"`。先启动一个节点，等待 `/health` 返回 200。启动迁移仅处理本节点所在服务端集群，每批最多 32 条，在迁移事务内重写未使用首密钥的记录。
+3. 核对旧版本、待审申请和当前值均可读取，修订号未变。共享数据库的其他集群也需分别完成迁移。启用跨集群管理时，所有入口应可读取目标集群的密钥。
+4. 其他节点使用同一密钥环启动。迁移完成且确认无旧写入方后，从在线配置移除旧密钥。旧备份仍需要旧密钥，将两者分开保管。密钥缺失时恢复原密钥环后再启动。
+
+加密覆盖当前业务表的正文。命名空间、分组、键名、审批人、审计和时间仍可见。0.1 遗留的 `revisions` 表、数据库日志、备份、导出文件和 SDK 本地快照应分别管理。启用加密不会擦除这些副本，也不能替代传输加密和逐键授权。
+
+## 回归验证
+
+```bash
+dotnet restore Orbit.slnx --locked-mode -m:1
+dotnet build Orbit.slnx --no-restore -c Release -m:1
+dotnet test tests/Orbit.UnitTests --no-build -c Release --filter FullyQualifiedName~Configuration
+python3 -B tests/releases.py
+```
+
+[真实进程测试](../tests/releases.py) 覆盖双节点同时审批、灰度命中、撤销与放量、版本冲突、权限过滤、批量事务回滚、删除找回、存量加密、密钥轮换与密文完整性。默认使用临时 SQLite。显式选择外部测试库时略过直接检查 SQLite 文件的用例。

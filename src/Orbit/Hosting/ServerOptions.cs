@@ -76,6 +76,7 @@ public sealed class ServerOptions
             Database = db, Urls = urls, Access = access, AllowRemote = remote,
             KeyDirectory = section["KeyDirectory"] is { Length: > 0 } path ? SafeDirectory(path) : null,
             Server = new(cluster, node, address, version, db.Engine.ToString(), mode == "standalone", lease, beat, timeout)
+            { RequireApproval = section.GetValue<bool>("RequireApproval") }
         };
     }
 

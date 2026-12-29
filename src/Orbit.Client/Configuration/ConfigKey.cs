@@ -15,10 +15,10 @@ public sealed record ConfigKey(string Key, string NamespaceId = "public", string
         ArgumentException.ThrowIfNullOrWhiteSpace(Group);
     }
 
-    internal string Query(string path, long? expectedRevision = null)
+    internal string Query(string path, long? expectedRevision = null, string? clientId = null)
     {
         Validate();
         return ApiRoute.Query(path, ("namespaceId", NamespaceId), ("group", Group), ("key", Key),
-            ("expectedRevision", expectedRevision));
+            ("expectedRevision", expectedRevision), ("clientId", clientId));
     }
 }

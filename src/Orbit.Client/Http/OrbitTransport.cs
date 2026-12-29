@@ -1,15 +1,20 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.ExceptionServices;
+using Orbit.Client.Snapshots;
 
 namespace Orbit.Client.Http;
 
 /// <summary>统一处理 HTTP 请求编码、令牌附加和节点切换，不解析具体业务接口。</summary>
-internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints, string? token)
+internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints, string? token,
+    string? expectedClusterId, SnapshotOptions? snapshots)
 {
     private readonly HttpClient _http = http ?? throw new ArgumentNullException(nameof(http));
     private readonly Uri[] _nodes = Validate(endpoints);
     private readonly AuthenticationHeaderValue? _auth = string.IsNullOrEmpty(token)
         ? null : new AuthenticationHeaderValue("Bearer", token);
+    private readonly SnapshotStore? _snapshots = snapshots is null ? null : new(snapshots, expectedClusterId!, token);
+
     // 并发调用共享最近成功的节点索引。每次调用在第一次尝试前读取一次。
     private int _preferred;
 
@@ -31,6 +36,17 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
     internal Task<T> SendAsync<T>(HttpMethod method, string path, object payload, CancellationToken ct) =>
         ExecuteAsync(method, path, JsonProtocol.Encode(payload), JsonProtocol.Decode<T>, ct);
 
+    // 离线数据只能由带来源标志的显式读取接口返回，普通读取始终走网络。
+    internal async Task<ReadResult<T>> ReadAsync<T>(string path, Func<Task<T>> fetch, CancellationToken ct)
+    {
+        if (_snapshots is not null)
+            return await _snapshots.ReadAsync(path, fetch, ct).ConfigureAwait(false);
+        var value = await fetch().ConfigureAwait(false);
+        return new(value, DateTimeOffset.UtcNow, false);
+    }
+
+    internal void Invalidate(string path) => _snapshots?.Invalidate(path);
+
     // DELETE 成功时没有正文，不能将空内容交给 JSON 解析器。
     internal Task DeleteAsync(string path, CancellationToken ct) =>
         ExecuteAsync(HttpMethod.Delete, path, null, static _ => true, ct);
@@ -50,6 +66,7 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
         // 只重发读取和续约。即便是条件更新，前一节点也可能已提交，调用方应先核对状态。
         var canRetry = method == HttpMethod.Get || (method == HttpMethod.Post && route == ApiRoute.Heartbeat);
         var start = Volatile.Read(ref _preferred);
+        ExceptionDispatchInfo? outage = null;
         for (var attempt = 0; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
@@ -59,6 +76,28 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
             // URI 合并后再核对协议与主机端口，校验通过后才附加令牌。
             if (target.Scheme != node.Scheme || target.Authority != node.Authority || target.UserInfo.Length != 0)
                 throw new ArgumentException("请求地址超出节点范围。", nameof(path));
+            // 身份探测本身是安全读取。即使本次业务是写入，也可在写入发送前换节点。
+            if (expectedClusterId is not null)
+            {
+                try
+                {
+                    var identity = await IdentifyAsync(node, ct).ConfigureAwait(false);
+                    if (identity.ClusterId != expectedClusterId)
+                    {
+                        if (attempt + 1 < _nodes.Length) continue;
+                        // 其他集群的节点不参与故障判断。保留本集群的临时错误供续约和订阅重连。
+                        outage?.Throw();
+                        throw new InvalidDataException("没有可用的同集群节点，请检查节点地址和集群标识。");
+                    }
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && IsTransient(ex))
+                {
+                    if (attempt + 1 == _nodes.Length) throw;
+                    outage = ExceptionDispatchInfo.Capture(ex);
+                    continue;
+                }
+            }
+
             using var request = new HttpRequestMessage(method, target);
             request.Headers.Authorization = _auth;
             if (body is not null)
@@ -80,13 +119,27 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
             catch (Exception ex) when (canRetry && attempt + 1 < _nodes.Length &&
                                        !ct.IsCancellationRequested && IsTransient(ex))
             {
-                // 只在仍有候选节点时继续，最后一个节点的异常直接交给调用方。
+                outage = ExceptionDispatchInfo.Capture(ex);
             }
         }
     }
 
+    private async Task<NodeIdentity> IdentifyAsync(Uri node, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(node, "/api/v1/identity"));
+        request.Headers.Authorization = _auth;
+        using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+        var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        // 旧节点缺少身份接口时，绝不能把这个 404 当成业务租约已丢失。
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new InvalidDataException("服务端不支持节点身份校验。");
+        if (!response.IsSuccessStatusCode)
+            throw new OrbitException(response.StatusCode, JsonProtocol.ErrorDetail(bytes));
+        return JsonProtocol.Decode<NodeIdentity>(bytes);
+    }
+
     // 调用方取消已在异常过滤器中排除。HttpClient 的单次超时也可能表现为取消异常。
-    private static bool IsTransient(Exception error) => error switch
+    internal static bool IsTransient(Exception error) => error switch
     {
         OperationCanceledException or TimeoutException => true,
         HttpRequestException { StatusCode: HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable

@@ -1,0 +1,95 @@
+using System.Text.Json;
+using Dapper;
+using Orbit.Application.Abstractions;
+using Orbit.Application.Clusters;
+using Orbit.Application.Identity;
+using Orbit.Domain.Common;
+using Orbit.Domain.Identity;
+using Orbit.Infrastructure.Database;
+using Orbit.Infrastructure.Persistence;
+
+namespace Orbit.Infrastructure.Identity;
+
+/// <summary>
+/// 按服务端集群隔离的身份仓储。单条查询不持有跨请求事务，变更与审计同事务提交。
+/// profile 仅存账号资料，凭据摘要单独索引，查询账号列表时不读取摘要列。
+/// </summary>
+public sealed class IdentityStore(DatabaseOptions database, Deployment server) : IIdentityStore
+{
+    private readonly SqlDialect _sql = new(database.Engine);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Account>> List(string cluster, CancellationToken ct)
+    {
+        await using var db = database.Create();
+        await db.OpenAsync(ct);
+        var rows = await db.QueryAsync<string>(new CommandDefinition(
+            "SELECT profile FROM orbit_accounts WHERE cluster_id=@cluster ORDER BY username",
+            new { cluster }, commandTimeout: 15, cancellationToken: ct));
+        return rows.Select(Read).ToArray();
+    }
+
+    /// <inheritdoc />
+    public Task<Account?> Find(string cluster, string username, CancellationToken ct) =>
+        Lookup(cluster, "username", username, ct);
+
+    /// <inheritdoc />
+    public Task<Account?> Resolve(string cluster, string digest, CancellationToken ct) =>
+        Lookup(cluster, "token_hash", digest, ct);
+
+    // 仅由上述两个方法提供固定列名。用户名、令牌摘要与集群均通过参数绑定。
+    private async Task<Account?> Lookup(string cluster, string column, string value, CancellationToken ct)
+    {
+        await using var db = database.Create();
+        await db.OpenAsync(ct);
+        var row = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
+            $"SELECT profile FROM orbit_accounts WHERE cluster_id=@cluster AND {column}=@value",
+            new { cluster, value }, commandTimeout: 15, cancellationToken: ct));
+        return row is null ? null : Read(row);
+    }
+
+    private static Account Read(string profile) => JsonSerializer.Deserialize<Account>(profile)
+        ?? throw new InvalidOperationException("无法读取账号资料。");
+
+    /// <inheritdoc />
+    public async Task Save(UserScope scope, Account account, string? expectedVersion, string? digest,
+        string action, CancellationToken ct)
+    {
+        await using var db = database.Create();
+        await db.OpenAsync(ct);
+        await using var tx = await db.BeginTransactionAsync(ct);
+        var context = new SqlSessionContext(db, tx, _sql, scope.ClusterId, true, ct);
+        // 新建时目标行尚不存在，先取得与集群管理相同的锁，确保并发创建只有一个成功。
+        await context.LockScope("");
+        if (scope.ClusterId != server.ClusterId) await new NodeRepository(context).ReadLease();
+        var args = new
+        {
+            cluster = scope.ClusterId, account.Username, stamp = account.Version,
+            profile = JsonSerializer.Serialize(account), expectedVersion,
+            // 撤销时物理清除旧摘要。占位符不可能匹配令牌的十六进制摘要。
+            digest = account.HasCredential ? digest : "-"
+        };
+        if (expectedVersion is null)
+        {
+            if (await context.Scalar<int>(
+                    "SELECT COUNT(*) FROM orbit_accounts WHERE cluster_id=@cluster AND username=@Username", args) > 0)
+                throw Fault.Conflict("该账号已存在。");
+            await context.Execute("""
+                INSERT INTO orbit_accounts(cluster_id,username,token_hash,stamp,profile)
+                VALUES(@cluster,@Username,@digest,@stamp,@profile)
+                """, args);
+        }
+        else
+        {
+            var changed = await context.Execute("""
+                UPDATE orbit_accounts SET profile=@profile, stamp=@stamp, token_hash=COALESCE(@digest,token_hash)
+                WHERE cluster_id=@cluster AND username=@Username AND stamp=@expectedVersion
+                """, args);
+            if (changed != 1) throw Fault.Conflict("账号已更新，请刷新后再操作。");
+        }
+        // 账号属于集群，管理事件统一落在 public。审计只记录账号名，不记录凭据。
+        var now = await context.Scalar<long>(_sql.Clock);
+        await new AuditRepository(context, server.NodeId).Append("public", action, account.Username, scope.Actor, now);
+        await tx.CommitAsync(ct);
+    }
+}

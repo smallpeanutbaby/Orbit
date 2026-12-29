@@ -45,4 +45,15 @@ internal sealed class NodeRepository(SqlSessionContext context)
             new { cluster = context.Cluster }) ?? throw Fault.Missing("服务端集群不存在。");
         return new LeasePolicy(row.Unhealthy, row.Expiry);
     }
+
+    /// <summary>锁内按联合主键查找目标，避免节点数增加时心跳成本线性上升。</summary>
+    internal Task<Member?> Find(string nodeId) => context.One<Member>("""
+        SELECT cluster_id AS ClusterId, node_id AS NodeId, address, version_text AS Version,
+               last_seen AS LastSeen, timeout_ms AS TimeoutMs, session_id AS SessionId
+        FROM orbit_nodes WHERE cluster_id=@cluster AND node_id=@nodeId
+        """, new { cluster = context.Cluster, nodeId });
+
+    /// <summary>调用方持有集群锁，新会话不能在判断与移除之间加入。</summary>
+    internal Task Drop(string nodeId) => context.Execute(
+        "DELETE FROM orbit_nodes WHERE cluster_id=@cluster AND node_id=@nodeId", new { cluster = context.Cluster, nodeId });
 }

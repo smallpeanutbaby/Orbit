@@ -1,17 +1,22 @@
 using System.Data.Common;
+using System.Diagnostics;
+using Orbit.Application.Operations;
 using System.Net;
 using System.Text.Json;
 
 namespace Orbit.Http;
 
 /// <summary>在路由、登录和静态资源之前统一设置响应头、执行来源检查并映射错误。</summary>
-internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settings, ILogger<RequestBoundary> log)
+internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settings, ILogger<RequestBoundary> log, RuntimeMetrics metrics)
 {
     /// <summary>按实际请求来源判断本机与同源约束。未发送响应头时才可改写错误结果。</summary>
     public async Task InvokeAsync(HttpContext context, IHostApplicationLifetime lifetime)
     {
         var req = context.Request;
         var res = context.Response;
+        var started = Stopwatch.GetTimestamp();
+        var trace = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
+        res.Headers["X-Trace-Id"] = trace;
         res.Headers.CacheControl = "no-store";
         res.Headers["X-Content-Type-Options"] = "nosniff";
         res.Headers["Referrer-Policy"] = "no-referrer";
@@ -55,8 +60,21 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
             };
             if (status >= 500)
                 log.LogError("请求 {RequestId} {Path} 失败，类型 {Type}，位置 {Stack}",
-                    context.TraceIdentifier, req.Path, error.GetType().Name, error.StackTrace);
+                    trace, req.Path, error.GetType().Name, error.StackTrace);
             await Results.Problem(detail: message, statusCode: status).ExecuteAsync(context);
+        }
+        finally
+        {
+            metrics.Count("requests");
+            if (res.StatusCode == 409) metrics.Count("conflicts");
+            if (res.StatusCode >= 500) metrics.Count("server_errors");
+            if (context.GetEndpoint() is RouteEndpoint route)
+            {
+                var template = route.RoutePattern.RawText;
+                if (template == "/api/v1/configs/watch") metrics.Watch.Record(started);
+                log.LogDebug("Trace {TraceId} {Method} {Route} {Status} {DurationMs} ms",
+                    trace, req.Method, template, res.StatusCode, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
         }
     }
 }

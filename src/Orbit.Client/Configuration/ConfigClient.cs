@@ -1,4 +1,5 @@
 using Orbit.Client.Http;
+using Orbit.Client.Snapshots;
 
 namespace Orbit.Client.Configuration;
 
@@ -6,15 +7,32 @@ namespace Orbit.Client.Configuration;
 public sealed class ConfigClient
 {
     private readonly OrbitTransport _transport;
-    internal ConfigClient(OrbitTransport transport) => _transport = transport;
+    private readonly string? _clientId;
+
+    internal ConfigClient(OrbitTransport transport, string? clientId)
+    {
+        _transport = transport;
+        _clientId = clientId?.Trim();
+        if (_clientId is not null && (_clientId.Length is 0 or > 200 || _clientId.Any(char.IsControl)))
+            throw new ArgumentException("客户端标识应为 1 到 200 个非控制字符。", nameof(clientId));
+    }
+
+    private string ReadPath(ConfigKey key) => key.Query(ApiRoute.Configs, clientId: _clientId);
 
     /// <summary>读取当前配置。键不存在时抛出状态码为 404 的 <see cref="OrbitException"/>。</summary>
     public async Task<ConfigSnapshot> GetAsync(ConfigKey key, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(key);
-        var snapshot = await _transport.GetAsync<ConfigSnapshot>(key.Query(ApiRoute.Configs), ct).ConfigureAwait(false);
+        var snapshot = await _transport.GetAsync<ConfigSnapshot>(ReadPath(key), ct).ConfigureAwait(false);
         snapshot.Verify(key);
         return snapshot;
+    }
+
+    /// <summary>优先读取远端。已启用本地快照且远端暂时不可用时，返回标有 IsStale 的旧版本。</summary>
+    public Task<ReadResult<ConfigSnapshot>> ReadAsync(ConfigKey key, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return _transport.ReadAsync(ReadPath(key), () => GetAsync(key, ct), ct);
     }
 
     /// <summary>发布配置并直接返回本次提交的快照，无需再次读取来推断版本。</summary>
@@ -32,6 +50,8 @@ public sealed class ConfigClient
         ArgumentException.ThrowIfNullOrWhiteSpace(format);
         if (expectedRevision < 0) throw new ArgumentOutOfRangeException(nameof(expectedRevision));
 
+        // 变更可能已提交而响应丢失，先弃用本地旧值，避免未来断网时读到已删除的配置。
+        _transport.Invalidate(ReadPath(key));
         var payload = new { key.NamespaceId, key.Group, key.Key, content, format, expectedRevision };
         var published = await _transport.SendAsync<ConfigSnapshot>(HttpMethod.Put, ApiRoute.Configs, payload, ct)
             .ConfigureAwait(false);
@@ -45,6 +65,7 @@ public sealed class ConfigClient
     {
         ArgumentNullException.ThrowIfNull(key);
         if (expectedRevision < 0) throw new ArgumentOutOfRangeException(nameof(expectedRevision));
+        _transport.Invalidate(ReadPath(key));
         return _transport.DeleteAsync(key.Query(ApiRoute.Configs, expectedRevision), ct);
     }
 
@@ -75,7 +96,9 @@ public sealed class ConfigClient
         }).ToArray();
         if (cursors.Length == 0) throw new ArgumentException("至少需要一个监听项。", nameof(items));
         var result = await _transport.SendAsync<WatchResult>(HttpMethod.Post, ApiRoute.Configs + "/watch",
-            new { items = cursors, timeoutMs }, ct).ConfigureAwait(false);
+            new { items = cursors, timeoutMs, clientId = _clientId }, ct).ConfigureAwait(false);
+        foreach (var change in result.Changes)
+            _transport.Invalidate(ReadPath(new(change.Key, change.NamespaceId, change.Group)));
         return result.Changes;
     }
 }

@@ -1,3 +1,5 @@
+using Orbit.Application.Naming;
+using Orbit.Application.Configuration;
 using Orbit.Application.Abstractions;
 using Orbit.Domain.Auditing;
 using Orbit.Domain.Clusters;
@@ -14,6 +16,33 @@ namespace Orbit.UnitTests.Support;
 internal sealed class TestStore : IOrbitStore, IWriteSession
 {
     // 与业务实现一样，节点和实例共享会话时间。固定起点确保测试不依赖实际运行耗时。
+    public IReleaseQueries Releases => ReleaseCommands;
+
+    /// <inheritdoc />
+    public IReleaseStore ReleaseCommands { get; } = new TestReleaseStore();
+
+    public Task<List<ConfigMetadata>> ConfigMetadata(string ns) =>
+        Task.FromResult(Versions.Values.Where(v => v.NamespaceId == ns)
+            .Select(v => new ConfigMetadata(ns, v.Group, v.Key, v.Format, v.Revision, v.ModifiedAt)).ToList());
+
+    public async Task<ConfigPage> FindConfigs(ConfigFilter filter)
+    {
+        var rows = (await ConfigMetadata(filter.NamespaceId)).Where(v => !filter.Deleted &&
+            (filter.Group is null || filter.Group == v.Group) && (filter.Key is null || v.Key.Contains(filter.Key)) &&
+            filter.Permissions.AllowsMetadata(new(v.NamespaceId, v.Group, v.Key))).OrderByDescending(v => v.Revision).ToList();
+        return new(rows.Count, rows.Skip((filter.Page - 1) * filter.PageSize).Take(filter.PageSize).ToList());
+    }
+
+    public Task<ExportPage> ExportConfigs(ConfigFilter filter)
+    {
+        var rows = Versions.Values.Where(v => v.NamespaceId == filter.NamespaceId &&
+            (filter.Group is null || filter.Group == v.Group) && (filter.Key is null || v.Key.Contains(filter.Key)) &&
+            filter.Permissions.Allows(new ConfigKey(v.NamespaceId, v.Group, v.Key)))
+            .OrderByDescending(v => v.Revision).ToList();
+        return Task.FromResult(new ExportPage(rows.Count,
+            rows.Skip((filter.Page - 1) * filter.PageSize).Take(filter.PageSize).ToList()));
+    }
+
     public long Now { get; set; } = 100_000;
     public LeasePolicy Lease { get; } = new(15_000, 30_000);
     public string Cluster { get; private set; } = "";
@@ -45,6 +74,16 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
     }
 
     // 故意保留过期行，让被测注册中心自行判断租约，避免在替身中重复实现过期规则。
+    /// <summary>用领域时钟模拟服务目录的有效期过滤与可见范围分页。</summary>
+    public Task<ServicePage> Services(ServiceFilter filter)
+    {
+        var names = Instances.Values.Where(h => h.NamespaceId == filter.NamespaceId && h.GroupName == filter.Group &&
+                h.At(Now, Lease) is not null && filter.Permissions.Allows(h.Identity().Service))
+            .Select(h => h.ServiceName).Distinct().Order(StringComparer.Ordinal).ToList();
+        return Task.FromResult(new ServicePage(names.Count,
+            names.Skip((filter.Page - 1) * filter.PageSize).Take(filter.PageSize).ToList()));
+    }
+
     public Task<Instance?> Host(InstanceKey key) => Task.FromResult(Instances.GetValueOrDefault(key));
     public Task<List<Instance>> Hosts(string ns, ServiceKey? service = null) =>
         Task.FromResult(Instances.Values.Where(h => h.NamespaceId == ns &&
@@ -63,8 +102,6 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
     }
 
     public Task<ConfigVersion?> Config(ConfigKey key) => Task.FromResult(Versions.GetValueOrDefault(key));
-    public Task<List<ConfigVersion>> Configs(string ns) =>
-        Task.FromResult(Versions.Values.Where(v => v.NamespaceId == ns).ToList());
     public Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys) =>
         Task.FromResult(keys.Where(Versions.ContainsKey).ToDictionary(k => k, k => Versions[k].Revision));
 
@@ -133,4 +170,16 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         Sweeps.Add(resetEphemeral);
         return Task.CompletedTask;
     }
+
+    public Task<Member?> Node(string nodeId) => Task.FromResult(Members.GetValueOrDefault(nodeId));
+
+    public Task DropNode(string nodeId)
+    {
+        Members.Remove(nodeId);
+        return Task.CompletedTask;
+    }
+
+    public Task<List<AuditEntry>> AuditPage(string ns, long? before, int limit) => Task.FromResult(
+        AuditLog.Where(e => e.NamespaceId == ns && (before is null || e.Id < before))
+            .OrderByDescending(e => e.Id).Take(limit).ToList());
 }

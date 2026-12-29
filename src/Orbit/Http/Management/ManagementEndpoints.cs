@@ -20,23 +20,31 @@ internal static class ManagementEndpoints
     private static async Task<IResult> Overview(HttpRequest request, ConsoleService console,
         ServerOptions options, CancellationToken ct)
     {
-        var ns = ApiInput.Namespace(request.Field("namespaceId"));
+        var permissions = request.Permissions();
+        var ns = ApiInput.Namespace(request.Field("namespaceId") ?? permissions.DefaultNamespace);
+        request.DemandNamespace(ns);
         var scope = request.Scope();
-        var snapshot = await console.Overview(scope, ns, ct);
+        var compact = request.Field("compact") switch
+        {
+            null or "false" => false,
+            "true" => true,
+            _ => throw Fault.Invalid("compact 只能为 true 或 false。")
+        };
+        var snapshot = await console.Overview(scope, ns, permissions, ct, compact);
         var server = options.Server;
         return Results.Ok(new
         {
             scope.ClusterId, server.NodeId, server.Provider, server.Version, snapshot.Nodes,
             namespaceId = ns, namespaces = snapshot.Spaces.Select(x => x.NamespaceId),
             namespaceDetails = snapshot.Spaces, instances = snapshot.Instances.Select(InstanceView.From),
-            snapshot.Configs, snapshot.Events, role = scope.Actor, username = scope.Actor,
+            snapshot.Configs, snapshot.Events, permissions.Role, permissions.Grants, username = scope.Actor,
             authEnabled = options.Access.Enabled
         });
     }
 
     private static async Task<IResult> Clusters(HttpRequest request, ClusterManager manager,
         ServerOptions options, CancellationToken ct) =>
-        Results.Ok(await manager.Clusters(options.Access.Enabled && request.Scope().Actor == "admin", ct));
+        Results.Ok(await manager.Clusters(options.Access.Enabled && request.Permissions().Role == "admin", ct));
 
     private static async Task<IResult> SaveSpace(HttpRequest request, NamespaceService spaces, CancellationToken ct)
     {

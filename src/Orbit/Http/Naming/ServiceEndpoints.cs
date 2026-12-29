@@ -14,6 +14,7 @@ internal static class ServiceEndpoints
     private static async Task<IResult> Discover(HttpRequest request, Registry registry, CancellationToken ct)
     {
         var key = InstanceAddress.ForService(request.Field("namespaceId"), request.Field("group"), request.Field("service"));
+        request.Demand(key);
         var zones = (request.Field("zones") ?? "").Split(',',
             StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
         if (!bool.TryParse(request.Field("availableOnly") ?? "false", out var available))
@@ -26,8 +27,10 @@ internal static class ServiceEndpoints
     {
         var page = request.PageField("page", 1, 1_000_000);
         var size = request.PageField("pageSize", 20, 1000);
-        var names = await registry.Services(request.Scope(), ApiInput.Namespace(request.Field("namespaceId")),
-            ApiInput.Group(request.Field("group")), ct);
-        return Results.Ok(new { total = names.Length, items = names.Skip((page - 1) * size).Take(size) });
+        var ns = ApiInput.Namespace(request.Field("namespaceId"));
+        var group = ApiInput.Group(request.Field("group"));
+        request.DemandServices(ns, group);
+        var filter = new ServiceFilter(ns, group, page, size, request.Permissions());
+        return Results.Ok(await registry.Services(request.Scope(), filter, ct));
     }
 }

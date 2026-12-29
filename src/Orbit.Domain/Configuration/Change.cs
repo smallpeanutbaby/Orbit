@@ -22,8 +22,7 @@ public sealed record Change(
         // 按编码后的字节计数，同样的字符数在不同语言下占用的存储空间不同。
         if (Encoding.UTF8.GetByteCount(Content) > 262144)
             throw new Fault(Failure.TooLarge, "配置不能超过 256 KiB。");
-        if (Format is not ("text" or "json" or "properties" or "yaml" or "xml" or "html"))
-            throw Fault.Invalid("不支持此配置类型。");
+        ConfigSyntax.Validate(Format, Content);
         return current?.Content != Content || current.Format != Format;
     }
 }

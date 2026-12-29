@@ -123,3 +123,134 @@ test('登录失败留在表单内，读取快照时会话过期触发重新登�
   await assert.rejects(api.overview('public'),{status:401});
   assert.equal(state.expired,true);
 });
+
+test('首次读取由服务端选择授权范围，分页审计保留命名空间和数字游标', async () => {
+  const {api,calls} = fixture(Response.json({namespaceId:'dev'}), Response.json({items:[]}),
+    Response.json({items:[]}), Response.json({}), empty());
+  const scope = await api.overview();
+  await api.audit(scope.namespaceId);
+  await api.audit(scope.namespaceId,49);
+  await api.alerts();
+  await api.retire('edge-1');
+  assert.deepEqual(calls.map(c => [c.method,c.path,c.query]), [
+    ['GET','/api/v1/overview',{}],
+    ['GET','/api/v1/audit',{namespaceId:'dev',pageSize:'50'}],
+    ['GET','/api/v1/audit',{namespaceId:'dev',pageSize:'50',before:'49'}],
+    ['GET','/api/v1/alerts',{}],
+    ['DELETE','/api/v1/nodes',{nodeId:'edge-1'}]
+  ]);
+});
+
+test('账号更改以版本为条件，轮换和撤销时不重发凭据', async () => {
+  const profile = {username:'svc-api',kind:'service',version:7,hasCredential:true,
+    grants:[{namespaceId:'ops',resource:'config',group:'*',name:'api',access:'read'}]};
+  const {api,calls} = fixture(Response.json({account:profile,token:'once'}),Response.json(profile),
+    Response.json({}),Response.json(profile));
+  const issued = await api.createAccount(profile);
+  assert.equal(issued.token,'once');
+  await api.updateAccount(profile,false,profile.grants);
+  await api.rotate(profile);
+  await api.revoke(profile);
+  assert.deepEqual(calls.map(c => [c.method,c.path,c.body]), [
+    ['POST','/api/v1/accounts',{username:'svc-api',kind:'service',grants:profile.grants}],
+    ['PUT','/api/v1/accounts/svc-api',{version:7,grants:profile.grants,enabled:false}],
+    ['POST','/api/v1/accounts/svc-api/rotate',{version:7}],
+    ['POST','/api/v1/accounts/svc-api/revoke',{version:7}]
+  ]);
+});
+
+test('申请保留原始正文、比例和基线，删除申请省略正文，审批参数通过查询串传递', async () => {
+  const config = {...key,format:'text',content:'hello\r\n',revision:8};
+  const {api,calls} = fixture(Response.json(config),Response.json({}),Response.json({}),Response.json({}));
+  await api.config(config);
+  await api.propose(config,8,10);
+  await api.propose(config,8,100,true);
+  await api.decide({namespaceId:'lab',id:20}, 'promote');
+  assert.deepEqual(calls[0].query,key);
+  assert.deepEqual(calls[1].body,{...key,format:'text',content:'hello\r\n',expectedRevision:8,percentage:10,delete:false});
+  assert.deepEqual(calls[2].body,{...key,format:'text',expectedRevision:8,percentage:100,delete:true});
+  assert.equal(calls[3].method,'POST');
+  assert.equal(calls[3].path,'/api/v1/configs/releases/20/promote');
+  assert.deepEqual(calls[3].query,{namespaceId:'lab'});
+  assert.equal(calls[3].body,undefined);
+});
+
+test('导入仅使用选定的目标空间，回收站找回要求当前键不存在', async () => {
+  const items = [{group:'core',key:'yaml',content:'',format:'text',expectedRevision:0}];
+  const {api,calls} = fixture(Response.json({namespaceId:'from',items},{headers:{'X-Orbit-Total':'242'}}),
+    Response.json({imported:1}),Response.json({}),Response.json({}));
+  const output = await api.exportPage('from',3);
+  assert.equal(output.total,242);
+  await api.importConfigs('to',output.items);
+  await api.archive('to',1);
+  await api.restore(key,12,0);
+  assert.deepEqual(calls[0].query,{namespaceId:'from',page:'3',pageSize:'100'});
+  assert.deepEqual(calls[1].body,{namespaceId:'to',items});
+  assert.deepEqual(calls[2].query,{namespaceId:'to',page:'1',pageSize:'50',deleted:'true'});
+  assert.deepEqual(calls[3].body,{...key,expectedRevision:0,revision:12});
+});
+
+const {hasAccess,pageVisible,releaseActions} = require('../src/Orbit/wwwroot/access.js');
+
+test('跨资源授权按目标判断，元数据账号不显示配置正文和高权限导航', () => {
+  const user = {username:'ops',role:'writer',namespaceId:'lab',grants:[
+    {namespaceId:'lab',resource:'config',group:'core',name:'*',access:'metadata'},
+    {namespaceId:'lab',resource:'service',group:'*',name:'orders',access:'write'},
+    {namespaceId:'prod',resource:'config',group:'*',name:'*',access:'write'}
+  ]};
+  assert.equal(pageVisible(user,'configs'),true);
+  for (const page of ['accounts','nodes','events','releases','archive']) assert.equal(pageVisible(user,page),false);
+  assert.equal(hasAccess(user,'config','read',key),false);
+  assert.equal(hasAccess(user,'config','write',key),false);
+  assert.equal(hasAccess(user,'service','write',instance),true);
+  assert.equal(hasAccess(user,'service','write',{...instance,service:'another'}),false);
+  assert.equal(hasAccess(user,'config','write',{...key,namespaceId:'prod'}),true);
+  assert.equal(pageVisible({role:'admin',authEnabled:false},'accounts'),false);
+  assert.equal(pageVisible({role:'admin',authEnabled:true},'accounts'),true);
+});
+
+test('发布审批排除作者和已结束的申请，灰度审核人允许全量发布和撤销', () => {
+  const admin = {role:'admin',username:'admin'};
+  const release = {author:'writer',status:'pending'};
+  assert.deepEqual(releaseActions(admin,release),['approve','reject']);
+  assert.deepEqual(releaseActions(admin,{...release,author:'admin'}),['cancel']);
+  assert.deepEqual(releaseActions(admin,{...release,status:'canary',reviewer:'admin'}),['promote','cancel']);
+  assert.deepEqual(releaseActions(admin,{...release,status:'published'}),[]);
+});
+
+test('强制审批时由可写成员发起申请，管理员仅负责复核', () => {
+  const {maySubmitConfig} = require('../src/Orbit/wwwroot/access.js');
+  assert.equal(maySubmitConfig({role:'admin',requireApproval:true}),false);
+  assert.equal(maySubmitConfig({role:'writer',requireApproval:true}),true);
+  assert.equal(maySubmitConfig({role:'reader',requireApproval:false}),false);
+  assert.equal(maySubmitConfig({role:'admin',requireApproval:false}),true);
+});
+
+const {fetchCatalog} = require('../src/Orbit/wwwroot/catalog.js');
+
+test('精简概览保留账号默认空间，目录按精确分组和键名子串请求服务端分页', async () => {
+  const {api,calls} = fixture(Response.json({namespaceId:'lab'}),Response.json({items:[key],total:16}));
+  const scope = await api.overview(undefined,true);
+  const result = await fetchCatalog(api,scope.namespaceId,1,' core ',' & 费率 ',() => true);
+  assert.deepEqual(calls[0].query,{compact:'true'});
+  assert.equal(calls[1].path,'/api/v1/configs/list');
+  assert.deepEqual(calls[1].query,{namespaceId:'lab',page:'2',pageSize:'15',group:'core',key:'& 费率'});
+  assert.deepEqual(result,{items:[key],total:16,totalPages:2,index:1});
+});
+
+test('删除末页最后一项后自动回到有效页，空筛选字段不会发送', async () => {
+  const {api,calls} = fixture(Response.json({items:[],total:1}),Response.json({items:[key],total:1}));
+  const current = await fetchCatalog(api,'lab',1,'',' ',() => true);
+  assert.equal(current.index,0);
+  assert.deepEqual(current.items,[key]);
+  assert.deepEqual(calls.map(c => c.query),[
+    {namespaceId:'lab',page:'2',pageSize:'15'},
+    {namespaceId:'lab',page:'1',pageSize:'15'}
+  ]);
+});
+
+test('筛选请求过期时停止自动回页，避免覆盖切换后的数据', async () => {
+  const {api,calls} = fixture(Response.json({items:[],total:1}));
+  assert.equal(await fetchCatalog(api,'lab',4,'','',() => false),null);
+  assert.equal(calls.length,1);
+});

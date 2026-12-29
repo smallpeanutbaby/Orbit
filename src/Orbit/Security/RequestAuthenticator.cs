@@ -1,0 +1,31 @@
+using Orbit.Application.Identity;
+
+namespace Orbit.Security;
+
+/// <summary>集中验证部署令牌与动态账号。浏览器会话和显式 Bearer 请求共用同一入口集群。</summary>
+internal sealed class RequestAuthenticator(ServerOptions options, IdentityService identities)
+{
+    /// <summary>票据中用于核对令牌轮换及授权变更的版本声明。</summary>
+    internal const string VersionClaim = "orbit:version";
+
+    /// <summary>个人账号和固定角色可登录控制台。服务账号只能通过显式令牌调用。</summary>
+    internal async Task<AuthenticatedAccount?> Token(string token, bool browser, CancellationToken ct)
+    {
+        if (token.Length is < 24 or > 512) return null;
+        if (options.Access.Resolve(token) is { } role) return options.Access.BuiltIn(role);
+        return AuthenticatedAccount.From(await identities.Authenticate(options.Server.ClusterId, token, browser, ct));
+    }
+
+    /// <summary>每次请求重新核对版本，数据库读取失败时不沿用历史授权。</summary>
+    internal async Task<AuthenticatedAccount?> Session(HttpContext ctx)
+    {
+        if (ctx.User.Identity?.Name is not { } username || ctx.User.FindFirst(VersionClaim)?.Value is not { } version)
+            return null;
+        if (username is "admin" or "writer" or "reader")
+        {
+            var identity = options.Access.BuiltIn(username);
+            return identity?.Version == version ? identity : null;
+        }
+        return AuthenticatedAccount.From(await identities.Resume(options.Server.ClusterId, username, version, ctx.RequestAborted));
+    }
+}

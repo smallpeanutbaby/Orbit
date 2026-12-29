@@ -1,0 +1,126 @@
+"""比对 Orbit 路由与 OpenAPI 契约。基础检查仅使用标准库，安装 PyYAML 后额外验证结构。"""
+
+from pathlib import Path
+import re
+import unittest
+from xml.etree import ElementTree
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = ROOT / "src" / "Orbit"
+SPEC = (ROOT / "docs" / "openapi.yaml").read_text(encoding="utf-8")
+
+
+def registered_operations():
+    """收集当前宿主使用的静态 MapGroup 与 MapXxx 声明，展开发布申请的状态转换路由。"""
+    files = [HOST / "Program.cs", *HOST.glob("Http/**/*Endpoints.cs"), *HOST.glob("Security/*Endpoints.cs")]
+    sources = [path.read_text(encoding="utf-8-sig") for path in files]
+    groups = {"app": ""}
+    # 跨文件传递的 RouteGroupBuilder 在各模块中沿用注册变量名。
+    assignments = re.findall(r'var (\w+) = (\w+)\.MapGroup\("([^"]+)"\)', "\n".join(sources))
+    while assignments:
+        remaining = []
+        for name, parent, suffix in assignments:
+            if parent not in groups:
+                remaining.append((name, parent, suffix))
+                continue
+            target = groups[parent] + suffix
+            if name in groups and groups[name] != target:
+                raise AssertionError(f"路由组 {name} 对应多条路径，请显式扩展检查器")
+            groups[name] = target
+        if len(remaining) == len(assignments):
+            raise AssertionError(f"无法解析路由组 {remaining}")
+        assignments = remaining
+
+    route = re.compile(r'(\w+)\.Map(Get|Post|Put|Patch|Delete)\("([^"]*)"(?:\s*\+\s*(\w+))?\s*,')
+    for source in sources:
+        for parent, verb, suffix, variable in route.findall(source):
+            values = [""]
+            if variable:
+                options = re.search(r'foreach \(var ' + re.escape(variable) + r' in new\[\] \{([^}]+)\}', source)
+                if not options:
+                    raise AssertionError(f"无法展开路由变量 {variable}")
+                values = re.findall(r'"([^"]+)"', options[1])
+            for value in values:
+                yield verb.lower(), groups[parent] + suffix.replace(":long}", "}") + value
+
+
+class OpenApiTests(unittest.TestCase):
+    """编译前即可发现漏写端点、文档残留、重复标识和失效引用。"""
+
+    def test_every_method_and_path_is_documented_once(self):
+        expected = list(registered_operations())
+        documented = []
+        current = None
+        for line in SPEC.splitlines():
+            if match := re.fullmatch(r"  (/[^ ]+):", line):
+                current = match[1]
+            if match := re.fullmatch(r"    (get|post|put|patch|delete):", line):
+                documented.append((match[1], current))
+        self.assertCountEqual(documented, expected)
+        self.assertEqual(len(documented), len(set(documented)))
+        identifiers = re.findall(r"^      operationId: (\w+)$", SPEC, re.MULTILINE)
+        self.assertEqual(len(identifiers), len(documented))
+        self.assertEqual(len(set(identifiers)), len(documented))
+
+    def test_component_references_and_release_version(self):
+        version = ElementTree.parse(ROOT / "Directory.Build.props").findtext(".//Version")
+        self.assertIn(f"\n  version: {version}\n", SPEC)
+        component = None
+        declared = set()
+        for line in SPEC.split("\ncomponents:\n", 1)[1].splitlines():
+            if match := re.fullmatch(r"  (\w+):", line):
+                component = match[1]
+            if match := re.match(r"^    (\w+):", line):
+                pointer = (component, match[1])
+                self.assertNotIn(pointer, declared)
+                declared.add(pointer)
+        references = re.findall(r"#/components/(\w+)/(\w+)", SPEC)
+        self.assertGreater(len(references), 0)
+        self.assertFalse(set(references) - declared, "OpenAPI 包含失效的组件引用")
+
+    @unittest.skipUnless(yaml, "安装 PyYAML 可检查请求模型、权限声明和路径参数")
+    def test_parsed_operations_and_schemas(self):
+        doc = yaml.safe_load(SPEC)
+        schemas = doc["components"]["schemas"]
+        self.assertNotIn("content", schemas["ConfigMetadata"]["properties"])
+        self.assertNotIn("token", schemas["Account"]["properties"])
+        self.assertNotIn("content", schemas["ReleaseSummary"]["properties"])
+        self.assertEqual(schemas["Overview"]["properties"]["configs"]["items"]["$ref"],
+                         "#/components/schemas/ConfigMetadata")
+        for name, schema in schemas.items():
+            with self.subTest(schema=name):
+                self.assertFalse(set(schema.get("required", [])) - schema.get("properties", {}).keys())
+        for verb, path in registered_operations():
+            with self.subTest(method=verb, path=path):
+                section = doc["paths"][path]
+                operation = section[verb]
+                self.assertTrue(operation["summary"])
+                self.assertTrue(any(status.startswith("2") for status in operation["responses"]))
+                if path in ("/health", "/api/v1/session"):
+                    self.assertEqual(operation["security"], [])
+                else:
+                    self.assertTrue(operation.get("security", doc["security"]))
+                    self.assertIn("401", operation["responses"])
+                    self.assertIn("403", operation["responses"])
+                parameters = section.get("parameters", []) + operation.get("parameters", [])
+                names = set()
+                for parameter in parameters:
+                    if "$ref" in parameter:
+                        parameter = doc["components"]["parameters"][parameter["$ref"].split("/")[-1]]
+                    if parameter["in"] == "path":
+                        self.assertTrue(parameter["required"])
+                        names.add(parameter["name"])
+                self.assertEqual(names, set(re.findall(r"\{(\w+)\}", path)))
+                if "requestBody" in operation:
+                    ref = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+                    self.assertFalse(schemas[ref.split("/")[-1]]["additionalProperties"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

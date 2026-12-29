@@ -3,14 +3,15 @@ using Dapper;
 using Orbit.Application.Clusters;
 using Orbit.Infrastructure.Database;
 using Orbit.Infrastructure.Persistence;
+using Orbit.Infrastructure.Recovery;
 
 namespace Orbit.Infrastructure.Schema;
 
 /// <summary>启动时准备数据库结构，按需导入 0.1 版 SQLite 数据，并检查节点与集群策略是否相容。</summary>
-internal sealed class Migrator(SqlDialect sql, Deployment server)
+internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtection protection)
 {
     /// <summary>在首次接受请求前串行执行建表、旧库检查和集群登记。失败时让启动流程退出。</summary>
-    public async Task Run(DbConnection db, CancellationToken cancel)
+    public async Task Run(DbConnection db, CancellationToken cancel, bool standby = false)
     {
         var mysql = sql.Engine == Engine.MySQL;
         // SQLite 要在写事务开始前切换日志模式。MySQL 建表会隐式提交，用同一连接持有命名锁。
@@ -24,12 +25,22 @@ internal sealed class Migrator(SqlDialect sql, Deployment server)
             if (sql.Engine == Engine.PostgreSQL)
                 await db.ExecuteAsync("SELECT pg_advisory_xact_lock(70544282)", transaction: tx);
             await EnsureTables(db, tx);
+            await CheckRole(db, tx, standby);
             if (sql.Engine == Engine.SQLite)
             {
                 var context = new SqlSessionContext(db, tx!, sql, server.ClusterId, true, cancel);
                 await new LegacyImporter(context).Run();
             }
-            await RegisterCluster(db, tx);
+            var policy = ClusterProfile.Signature(server.RequireApproval, protection);
+            if (!standby) await ClusterProfile.CheckStartup(db, tx, server, policy, sql);
+            await ReleaseSchema.Run(db, tx, sql, protection, server.ClusterId, cancel);
+            await SchemaCheck.Validate(db, tx, cancel);
+            if (!standby)
+            {
+                await RegisterCluster(db, tx);
+                await ClusterProfile.Record(db, tx, server.ClusterId, policy, sql);
+            }
+            await db.ExecuteAsync(sql.InsertOnce("INSERT INTO orbit_schema(step_id) VALUES(4)", "step_id"), transaction: tx);
             if (tx is not null) await tx.CommitAsync(cancel);
         }
         finally
@@ -79,6 +90,11 @@ internal sealed class Migrator(SqlDialect sql, Deployment server)
         const string cluster = "cluster_id VARCHAR(100) NOT NULL";
         const string ns = "ns VARCHAR(200) NOT NULL";
         await Table("orbit_schema", "step_id INTEGER PRIMARY KEY");
+        if (await db.ExecuteScalarAsync<int>("SELECT COALESCE(MAX(step_id),0) FROM orbit_schema", transaction: tx) > 4)
+            throw new InvalidOperationException("数据库版本高于当前服务，请使用匹配的版本。");
+        await Table("orbit_replica", "slot_id INTEGER PRIMARY KEY, role_name VARCHAR(16) NOT NULL, source_id VARCHAR(100) NOT NULL, snapshot_at BIGINT NOT NULL");
+        await Table("orbit_profiles", $"{cluster} PRIMARY KEY, release_policy VARCHAR(40) NOT NULL");
+        await Table("orbit_accounts", $"{cluster}, username VARCHAR(64) NOT NULL, token_hash CHAR(64) NOT NULL, stamp CHAR(32) NOT NULL, profile {sql.Body} NOT NULL, PRIMARY KEY(cluster_id,username)", ("ix_accounts_token", "cluster_id,token_hash"));
         await Table("orbit_clusters", $"{cluster} PRIMARY KEY, unhealthy_ms INTEGER NOT NULL, expire_ms INTEGER NOT NULL, standalone INTEGER NOT NULL");
         // 空作用域用于节点管理，非空作用域对应单个命名空间。锁行与可删除的业务记录分开保存。
         await Table("orbit_guards", $"{cluster}, scope_id VARCHAR(200) NOT NULL, PRIMARY KEY(cluster_id,scope_id)");
@@ -106,5 +122,36 @@ internal sealed class Migrator(SqlDialect sql, Deployment server)
             target TEXT NOT NULL, actor VARCHAR(100) NOT NULL, created_at BIGINT NOT NULL, node_id VARCHAR(100) NOT NULL
             """, ("ix_events_lookup","cluster_id,ns,event_id"));
         await db.ExecuteAsync(sql.InsertOnce("INSERT INTO orbit_schema(step_id) VALUES(2)", "step_id"), transaction: tx);
+    }
+
+    /// <summary>备库必须独占全新数据库。角色在迁移锁内固定，常规启动不能接管尚未提升的数据库。</summary>
+    private async Task CheckRole(DbConnection db, DbTransaction? tx, bool standby)
+    {
+        var role = standby ? "standby" : "primary";
+        var source = server.ClusterId;
+        var existing = await db.ExecuteScalarAsync<string>(
+            "SELECT role_name FROM orbit_replica WHERE slot_id=1", transaction: tx);
+        if (existing is null)
+        {
+            if (standby && (await db.ExecuteScalarAsync<long>("SELECT COUNT(*) FROM orbit_clusters", transaction: tx) != 0
+                || sql.Engine == Engine.SQLite && await db.ExecuteScalarAsync<long>(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('instances','revisions')", transaction: tx) != 0))
+                throw new InvalidOperationException("请为备库使用空数据库。");
+            // 避免因集群登记表损坏或被清空而把有业务记录的普通数据库误判为空备库。
+            if (standby)
+            {
+                foreach (var table in SnapshotTable.Durable.Where(t => t.Name != "orbit_releases"))
+                {
+                    if (await db.ExecuteScalarAsync<int>($"SELECT 1 FROM {table.Name} LIMIT 1", transaction: tx) == 1)
+                        throw new InvalidOperationException("目标数据库已有业务记录。");
+                }
+            }
+            await db.ExecuteAsync("INSERT INTO orbit_replica(slot_id,role_name,source_id,snapshot_at) VALUES(1,@role,@source,0)",
+                new { role, source }, tx);
+            return;
+        }
+        if (existing != role || standby && source != await db.ExecuteScalarAsync<string>(
+                "SELECT source_id FROM orbit_replica WHERE slot_id=1", transaction: tx))
+            throw new InvalidOperationException("数据库角色或来源不匹配。备库需显式提升后才可对外服务。");
     }
 }

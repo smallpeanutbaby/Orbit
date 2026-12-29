@@ -20,3 +20,9 @@ artifacts/
 *.pfx
 *.key
 *.pem
+
+# 加密快照、临时写入文件及本地诊断产物
+*.orbit
+*.orbit.*.tmp
+core
+core.*

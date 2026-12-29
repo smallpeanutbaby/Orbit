@@ -3,6 +3,7 @@
 // 这里负责会话、数据和导航，editor.js 管理弹窗，views.js 负责展示。
 const byId = id => document.getElementById(id);
 const ns = byId('namespace'), group = byId('group'), search = byId('search');
+const configGroup = byId('config-group');
 const modal = byId('modal'), editor = byId('editor'), fields = byId('fields');
 // data 是当前命名空间的快照，services 是按分组和服务名归并的实例，clusters 是可见服务端集群。
 let data, services = [], clusters = [], page, requestId = 0, toastTimer;
@@ -62,11 +63,15 @@ const pages = {
   configs: ['配置中心', '管理当前命名空间的配置，查看版本差异或恢复历史内容'],
   nodes: ['集群节点', '选择服务端集群，查看节点状态与最近心跳'],
   namespaces: ['命名空间', '按环境或项目隔离当前集群内的服务与配置'],
-  events: ['操作审计', '查看当前命名空间内最近的变更记录']
+  accounts: ['账号与授权', '管理当前集群的人员、服务账号和资源权限'],
+  releases: ['发布审批', '核对申请内容与当前版本，审批灰度或全量变更'],
+  archive: ['配置回收站', '按保留的历史版本找回已删除配置'],
+  events: ['操作审计', '按时间倒序查看当前命名空间的操作记录']
 };
 // 前端权限只决定可见操作，服务端仍会独立校验每次请求。
 const isAdmin = () => data?.role === 'admin';
-const canWrite = () => isAdmin() || data?.role === 'writer';
+const writable = (kind, target) => hasAccess(data, kind, 'write', target);
+const readable = target => hasAccess(data, 'config', 'read', target);
 let pageIndex = 0, pending = false, localCluster;
 const login = byId('login'), loginForm = byId('login-form');
 // 按发送时的选择设置集群，首次请求留空，待快照返回本机所属集群。
@@ -82,10 +87,11 @@ function resetData() {
   services = [];
   expanded.clear();
   resetFilters();
+  resetRemotePage();
   byId('board').replaceChildren();
   byId('results').replaceChildren();
   document.querySelector('.stats').hidden = document.querySelector('.list').hidden = true;
-  byId('create').hidden = byId('secondary').hidden = byId('add-ns').hidden = true;
+  for (const name of ['create','secondary','add-ns','export-config','import-config']) byId(name).hidden = true;
   byId('synced').className = '';
   byId('synced').textContent = '连接中';
 }
@@ -98,10 +104,11 @@ function showLogin(message = '') {
   resetData();
   clusters = [];
   localCluster = undefined;
-  choose(ns, [['public','public']], 'public');
+  choose(ns, [['—','']], '');
   choose(cluster, [['—','']], '');
   byId('shell').hidden = byId('toast').hidden = true;
   byId('startup').hidden = true;
+  byId('auto').checked = false;
   login.hidden = false;
   loginForm.reset();
   byId('login-error').textContent = message;
@@ -140,7 +147,11 @@ byId('logout').onclick = async () => {
 // 下拉选项和管理列表来自同一份服务端快照，不能用浏览器之前选中的 ID 补写已删除的空间。
 function namespaceList(snapshot) {
   const details = new Map(snapshot.namespaceDetails.map(n => [n.namespaceId,n.description]));
-  const ids = new Set(['public', ...snapshot.namespaces, ...details.keys()]);
+  // 固定角色可以访问尚无资源且未显式创建的公共空间。动态账户只能使用授权列表。
+  const ids = new Set(snapshot.grants?.length ? [] : ['public']);
+  for (const id of [...snapshot.namespaces, ...details.keys()]) ids.add(id);
+  // 资源授权可以先于空间创建。尚无数据的授权空间仍应允许首次写入。
+  for (const grant of snapshot.grants || []) ids.add(grant.namespaceId);
   return Array.from(ids, namespaceId => ({namespaceId, description:details.get(namespaceId) || ''}));
 }
 
@@ -148,30 +159,36 @@ function namespaceList(snapshot) {
 async function refresh(force = false) {
   if (!login.hidden) return;
   const id = ++requestId;
-  const namespaceId = ns.value;
+  const namespaceId = ns.value || undefined;
   pending = true;
   byId('refresh-list').classList.add('busy');
   try {
     // 首次不指定集群，从响应记住实际接入的集群，用于识别节点列表中的“本机”。
-    const next = await api.overview(namespaceId);
+    // 已加载授权的分页视图在定时刷新时只更新当前页。手动刷新还会重新核对角色与可见空间。
+    if (!force && data && ['configs','accounts','archive','events','releases'].includes(page)) {
+      await render();
+      if (id === requestId) markSynced();
+      return;
+    }
+    const next = await api.overview(namespaceId,!['overview','services'].includes(page));
     if (id !== requestId) return;
     if (!cluster.value) localCluster = next.clusterId;
     const spaces = namespaceList(next);
     const choices = spaces.map(({namespaceId:id}) => [id,id]);
-    if (!spaces.some(space => space.namespaceId === namespaceId)) {
+    if (namespaceId && !spaces.some(space => space.namespaceId === namespaceId)) {
       // 已删除或最后一条临时数据过期。旧快照不能用于 public，先清空页面再按新范围请求。
       // 刷新期间若用户刚打开了表单，不在编辑过程中切换目标，等关闭窗口后的下一次刷新。
       if (modal.open) return;
-      choose(ns, choices, 'public');
-      toast('命名空间 ' + namespaceId + ' 已不在列表中，已切换到 public。');
-      return switchNamespace('public');
+      choose(ns, [['—','']], '');
+      toast('命名空间已移除，正在返回默认范围。');
+      return switchNamespace('');
     }
-    const inventory = await api.clusters();
+    const [inventory, identity] = await Promise.all([api.clusters(), api.identity()]);
+    next.requireApproval = identity.requireApproval;
+    next.entryCluster = identity.clusterId;
     if (id !== requestId) return;
-    byId('connection').hidden = true;
-    byId('synced').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
-    byId('synced').className = 'live';
-    const nodeViewActive = page === 'nodes' || page === 'overview';
+    markSynced();
+    const nodeViewActive = !['services','configs','namespaces'].includes(page);
     // 普通列表不展示节点心跳。仅节点状态变化时更新缓存，避免重建用户正在操作的列表。
     if (!force && data && !nodeViewActive && JSON.stringify({...next,nodes:null}) === JSON.stringify({...data,nodes:null})
         && JSON.stringify(inventory) === JSON.stringify(clusters)) {
@@ -183,7 +200,7 @@ async function refresh(force = false) {
     const ids = [...new Set([data.clusterId, ...clusters.map(c => c.clusterId)])];
     choose(cluster, ids.map(id => [id,id]), data.clusterId);
     cluster.title = '服务端集群 · ' + cluster.value;
-    choose(ns, choices, namespaceId);
+    choose(ns, choices, next.namespaceId);
     ns.title = '命名空间 · ' + ns.value;
     // 同名服务在不同分组下分别统计。用数组编码复合键，避免名称中分隔符造成歧义。
     const map = new Map();
@@ -194,7 +211,10 @@ async function refresh(force = false) {
     }
     services = Array.from(map.values());
     applyProfile();
-    render();
+    if (!pageVisible(data, page)) {
+      history.replaceState(null, '', '#overview');
+      changePage();
+    } else await render();
   } catch (error) {
     if (id !== requestId) return;
     // 同一范围内刷新失败时保留上次快照，用显式错误状态提醒数据可能已经过期。
@@ -213,6 +233,11 @@ async function refresh(force = false) {
     }
   }
 }
+function markSynced() {
+  byId('connection').hidden = true;
+  byId('synced').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  byId('synced').className = 'live';
+}
 // 把身份、版本、存储类型和命名空间总数写入固定区域，不受表格的局部筛选影响。
 function applyProfile() {
   const roles = {admin:'管理员', writer:'读写成员', reader:'只读成员'};
@@ -227,12 +252,18 @@ function applyProfile() {
   byId('healthy-count').textContent = data.instances.filter(h => h.healthy).length;
   byId('configs-count').textContent = data.configs.length;
   byId('add-ns').hidden = !isAdmin();
+  document.querySelectorAll('nav a').forEach(a => a.hidden = !pageVisible(data, a.hash.slice(1)));
+  document.querySelectorAll('.stats a').forEach(a => {
+    const allowed = pageVisible(data,a.hash.slice(1));
+    a.setAttribute('aria-disabled', String(!allowed));
+    a.tabIndex = allowed ? 0 : -1;
+  });
 }
 // 各服务端集群的命名空间集合独立，切换后先进入默认公共空间。
 function switchCluster(id) {
   cluster.value = id;
-  choose(ns, [['public','public']], 'public');
-  switchNamespace('public');
+  choose(ns, [['—','']], '');
+  switchNamespace('');
 }
 // 切换作用域时清除之前展开的实例和筛选条件。创建操作另在服务端确认成功后加入选项。
 function switchNamespace(name) {
@@ -247,10 +278,11 @@ function toggleMenu(open) {
   byId('shade').hidden = !open;
   byId('menu').setAttribute('aria-expanded', String(open));
 }
-// 导航仅改变视图，复用当前快照。未知片段回到概览，并移除上个页面的筛选。
+// 导航时按目标页面重载对应快照，防止把精简快照中的占位数组误作完整的资源统计。
 function changePage() {
   const key = location.hash.slice(1);
-  page = Object.hasOwn(pages, key) ? key : 'overview';
+  page = Object.hasOwn(pages, key) && (!data || pageVisible(data,key)) ? key : 'overview';
+  resetRemotePage();
   const [title,subtitle] = pages[page];
   document.title = 'Orbit · ' + title;
   byId('heading').textContent = title;
@@ -260,17 +292,20 @@ function changePage() {
     else a.removeAttribute('aria-current');
   });
   toggleMenu(false);
-  resetFilters();
-  render();
+  if (data || pending) {
+    resetData();
+    refresh(true);
+  }
   window.scrollTo(0, 0);
 }
 
 // 清空当前视图的各项筛选并重置到第一页。
 function resetFilters() {
+  invalidateCatalog();
   pageIndex = 0;
-  search.value = group.value = zone.value = healthFilter.value = '';
+  search.value = group.value = configGroup.value = zone.value = healthFilter.value = '';
 }
-// 输入或切换条件后从第一页展示匹配结果，无需重新请求全部数据。
+// 服务及空间列表本地筛选，配置键与分组由服务端筛选并分页。
 function updateList() {
   pageIndex = 0;
   if (data) renderList();
@@ -279,11 +314,14 @@ function updateList() {
 const create = () => {
   if (page === 'namespaces') return namespaceDialog();
   if (page === 'configs') return configDialog();
+  if (page === 'accounts') return accountDialog();
   register();
 };
 // 静态元素只绑定一次事件，列表内的动态按钮由各行的渲染函数绑定。
 byId('create').onclick = create;
 byId('secondary').onclick = () => configDialog();
+byId('export-config').onclick = () => exportDialog();
+byId('import-config').onclick = () => importDialog();
 byId('add-ns').onclick = () => namespaceDialog();
 byId('menu').onclick = () => toggleMenu(true);
 byId('close-menu').onclick = byId('shade').onclick = () => toggleMenu(false);
@@ -293,7 +331,9 @@ byId('sidebar').addEventListener('click', e => { if (e.target.closest('a')) togg
 window.addEventListener('keydown', e => { if (e.key === 'Escape') toggleMenu(false); });
 ns.onchange = () => switchNamespace(ns.value);
 cluster.onchange = () => switchCluster(cluster.value);
-search.oninput = group.onchange = zone.onchange = healthFilter.onchange = updateList;
+group.onchange = zone.onchange = healthFilter.onchange = updateList;
+search.oninput = configGroup.oninput = () => page === 'configs' ? scheduleCatalog() : updateList();
+byId('auto').onchange = () => { if (byId('auto').checked && !pending) refresh(); };
 window.addEventListener('hashchange', changePage);
 // 页面脚本均就绪后再启动。后台标签页、未关闭的弹窗和未结束的刷新会暂停自动轮询。
 window.addEventListener('DOMContentLoaded', () => {

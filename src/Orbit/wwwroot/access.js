@@ -1,0 +1,51 @@
+'use strict';
+
+// 空规则代表部署角色。动态账号只匹配当前空间的授权，多条规则取并集。
+// 未指定分组或名称时用于判断是否展示资源入口，实际提交仍须按目标精确匹配。
+function hasAccess(profile, resource, access, target = {}) {
+  if (!profile) return false;
+  if (!profile.grants?.length)
+    return access !== 'write' || profile.role === 'admin' || profile.role === 'writer';
+  const levels = {metadata: 1, read: 2, write: 3};
+  const name = resource === 'service' ? target.service ?? target.name : target.key;
+  return profile.grants.some(rule =>
+    rule.namespaceId === (target.namespaceId ?? profile.namespaceId) &&
+    rule.resource === resource && levels[rule.access] >= levels[access] &&
+    (!target.group || rule.group === '*' || rule.group === target.group) &&
+    (!name || rule.name === '*' || rule.name === name));
+}
+
+// 后端独立校验所有请求。这些约束只控制导航可见性和客户端交互提示。
+function pageVisible(profile, page) {
+  if (!profile) return false;
+  switch (page) {
+    case 'accounts': return profile.authEnabled === true && profile.role === 'admin';
+    case 'nodes':
+    case 'events': return profile.role === 'admin';
+    case 'services': return hasAccess(profile, 'service', 'read');
+    case 'configs': return hasAccess(profile, 'config', 'metadata');
+    case 'releases':
+    case 'archive': return hasAccess(profile, 'config', 'read');
+    default: return true;
+  }
+}
+
+// 只有部署账号 admin 能审批。强制复核时，由另一个有写权限的成员提交，避免管理员自审。
+function maySubmitConfig(profile, target) {
+  return hasAccess(profile, 'config', 'write', target) && !(profile.requireApproval && profile.role === 'admin');
+}
+
+// 可见操作与申请状态共同决定按钮。提交者不能批准自己的申请。
+function releaseActions(profile, release) {
+  const actions = [];
+  const pending = release.status === 'pending', canary = release.status === 'canary';
+  if (profile.role === 'admin' && profile.username !== release.author) {
+    if (pending) actions.push('approve', 'reject');
+    if (canary) actions.push('promote');
+  }
+  if ((pending || canary) && (profile.username === release.author || profile.username === release.reviewer))
+    actions.push('cancel');
+  return actions;
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {hasAccess, pageVisible, releaseActions, maySubmitConfig};

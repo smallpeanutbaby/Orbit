@@ -1,0 +1,27 @@
+groups:
+  - name: orbit
+    rules:
+      - alert: OrbitEndpointDown
+        expr: up{job="orbit"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "无法抓取 {{ $labels.instance }}，检查节点和采集授权"
+      - alert: OrbitLeaseFailure
+        expr: orbit_ready{job="orbit"} == 0 or increase(orbit_renewal_failures_total{job="orbit"}[5m]) >= 3
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} 续约异常，核对数据库和集群租约"
+      - alert: OrbitActiveFault
+        expr: orbit_alerts{job="orbit"} > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }} 有活动告警，查看控制台入口告警"
+      - alert: OrbitSlowDatabase
+        expr: histogram_quantile(0.95, sum by (instance, le) (rate(orbit_database_seconds_bucket{job="orbit"}[5m]))) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }} 近五分钟数据库事务 P95 持续超过 500 毫秒"

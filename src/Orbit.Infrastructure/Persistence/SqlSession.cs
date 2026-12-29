@@ -1,3 +1,5 @@
+using Orbit.Application.Naming;
+using Orbit.Application.Configuration;
 using Orbit.Application.Abstractions;
 using Orbit.Application.Clusters;
 using Orbit.Domain.Auditing;
@@ -14,6 +16,21 @@ namespace Orbit.Infrastructure.Persistence;
 /// </summary>
 internal sealed class SqlSession : IWriteSession
 {
+    /// <inheritdoc />
+    public IReleaseQueries Releases => ReleaseCommands;
+
+    /// <inheritdoc />
+    public IReleaseStore ReleaseCommands { get; }
+
+    /// <inheritdoc />
+    public Task<List<ConfigMetadata>> ConfigMetadata(string ns) => _configs.Metadata(ns);
+
+    /// <inheritdoc />
+    public Task<ConfigPage> FindConfigs(ConfigFilter filter) => _configs.Search(filter);
+
+    /// <inheritdoc />
+    public Task<ExportPage> ExportConfigs(ConfigFilter filter) => _configs.Export(filter);
+
     private readonly InstanceRepository _instances;
     private readonly ConfigRepository _configs;
     private readonly NodeRepository _nodes;
@@ -36,6 +53,7 @@ internal sealed class SqlSession : IWriteSession
         Lease = lease;
         _instances = new(context);
         _configs = new(context);
+        ReleaseCommands = new ReleaseRepository(context);
         _nodes = nodes;
         _spaces = new(context);
         _audit = new(context, source);
@@ -46,9 +64,13 @@ internal sealed class SqlSession : IWriteSession
     {
         var now = await context.Scalar<long>(context.Dialect.Clock);
         var nodes = new NodeRepository(context);
-        var lease = context.Cluster == server.ClusterId ? server.Lease : await nodes.ReadLease();
+        var lease = context.Cluster == server.ClusterId && !context.ClusterLocked
+            ? server.Lease : await nodes.ReadLease();
         return new SqlSession(context, nodes, server.NodeId, now, lease);
     }
+
+    /// <inheritdoc />
+    public Task<ServicePage> Services(ServiceFilter filter) => _instances.Services(filter, ExpiryCutoff);
 
     /// <inheritdoc />
     public Task<Instance?> Host(InstanceKey key) => _instances.Find(key);
@@ -65,8 +87,6 @@ internal sealed class SqlSession : IWriteSession
     /// <inheritdoc />
     public Task<ConfigVersion?> Config(ConfigKey key) => _configs.Current(key);
 
-    /// <inheritdoc />
-    public Task<List<ConfigVersion>> Configs(string ns) => _configs.List(ns);
 
     /// <inheritdoc />
     public Task<List<ConfigVersion>> History(ConfigKey key) => _configs.History(key);
@@ -111,4 +131,13 @@ internal sealed class SqlSession : IWriteSession
         await _instances.RemoveExpired(resetEphemeral ? long.MaxValue : ExpiryCutoff);
         await _audit.RemoveBefore(Now - 30L * 86400000);
     }
+
+    /// <inheritdoc />
+    public Task<Member?> Node(string nodeId) => _nodes.Find(nodeId);
+
+    /// <inheritdoc />
+    public Task DropNode(string nodeId) => _nodes.Drop(nodeId);
+
+    /// <inheritdoc />
+    public Task<List<AuditEntry>> AuditPage(string ns, long? before, int limit) => _audit.Page(ns, before, limit);
 }

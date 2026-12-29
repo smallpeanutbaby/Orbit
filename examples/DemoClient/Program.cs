@@ -11,7 +11,8 @@ using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = fals
 var endpoints = (Environment.GetEnvironmentVariable("ORBIT_URL") ?? "http://127.0.0.1:8848")
     .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
     .Select(value => new Uri(value)).ToArray();
-var client = new OrbitClient(http, endpoints, Environment.GetEnvironmentVariable("ORBIT_TOKEN"));
+var client = new OrbitClient(http, endpoints, Environment.GetEnvironmentVariable("ORBIT_TOKEN"),
+    expectedClusterId: Environment.GetEnvironmentVariable("ORBIT_CLUSTER_ID"));
 // Ctrl+C 中止等待，已发出的请求按自身超时收尾，再进入 finally 清理。
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
@@ -24,6 +25,12 @@ var registration = new DemoRegistration(client, ns);
 var configuration = new DemoConfiguration(client, ns);
 try
 {
+    if (args.Contains("--managed"))
+    {
+        await registration.RunManagedAsync(stop.Token);
+        return;
+    }
+
     await registration.RegisterAsync();
     await configuration.PublishAsync();
     if (watch) Console.WriteLine("正在持续发送心跳，按 Ctrl+C 注销并退出。");

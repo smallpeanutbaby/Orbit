@@ -1,0 +1,22 @@
+using Orbit.Application.Abstractions;
+using Orbit.Domain.Identity;
+
+namespace Orbit.Application.Identity;
+
+/// <summary>身份仓储的查询和原子写入契约。调用边界只传递凭据摘要。</summary>
+public interface IIdentityStore
+{
+    /// <summary>读取指定集群的全部账号资料，不包含令牌摘要。</summary>
+    Task<IReadOnlyList<Account>> List(string cluster, CancellationToken ct);
+
+    /// <summary>按账号名读取当前授权与会话版本。</summary>
+    Task<Account?> Find(string cluster, string username, CancellationToken ct);
+
+    /// <summary>在当前入口集群内查找凭据对应的账号。</summary>
+    Task<Account?> Resolve(string cluster, string digest, CancellationToken ct);
+
+    /// <summary>
+    /// 原子写入账号与审计。期望版本为空时只允许新建，摘要为空时按账号状态保留或撤销凭据。
+    /// </summary>
+    Task Save(UserScope scope, Account account, string? expectedVersion, string? digest, string action, CancellationToken ct);
+}

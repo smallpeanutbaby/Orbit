@@ -1,3 +1,4 @@
+using Orbit.Application.Naming;
 using Orbit.Domain.Naming;
 
 namespace Orbit.Application.Abstractions;
@@ -5,6 +6,9 @@ namespace Orbit.Application.Abstractions;
 /// <summary>返回存储中的实例原始状态，调用方负责按当前时间过滤过期记录。</summary>
 public interface IInstanceQueries
 {
+    /// <summary>在当前会话内按授权、分组和租约过滤服务，去重后返回总数与指定页。</summary>
+    Task<ServicePage> Services(ServiceFilter filter);
+
     /// <summary>按完整键查询单个端点，写事务还要防止并发修改同一实例。</summary>
     Task<Instance?> Host(InstanceKey key);
 

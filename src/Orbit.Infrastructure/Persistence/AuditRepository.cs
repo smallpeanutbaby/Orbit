@@ -12,10 +12,19 @@ internal sealed class AuditRepository(SqlSessionContext context, string sourceNo
         """, new { cluster = context.Cluster, ns, action, target, actor, now, node = sourceNode });
 
     /// <summary>按事件号倒序读取命名空间最近 100 条事件，供控制台概览使用。</summary>
-    public Task<List<AuditEntry>> Recent(string ns) => context.Query<AuditEntry>("""
-        SELECT event_id AS Id,ns AS NamespaceId,event_name AS Action,target,actor,created_at AS CreatedAt,
-        node_id AS NodeId FROM orbit_events WHERE cluster_id=@cluster AND ns=@ns ORDER BY event_id DESC LIMIT 100
-        """, new { cluster = context.Cluster, ns });
+    public Task<List<AuditEntry>> Recent(string ns) => Page(ns, null, 100);
+
+    /// <summary>事件号严格递减。新记录不会把已浏览的事件挤进下一页。</summary>
+    public Task<List<AuditEntry>> Page(string ns, long? before, int limit)
+    {
+        const string query = """
+            SELECT event_id AS Id,ns AS NamespaceId,event_name AS Action,target,actor,created_at AS CreatedAt,
+            node_id AS NodeId FROM orbit_events WHERE cluster_id=@cluster AND ns=@ns
+            """;
+        var filter = before.HasValue ? " AND event_id < @before" : "";
+        return context.Query<AuditEntry>(query + filter + " ORDER BY event_id DESC LIMIT @limit",
+            new { cluster = context.Cluster, ns, before, limit });
+    }
 
     /// <summary>按目标集群删除早于保留边界的审计记录。</summary>
     public Task RemoveBefore(long cutoff) =>

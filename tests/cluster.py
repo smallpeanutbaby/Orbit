@@ -37,7 +37,7 @@ class Node:
         self.proc = None
 
     # 隔离应用环境并为每个节点选择回环端口，显式测试库配置优先。
-    def start(self):
+    def start(self, **settings):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.base = f"http://127.0.0.1:{sock.getsockname()[1]}"
@@ -51,6 +51,7 @@ class Node:
                    Orbit__NodeTimeoutMs="3000", Orbit__UnhealthyAfterMs="1800",
                    Orbit__ExpireAfterMs="4500", Orbit__AdminToken=ADMIN,
                    Orbit__WriterToken=WRITER, Orbit__ReaderToken=READER)
+        env.update(settings)
         self.proc = subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DLL)],
                                      cwd=PROJECT, env=env, stdout=subprocess.DEVNULL)
         deadline = time.monotonic() + 25

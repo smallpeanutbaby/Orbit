@@ -17,7 +17,9 @@ internal static class InstanceEndpoints
 
     private static async Task<IResult> Get(HttpRequest request, Registry registry, CancellationToken ct)
     {
-        var host = await registry.Get(request.Scope(), InstanceAddress.FromQuery(request), ct);
+        var key = InstanceAddress.FromQuery(request);
+        request.Demand(key.Service);
+        var host = await registry.Get(request.Scope(), key, ct);
         return Results.Ok(InstanceView.From(host));
     }
 
@@ -25,21 +27,27 @@ internal static class InstanceEndpoints
     {
         var body = await request.Body<InstanceCommand>();
         var update = HttpMethods.IsPatch(request.Method);
-        var host = await registry.Register(request.Scope(), body.Identity(), body.Patch(), update, ct, body.ExpectedState);
+        var key = body.Identity();
+        request.Demand(key.Service, true);
+        var host = await registry.Register(request.Scope(), key, body.Patch(), update, ct, body.ExpectedState);
         return Results.Json(InstanceView.From(host), statusCode: update ? 200 : 201);
     }
 
     private static async Task<IResult> Delete(HttpRequest request, Registry registry, CancellationToken ct)
     {
-        await registry.Remove(request.Scope(), InstanceAddress.FromQuery(request), ct, request.Field("expectedState"));
+        var key = InstanceAddress.FromQuery(request);
+        request.Demand(key.Service, true);
+        await registry.Remove(request.Scope(), key, ct, request.Field("expectedState"));
         return Results.NoContent();
     }
 
     // 续约与间隔都取自同一事务的租约策略，失效实例必须重新注册。
     private static async Task<IResult> Heartbeat(HttpRequest request, Registry registry, CancellationToken ct)
     {
-        var body = await request.Body<InstanceAddress>();
-        var interval = await registry.Renew(request.Scope(), body.Identity(), ct)
+        var body = await request.Body<HeartbeatRequest>();
+        var key = body.Identity();
+        request.Demand(key.Service, true);
+        var interval = await registry.Renew(request.Scope(), key, ct, body.ExpectedState)
             ?? throw Fault.Missing("实例已过期或不存在，请重新注册。");
         return Results.Ok(new { intervalMs = interval });
     }

@@ -1,5 +1,6 @@
 using Orbit.Application.Abstractions;
 using Orbit.Domain.Clusters;
+using Orbit.Domain.Common;
 
 namespace Orbit.Application.Clusters;
 
@@ -14,8 +15,9 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
     public Task<bool> Join(CancellationToken cancel) =>
         store.Write(deployment.ClusterId, ClusterGuard, async db =>
         {
-            var live = (await db.Nodes()).Where(n => n.Alive(db.Now)).ToArray();
-            if (!deployment.Standalone && live.Any(n => n.NodeId == deployment.NodeId))
+            if (db.Lease != deployment.Lease)
+                throw new InvalidOperationException("入群时检测到租约策略发生变化，请核对部署设置。");
+            if (!deployment.Standalone && (await db.Node(deployment.NodeId))?.Alive(db.Now) == true)
                 throw new InvalidOperationException("同一集群内已有同名在线节点，请修改 Orbit__NodeId。");
             // 单机重启会重置临时实例。集群节点加入时必须保留其他节点仍在续约的记录。
             await db.Sweep(deployment.Standalone);
@@ -29,7 +31,7 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
     public Task<bool> Renew(bool sweep, CancellationToken cancel) =>
         store.Write(deployment.ClusterId, ClusterGuard, async db =>
         {
-            var node = (await db.Nodes()).FirstOrDefault(n => n.NodeId == deployment.NodeId);
+            var node = await db.Node(deployment.NodeId);
             // 即便节点名相同，旧进程也不能接管已经由新进程持有的记录。
             if (node?.SessionId != _sessionId) return false;
             await db.SaveNode(Self(db.Now));
@@ -58,4 +60,22 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
     /// <summary>以数据库时间生成本节点记录，进程内多次续约使用相同的会话标识。</summary>
     private Member Self(long now) => new(deployment.ClusterId, deployment.NodeId, deployment.Address,
         deployment.Version, now, deployment.NodeTimeoutMs, _sessionId);
+
+    /// <summary>在同一把集群锁下判断和移除离线节点，禁止删除仍持有租约的成员。</summary>
+    public Task Retire(UserScope scope, string nodeId, CancellationToken cancel) =>
+        store.Write(scope.ClusterId, ClusterGuard, async db =>
+        {
+            var node = await db.Node(nodeId) ?? throw Fault.Missing("节点不存在。");
+            if (node.Alive(db.Now)) throw Fault.Conflict("请先停止节点，等待其离线。");
+            await db.DropNode(nodeId);
+            await db.Audit("public", "node.retire", nodeId, scope.Actor);
+            return true;
+        }, cancel);
+
+    /// <summary>就绪判断同时确认存储可达、当前会话仍是租约持有者，且尚未达到数据库时间的过期边界。</summary>
+    public Task<bool> OwnsLease(CancellationToken cancel) => store.Read(deployment.ClusterId, async db =>
+    {
+        var node = await db.Node(deployment.NodeId);
+        return node is not null && node.SessionId == _sessionId && node.Alive(db.Now);
+    }, cancel);
 }

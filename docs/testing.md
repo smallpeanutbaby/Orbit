@@ -1,65 +1,73 @@
-# 测试与验收
+# 验证 Orbit
 
-从仓库根目录执行，环境为 .NET 10 SDK 和 Python 3.10 以上版本。单元测试与 Python 集成测试可分开运行。
+从仓库根目录执行。需要 .NET 10 SDK、Python 3.10+ 和 Node.js 22+。可选安装 PyYAML 以检查 OpenAPI 的解析结果。不要用生产连接串运行测试。
 
-```sh
-dotnet test tests/Orbit.UnitTests -c Release
+## 日常回归
+
+```bash
 python3 tests/verify.py
+node --test tests/*.test.cjs
 ```
 
-第二条命令检查依赖锁、编译 Release、执行 xUnit、检查分层，然后运行以下集成测试。任何命令失败都会停止。Windows 可用 `py -3` 代替 `python3`。进程中断测试依赖 POSIX 信号，在 Windows 上自动跳过。
+第一条命令清除外部业务和测试数据库变量，以锁定依赖执行 Release 构建、xUnit、架构和协议检查，再启动真实进程。每组用独立临时目录与回环端口。任一步失败时停止。第二条覆盖控制台的请求、文本差异、授权可见性和配置分页逻辑。
 
-| 范围 | 入口 | 核心断言 |
+| 你改动的功能 | 优先运行 | 着重看什么 |
 | --- | --- | --- |
-| 单元测试 | tests/Orbit.UnitTests | 实例健康边界、权重、版本校验、修订号监听、节点会话、命名空间、客户端重试与取消 |
-| 工程约束 | tests/architecture.py | 一文件一类型、命名空间、解决方案完整性、引用方向及依赖 |
-| 单进程 HTTP | tests/integration.py | JSON 请求及错误响应、UTF-8、分页、配置 CRUD、心跳恢复和过期、并发编辑 |
-| 旧版数据库 | tests/migration.py | 持久实例、历史版本、删除标记、迁移幂等和失败回滚 |
-| 三节点 | tests/cluster.py | 两个 alpha 节点与一个 beta 节点，跨进程续约与通知、冲突隔离、权限、宕机与重启 |
-| 客户端切换 | tests/failover.py | 首节点离线时冷启动，运行中切换节点，条件清理不删除他人的版本 |
+| 项目边界、类型和注释 | [architecture.py](../tests/architecture.py) | 项目引用方向、直接依赖、文件与命名空间 |
+| 请求或响应契约 | [openapi_contract.py](../tests/openapi_contract.py) · [integration.py](../tests/integration.py) | 路径、方法、组件引用、真实响应和版本冲突 |
+| 领域规则与客户端行为 | [Orbit.UnitTests](../tests/Orbit.UnitTests) | 过期边界、乐观锁、审批流、授权、缓存及故障切换 |
+| 迁移与恢复 | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | 残缺旧库、跨批删除、类型漂移、密钥不符、快照损坏回滚、提升后写入 |
+| 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、集群隔离、停机和重启 |
+| 身份与配置治理 | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | 票据撤销、授权分页、审批竞态、加密轮换、导入回滚 |
+| 运行保障 | [operations.py](../tests/operations.py) | 精简概览、审计游标、探活切换、告警、退役、跨集群策略和跟踪 |
+| C# 接入 | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | 冷启动、重连、实例重建和保留用户编辑。暂停进程的测试依赖 POSIX 信号 |
 
-## 控制台逻辑
+单独运行时先构建 `dotnet build Orbit.slnx -c Release`。例如 `python3 tests/operations.py` 或 `dotnet test tests/Orbit.UnitTests -c Release --no-build --filter FullyQualifiedName~Configuration`。进程测试使用真实时钟，机器负载过高时先检查节点是否在超时预算内启动，避免通过放宽断言掩盖业务故障。
 
-使用 Node.js 22 或更新版本，无需安装第三方依赖。
+## PostgreSQL 与 MySQL
 
-```sh
-node --test tests/config-text.test.cjs tests/console-api.test.cjs
+以下示例从本机环境读取专用库连接串。常规多节点测试会保留生成的命名空间、账号和审计。SQLite 文件内的明文检查只在默认测试中执行。
+
+```bash
+set -e
+for provider in PostgreSQL MySQL
+do
+  export ORBIT_TEST_PROVIDER="$provider"
+  if [ "$provider" = PostgreSQL ]; then
+    export ORBIT_TEST_CONNECTION_STRING="${PG_TEST_DSN:?set a dedicated PostgreSQL database}"
+  else
+    export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
+  fi
+  for suite in cluster identity releases operations
+  do
+    python3 "tests/$suite.py"
+  done
+done
+unset ORBIT_TEST_PROVIDER ORBIT_TEST_CONNECTION_STRING
 ```
 
-这组用例直接加载浏览器使用的请求与文本模块，验证 JSON 类型、认证过期、冲突提示、空响应、版本检查、换行保留和大文本降级。完整浏览器交互仍需按下方步骤单独验收。
+[跨库迁移用例](../tests/portable.py)另需两个**全新、空白、独占**的数据库。该测试会应用快照、提升数据库并继续写入，不能复用已有业务库。缺少显式环境变量时跳过。
 
-## 用外部数据库复测
-
-默认测试使用独立临时目录中的 SQLite。外部库必须是为测试专门新建的空库。测试会建表及写入真实数据，集群测试还会故意终止测试服务进程。不要指向业务库。测试结束后由测试环境回收专用数据库。
-
-```sh
-dotnet build Orbit.slnx -c Release
-ORBIT_TEST_PROVIDER=PostgreSQL ORBIT_TEST_CONNECTION_STRING="${TEST_PG_DSN:?}" python3 tests/cluster.py
-ORBIT_TEST_PROVIDER=MySQL ORBIT_TEST_CONNECTION_STRING="${TEST_MYSQL_DSN:?}" python3 tests/cluster.py
+```bash
+ORBIT_TEST_FRESH_POSTGRES="${PG_EMPTY_DSN:?set a fresh database}" \
+ORBIT_TEST_FRESH_MYSQL="${MYSQL_EMPTY_DSN:?set a fresh database}" \
+python3 tests/portable.py
 ```
 
-测试会核对实际驱动名称。外部库至少需要应用账户可以在测试库中建表、创建索引、读写，并在 MySQL 上使用命名锁。建议在 CI 中分别创建临时 PostgreSQL 17、MySQL 8.4，避免共享状态干扰。
+这项测试将中文配置、不同换行风格、删除标记、待审申请和持久实例从 SQLite 迁到 PostgreSQL，再迁到 MySQL。在每个目标重复应用同一快照，确认可提升、临时实例未复制、新的审计和版本号继续递增。
 
-## 控制台人工验收
+## 页面与运维验收
 
-1. 以 admin 登录，新增命名空间，在服务发现注册同一服务的两个实例，使用不同的可用区和端口。
-2. 禁用其中一个，确认概览中的健康数和可用数分别统计。对照 `availableOnly=true` 的返回值。
-3. 发布两版配置，比较逐行差异并恢复第一版。确认恢复生成新版本，审计显示本次发布。
-4. 在双集群部署中从 alpha 切换到 beta。检查来自 alpha 的实例和配置不会在 beta 展示。
-5. 使用 reader 登录确认无编辑按钮，并验证直接写入请求返回 403。
+1. 按[首页示例](../README.md)运行，确认停用实例后发现结果变空，配置变更后监听返回新版本。验证页面刷新、切换空间和错误提示。
+2. 同时打开两个页面，使用旧表单编辑同一个实例或配置。后一次旧版本提交应返回 409，刷新后保留先前写入。
+3. 使用受限账号验证无法访问其他键和空间。批准灰度后分别查看普通读取与带客户端标识的结果，取消后验证稳定版恢复。
+4. 暂停一个节点，观测其超时、恢复和客户端重新注册。数据库故障用独立的[恢复演练](recovery.md)验证，分别记录快照时间与恢复读写的时间。
+5. 用[本地压测](performance.md)对比相同负载下的延迟和内存。小规模样本不能确定生产容量。
 
-6. 同时打开两份实例编辑表单，先保存一份，再提交另一份。第二次应为 409，确认最新设置未被覆盖。对已打开的注销确认框做相同验证。
-7. 通过 API 发布包含 CRLF 的配置，网页不改动直接保存。检查正文和版本都未变化，再编辑一行并核对换行风格。
-8. 两个页面选中同一空命名空间，在一端删除，另一端刷新后应切回 public。确认不是展示原空间的旧数据。
+[GitHub Actions](../.github/workflows/verify.yml) 还会尝试校验 Compose、构建镜像并启动外部数据库作业。每次提交的运行结果请查看该次提交的检查记录。
 
-## 0.3.0 本地验收记录
+## 可单独复现的检查
 
-| 验证范围 | 通过数量 |
-| --- | ---: |
-| xUnit 单元测试 | 90 |
-| Node 控制台单元测试 | 16 |
-| 解决方案及分层约束 | 5 |
-| 独立 HTTP、SQLite 迁移、客户端进程 | 9 + 2 + 2 |
-| SQLite、PostgreSQL 17、MySQL 8.4 三节点场景 | 每种数据库 7 项 |
-
-同一组三节点场景在三个驱动上重复执行。Docker 引擎启动、生产压测和真实数据库主备切换单独验收，不能从上述通过数量推断。
+- `python3 tests/documentation.py` 检查仓库相对链接、代码块、首页版本号和截图。它不会向外部网站发送请求。
+- `python3 tests/migration_load.py` 在本机生成 2 万条旧格式配置修订。测试只使用临时目录，耗时取决于磁盘和并发负载。
+- `promtool check rules deploy/prometheus/orbit.rules.yml` 解析四条告警规则。规则通过语法检查后仍需在实际采集环境调试阈值和通知。

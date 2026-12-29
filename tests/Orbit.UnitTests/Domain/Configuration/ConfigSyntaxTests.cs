@@ -1,0 +1,41 @@
+using Orbit.Domain.Common;
+using Orbit.Domain.Configuration;
+
+namespace Orbit.UnitTests.Domain.Configuration;
+
+/// <summary>校验结构化配置，解析错误不得把源文档片段交给调用方。</summary>
+public sealed class ConfigSyntaxTests
+{
+    private static readonly ConfigKey Key = new("public", "orders", "app");
+
+    /// <summary>不接受重复 JSON 属性、未闭合的 YAML 集合、XML 外部声明及无效 Unicode 转义。</summary>
+    [Theory]
+    [InlineData("json", "{\"password\":")]
+    [InlineData("json", "{\"password\":1,\"password\":2}")]
+    [InlineData("yaml", "password: [a, b")]
+    [InlineData("xml", "<password>")]
+    [InlineData("xml", "<!DOCTYPE password><password/>")]
+    [InlineData("properties", "password=\\u2xyz")]
+    public void ParseFailuresUseSafeMessages(string format, string content)
+    {
+        var invalid = new Change(Key, format, content, 0);
+        var error = Assert.Throws<Fault>(() => invalid.ShouldApply(null));
+        Assert.Equal(Failure.Invalid, error.Kind);
+        Assert.DoesNotContain("password", error.Message);
+    }
+
+    /// <summary>通过校验后写入原始字符串，避免解析器重排键、换行或转义。</summary>
+    [Theory]
+    [InlineData("json", "{ \"lang\": \"中文\" }\r\n")]
+    [InlineData("yaml", "services:\n  - registry\n  - console\n")]
+    [InlineData("xml", "<configuration enabled='true'/>")]
+    [InlineData("properties", "# note\nkey=\\u4e00")]
+    [InlineData("properties", "path=\\\\users\\\\alice")]
+    [InlineData("html", "<div>fragment</div>")]
+    public void ValidDocumentsKeepOriginalText(string format, string content)
+    {
+        var change = new Change(Key, format, content, 0);
+        Assert.True(change.ShouldApply(null));
+        Assert.Equal(content, change.Content);
+    }
+}

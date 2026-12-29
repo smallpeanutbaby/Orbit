@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Deterministic>true</Deterministic>
     <!-- 公开 API 缺少 XML 文档时由编译器报告，测试和演示程序无须生成发布文档。 -->
     <GenerateDocumentationFile Condition="'$(MSBuildProjectName)' != 'Orbit.UnitTests' and '$(MSBuildProjectName)' != 'DemoClient'">true</GenerateDocumentationFile>

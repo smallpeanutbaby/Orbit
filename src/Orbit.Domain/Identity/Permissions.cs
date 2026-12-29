@@ -1,0 +1,70 @@
+using Orbit.Domain.Common;
+using Orbit.Domain.Configuration;
+using Orbit.Domain.Naming;
+
+namespace Orbit.Domain.Identity;
+
+/// <summary>请求的权限快照。角色决定操作上限，动态账号还须命中具体资源授权。</summary>
+public sealed class Permissions
+{
+    private Permissions(string role, IReadOnlyList<ResourceGrant> grants)
+    {
+        Role = role;
+        Grants = grants;
+    }
+
+    /// <summary>供控制台展示和入口粗粒度检查的角色，动态账号只能取得 reader 或 writer。</summary>
+    public string Role { get; }
+
+    /// <summary>动态账号的授权列表。固定角色没有资源限制，仍受角色读写约束。</summary>
+    public IReadOnlyList<ResourceGrant> Grants { get; }
+
+    /// <summary>固定角色可访问所有命名空间内的资源，写操作仍需单独校验角色。</summary>
+    public bool FullAccess => Grants.Count == 0;
+
+    /// <summary>初次进入控制台时选取有权限的首个空间。</summary>
+    public string DefaultNamespace => FullAccess ? "public" : Grants[0].NamespaceId;
+
+    /// <summary>仅供已通过部署令牌验证的身份和本机模式使用。</summary>
+    public static Permissions BuiltIn(string role) => role is "admin" or "writer" or "reader"
+        ? new(role, Array.Empty<ResourceGrant>())
+        : throw Fault.Invalid("未知的部署角色。");
+
+    /// <summary>校验规则并复制为只读列表。空列表不会回退为固定角色。</summary>
+    public static Permissions Scoped(IReadOnlyList<ResourceGrant>? grants)
+    {
+        if (grants is not { Count: >= 1 and <= 64 })
+            throw Fault.Invalid("grants 必须含有 1 到 64 条授权。");
+        var rules = grants.ToArray();
+        foreach (var rule in rules)
+        {
+            if (rule is null) throw Fault.Invalid("授权条目不能为 null。");
+            rule.Validate();
+        }
+        if (rules.DistinctBy(g => (g.NamespaceId, g.Group, g.Resource, g.Name)).Count() != rules.Length)
+            throw Fault.Invalid("不能重复指定同一空间、分组、类型和资源名的授权。");
+        return new(rules.Any(r => r.Access == "write") ? "writer" : "reader", Array.AsReadOnly(rules));
+    }
+
+    /// <summary>此账号是否能在指定空间查看授权范围内的资源。</summary>
+    public bool AllowsNamespace(string ns) => FullAccess || Grants.Any(g => g.NamespaceId == ns);
+
+    /// <summary>此账号是否可列出指定分组的服务，列表内容仍须按服务名过滤。</summary>
+    public bool AllowsServices(string ns, string group) => FullAccess || Grants.Any(g => g.Covers("service", ns, group));
+
+    /// <summary>仅判断能否列出配置元数据，不能由此推断可读正文或历史。</summary>
+    public bool AllowsMetadata(ConfigKey key) =>
+        FullAccess || Grants.Any(g => g.Matches("config", key.NamespaceId, key.Group, key.Name));
+
+    /// <summary>判断能否读取配置正文、历史和监听变化，或者写入此配置。</summary>
+    public bool Allows(ConfigKey key, bool write = false) =>
+        Allows("config", key.NamespaceId, key.Group, key.Name, write);
+
+    /// <summary>同一服务下所有实例共享此服务的读写授权。</summary>
+    public bool Allows(ServiceKey key, bool write = false) =>
+        Allows("service", key.NamespaceId, key.GroupName, key.ServiceName, write);
+
+    private bool Allows(string resource, string ns, string group, string name, bool write) =>
+        FullAccess ? !write || Role != "reader" : Grants.Any(g =>
+            g.Matches(resource, ns, group, name) && (g.Access == "write" || (!write && g.Access == "read")));
+}

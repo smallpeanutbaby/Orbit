@@ -1,81 +1,116 @@
-# Orbit
+<p align="center"><img src="src/Orbit/wwwroot/mark.svg" width="64" alt="Orbit"></p>
+<h1 align="center">Orbit</h1>
+<p align="center"><strong>用 C# 构建的服务发现与动态配置中心</strong></p>
+<p align="center">0.4.0 · .NET 10 · ASP.NET Core · Dapper · SQLite / PostgreSQL / MySQL</p>
+<p align="center">
+  <a href="#本地运行">快速开始</a> ·
+  <a href="docs/console.md">控制台</a> ·
+  <a href="docs/client.md">C# 客户端</a> ·
+  <a href="docs/api.md">HTTP API</a> ·
+  <a href="docs/architecture.md">架构</a> ·
+  <a href="docs/upgrade.md">升级</a>
+</p>
 
-**C# 服务注册、发现与配置中心** · 0.3.0 · .NET 10 · ASP.NET Core · Dapper
+一个订单服务可以向 Orbit 登记地址，调用方按环境和可用区查找健康实例。需要调整订单超时时间时，团队可以在同一控制台里查看配置差异、提交审批、向部分客户端发布，再决定全量生效或撤回。
 
-Orbit 帮助应用找到可用的服务地址，读取和监听配置。服务端提供独立的 JSON API 和中文控制台，C# 客户端支持同集群节点切换。单机可以直接使用 SQLite，多节点共用 PostgreSQL 或 MySQL。
+![Orbit 运行概览，示例环境有 8 个服务、20 个实例，按可用区汇总健康状态](docs/images/overview.png)
 
-> **升级提示**　0.3 重新设计了 HTTP 协议和 C# SDK，旧客户端需要同步升级。业务接口统一在 `/api/v1` 下，健康检查为 `/health`。升级前请看[迁移说明](docs/upgrade.md)。
+*截图来自本地运行的 Orbit，使用演示数据。新建数据库只包含默认空间。*
 
-[控制台入门](docs/console.md) · [HTTP 示例](docs/api.md) · [OpenAPI](docs/openapi.yaml) · [C# SDK](docs/client.md) · [工程架构](docs/architecture.md) · [功能审查](docs/review.md)
+## 本地运行
 
-## 五分钟试用
-
-准备 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。在仓库根目录执行以下命令，保持第一个终端运行。
-
-```sh
-dotnet restore Orbit.slnx --locked-mode
-dotnet run --project src/Orbit
-```
-
-在浏览器地址栏打开 <http://127.0.0.1:8848>。默认仅接受本机请求，无需登录，任何本机进程都可以读写。SQLite 的默认文件是 `src/Orbit/data/orbit.db`。如果使用已编译的运行包，安装 ASP.NET Core Runtime 10，在解压目录执行 `dotnet Orbit.dll`。
-
-另开一个终端，在仓库根目录启动示例。
-
-```sh
-dotnet run --project examples/DemoClient -- --watch
-```
-
-1. 确认终端打印了 `demo-...` 命名空间和“心跳成功”。在控制台刷新并选择该命名空间。
-2. 在“服务发现”查看 `demo-orders`。示例只注册回环地址，不会在 18080 端口启动业务网站。
-3. 在“配置中心”编辑 `orders.json`，发布后打开历史，对比两个版本。恢复会以当前版本为条件重新发布。
-4. 按 Ctrl+C 停止示例。示例会尝试注销实例并删除自己发布的配置。若你改过配置，新版本会保留。结束演练后可以手动清理。
-
-## 第一次调用 API
-
-以下 Bash 示例仅针对未启用认证的本机。它在独立的临时命名空间里发布和读取配置，最后删除刚发布的版本。需要 curl 和 Python 3。
+安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) 和 Git。以下命令使用 Bash，在 macOS 或 Linux 上可直接运行。控制台随服务端启动，无需单独构建前端。
 
 ```bash
-set -e
-base=http://127.0.0.1:8848/api/v1
-ns="readme-$(date +%s)-$$"
-result=$(curl -fsS -X PUT "$base/configs" -H 'Content-Type: application/json' \
-  -d "{\"namespaceId\":\"$ns\",\"key\":\"theme\",\"content\":\"blue\",\"expectedRevision\":0}")
-revision=$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
-curl -fsS "$base/configs?namespaceId=$ns&key=theme"
-curl -fsS -X DELETE "$base/configs?namespaceId=$ns&key=theme&expectedRevision=$revision"
+git clone https://github.com/smallpeanutbaby/Orbit.git
+cd Orbit
+dotnet restore Orbit.slnx --locked-mode
+dotnet run --project src/Orbit -c Release --no-restore
 ```
 
-读取结果包含 `content` 和正整数 `revision`。并发写入导致版本变化时，条件删除会返回 409。详见[实例注册与发现、监听和恢复](docs/api.md)。
+打开 [本地控制台](http://127.0.0.1:8848)。默认使用 SQLite，数据保存在 `src/Orbit/data/orbit.db`。首次启动只接受本机请求，**本机进程都具有管理权限**。部署到共享环境前先[设置账号和授权](docs/identity.md)。
 
-## 部署选择
+### 注册一个服务，再找到它
 
-| 使用场景 | 推荐配置 | 说明 |
-| --- | --- | --- |
-| 本机开发 | SQLite + Standalone | 启动时自动建表，临时实例在单机重启后清空 |
-| 多节点服务 | PostgreSQL 或 MySQL + Cluster | 同一可写库、相同集群 ID 与实例租期，每个节点使用独立 ID |
-| 两套逻辑环境 | [双集群三节点 Compose](deploy/README.md) | alpha 运行两个节点，beta 运行一个节点。三者共享 PostgreSQL |
-| 需要独立管理权限 | 分开数据库、令牌和票据密钥 | 同库管理员可跨集群操作，命名空间只提供数据分组 |
+保留服务端终端，另开一个终端执行以下命令。示例登记的是一个持久实例，便于在控制台查看。它不会启动真正的订单服务，也无需占用 9080 端口。
 
-**上线前要确认的边界**　共享主库故障会影响所有节点。当前没有跨库复制、个人账号授权、配置密文存储或主动业务探活。配置正文和历史可由有读取权限的账号查看。远程访问须显式开启认证并配置受保护的传输。不要把默认开发模式直接开放到网络。
+```bash
+base=http://127.0.0.1:8848
+api=$base/api/v1
+curl -fsS "$base/health"
+curl -fsS -X POST "$api/instances" -H 'Content-Type: application/json' \
+  -d '{"service":"orders-demo","ip":"127.0.0.1","port":9080,"zone":"east","ephemeral":false}'
+curl -fsS "$api/services/instances?service=orders-demo&zones=east&availableOnly=true"
+```
 
-## 模块与文档
+第一条请求返回 `"status":"UP"`，注册返回 HTTP 201，最后一条的 `items` 有一个地址 `127.0.0.1:9080`。打开 **服务发现 → orders-demo**，禁用该实例并重复最后一条请求，结果变成 `{"items":[]}`。重新启用后它会再次出现。
 
-| 目标 | 代码入口 | 指南 |
-| --- | --- | --- |
-| 管理实例、配置、命名空间、审计 | [中文控制台](src/Orbit/wwwroot) | [控制台操作](docs/console.md) |
-| 接入服务端 | [HTTP 路由](src/Orbit/Http) · [客户端](src/Orbit.Client) | [接口参考](docs/api.md) · [C# 示例](docs/client.md) |
-| 修改业务规则 | [领域模型](src/Orbit.Domain) · [应用用例](src/Orbit.Application) | [架构与写入时序](docs/architecture.md) |
-| 配置和部署 | [宿主](src/Orbit/Hosting) · [数据库](src/Orbit.Infrastructure) | [参数表](docs/settings.md) · [运维手册](docs/operations.md) |
-| 参与开发 | [单元测试](tests/Orbit.UnitTests) · [分层检查](tests/architecture.py) | [开发约定](CONTRIBUTING.md) · [测试说明](docs/testing.md) |
-| 评估升级 | [示例程序](examples/DemoClient) | [升级检查表](docs/upgrade.md) · [代码审查与功能缺口](docs/review.md) |
+![服务发现中的分组、可用区、实例数和健康状态](docs/images/services.png)
 
-## 构建与验证
+### 发布和监听配置
 
-```sh
-dotnet test tests/Orbit.UnitTests -c Release
+在刚才的终端发布第一版配置。省略命名空间和分组时，Orbit 使用 `public` 和 `DEFAULT_GROUP`。
+
+```bash
+curl -fsS -X PUT "$api/configs" -H 'Content-Type: application/json' \
+  -d '{"key":"orders-demo.yaml","format":"yaml","content":"timeoutMs: 1500","expectedRevision":0}'
+curl -fsS "$api/configs?key=orders-demo.yaml"
+```
+
+记下响应中的 `revision`。它是全库递增的修订号，首个版本未必是 1。下方命令会提示你输入该数字，然后等待最多 30 秒。
+
+```bash
+read -r -p '输入刚才的 revision 数字，按回车开始监听 ' rev
+curl -fsS -X POST "$api/configs/watch" -H 'Content-Type: application/json' \
+  -d "{\"items\":[{\"key\":\"orders-demo.yaml\",\"revision\":$rev}],\"timeoutMs\":30000}"
+```
+
+在等待期间打开 **配置中心 → orders-demo.yaml**，把 `1500` 改成 `2500` 并提交。监听返回发生变化的键和新修订号。再次执行上面的 GET 即可读取新正文。若已超时，保留原修订号重新监听即可。
+
+![配置中心按键、分组、格式和版本展示配置，正文按需加载](docs/images/configs.png)
+
+### 清理演示数据
+
+只删除本次新建的两个演示资源。重复执行注册或首次发布遇到 HTTP 409，先确认已有对象是否属于本次演示。
+
+```bash
+curl -fsS -X DELETE "$api/instances?service=orders-demo&ip=127.0.0.1&port=9080&zone=east"
+curl -fsS -X DELETE "$api/configs?key=orders-demo.yaml"
+```
+
+两次成功删除都返回 HTTP 204，终端没有正文。删除配置后仍可在回收站查看保留期内的历史。在服务端终端按 Ctrl+C 停机。
+
+## 把 Orbit 接入项目
+
+| 你要做的事 | 从这里开始 |
+| --- | --- |
+| 应用启动后注册、自动心跳、订阅地址变化、断网时使用有期限的快照 | [C# 客户端](docs/client.md) · [可运行示例](examples/DemoClient) |
+| 使用其他语言调用，处理 403、404、409 和长轮询 | [HTTP 使用指南](docs/api.md) · [OpenAPI 契约](docs/openapi.yaml) |
+| 允许开发者修改测试环境，允许应用只读某个配置键 | [个人账号、服务账号与资源授权](docs/identity.md) |
+| 提交审批、灰度验证、批量迁移配置或轮换正文密钥 | [配置发布指南](docs/releases.md) |
+| 让多个节点共用数据库，接入探活、指标和告警 | [运行手册](docs/operations.md) · [配置项](docs/settings.md) · [Compose 示例](deploy/compose.yaml) |
+| 备份、跨区同步、提升备库、核对恢复结果 | [容灾演练](docs/recovery.md) |
+
+### 发布变更时看什么
+
+发布人提交候选版本，审批人对照稳定版本核对内容和基线。下图里的灰度申请只对携带匹配 `clientId` 的读取和监听生效。普通读取继续使用稳定版。完成验证后可以全量发布或撤销。
+
+![发布审批列表展示灰度比例、申请人和审批状态](docs/images/releases.png)
+
+## 部署边界
+
+- **单机试用**默认用 SQLite。多主机部署选 PostgreSQL 或 MySQL，每个节点配置唯一的 `NodeId`。同一集群共用数据库、租约、密钥和审批策略。
+- **多集群**通过 `ClusterId` 隔离业务键。共库管理员可以切换集群。需要独立管理权限或故障域时，使用独立数据库。实例的 `zone` 表示业务可用区。
+- **主库故障**时，多个 Orbit 节点可能同时不可用。跨区功能按周期传递加密快照，切主前必须隔离旧主。最近一次快照之后的写入可能丢失。
+- **版本升级**涉及数据库结构、配置概览字段和权限变化。升级前先按[升级清单](docs/upgrade.md)留存可回退的备份。
+
+## 参与开发
+
+运行以下命令需要 .NET 10 SDK、Python 3.10+ 和 Node.js 22+。默认验证使用临时数据库。
+
+```bash
 python3 tests/verify.py
-node --test tests/config-text.test.cjs tests/console-api.test.cjs
-dotnet publish src/Orbit/Orbit.csproj -c Release --no-self-contained -p:UseAppHost=false -o artifacts/Orbit
+node --test tests/*.test.cjs
 ```
 
-Python 脚本覆盖依赖锁、Release 构建、C# 单元测试、工程约束、HTTP、升级、集群和客户端切换。Node 测试独立运行，浏览器控制台自身无需 Node 构建。独立外部数据库的验证步骤见[测试说明](docs/testing.md)。
+[工程分层与调用链](docs/architecture.md) · [测试范围](docs/testing.md) · [压测方法](docs/performance.md) · [逐项审查与剩余限制](docs/review.md)

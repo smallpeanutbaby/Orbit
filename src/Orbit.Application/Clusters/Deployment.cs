@@ -12,4 +12,8 @@ public sealed record Deployment(
     bool Standalone,
     LeasePolicy Lease,
     int NodeHeartbeatMs,
-    int NodeTimeoutMs);
+    int NodeTimeoutMs)
+{
+    /// <summary>集群内所有节点必须采用相同的发布审批策略。</summary>
+    public bool RequireApproval { get; init; }
+}

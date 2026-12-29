@@ -37,11 +37,12 @@ public sealed class Registry(IOrbitStore store)
         }, cancel);
 
     /// <summary>临时实例续约后恢复健康。持久实例只确认存在，过期或缺失时由客户端重新注册。</summary>
-    public Task<int?> Renew(UserScope scope, InstanceKey key, CancellationToken cancel) =>
+    public Task<int?> Renew(UserScope scope, InstanceKey key, CancellationToken cancel, string? expectedState = null) =>
         store.Write<int?>(scope.ClusterId, null, async db =>
         {
             var host = (await db.Host(key))?.At(db.Now, db.Lease);
             if (host is null) return null;
+            CheckState(host, expectedState);
             // 心跳可能在等待行锁后才执行，较早打开的事务不应把心跳时间向前回拨。
             if (host.Ephemeral) await db.SaveInstance(host with { LastBeat = Math.Max(host.LastBeat, db.Now), Healthy = true });
             return db.Lease.BeatIntervalMs;
@@ -59,11 +60,9 @@ public sealed class Registry(IOrbitStore store)
             .Where(h => (clusters.Count == 0 || clusters.Contains(h.ClusterName)) &&
                 (!healthyOnly || h.IsAvailable())).OrderBy(h => h.Ip).ThenBy(h => h.Port).ToList(), cancel);
 
-    /// <summary>从有效期内的实例推导服务目录。禁用实例仍属于该服务。</summary>
-    public Task<string[]> Services(UserScope scope, string ns, string group, CancellationToken cancel) =>
-        store.Read(scope.ClusterId, async db => Active(await db.Hosts(ns), db)
-            .Where(h => h.GroupName == group).Select(h => h.ServiceName).Distinct()
-            .Order(StringComparer.Ordinal).ToArray(), cancel);
+    /// <summary>服务目录在同一读事务内计算可见总数和当前页，不必加载实例元数据。</summary>
+    public Task<ServicePage> Services(UserScope scope, ServiceFilter filter, CancellationToken cancel) =>
+        store.Read(scope.ClusterId, db => db.Services(filter), cancel);
 
     /// <summary>对同一批实例使用同一时刻，保留尚未过期的不健康实例供管理端展示。</summary>
     internal static IEnumerable<Instance> Active(List<Instance> hosts, IReadSession db) =>
@@ -79,4 +78,17 @@ public sealed class Registry(IOrbitStore store)
     /// <summary>拼出便于阅读的审计目标。存储定位仍用结构化实例键。</summary>
     private static string Target(InstanceKey k) =>
         $"{k.Service.GroupName}/{k.Service.ServiceName}/{k.ClusterName}/{k.Ip}:{k.Port}";
+
+    /// <summary>仅接收部署方配置的探活结果。重新取锁后校验实例代次，仅在状态发生变化时追加审计。</summary>
+    public Task<bool> RecordHealth(string cluster, Instance observed, bool healthy, CancellationToken cancel) =>
+        store.Write(cluster, observed.NamespaceId, async db =>
+        {
+            var host = await db.Host(observed.Identity());
+            if (host is null || host.Ephemeral || host.LastBeat != observed.LastBeat ||
+                host.StateTag != observed.StateTag || host.Healthy == healthy) return false;
+            await db.SaveInstance(host with { Healthy = healthy });
+            await db.Audit(host.NamespaceId, healthy ? "instance.recovered" : "instance.unhealthy",
+                Target(host.Identity()), "system:health");
+            return true;
+        }, cancel);
 }

@@ -105,13 +105,13 @@ h1,h2,strong{font-weight:650}
 nav{display:grid;gap:5px}
 nav>span{font-size:12px;color:#94a2bf;margin:26px 14px 7px;letter-spacing:1px}
 nav>span:first-child{margin-top:12px}
-nav a{border-radius:8px;padding:12px 15px;gap:13px;font-weight:500;line-height:20px;color:#c8d0e6}
+nav a{border-radius:8px;padding:11px 15px;gap:13px;font-weight:500;line-height:20px;color:#c8d0e6}
 nav a svg{width:19px;height:19px;color:#a5b2cf}
 nav a:hover{background:var(--nav-light);color:white}
 /* 导航选中态由哈希路由同步的 aria-current 决定。 */
 nav a[aria-current]{background:#514ee2;color:white;font-weight:600;box-shadow:0 3px 12px #1114262e}
 nav a[aria-current] svg{color:inherit}
-.sidebar-foot{margin-top:auto;padding:46px 5px 20px}
+.sidebar-foot{margin-top:auto;padding:26px 5px 20px}
 .status-line,.profile,.sync,header,.scope,.node-name,.cluster-card,.zone-overview,#pager,.more{display:flex;align-items:center;gap:10px}
 .status-line{color:#a6b3d0;font-size:12px;padding:0 5px 19px;overflow-wrap:anywhere}
 .status-line svg{width:16px;height:16px}
@@ -389,5 +389,66 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
   footer{flex-wrap:wrap}
   .host .actions{gap:5px}
 }
+/* 概览保留一处深色仪表，圆环与图例的颜色对应真实健康状态。 */
+.health-panel{background:linear-gradient(126deg,#203055,#172441 80%);color:#fff;border-color:#1b2a49}
+.health-panel .more{color:#b6cbfc}
+.health-panel .more:hover{color:white}
+.health-panel .muted,.health-panel .breakdown div{color:#bfcde8}
+.health-panel .breakdown b{color:white}
+.health-panel .dot.green{background:#54e1c6}
+.health-panel .dot.coral{background:#ff988c}
+.stats a[aria-disabled=true]{pointer-events:none}
+.stats a[aria-disabled=true]>svg{visibility:hidden}
+#board:empty{display:none}
+.dashboard-main{align-content:start}
+.alerts{margin-top:var(--gap)}
+.alert-list{padding:18px 22px}
+.alert-line{display:flex;align-items:baseline;gap:12px;padding:10px 0;overflow-wrap:anywhere}
+.alert-line strong{color:var(--red)}
+.policy-note{display:flex;align-items:center;gap:9px;padding:12px 16px;margin-bottom:16px;background:#e9edfe;
+  color:#414e96;border-radius:9px;font-size:13px}
+
+/* 账户、发布和归档的信息分别放在名称、状态与操作区域，长标识允许换行。 */
+.between{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.resource-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(170px,auto);
+  gap:18px;padding:17px 24px;align-items:center;overflow-wrap:anywhere}
+.resource-row:hover{background:var(--sub)}
+.resource-row>.actions,.resource-row>button,.resource-row>.muted{justify-self:end}
+.resource-row>.actions{flex-wrap:wrap}
+.resource-row .muted{margin-top:5px}
+.resource-title strong{font-size:15px}
+.status.published{background:#e5f8f1;color:var(--teal)}
+.status.rejected{background:#ffebef;color:var(--red)}
+.status.canary{background:#eef0ff;color:#4f4fd8}
+.status.pending{background:#fff4d7;color:#926000}
+.grant-list{display:grid;gap:10px}
+.grant-rule{padding:12px;background:var(--sub);border-radius:9px;display:grid;
+  grid-template-columns:1.2fr .9fr 1fr 1fr 1.2fr auto;gap:8px;align-items:end}
+.grant-rule .field :is(input,select){padding:7px;font-size:13px}
+.grant-rule button{padding:9px 2px;font-size:13px}
+#fields .danger{color:var(--red)}
+.audit-list .filters{border-bottom:1px solid var(--edge)}
+.actions:empty{display:none}
+button:disabled{cursor:not-allowed}
+@media(max-width:760px){
+  .resource-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;padding:15px}
+  .resource-row>.actions,.resource-row>button,.resource-row>.muted{grid-column:1/-1;justify-self:start}
+  .grant-rule{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hero .actions{flex-wrap:wrap}
+  .alert-line{flex-wrap:wrap}
+}
+@media(max-width:590px){
+  .resource-row{grid-template-columns:minmax(0,1fr);gap:8px}
+  .resource-info{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .resource-info .muted{margin:0}
+}
+@media(max-height:780px){
+  #sidebar .brand{min-height:68px}
+  nav>span{margin-top:14px}
+  nav a{padding-block:9px}
+  .sidebar-foot{padding-block:16px}
+}
 /* 尊重系统减少动态效果的偏好，关闭加载旋转和控件过渡。 */
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* 分组是服务端的精确筛选项，允许输入尚未出现在当前页的分组名称。 */
+#config-group{width:min(180px,100%);height:38px}

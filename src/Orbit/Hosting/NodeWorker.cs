@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using Orbit.Application.Clusters;
+using Orbit.Application.Operations;
 
 namespace Orbit.Hosting;
 
 /// <summary>维护本进程的节点租约，在正常关机时主动离开集群。</summary>
 internal sealed class NodeWorker(ClusterManager manager, Deployment server,
-    ILogger<NodeWorker> log, IHostApplicationLifetime lifetime) : BackgroundService
+    ILogger<NodeWorker> log, IHostApplicationLifetime lifetime, RuntimeMetrics metrics) : BackgroundService
 {
     private long _lastRenewal;
 
@@ -37,10 +38,13 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
                     lifetime.StopApplication();
                     return;
                 }
+                metrics.Alert("renewal", null);
                 Interlocked.Exchange(ref _lastRenewal, Stopwatch.GetTimestamp());
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
+                metrics.Count("renewal_failures");
+                metrics.Alert("renewal", "节点续约失败，请检查数据库连接");
                 log.LogWarning("节点续约失败，将在下一轮重试。类型 {Error}", ex.GetType().Name);
             }
         }

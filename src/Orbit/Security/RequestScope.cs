@@ -1,9 +1,38 @@
+using Orbit.Domain.Configuration;
+using Orbit.Domain.Identity;
+using Orbit.Domain.Naming;
+
 namespace Orbit.Security;
 
-/// <summary>供协议适配器读取本次请求已经确定的操作范围。</summary>
+/// <summary>业务端点只授权一次解析后的结构化资源键，授权与查询必须使用同一份键。</summary>
 public static class RequestScope
 {
-    /// <summary>取得中间件解析的目标集群与角色，仅在受保护的路由内使用。</summary>
+    /// <summary>取得中间件解析的目标集群与实际操作人，供应用层审计。</summary>
     public static UserScope Scope(this HttpRequest request) =>
         (UserScope)request.HttpContext.Items[typeof(UserScope)]!;
+
+    /// <summary>获取当前账号的授权快照，供集合查询限制结果范围。</summary>
+    public static Permissions Permissions(this HttpRequest request) =>
+        (Permissions)request.HttpContext.Items[typeof(Permissions)]!;
+
+    /// <summary>在读取正文、历史、监听或更改配置前执行逐键检查。</summary>
+    public static void Demand(this HttpRequest request, ConfigKey key, bool write = false) =>
+        Require(request.Permissions().Allows(key, write));
+
+    /// <summary>实例操作统一按所属服务进行授权，包括心跳和注销。</summary>
+    public static void Demand(this HttpRequest request, ServiceKey key, bool write = false) =>
+        Require(request.Permissions().Allows(key, write));
+
+    /// <summary>校验概览请求所在空间。仍须按各资源规则裁剪实际数据。</summary>
+    public static void DemandNamespace(this HttpRequest request, string ns) =>
+        Require(request.Permissions().AllowsNamespace(ns));
+
+    /// <summary>校验服务目录所在分组。列表仍须逐服务限定范围。</summary>
+    public static void DemandServices(this HttpRequest request, string ns, string group) =>
+        Require(request.Permissions().AllowsServices(ns, group));
+
+    private static void Require(bool granted)
+    {
+        if (!granted) throw new ApiError(403, "没有该资源的访问权限。");
+    }
 }

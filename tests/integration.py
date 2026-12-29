@@ -25,7 +25,8 @@ LOCAL = build_opener(ProxyHandler({}))
 class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        subprocess.run([DOTNET, "build", "-m:1", "-c", "Release"], cwd=PROJECT, check=True)
+        if os.environ.get("ORBIT_TEST_BUILT") != "1":
+            subprocess.run([DOTNET, "build", "-m:1", "-c", "Release"], cwd=PROJECT, check=True)
 
     def setUp(self):
         # 每个用例独立启动服务，端口和数据目录都不触及用户的日常实例。
@@ -176,7 +177,8 @@ class ApiTests(unittest.TestCase):
         self.call("GET", CONFIGS, dict(key, namespaceId="prod"), status=404)
         self.call("GET", CONFIGS, dict(key, group="other"), status=404)
         self.call("PUT", CONFIGS, publish, status=409)
-        self.assertEqual(self.call("GET", OVERVIEW, {"namespaceId": "dev"})["configs"], [current])
+        self.assertEqual(self.call("GET", OVERVIEW, {"namespaceId": "dev"})["configs"],
+                         [{k: v for k, v in current.items() if k != "content"}])
         edit = dict(publish, content=second, expectedRevision=current["revision"])
         latest = self.call("PUT", CONFIGS, edit)
         self.call("PUT", CONFIGS, dict(edit, content="stale"), status=409)

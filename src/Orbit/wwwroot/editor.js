@@ -27,6 +27,13 @@ function field(label, name, value, options = {}) {
   Object.assign(input, { name, value, required:true, autocomplete:'off', spellcheck:false }, options.attrs);
   return el('label','field',el('span','',label),input);
 }
+// 标签显示中文，提交时保持协议要求的原始值。
+function optionField(label,name,entries,value,disabled = false) {
+  const select = el('select');
+  choose(select,entries,value);
+  Object.assign(select,{name,required:true,disabled});
+  return el('label','field',el('span','',label),select);
+}
 // 并排字段在窄屏下由样式切换为纵向排列。
 function pair(...nodes) { return el('div','pair',...nodes); }
 // 提供当前作用域、字段用途或确认操作的补充说明。
@@ -152,7 +159,7 @@ function removeHost(h) {
 }
 // 只读成员可查看原文。写入时固定现有配置的键和分组，防止编辑时意外创建另一条配置。
 function configDialog(c) {
-  if (!canWrite()) {
+  if (!maySubmitConfig(data,c)) {
     dialog('查看配置', [
       el('strong','',c.key),hint([ns.value,c.group,c.format,'版本 ' + c.revision].join(' / ')),
       field('配置内容','content',c.content,{tag:'textarea',css:'content',attrs:{readOnly:true}})
@@ -164,12 +171,18 @@ function configDialog(c) {
   dialog(c ? '编辑配置' : '新建配置', [
     hint('命名空间 · ' + namespaceId + (c ? '　版本 ' + c.revision : '')),
     pair(field('配置键','key', c?.key || '', {attrs:{readOnly:!!c,placeholder:'application.yaml'}}),
-      field('分组','group',c?.group || group.value || 'DEFAULT_GROUP',{attrs:{readOnly:!!c}})),
+      field('分组','group',c?.group || configGroup.value.trim() || 'DEFAULT_GROUP',{attrs:{readOnly:!!c}})),
     field('配置格式','format', c?.format || 'text',{tag:'select',choices:formats}),
-    field('配置内容','content', c?.content || '',{tag:'textarea',css:'content',attrs:{required:false}})
-  ], '发布配置', async values => {
+    field('配置内容','content', c?.content || '',{tag:'textarea',css:'content',attrs:{required:false}}),
+    releaseFields(!!c)
+  ], '提交配置', async values => {
     // 新建传 0 以要求该键尚不存在，编辑传打开表单时的版本号，避免覆盖其他人的新提交。
     const content = configTextForPublish(c?.content, values.content);
+    if (values.method && values.method !== 'direct') {
+      await api.propose({...values,content,namespaceId}, c?.revision ?? 0,
+        values.method === 'canary' ? Number(values.percentage) : 100);
+      return '申请已提交，请在发布审批中查看';
+    }
     await api.publishConfig({...values,content,namespaceId}, c?.revision ?? 0);
     resetFilters();
     return '配置已发布';
@@ -179,8 +192,12 @@ function configDialog(c) {
 function removeConfig(c) {
   const {key,group} = c;
   const namespaceId = ns.value;
-  dialog('确认删除配置？', [el('strong','',key),hint('将删除 ' + namespaceId + ' / ' + group + ' 下的当前配置。历史版本仍会保留。')],
-    '删除', async () => {
+  dialog('确认删除配置？', [el('strong','',key),hint('将删除 ' + namespaceId + ' / ' + group + ' 下的当前配置。历史版本仍会保留。'),releaseFields(false,true)],
+    '确认提交', async values => {
+      if (values.method && values.method !== 'direct') {
+        await api.propose(c, c.revision, 100, true);
+        return '删除申请已提交';
+      }
       await api.deleteConfig(c);
       return '配置已删除';
     }, {destructive:true});
@@ -202,13 +219,15 @@ function lineDiff(before, after) {
 }
 
 // 载入同一配置键的可恢复版本。用打开历史窗口时的当前版本做差异比较和提交检查。
-async function historyDialog(c) {
+async function historyDialog(c, deleted = false) {
   const {key,group} = c;
   const namespaceId = ns.value;
   const loader = hint('加载历史版本…');
   dialog('配置历史',[loader]);
   try {
-    const history = await api.configHistory(c);
+    const [history,active] = await Promise.all([api.configHistory(c),deleted ? null : api.config(c)]);
+    const revision = active?.revision ?? 0;
+    const canRestore = maySubmitConfig(data,c);
     // 历史请求结束时用户可能已关闭窗口或开始其他编辑，不能覆盖新表单。
     if (!loader.isConnected || !modal.open) return;
     if (!history.length) { loader.textContent = '暂无历史版本。'; return; }
@@ -219,21 +238,26 @@ async function historyDialog(c) {
     const diff = el('div','field');
     const selected = () => history[selector.selectedIndex];
     history.forEach(h => selector.add(new Option('版本 ' + h.revision + ' · ' + time(h.modifiedAt) +
-      ' · ' + h.format + (h.revision === c.revision ? '（当前）' : ''), String(h.revision))));
+      ' · ' + h.format + (h.revision === revision ? '（当前）' : ''), String(h.revision))));
     // 选择当前版本时隐藏差异和恢复操作。只读角色也可以切换历史查看差异。
     selector.onchange = () => {
       preview.value = selected().content;
-      const current = selected().revision === c.revision;
-      byId('submit').hidden = current || !canWrite();
+      const current = selected().revision === revision;
+      byId('submit').hidden = current || !canRestore;
       diff.hidden = current;
-      if (!current) diff.replaceChildren(el('span','','内容差异 · 当前版本 → 所选版本'), lineDiff(c.content, selected().content));
+      if (!current) diff.replaceChildren(el('span','','内容差异 · 当前版本 → 所选版本'), lineDiff(active?.content || '', selected().content));
     };
     dialog('配置历史', [el('strong','',key),hint(namespaceId + ' / ' + group),
       el('label','field',el('span','','历史版本'),selector), el('label','field',el('span','','版本内容'),preview),
-      diff, hint(canWrite() ? '恢复时将所选内容与格式重新发布为新版本。' : '只读成员可以查看差异。')], '恢复此版本', async () => {
+      diff, hint(canRestore ? '恢复时将所选内容与格式重新发布为新版本。' : '只读成员可以查看差异。')],
+      data.requireApproval ? '申请恢复' : '恢复此版本', async () => {
       // 恢复直接重新发布历史格式和原始内容，保留现有历史顺序，不回写旧版本号。
       const {format,content} = selected();
-      await api.publishConfig({...c,format,content}, c.revision);
+      if (data.requireApproval) {
+        await api.propose({...c,format,content}, revision, 100);
+        return '恢复申请已提交';
+      }
+      await api.restore(c,selected().revision,revision);
       return '所选配置已重新发布';
     }, {wide:true});
     selector.onchange();
@@ -251,8 +275,14 @@ editor.onsubmit = async event => {
   byId('form-error').hidden = true;
   try {
     const message = await dialogAction(Object.fromEntries(new FormData(editor)));
-    modal.close();
-    if (message) { toast(message); refresh(true); }
+    if (typeof message === 'function') {
+      // 创建或轮换令牌后直接替换弹窗，避免关闭事件误删新展示的凭据。
+      message();
+      refresh(true);
+    } else {
+      modal.close();
+      if (message) { toast(message); refresh(true); }
+    }
   } catch (error) {
     showError(error);
   } finally {
@@ -263,3 +293,10 @@ editor.onsubmit = async event => {
 // 请求尚未结束时拦截 Esc 和按钮关闭，避免共享弹窗被其他动作复用。
 modal.oncancel = e => { if (saving) e.preventDefault(); };
 byId('dismiss').onclick = byId('cancel').onclick = () => { if (!saving) modal.close(); };
+
+// 关闭时清除敏感表单内容和持有原始响应的回调。
+modal.addEventListener('close', () => {
+  if (modal.open) return;
+  fields.replaceChildren();
+  dialogAction = null;
+});

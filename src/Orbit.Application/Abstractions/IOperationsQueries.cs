@@ -18,4 +18,10 @@ public interface IOperationsQueries
 
     /// <summary>只检查未过期实例和当前配置，历史与审计不阻止删除空间。</summary>
     Task<bool> ContainsData(string ns);
+
+    /// <summary>按主键查找成员，续约路径不扫描其他节点。</summary>
+    Task<Member?> Node(string nodeId);
+
+    /// <summary>取比游标更早的审计记录。没有游标时从最新事件开始。</summary>
+    Task<List<AuditEntry>> AuditPage(string ns, long? before, int limit);
 }

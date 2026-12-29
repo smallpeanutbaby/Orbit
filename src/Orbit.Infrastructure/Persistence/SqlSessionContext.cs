@@ -9,8 +9,11 @@ namespace Orbit.Infrastructure.Persistence;
 /// 每条业务命令复用相同的取消令牌，超时为 15 秒。
 /// </summary>
 internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDialect dialect,
-    string cluster, bool write, CancellationToken cancel)
+    string cluster, bool write, CancellationToken cancel, ConfigProtection? protection = null)
 {
+    /// <summary>由宿主提供的配置正文密钥环，旧库导入阶段可省略。</summary>
+    public ConfigProtection Protection { get; } = protection ?? new ConfigProtection(null);
+
     /// <summary>目标服务端集群。管理员切换集群后可能与接收请求的节点不同。</summary>
     public string Cluster { get; } = cluster;
 
@@ -40,6 +43,7 @@ internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDi
     /// <summary>按集群和作用域取得事务锁，即使目标业务记录尚未创建也能串行化写入。</summary>
     public async Task LockScope(string guard)
     {
+        ClusterLocked = guard.Length == 0;
         var p = new { cluster = Cluster, guard };
         await Execute(Dialect.InsertOnce(
             "INSERT INTO orbit_guards(cluster_id,scope_id) VALUES(@cluster,@guard)", "scope_id"), p);
@@ -48,4 +52,7 @@ internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDi
             await Scalar<string>(
                 "SELECT scope_id FROM orbit_guards WHERE cluster_id=@cluster AND scope_id=@guard FOR UPDATE", p);
     }
+
+    /// <summary>入群时需在锁内重新核对部署策略，避免与离线变更竞态。</summary>
+    internal bool ClusterLocked { get; private set; }
 }

@@ -1,0 +1,112 @@
+# 给人和服务分配权限
+
+[首页](../README.md) · [HTTP API](api.md) · [部署参数](settings.md) · [接口定义](openapi.yaml)
+
+假设订单服务需要在 `shop` 空间续约自己的实例，同时读取 `limits` 配置。给它两条规则即可。它不能改配置，也看不到同组其他服务。需要追踪到具体操作人时，为每个人创建独立的 `person` 账号。
+
+## 用一个命令行会话验证授权和撤销
+
+示例在仓库根目录执行，使用 Bash、Python 3、curl 和 .NET 10 SDK。测试节点仅监听本机 18848 端口，使用临时 SQLite 目录。请在未设置其他 `Orbit__*` 参数的终端中执行，先完成 Release 构建。服务令牌只在创建或轮换成功时返回一次。以下演示直接保存在进程内，结束后删除测试数据。
+
+```bash
+dotnet build src/Orbit/Orbit.csproj -c Release
+(
+  set -eu
+  work=$(mktemp -d)
+  export Orbit__AdminToken=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+  export Orbit__DataDirectory="$work/data"
+  export ASPNETCORE_URLS=http://127.0.0.1:18848
+  dotnet src/Orbit/bin/Release/net10.0/Orbit.dll >"$work/server.log" 2>&1 &
+  server=$!
+  trap 'kill "$server" 2>/dev/null || true; wait "$server" || true; rm -rf "$work"' EXIT
+  curl -fs --retry 30 --retry-connrefused --retry-delay 1 "$ASPNETCORE_URLS/health"
+  python3 - <<'PY'
+import json, os
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+admin = os.environ["Orbit__AdminToken"]
+base = os.environ["ASPNETCORE_URLS"] + "/api/v1"
+
+def call(method, path, body=None, token=admin, expected=200):
+    payload = None if body is None else json.dumps(body).encode()
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    try:
+        response = urlopen(Request(base + path, payload, headers, method=method), timeout=5)
+    except HTTPError as error:
+        response = error
+    with response:
+        assert response.status == expected, (path, response.status)
+        print(method, path, response.status)
+        return json.load(response)
+
+scope = {"namespaceId": "shop", "group": "production"}
+limits = dict(scope, key="limits", content="50", expectedRevision=0)
+call("PUT", "/configs", limits)
+issued = call("POST", "/accounts", {
+    "username": "order-worker",
+    "kind": "service",
+    "grants": [
+        dict(scope, resource="service", name="orders", access="write"),
+        dict(scope, resource="config", name="limits", access="read")
+    ]
+}, expected=201)
+token = issued["token"]
+host = dict(scope, service="orders", ip="127.0.0.1", port=9000)
+call("POST", "/instances", host, token, 201)
+call("POST", "/instances/heartbeat", host, token)
+value = call("GET", "/configs?namespaceId=shop&group=production&key=limits", token=token)
+assert value["content"] == "50"
+call("PUT", "/configs", limits, token, 403)
+call("POST", "/instances", dict(host, service="billing"), token, 403)
+call("POST", "/accounts/order-worker/revoke", {"version": issued["account"]["version"]})
+call("GET", "/overview", token=token, expected=401)
+PY
+)
+```
+
+第一个 403 表示该账号只有配置读取权，第二个 403 表示服务名不匹配。撤销后再次调用返回 401。若改成 `kind: person`，可用账号名和签发的令牌登录控制台。服务账号仅接受 Bearer 请求。
+
+## 如何填写授权
+
+一条规则内的条件须全部命中。多条规则取并集，精确规则无法缩小另一条通配规则的范围。每个账号可设置 1 到 64 条，禁止同一目标重复出现。名称区分大小写。
+
+| 字段 | 可用值 | 示例含义 |
+| --- | --- | --- |
+| `namespaceId` | 必须指定具体空间，不能是 `*` | `shop` 只涵盖这个空间 |
+| `group` | 具体分组或单独的 `*` | `DEFAULT_GROUP` 只涵盖默认分组 |
+| `resource` | `config`、`service` | 同名服务和配置分别授权 |
+| `name` | 具体键名、服务名或单独的 `*` | `orders` 涵盖该服务全部可用区与端点，`orders-*` 只匹配字面值 |
+| `access` | `metadata`、`read`、`write` | 见下表 |
+
+| 权限 | 配置 | 服务 |
+| --- | --- | --- |
+| `metadata` | 在列表或概览查看键名、格式、修订号和修改时间 | 不接受 |
+| `read` | 在元数据基础上读取正文、历史、监听、导出和查看申请 | 分页列出、读取端点和发现 |
+| `write` | 在读取基础上发布、删除、恢复、导入、提交申请。直写仍受审批策略限制 | 在读取基础上注册、修改、续约和注销 |
+
+`overview.role` 取当前权限上限。只要一条规则有写权限，控制台就能看到 `writer`，实际操作仍须逐资源校验。批量导入及监听逐键检查，任一越权即拒绝整个请求。概览与列表按权限筛选，服务目录先过滤再计数。动态账号省略概览的 `namespaceId` 时使用首条授权空间，其他业务 API 仍默认使用 `public`。授权绑定空间名称，删除空间后重新使用同名空间仍会匹配旧规则。回收空间时请同步移除授权。
+
+## 管理令牌和会话
+
+账号管理需要配置 `Orbit__AdminToken` 并以 `admin` 身份登录。本机免登录模式不开放账号管理。动态账号归属目标集群，认证时只在实际接收请求的入口集群查找。已认证的管理员可用 `X-Orbit-Cluster` 管理同库其他集群。一个集群的动态令牌无法在同库的其他集群使用。
+
+| 路径（省略 `/api/v1`） | 输入 | 结果 |
+| --- | --- | --- |
+| GET `/accounts` | 无 | `items` 列出账号及当前 `version`，不返回令牌或摘要 |
+| POST `/accounts` | `username`、`kind`、`grants` | 201，返回 `account` 和 `token` |
+| PUT `/accounts/{username}` | `version`、`enabled`、全部 `grants` | 替换授权，返回新账号资料，旧浏览器票据立即作废 |
+| POST `/accounts/{username}/rotate` | `version` | 返回 `account` 和新 `token`，旧令牌及票据失效 |
+| POST `/accounts/{username}/revoke` | `version` | 返回账号资料，所有令牌及票据失效，保留授权 |
+
+账号名限 1 至 64 个小写 ASCII 字母、数字、点、下划线或连字符，以字母或数字开头。`admin`、`writer`、`reader` 是部署保留名。账号名、类型不可更改。保留禁用账号可避免复用名称混淆历史审计。账号变更均按版本比较，收到 409 时应重新读取并比对权限。
+
+- **只改授权**时原 Bearer 令牌仍可用，下一次请求按新权限判断。已通过授权的在途请求可能完成。
+- **禁用**会清除令牌摘要。重新启用后，`hasCredential` 仍为 false，须调用 `rotate` 才能使用。
+- **浏览器会话**固定有效期为四小时。退出仅清除当前浏览器 Cookie。跨节点共享会话需配置相同的集群名、部署令牌和共享的 `Orbit__KeyDirectory`。每次请求都重新核对账号版本。变更部署令牌需同步更新各节点并重启，旧票据在已更新的节点失效。
+- **审计**中，业务操作记录账号名。账号管理动作记录到目标集群的 `public` 空间，可从 `GET /api/v1/audit?namespaceId=public` 查询。使用部署角色令牌时只能追溯到该角色。可选的 `Orbit__WriterToken` 和 `Orbit__ReaderToken` 覆盖整个入口集群，按团队隔离时应移除这些共享令牌。
+- **凭据交付**时通过受保护的通道交付一次性显示的令牌。动态令牌含 32 个随机字节，数据库仅保存 SHA-256 摘要。账号资料和审计不保存令牌。恢复较旧的数据库备份也会恢复当时的授权与摘要，重新开放流量前应复核停用记录并轮换受影响凭据。
+
+## 实现与回归
+
+[资源匹配](../src/Orbit.Domain/Identity/Permissions.cs)定义权限语义，[身份用例](../src/Orbit.Application/Identity/IdentityService.cs)处理签发与会话版本，[Dapper 仓储](../src/Orbit.Infrastructure/Identity/IdentityStore.cs)在同一事务内变更账号并记录审计，[请求中间件](../src/Orbit/Security/ScopeMiddleware.cs)负责身份和集群选择。构建 Release 后运行 `python3 tests/identity.py`，三个测试进程会检查跨节点改权、跨集群隔离、并发版本冲突及授权后的分页总数。
