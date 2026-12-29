@@ -25,7 +25,7 @@ LOCAL = build_opener(ProxyHandler({}))
 class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        subprocess.run([DOTNET, "build", "-c", "Release"], cwd=PROJECT, check=True)
+        subprocess.run([DOTNET, "build", "-m:1", "-c", "Release"], cwd=PROJECT, check=True)
 
     def setUp(self):
         # 每个用例独立启动服务，端口和数据目录都不触及用户的日常实例。
@@ -41,7 +41,8 @@ class ApiTests(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.base = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        env = dict(os.environ, ASPNETCORE_URLS=self.base,
+        base = {k: v for k, v in os.environ.items() if not k.lower().startswith("orbit__")}
+        env = dict(base, ASPNETCORE_URLS=self.base,
                    Orbit__DataDirectory=self.data.name,
                    Orbit__UnhealthyAfterMs="1200", Orbit__ExpireAfterMs="2800")
         self.proc = subprocess.Popen(

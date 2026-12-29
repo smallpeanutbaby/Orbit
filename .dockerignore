@@ -1,0 +1,13 @@
+**
+!Directory.*.props
+!src/
+!src/**
+**/obj/
+**/bin/
+**/data/
+**/keys/
+**/*.db*
+**/.env*
+**/*.pfx
+**/*.pem
+**/*.user

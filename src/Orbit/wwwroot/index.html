@@ -3,10 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Orbit · 服务发现</title>
+  <title>Orbit · 控制台</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="app.css">
   <script defer src="app.js"></script>
+  <script defer src="editor.js"></script>
+  <script defer src="views.js"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -21,45 +23,126 @@
     <symbol id="search-icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
     <symbol id="clock" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 .4 5M12 7v5l3 2"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></symbol>
+    <symbol id="cluster-icon" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="m10.4 7.6-3.9 6.8M8 17h8m1.5-2.6-3.9-6.8"/></symbol>
+    <symbol id="box-icon" viewBox="0 0 24 24"><path d="m3 6.8 9-5 9 5v10.4l-9 5-9-5Zm0 0 9 5 9-5m-9 5v10.4M7.5 4.5l9 5"/></symbol>
+    <symbol id="logout-icon" viewBox="0 0 24 24"><path d="M10 3H4v18h6m6-14 5 5-5 5m5-5H9"/></symbol>
+    <symbol id="menu-icon" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="storage" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="9" ry="3.5"/><path d="M3 5.5v13a9 3.5 0 0 0 18 0v-13M3 12a9 3.5 0 0 0 18 0"/></symbol>
+    <symbol id="arrow-up" viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 4-2 8-8 11-6-3-8-7-8-11V5Zm-4 9 3 3 5-5"/></symbol>
   </svg>
-  <header>
-    <div class="wrap top">
-      <div class="brand"><img src="mark.svg" alt="" width="34" height="34">Orbit</div>
+  <div id="login" hidden>
+    <div class="login-box">
+      <div class="login-art">
+        <div class="brand"><img src="mark.svg" width="42" height="42" alt="">Orbit</div>
+        <svg viewBox="0 0 370 320" aria-hidden="true">
+          <defs><linearGradient id="orb" x1="0" x2=".7" y2=".9">
+            <stop stop-color="#9affe6"/><stop offset=".51" stop-color="#6d7dff"/><stop offset="1" stop-color="#242675"/>
+          </linearGradient></defs>
+          <g transform="rotate(-29 178 160)" stroke="#7d8ede" stroke-width="1.1" fill="none">
+            <ellipse cx="178" cy="160" rx="166" ry="80" opacity=".5"/>
+            <ellipse cx="178" cy="160" rx="131" ry="59"/>
+            <circle cx="45" cy="112" r="5" fill="#868aff" stroke="none"/>
+            <circle cx="178" cy="160" r="79" fill="url(#orb)" stroke="none"/>
+            <path d="M12 160a166 80 0 0 0 332 0M47 160a131 59 0 0 0 262 0" stroke="#afbfff"/>
+            <circle cx="286" cy="193" r="10" fill="#7af1d9" stroke="none"/>
+          </g>
+        </svg>
+        <p>服务发现与配置管理</p>
+      </div>
+      <form id="login-form" method="post">
+        <h1>登录 Orbit</h1>
+        <label class="field"><span>用户名</span><input name="username" autocomplete="username" placeholder="admin、writer 或 reader" required></label>
+        <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" placeholder="输入对应角色的访问令牌" required></label>
+        <p class="error" id="login-error" role="alert" hidden></p>
+        <button id="sign-in" class="primary">登录<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      </form>
+    </div>
+  </div>
+  <div id="startup"><img src="mark.svg" alt="" width="50" height="50"><noscript>请启用 JavaScript 以使用 Orbit 控制台。</noscript></div>
+  <div id="shell" hidden>
+    <button id="shade" aria-label="关闭导航" hidden></button>
+    <aside id="sidebar">
+      <div class="brand"><img src="mark.svg" alt="" width="38" height="38">Orbit<span id="version"></span>
+        <button aria-label="收起导航" id="close-menu" class="square"><svg aria-hidden="true"><use href="#close"/></svg></button>
+      </div>
       <nav aria-label="控制台">
-        <a href="#services" aria-current="page"><svg aria-hidden="true"><use href="#network"/></svg>服务发现</a>
+        <span>工作台</span>
+        <a href="#overview"><svg aria-hidden="true"><use href="#grid"/></svg>运行概览</a>
+        <a href="#services"><svg aria-hidden="true"><use href="#network"/></svg>服务发现</a>
         <a href="#configs"><svg aria-hidden="true"><use href="#config"/></svg>配置中心</a>
+        <span>平台管理</span>
+        <a href="#nodes"><svg aria-hidden="true"><use href="#servers"/></svg>集群节点</a>
+        <a href="#namespaces"><svg aria-hidden="true"><use href="#layers"/></svg>命名空间</a>
+        <a href="#events"><svg aria-hidden="true"><use href="#clock"/></svg>操作审计</a>
       </nav>
-      <div class="workspace">
-        <svg aria-hidden="true"><use href="#layers"/></svg>
-        <label for="namespace">命名空间</label>
-        <select id="namespace" aria-label="命名空间"><option>public</option></select>
-        <button id="add-ns" class="square" title="切换到新命名空间" aria-label="切换到新命名空间"><svg aria-hidden="true"><use href="#plus"/></svg></button>
+      <div class="sidebar-foot">
+        <div class="status-line"><svg aria-hidden="true"><use href="#storage"/></svg><span id="provider">—</span></div>
+        <div class="profile">
+          <div id="avatar">O</div>
+          <div class="identity"><strong id="user">Orbit</strong><span id="role">连接中</span></div>
+          <button id="logout" aria-label="退出登录" title="退出登录" class="square" hidden><svg aria-hidden="true"><use href="#logout-icon"/></svg></button>
+        </div>
       </div>
-    </div>
-  </header>
-
-  <main class="wrap">
-    <div class="hero">
-      <h1 id="heading">服务列表</h1>
-      <button id="create" class="primary" disabled><svg aria-hidden="true"><use href="#plus"/></svg><span>注册实例</span></button>
-    </div>
-    <div id="connection" role="alert" hidden></div>
-    <section class="panel stats" aria-label="当前命名空间概况">
-      <div><i><svg aria-hidden="true"><use href="#network"/></svg></i><span>服务总数</span><strong id="services-count">—</strong></div>
-      <div><i><svg aria-hidden="true"><use href="#servers"/></svg></i><span>注册实例</span><strong id="hosts-count">—</strong></div>
-      <div><i><svg aria-hidden="true"><use href="#health"/></svg></i><span>健康实例</span><strong id="healthy-count">—</strong></div>
-      <div><i><svg aria-hidden="true"><use href="#config"/></svg></i><span>配置总数</span><strong id="configs-count">—</strong></div>
-    </section>
-
-    <section class="panel list" aria-labelledby="heading">
-      <div class="filters">
-        <div class="search"><svg aria-hidden="true"><use href="#search-icon"/></svg><input id="search" type="search" placeholder="搜索服务名、IP 或集群" aria-label="搜索列表"></div>
-        <select id="group" aria-label="按分组筛选"><option value="">全部分组</option></select>
-        <label class="check"><input type="checkbox" id="auto" checked>自动刷新</label>
-        <button id="refresh-list" title="立即刷新" aria-label="立即刷新" class="square"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
-      </div>
-      <div id="cols" class="row titles"></div>
-      <div id="results"><div class="empty">正在获取数据…</div></div>
+    </aside>
+    <div class="workspace">
+      <header>
+        <button class="square" aria-label="展开导航" id="menu" aria-expanded="false" aria-controls="sidebar"><svg aria-hidden="true"><use href="#menu-icon"/></svg></button>
+        <div class="scope">
+          <svg aria-hidden="true"><use href="#cluster-icon"/></svg><label for="cluster">集群</label>
+          <select id="cluster" aria-label="服务端集群"><option value="">—</option></select>
+        </div>
+        <div class="scope">
+          <svg aria-hidden="true"><use href="#layers"/></svg><label for="namespace">命名空间</label>
+          <select id="namespace" aria-label="当前命名空间"><option>public</option></select>
+          <button id="add-ns" class="square" title="新建命名空间" aria-label="新建命名空间" hidden><svg aria-hidden="true"><use href="#plus"/></svg></button>
+        </div>
+        <div class="sync">
+          <span id="synced">连接中</span>
+          <label class="check" title="每 5 秒刷新"><input type="checkbox" id="auto" aria-label="自动刷新" checked><span>自动刷新</span></label>
+          <button id="refresh-list" title="立即刷新" aria-label="立即刷新" class="square"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+        </div>
+      </header>
+      <main>
+        <div class="hero">
+          <div><h1 id="heading">运行概览</h1><p class="muted" id="subheading"></p></div>
+          <div class="actions">
+            <button id="secondary" hidden><svg aria-hidden="true"><use href="#config"/></svg>新建配置</button>
+            <button id="create" class="primary" hidden><svg aria-hidden="true"><use href="#plus"/></svg><span>注册实例</span></button>
+          </div>
+        </div>
+        <div id="connection" role="alert" hidden></div>
+        <section class="stats" aria-label="当前命名空间概况" hidden>
+          <a href="#services" class="panel">
+            <i><svg aria-hidden="true"><use href="#network"/></svg></i><span>注册服务</span><strong id="services-count">—</strong>
+            <svg aria-hidden="true"><use href="#arrow-up"/></svg>
+          </a>
+          <a href="#services" class="panel">
+            <i><svg aria-hidden="true"><use href="#box-icon"/></svg></i><span>实例总数</span><strong id="hosts-count">—</strong>
+            <svg aria-hidden="true"><use href="#arrow-up"/></svg>
+          </a>
+          <a href="#services" class="panel">
+            <i><svg aria-hidden="true"><use href="#health"/></svg></i><span>健康实例</span><strong id="healthy-count">—</strong>
+            <svg aria-hidden="true"><use href="#arrow-up"/></svg>
+          </a>
+          <a href="#configs" class="panel">
+            <i><svg aria-hidden="true"><use href="#config"/></svg></i><span>配置总数</span><strong id="configs-count">—</strong>
+            <svg aria-hidden="true"><use href="#arrow-up"/></svg>
+          </a>
+        </section>
+        <div id="board"></div>
+        <section class="panel list" aria-labelledby="heading" hidden>
+          <div class="filters">
+            <div class="search"><svg aria-hidden="true"><use href="#search-icon"/></svg><input id="search" type="search" placeholder="搜索服务名或 IP" aria-label="搜索列表"></div>
+            <select id="group" aria-label="按分组筛选"><option value="">全部分组</option></select>
+            <select id="zone" aria-label="服务集群"><option value="">全部服务集群</option></select>
+            <select id="health-filter" aria-label="健康状态"><option value="">全部状态</option><option value="ok">健康</option><option value="bad">不健康</option><option value="off">已禁用</option><option value="ready">可用</option><option value="unavailable">不可用</option></select>
+            <button type="button" class="link" id="clear">重置</button>
+          </div>
+          <div id="cols" class="row titles"></div>
+          <div id="results"></div>
       <div id="empty" class="empty" hidden>
         <svg viewBox="0 0 170 100" class="illustration" aria-hidden="true">
           <g fill="none" stroke="#c6c8f9" stroke-width="1.5" stroke-linejoin="round">
@@ -79,12 +162,13 @@
         <h2 id="empty-title"></h2><p id="empty-hint"></p>
         <button class="link" id="empty-action"></button>
       </div>
-      <footer><span id="total">—</span><span id="synced">连接中</span></footer>
-    </section>
-  </main>
-
+          <footer><span id="total">—</span><div id="pager"></div></footer>
+        </section>
+      </main>
+    </div>
+  </div>
   <dialog id="modal" aria-labelledby="modal-title">
-    <form id="editor">
+    <form id="editor" method="post">
       <div class="dialog-top">
         <h2 id="modal-title"></h2>
         <button type="button" id="dismiss" class="square" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>

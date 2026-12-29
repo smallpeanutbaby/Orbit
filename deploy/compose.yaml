@@ -1,0 +1,89 @@
+name: orbit
+
+x-orbit-environment: &orbit-environment
+  ASPNETCORE_URLS: http://0.0.0.0:8848
+  Orbit__AllowRemote: "true"
+  Orbit__AdminToken: "${ORBIT_ADMIN_TOKEN:?Set ORBIT_ADMIN_TOKEN in .env}"
+  Orbit__Provider: PostgreSQL
+  Orbit__Mode: Cluster
+  Orbit__ConnectionString: "Host=postgres;Port=5432;Database=orbit;Username=orbit;Password=${ORBIT_DB_PASSWORD:?Set ORBIT_DB_PASSWORD in .env}"
+  Orbit__KeyDirectory: /var/lib/orbit/keys
+
+x-orbit-node: &orbit-node
+  build:
+    context: ..
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "--max-time", "3", "http://127.0.0.1:8848/health"]
+    interval: 5s
+    timeout: 4s
+    start_period: 10s
+    retries: 12
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: orbit
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+      ORBIT_DB_PASSWORD: "${ORBIT_DB_PASSWORD:?Set ORBIT_DB_PASSWORD in .env}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/10-orbit.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "orbit"]
+      interval: 3s
+      timeout: 3s
+      start_period: 10s
+      retries: 20
+
+  alpha-1:
+    <<: *orbit-node
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *orbit-environment
+      Orbit__ClusterId: alpha
+      Orbit__NodeId: alpha-1
+      Orbit__AdvertisedAddress: http://127.0.0.1:8848
+    ports:
+      - "127.0.0.1:8848:8848"
+    volumes:
+      - alpha-keys:/var/lib/orbit/keys
+
+  alpha-2:
+    <<: *orbit-node
+    depends_on:
+      alpha-1:
+        condition: service_healthy
+    environment:
+      <<: *orbit-environment
+      Orbit__ClusterId: alpha
+      Orbit__NodeId: alpha-2
+      Orbit__AdvertisedAddress: http://127.0.0.1:8849
+    ports:
+      - "127.0.0.1:8849:8848"
+    volumes:
+      - alpha-keys:/var/lib/orbit/keys
+
+  beta-1:
+    <<: *orbit-node
+    depends_on:
+      alpha-1:
+        condition: service_healthy
+    environment:
+      <<: *orbit-environment
+      Orbit__ClusterId: beta
+      Orbit__NodeId: beta-1
+      Orbit__AdvertisedAddress: http://127.0.0.1:8850
+    ports:
+      - "127.0.0.1:8850:8848"
+    volumes:
+      - beta-keys:/var/lib/orbit/keys
+
+volumes:
+  postgres-data:
+  alpha-keys:
+  beta-keys:

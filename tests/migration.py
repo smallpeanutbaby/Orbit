@@ -1,0 +1,168 @@
+"""构建 Release 后运行 python3 tests/migration.py，使用独立临时目录验证 SQLite 升级。"""
+
+from contextlib import closing, contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+import unittest
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import build_opener, ProxyHandler, Request
+
+
+DLL = Path(__file__).resolve().parents[1] / "src/Orbit/bin/Release/net10.0/Orbit.dll"
+LOCAL = build_opener(ProxyHandler({}))
+CONFIG = "/nacos/v1/cs/configs"
+INSTANCE = "/nacos/v1/ns/instance"
+NS, GROUP = "测试环境", "订单 + & %"
+SERVICE = dict(namespaceId=NS, groupName=GROUP, serviceName="查询服务")
+KEY = dict(tenant=NS, group=GROUP, dataId="订单.yaml")
+GONE = dict(KEY, dataId="已删除.yaml")
+META = {"备注": "中文 + & = % / \"引号\"\n第二行"}
+PAST, CURRENT, NEW = "值: 第一版\n", "值: '中文 + & = %'\n", "值: 升级后\n"
+NOW = 1700000000000
+
+
+def seed(db):
+    # v0.1 Storage.cs 使用 PascalCase JSON 和全库自增的修订号，删除时写 NULL。
+    db.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE instances (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+        CREATE TABLE revisions (
+            revision INTEGER PRIMARY KEY AUTOINCREMENT,
+            ns TEXT NOT NULL, grp TEXT NOT NULL, data_id TEXT NOT NULL,
+            kind TEXT NOT NULL, content TEXT, modified INTEGER NOT NULL, md5 TEXT NOT NULL
+        );
+        CREATE INDEX by_config ON revisions(ns,grp,data_id,revision DESC);
+    """)
+    host = dict(NamespaceId=NS, GroupName=GROUP, ServiceName=SERVICE["serviceName"],
+                ClusterName="华东", Ip="127.0.0.1", Port=9001, Weight=2.5, Enabled=True,
+                Healthy=True, Ephemeral=False, Metadata=META, LastBeat=NOW)
+    identity = [NS, GROUP, host["ServiceName"], host["ClusterName"], host["Ip"], str(host["Port"])]
+    db.execute("INSERT INTO instances VALUES (?,?)", (json.dumps(identity), json.dumps(host)))
+    for rev, key, content in [(5, KEY, PAST), (7, GONE, "旧值"), (11, KEY, CURRENT), (19, GONE, None)]:
+        digest = "" if content is None else hashlib.md5(content.encode()).hexdigest()
+        db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+                   (rev, NS, GROUP, key["dataId"], "yaml", content, NOW + rev, digest))
+    db.commit()
+
+
+class MigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(DLL.is_file(), "请先执行 dotnet build Orbit.slnx -c Release")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.file = self.directory / "orbit.db"
+        with closing(sqlite3.connect(self.file)) as db:
+            seed(db)
+
+    @contextmanager
+    def server(self, incomplete=False):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.base = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        # 清除调用者的数据库、认证和地址配置，失败时也只会接触临时目录。
+        env = {k: v for k, v in os.environ.items()
+               if not k.lower().startswith(("orbit__", "aspnetcore_", "kestrel__", "dotnet_orbit__"))}
+        env.update(Orbit__Provider="SQLite", Orbit__Mode="Standalone",
+                   Orbit__DataDirectory=str(self.directory), Orbit__KeyDirectory=str(self.directory / "keys"))
+        with tempfile.TemporaryFile() as log:
+            proc = subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DLL), "--urls", self.base],
+                                    cwd=self.directory, env=env, stdout=log, stderr=subprocess.STDOUT)
+            try:
+                if incomplete:
+                    self.assertNotEqual(proc.wait(timeout=15), 0)
+                    log.seek(0)
+                    self.assertIn("旧版数据库不完整", log.read().decode(errors="replace"))
+                else:
+                    deadline = time.monotonic() + 20
+                    while proc.poll() is None and time.monotonic() < deadline:
+                        try:
+                            with LOCAL.open(self.base + "/health", timeout=1):
+                                break
+                        except (URLError, OSError):
+                            time.sleep(0.05)
+                    else:
+                        log.seek(0)
+                        self.fail(log.read().decode(errors="replace") or "服务未就绪")
+                yield
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+
+    def call(self, path, params, method="GET", status=200):
+        body = urlencode(params)
+        url = self.base + path
+        if method == "GET":
+            url += "?" + body
+        req = Request(url, data=None if method == "GET" else body.encode(), method=method)
+        try:
+            response = LOCAL.open(req, timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
+            text = response.read().decode()
+            self.assertEqual(response.status, status, text[:300])
+            return text
+
+    def history(self, key):
+        return json.loads(self.call("/api/history", key))
+
+    def test_upgrade_and_restart(self):
+        expected = [(11, CURRENT), (5, PAST)]
+        for first in (True, False):
+            with self.server():
+                hosts = json.loads(self.call(INSTANCE + "/list", SERVICE))["hosts"]
+                self.assertEqual(len(hosts), 1)
+                host = hosts[0]
+                self.assertEqual(host["metadata"], META)
+                self.assertFalse(host["ephemeral"])
+                self.assertEqual((host["clusterName"], host["port"], host["lastBeat"]),
+                                 ("华东", 9001, NOW))
+                self.assertEqual(host["weight"], 2.5 if first else 3.5)
+                self.assertEqual(self.call(CONFIG, KEY), expected[0][1])
+                self.call(CONFIG, GONE, status=404)
+                self.assertEqual([(r["revision"], r["content"]) for r in self.history(GONE)], [(7, "旧值")])
+                history = self.history(KEY)
+                self.assertEqual([(r["revision"], r["content"]) for r in history], expected)
+                self.assertEqual(history[-1]["modifiedAt"], NOW + 5)
+                self.assertEqual(history[-1]["md5"], hashlib.md5(PAST.encode()).hexdigest())
+                if first:
+                    update = dict(SERVICE, ip="127.0.0.1", port=9001, clusterName="华东", weight=3.5)
+                    self.assertEqual(self.call(INSTANCE, update, "PUT"), "ok")
+                    edit = dict(KEY, content=NEW, type="yaml", expectedRevision=11)
+                    self.assertEqual(self.call(CONFIG, edit, "POST"), "true")
+                    latest = self.history(KEY)[0]["revision"]
+                    self.assertGreater(latest, 19)
+                    expected.insert(0, (latest, NEW))
+        with closing(sqlite3.connect(self.file)) as db:
+            self.assertEqual(db.execute("SELECT revision FROM orbit_versions ORDER BY revision").fetchall(),
+                             [(5,), (7,), (11,), (19,), (latest,)])
+            self.assertEqual(db.execute("SELECT content,live FROM orbit_versions WHERE revision=19").fetchone(),
+                             (None, 0))
+
+    def test_incomplete_schema_stops_without_partial_migration(self):
+        with closing(sqlite3.connect(self.file)) as db:
+            db.execute("DROP TABLE revisions")
+            db.commit()
+            before = db.execute("SELECT * FROM instances").fetchall()
+        with self.server(incomplete=True):
+            with closing(sqlite3.connect(self.file)) as db:
+                self.assertEqual(db.execute("SELECT * FROM instances").fetchall(), before)
+                self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'orbit_%'").fetchall(), [])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

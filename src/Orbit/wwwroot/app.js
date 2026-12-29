@@ -4,7 +4,7 @@ const byId = id => document.getElementById(id);
 const ns = byId('namespace'), group = byId('group'), search = byId('search');
 const modal = byId('modal'), editor = byId('editor'), fields = byId('fields');
 const instanceUrl = '/nacos/v1/ns/instance', configUrl = '/nacos/v1/cs/configs';
-let data, services = [], showingConfigs = false, requestId = 0, toastTimer;
+let data, services = [], clusters = [], page, requestId = 0, toastTimer;
 let saving = false, dialogAction = null;
 const expanded = new Set();
 
@@ -45,33 +45,127 @@ function toast(message) {
 const time = ms => new Date(ms).toLocaleString('zh-CN', { hour12: false });
 const address = host => (host.ip.includes(':') ? '[' + host.ip + ']' : host.ip) + ':' + host.port;
 
-async function request(path, values, method = 'GET') {
+const cluster = byId('cluster'), zone = byId('zone'), healthFilter = byId('health-filter');
+const pages = {
+  overview: ['运行概览', '查看当前命名空间的资源与健康状态'],
+  services: ['服务发现', '按服务分组管理实例，展开服务可查看端点与健康状态'],
+  configs: ['配置中心', '管理当前命名空间的配置，查看版本差异或恢复历史内容'],
+  nodes: ['集群节点', '选择服务端集群，查看节点状态与最近心跳'],
+  namespaces: ['命名空间', '按环境或项目隔离当前集群内的服务与配置'],
+  events: ['操作审计', '查看当前命名空间内最近的变更记录']
+};
+const isAdmin = () => data?.role === 'admin';
+const canWrite = () => isAdmin() || data?.role === 'writer';
+let pageIndex = 0, pending = false, localCluster;
+const login = byId('login'), loginForm = byId('login-form');
+
+function resetData() {
+  ++requestId;
+  data = undefined;
+  services = [];
+  expanded.clear();
+  resetFilters();
+  byId('board').replaceChildren();
+  byId('results').replaceChildren();
+  document.querySelector('.stats').hidden = document.querySelector('.list').hidden = true;
+  byId('create').hidden = byId('secondary').hidden = byId('add-ns').hidden = true;
+  byId('synced').className = '';
+  byId('synced').textContent = '连接中';
+}
+function showLogin(message = '') {
+  if (modal.open) modal.close();
+  modal.returnValue = '';
+  fields.replaceChildren();
+  dialogAction = null;
+  resetData();
+  clusters = [];
+  localCluster = undefined;
+  choose(ns, [['public','public']], 'public');
+  choose(cluster, [['—','']], '');
+  byId('shell').hidden = byId('toast').hidden = true;
+  byId('startup').hidden = true;
+  login.hidden = false;
+  loginForm.reset();
+  byId('login-error').textContent = message;
+  byId('login-error').hidden = !message;
+  loginForm.elements.username.focus();
+}
+loginForm.onsubmit = async event => {
+  event.preventDefault();
+  byId('sign-in').disabled = true;
+  byId('login-error').hidden = true;
+  try {
+    await request('/api/login', Object.fromEntries(new FormData(loginForm)), 'POST');
+    loginForm.reset();
+    login.hidden = true;
+    byId('startup').hidden = false;
+    await refresh(true);
+  } catch (error) {
+    byId('login-error').textContent = error.message;
+    byId('login-error').hidden = false;
+    loginForm.elements.password.select();
+  } finally {
+    byId('sign-in').disabled = false;
+  }
+};
+byId('logout').onclick = async () => {
+  try {
+    await request('/api/logout', {}, 'POST');
+    showLogin();
+    toggleMenu(false);
+  } catch (error) {
+    if (login.hidden) toast('退出失败，' + error.message);
+  }
+};
+async function request(path, values = {}, method = 'GET') {
   const params = new URLSearchParams(values);
   const hasBody = method === 'POST' || method === 'PUT';
-  const response = await fetch(path + (hasBody ? '' : '?' + params), {
-    method, headers: { 'X-Orbit': 'console' }, cache:'no-store',
-    body: hasBody ? params : undefined, signal: AbortSignal.timeout(15000)
+  const headers = {'X-Orbit': 'console'};
+  if (cluster.value) headers['X-Orbit-Cluster'] = cluster.value;
+  const response = await fetch(path + (hasBody || !params.size ? '' : '?' + params), {
+    method, headers, cache:'no-store', credentials:'same-origin',
+    body: hasBody ? params : undefined, signal:AbortSignal.timeout(15000)
   });
-  if (!response.ok) throw new Error((await response.text()).slice(0, 500) || 'HTTP ' + response.status);
-  if (method === 'GET') return response.json();
+  if (response.status === 401 && path !== '/api/login') showLogin(data ? '会话已过期，请重新登录。' : '');
+  if (response.status === 429) throw new Error('请求过于频繁，请稍后再试。');
+  if (!response.ok) throw new Error((await response.text()).slice(0, 500) || '请求失败 · HTTP ' + response.status);
+  if (method === 'GET' || path === '/api/login') return response.json();
+  if (path === '/api/logout') return;
   const result = (await response.text()).trim();
-  if (!['ok', 'true'].includes(result)) throw new Error(result || '提交失败，请刷新重试。');
+  if (!['ok','true'].includes(result)) throw new Error(result || '提交失败，请刷新重试。');
 }
 
 async function refresh(force = false) {
+  if (!login.hidden) return;
   const id = ++requestId;
   const namespaceId = ns.value;
+  pending = true;
+  byId('refresh-list').classList.add('busy');
   try {
-    const next = await request('/api/overview', { namespaceId });
+    // Read the local cluster first. Explicit cluster selection applies to every later call.
+    const next = await request('/api/overview', {namespaceId});
+    if (id !== requestId) return;
+    if (!cluster.value) localCluster = next.clusterId;
+    const inventory = await request('/api/clusters');
     if (id !== requestId) return;
     byId('connection').hidden = true;
-    byId('synced').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', {hour12:false});
+    byId('synced').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
     byId('synced').className = 'live';
-    byId('create').disabled = false;
-    if (!force && JSON.stringify(next) === JSON.stringify(data)) return;
+    const nodeViewActive = page === 'nodes' || page === 'overview';
+    // Node heartbeats alone should not replace focused list controls during a refresh.
+    if (!force && data && !nodeViewActive && JSON.stringify({...next,nodes:null}) === JSON.stringify({...data,nodes:null})
+        && JSON.stringify(inventory) === JSON.stringify(clusters)) {
+      data = next;
+      return;
+    }
     data = next;
-    const names = [...new Set(['public', ...data.namespaces, namespaceId])];
-    choose(ns, names.map(n => [n, n]), namespaceId);
+    clusters = inventory;
+    const ids = [...new Set([data.clusterId, ...clusters.map(c => c.clusterId)])];
+    choose(cluster, ids.map(id => [id,id]), data.clusterId);
+    cluster.title = '服务端集群 · ' + cluster.value;
+    const names = [...new Set(['public', ...data.namespaces, ...data.namespaceDetails.map(n => n.namespaceId), namespaceId])];
+    choose(ns, names.map(n => [n,n]), namespaceId);
+    ns.title = '命名空间 · ' + ns.value;
     const map = new Map();
     for (const host of data.instances) {
       const key = JSON.stringify([host.groupName, host.serviceName]);
@@ -79,10 +173,7 @@ async function refresh(force = false) {
       map.get(key).hosts.push(host);
     }
     services = Array.from(map.values());
-    byId('services-count').textContent = services.length;
-    byId('hosts-count').textContent = data.instances.length;
-    byId('healthy-count').textContent = data.instances.filter(h => h.healthy).length;
-    byId('configs-count').textContent = data.configs.length;
+    applyProfile();
     render();
   } catch (error) {
     if (id !== requestId) return;
@@ -90,294 +181,94 @@ async function refresh(force = false) {
     byId('synced').className = '';
     byId('connection').textContent = '无法更新数据，请确认服务可用后刷新。' + error.message;
     byId('connection').hidden = false;
-    if (!data) byId('results').replaceChildren();
+  } finally {
+    if (id === requestId && login.hidden) {
+      byId('startup').hidden = true;
+      byId('shell').hidden = false;
+    }
+    if (id === requestId || !login.hidden) {
+      pending = false;
+      byId('refresh-list').classList.remove('busy');
+    }
   }
 }
-
+function applyProfile() {
+  const roles = {admin:'管理员', writer:'读写成员', reader:'只读成员'};
+  byId('user').textContent = data.authEnabled ? data.username : '本地会话';
+  byId('role').textContent = data.authEnabled ? (roles[data.role] || data.role) : '未启用认证';
+  byId('avatar').textContent = data.authEnabled ? Array.from(data.username || 'O')[0].toUpperCase() : 'O';
+  byId('logout').hidden = !data.authEnabled;
+  byId('provider').textContent = data.provider;
+  byId('version').textContent = String(data.version).replace(/^v?/, 'v');
+  byId('services-count').textContent = services.length;
+  byId('hosts-count').textContent = data.instances.length;
+  byId('healthy-count').textContent = data.instances.filter(h => h.healthy).length;
+  byId('configs-count').textContent = data.configs.length;
+  byId('add-ns').hidden = !isAdmin();
+}
+function switchCluster(id) {
+  cluster.value = id;
+  choose(ns, [['public','public']], 'public');
+  switchNamespace('public');
+}
 function switchNamespace(name) {
   if (!Array.from(ns.options).some(o => o.value === name)) ns.add(new Option(name, name));
   ns.value = name;
-  data = undefined;
-  services = [];
-  expanded.clear();
-  search.value = group.value = '';
-  document.querySelectorAll('.stats strong').forEach(n => n.textContent = '—');
-  byId('create').disabled = true;
-  byId('empty').hidden = true;
-  byId('total').textContent = '—';
-  byId('results').replaceChildren(el('div','empty','正在获取数据…'));
-  refresh(true);
+  resetData();
+  return refresh(true);
 }
-
+function toggleMenu(open) {
+  byId('sidebar').classList.toggle('open', open);
+  byId('shade').hidden = !open;
+  byId('menu').setAttribute('aria-expanded', String(open));
+}
 function changePage() {
-  showingConfigs = location.hash === '#configs';
-  document.title = 'Orbit · ' + (showingConfigs ? '配置中心' : '服务发现');
+  const key = location.hash.slice(1);
+  page = Object.hasOwn(pages, key) ? key : 'overview';
+  const [title,subtitle] = pages[page];
+  document.title = 'Orbit · ' + title;
+  byId('heading').textContent = title;
+  byId('subheading').textContent = subtitle;
   document.querySelectorAll('nav a').forEach(a => {
-    if ((a.hash === '#configs') === showingConfigs) a.setAttribute('aria-current','page');
+    if (a.hash === '#' + page) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  search.value = group.value = '';
-  byId('heading').textContent = showingConfigs ? '配置列表' : '服务列表';
-  byId('create').querySelector('span').textContent = showingConfigs ? '新建配置' : '注册实例';
-  search.placeholder = showingConfigs ? '搜索 Data ID 或配置类型' : '搜索服务名、IP 或集群';
-  const labels = showingConfigs ? ['Data ID','分组','类型','更新时间','操作']
-                                : ['服务名称','分组','实例数','健康实例','操作'];
-  byId('cols').classList.toggle('configs', showingConfigs);
-  byId('cols').replaceChildren(...labels.map(l => el('span','',l)));
+  toggleMenu(false);
+  resetFilters();
   render();
-}
-function render() {
-  if (!data) return;
-  const items = showingConfigs ? data.configs : services;
-  const groups = [...new Set(items.map(s => s.group))].sort();
-  choose(group, [['全部分组',''], ...groups.map(g => [g,g])], group.value);
-  const keyword = search.value.trim().toLowerCase();
-  const filtered = items.filter(s => {
-    if (group.value && group.value !== s.group) return false;
-    if (!keyword) return true;
-    const haystack = showingConfigs ? [s.dataId, s.type] : [s.name,...s.hosts.flatMap(h => [address(h), h.clusterName])];
-    return haystack.some(text => text.toLowerCase().includes(keyword));
-  });
-  byId('results').replaceChildren(...filtered.map(showingConfigs ? configRow : serviceRow));
-  byId('total').textContent = '共 ' + filtered.length + (showingConfigs ? ' 条配置' : ' 个服务');
-  byId('empty').hidden = filtered.length > 0;
-  if (filtered.length) return;
-  const filteredOut = !!(keyword || group.value);
-  byId('empty-title').textContent = filteredOut ? '没有匹配结果' : (showingConfigs ? '暂无配置' : '暂无注册服务');
-  byId('empty-hint').textContent = filteredOut ? '试试其他关键词或分组。' : showingConfigs
-    ? '发布第一条配置后，可以在这里查看内容与历史版本。'
-    : '通过控制台或 HTTP 接口注册实例后，服务会显示在这里。';
-  byId('empty-action').textContent = filteredOut ? '清除筛选' : (showingConfigs ? '发布第一条配置' : '注册第一个实例');
-  byId('empty-action').onclick = () => {
-    if (!filteredOut) return create();
-    search.value = group.value = '';
-    render();
-  };
+  window.scrollTo(0, 0);
 }
 
-function serviceRow(s) {
-  const healthy = s.hosts.filter(h => h.healthy).length;
-  const name = button('', () => {
-    if (expanded.has(s.key)) expanded.delete(s.key);
-    else expanded.add(s.key);
-    const replacement = serviceRow(s);
-    article.replaceWith(replacement);
-    replacement.querySelector('button').focus({preventScroll:true});
-  }, 'service-name');
-  name.append(icon('chevron'), s.name);
-  name.setAttribute('aria-expanded', String(expanded.has(s.key)));
-  const count = el('span', '', String(s.hosts.length));
-  count.dataset.label = '实例';
-  const status = el('span', 'status ' + (healthy === s.hosts.length ? 'ok' : 'bad'), healthy + ' / ' + s.hosts.length);
-  status.title = '健康实例 / 总实例';
-  const row = el('div','row', el('div','',name), el('span','muted',s.group), count, status,
-    el('div','actions',button('添加实例',() => register(s))));
-  const article = el('article','',row);
-  if (expanded.has(s.key)) article.append(el('div','hosts',...s.hosts.map(hostRow)));
-  return article;
+function resetFilters() {
+  pageIndex = 0;
+  search.value = group.value = zone.value = healthFilter.value = '';
 }
-function hostRow(host) {
-  return el('div', 'host',
-    el('span', 'address', address(host)),
-    el('span', 'status ' + (host.healthy ? 'ok' : 'bad'), host.healthy ? '健康' : '不健康'),
-    el('span', 'cluster', '集群 ' + host.clusterName),
-    el('span', 'muted', host.enabled ? '权重 ' + host.weight : '已禁用'),
-    el('span','muted', host.ephemeral ? '临时' : '持久'),
-    el('div','actions',button('详情',() => hostDetails(host)),button('编辑',() => editHost(host)),button('注销',() => removeHost(host),'link danger')));
+function updateList() {
+  pageIndex = 0;
+  if (data) renderList();
 }
-function configRow(c) {
-  return el('article','',el('div','row configs',
-    el('div','',button(c.dataId, () => configDialog(c), 'service-name')),
-    el('span','muted', c.group), el('span','tag',c.type.toUpperCase()), el('time','',time(c.modifiedAt)),
-    el('div','actions',button('编辑',() => configDialog(c)), button('历史',() => historyDialog(c)),
-      button('删除',() => removeConfig(c),'link danger'))));
-}
-
-// A single modal handles editing, confirmations, and historical previews.
-function dialog(title, nodes, label, action, options = {}) {
-  byId('modal-title').textContent = title;
-  fields.replaceChildren(...nodes);
-  byId('form-error').hidden = true;
-  byId('submit').hidden = !action;
-  byId('submit').textContent = label;
-  byId('cancel').textContent = action ? '取消' : '关闭';
-  byId('submit').classList.toggle('destructive', !!options.destructive);
-  modal.classList.toggle('wide', !!options.wide);
-  dialogAction = action;
-  modal.showModal();
-  fields.querySelector('input:not([readonly]),select,textarea:not([readonly])')?.focus();
-}
-function showError(error) {
-  byId('form-error').textContent = error.message;
-  byId('form-error').hidden = false;
-  byId('form-error').scrollIntoView({block:'nearest'});
-}
-function field(label, name, value, options = {}) {
-  const input = el(options.tag || 'input', options.css);
-  if (options.choices) choose(input, options.choices.map(v => [v,v]), value);
-  Object.assign(input, { name, value, required:true, autocomplete:'off', spellcheck:false }, options.attrs);
-  return el('label','field',el('span','',label),input);
-}
-function pair(...nodes) { return el('div','pair',...nodes); }
-function hint(text) { return el('p','muted',text); }
-function check(label, name, checked) {
-  const box = el('input');
-  Object.assign(box, { type:'checkbox', name, checked });
-  return el('label','check',box,label);
-}
-function namespaceDialog() {
-  dialog('切换命名空间', [
-    field('命名空间 ID','id','',{attrs:{placeholder:'例如 staging'}}),
-    hint('可以直接切换到新的命名空间。写入首条配置或实例后，它会保留在下拉列表中。')
-  ], '切换', values => {
-    if (!values.id.trim()) throw new Error('请输入命名空间 ID。');
-    switchNamespace(values.id.trim());
-  });
-}
-function register(s) {
-  const namespaceId = ns.value;
-  dialog('注册实例', [
-    hint('命名空间 · ' + namespaceId),
-    pair(field('服务名称','serviceName',s?.name || '',{attrs:{readOnly:!!s,placeholder:'order-service'}}),
-      field('分组','groupName',s?.group || group.value || 'DEFAULT_GROUP',{attrs:{readOnly:!!s}})),
-    pair(field('IP 地址','ip','127.0.0.1'),field('端口','port','8080',{attrs:{type:'number',min:1,max:65535}})),
-    pair(field('集群','clusterName','DEFAULT'),field('权重','weight','1',{attrs:{type:'number',min:0,step:'any'}})),
-    field('元数据 · JSON 对象','metadata','{}',{tag:'textarea',attrs:{rows:2}}),
-    pair(check('启用实例','enabled',true),check('临时实例','ephemeral',false)),
-    hint('默认注册持久实例。临时实例需由客户端持续发送心跳，超时后会被自动移除。')
-  ], '注册', async values => {
-    let meta;
-    try { meta = JSON.parse(values.metadata); } catch { throw new Error('元数据的 JSON 格式有误。'); }
-    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) throw new Error('请填写 JSON 对象。');
-    await request(instanceUrl,{...values, namespaceId, createOnly:true, enabled: !!values.enabled, ephemeral: !!values.ephemeral}, 'POST');
-    expanded.add(JSON.stringify([values.groupName.trim(),values.serviceName.trim()]));
-    search.value = group.value = '';
-    return '实例已注册';
-  });
-}
-function editHost(h) {
-  const {serviceName,groupName,clusterName,ip,port} = h;
-  const namespaceId = ns.value;
-  dialog('编辑实例', [
-    el('strong','',serviceName + ' · ' + address(h)),
-    hint([namespaceId,groupName,clusterName].join(' / ')),
-    pair(field('权重','weight',h.weight,{attrs:{type:'number',min:0,max:10000,step:'any'}}),
-         check('启用实例','enabled',h.enabled)),
-    field('元数据 · JSON 对象','metadata',JSON.stringify(h.metadata,null,2),
-          {tag:'textarea',attrs:{rows:5}}),
-    h.ephemeral ? hint('临时实例的健康状态由心跳决定。') : check('标记为健康','healthy',h.healthy)
-  ], '保存修改', async values => {
-    const fields = {namespaceId,serviceName,groupName,clusterName,ip,port,
-      enabled:!!values.enabled,weight:values.weight,metadata:values.metadata};
-    if (!h.ephemeral) fields.healthy = !!values.healthy;
-    await request(instanceUrl,fields,'PUT');
-    return '实例已更新';
-  });
-}
-function hostDetails(h) {
-  dialog('实例详情', [
-    el('strong','',h.serviceName + ' · ' + address(h)),
-    hint('分组 ' + h.groupName + ' · 集群 ' + h.clusterName + ' · 权重 ' + h.weight),
-    hint((h.enabled ? '已启用' : '已禁用') + ' · ' + (h.healthy ? '健康' : '不健康') + ' · ' +
-      (h.ephemeral ? '最近心跳 ' + time(h.lastBeat) : '持久实例')),
-    field('元数据','metadata',JSON.stringify(h.metadata,null,2),{tag:'textarea',attrs:{readOnly:true,rows:6}})
-  ]);
-}
-function removeHost(h) {
-  const { serviceName,groupName,clusterName,ip,port,ephemeral } = h;
-  const namespaceId = ns.value;
-  dialog('确认注销实例？', [el('strong','',serviceName + ' · ' + address(h)),
-    hint([namespaceId,groupName,clusterName].join(' / ') + ' 下的此实例将从服务列表移除。')], '注销', async () => {
-      await request(instanceUrl,{namespaceId,serviceName,groupName,clusterName,ip,port,ephemeral}, 'DELETE');
-      return '实例已注销';
-    }, {destructive:true});
-}
-function configDialog(c) {
-  const tenant = ns.value;
-  const types = [...new Set(['text','json','yaml','properties','xml','html',c?.type || 'text'])];
-  dialog(c ? '编辑配置' : '新建配置', [
-    hint('命名空间 · ' + tenant + (c ? '　版本 ' + c.revision : '')),
-    pair(field('Data ID','dataId', c?.dataId || '', {attrs:{readOnly:!!c,placeholder:'application.yaml'}}),
-      field('分组','group',c?.group || group.value || 'DEFAULT_GROUP',{attrs:{readOnly:!!c}})),
-    field('配置类型','type', c?.type || 'text',{tag:'select',choices:types}),
-    field('配置内容','content', c?.content || '',{tag:'textarea',css:'content',attrs:{required:false}})
-  ], '发布配置', async values => {
-    await request(configUrl, {...values,tenant,expectedRevision:c?.revision ?? 0},'POST');
-    search.value = group.value = '';
-    return '配置已发布';
-  }, {wide:true});
-}
-function removeConfig(c) {
-  const {dataId,group,revision:expectedRevision} = c;
-  const tenant = ns.value;
-  dialog('确认删除配置？', [el('strong','',dataId),hint('将删除 ' + tenant + ' / ' + group + ' 下的当前配置。历史版本仍会保留。')],
-    '删除', async () => {
-      await request(configUrl,{tenant,dataId,group,expectedRevision},'DELETE');
-      return '配置已删除';
-    }, {destructive:true});
-}
-
-async function historyDialog(c) {
-  const {dataId,group,revision:expectedRevision} = c;
-  const tenant = ns.value;
-  const loader = hint('加载历史版本…');
-  dialog('配置历史',[loader]);
-  try {
-    const history = await request('/api/history',{namespaceId:tenant,group,dataId});
-    if (!loader.isConnected || !modal.open) return;
-    if (!history.length) { loader.textContent = '暂无历史版本。'; return; }
-    const selector = el('select');
-    const preview = el('textarea','content');
-    preview.readOnly = true;
-    preview.spellcheck = false;
-    const selected = () => history[selector.selectedIndex];
-    history.forEach(h => selector.add(new Option('版本 ' + h.revision + ' · ' + time(h.modifiedAt) +
-      ' · ' + h.type + (h.revision === expectedRevision ? '（当前）' : ''), String(h.revision))));
-    selector.onchange = () => {
-      preview.value = selected().content;
-      byId('submit').hidden = selected().revision === expectedRevision;
-    };
-    dialog('配置历史', [el('strong','',dataId),hint(tenant + ' / ' + group),
-      el('label','field',el('span','','历史版本'),selector), el('label','field',el('span','','版本内容'),preview),
-      hint('恢复会将所选内容重新发布为新版本。')], '恢复此版本', async () => {
-      const {type,content} = selected();
-      await request(configUrl,{tenant,dataId,group,type,content,expectedRevision},'POST');
-      return '所选配置已重新发布';
-    }, {wide:true});
-    selector.onchange();
-  } catch (error) {
-    if (loader.isConnected && modal.open) { loader.textContent = '获取配置历史失败。'; showError(error); }
-  }
-}
-
-editor.onsubmit = async event => {
-  event.preventDefault();
-  if (saving || !dialogAction || byId('submit').hidden) return;
-  saving = true;
-  byId('submit').disabled = true;
-  byId('form-error').hidden = true;
-  try {
-    const message = await dialogAction(Object.fromEntries(new FormData(editor)));
-    modal.close();
-    if (message) { toast(message); refresh(true); }
-  } catch (error) {
-    showError(error);
-  } finally {
-    saving = false;
-    byId('submit').disabled = false;
-  }
+const create = () => {
+  if (page === 'namespaces') return namespaceDialog();
+  if (page === 'configs') return configDialog();
+  register();
 };
-modal.oncancel = e => { if (saving) e.preventDefault(); };
-byId('dismiss').onclick = byId('cancel').onclick = () => { if (!saving) modal.close(); };
-const create = () => showingConfigs ? configDialog() : register();
 byId('create').onclick = create;
-byId('add-ns').onclick = namespaceDialog;
+byId('secondary').onclick = () => configDialog();
+byId('add-ns').onclick = () => namespaceDialog();
+byId('menu').onclick = () => toggleMenu(true);
+byId('close-menu').onclick = byId('shade').onclick = () => toggleMenu(false);
 byId('refresh-list').onclick = () => refresh(true);
+byId('clear').onclick = () => { resetFilters(); updateList(); };
+byId('sidebar').addEventListener('click', e => { if (e.target.closest('a')) toggleMenu(false); });
+window.addEventListener('keydown', e => { if (e.key === 'Escape') toggleMenu(false); });
 ns.onchange = () => switchNamespace(ns.value);
-search.oninput = group.onchange = render;
-window.addEventListener('hashchange',changePage);
-setInterval(() => {
-  if (byId('auto').checked && !document.hidden && !modal.open) refresh();
-}, 5000);
-changePage();
-refresh();
+cluster.onchange = () => switchCluster(cluster.value);
+search.oninput = group.onchange = zone.onchange = healthFilter.onchange = updateList;
+window.addEventListener('hashchange', changePage);
+window.addEventListener('DOMContentLoaded', () => {
+  changePage();
+  refresh();
+  setInterval(() => {
+    if (byId('auto').checked && !document.hidden && !modal.open && !pending) refresh();
+  }, 5000);
+});

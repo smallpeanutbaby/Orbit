@@ -1,6 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-  <rect width="40" height="40" rx="12" fill="#5148d8"/>
-  <circle cx="20" cy="20" r="6.7" fill="#fff"/>
-  <ellipse cx="20" cy="20" rx="16" ry="9" transform="rotate(-35 20 20)" fill="none" stroke="#fff" stroke-width="1.9"/>
-  <circle cx="32.6" cy="10" r="4.2" stroke="#5148d8" stroke-width="1.6" fill="#61f5cd"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 42">
+  <defs>
+    <linearGradient id="planet" x1=".16" y1=".14" x2=".85" y2=".94">
+      <stop stop-color="#9be4ff"/><stop offset=".47" stop-color="#8291ff"/><stop offset="1" stop-color="#6153f4"/>
+    </linearGradient>
+  </defs>
+  <circle cx="21" cy="21" r="14.5" fill="url(#planet)"/>
+  <ellipse cx="21" cy="21" rx="22" ry="7.5" fill="none" stroke="#12192f" stroke-width="4.8" transform="rotate(-37 21 21)"/>
+  <ellipse cx="21" cy="21" rx="22" ry="7.5" fill="none" stroke="#cbd8ff" stroke-width="2.8" transform="rotate(-37 21 21)"/>
+  <path d="M7 23.5a14.5 14.5 0 0 1 21-15Z" fill="url(#planet)"/>
+  <circle cx="35" cy="7.5" r="4.3" fill="#65f3cf" stroke="#12192f" stroke-width="1.8"/>
 </svg>
