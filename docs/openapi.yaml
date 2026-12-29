@@ -1,0 +1,796 @@
+openapi: 3.0.3
+info:
+  title: Orbit 服务注册与配置中心
+  version: 0.3.0
+  description: 默认按启用认证的部署描述。未配置令牌的本机模式无需认证。reader 可读取和监听，writer 还可管理实例、发布和删除配置，admin 可管理命名空间。请求体上限 1 MiB。JSON 不接受未知字段，数字与布尔值使用原生类型。
+servers:
+  - {url: 'http://127.0.0.1:8848', description: 本机默认节点}
+security:
+  - {Bearer: []}
+  - {Cookie: []}
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [运维]
+      summary: 检查节点就绪状态
+      description: 根据最近一次加入或续约是否在有效期内判断，不在请求中直查数据库。
+      security: []
+      responses:
+        '200':
+          description: 检查节点就绪状态成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Health'}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/session:
+    post:
+      operationId: login
+      tags: [会话]
+      summary: 登录控制台
+      description: 仅在启用认证时可用。签发当前集群的 HttpOnly 会话票据，固定有效期 4 小时。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Login'}}
+      responses:
+        '200':
+          description: 登录控制台成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Session'}}
+          headers:
+            Set-Cookie:
+              description: 写入或清除当前集群的登录票据。
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+    delete:
+      operationId: logout
+      tags: [会话]
+      summary: 退出控制台
+      security: []
+      responses:
+        '204':
+          description: 清除当前浏览器会话，不撤销角色令牌。
+          headers:
+            Set-Cookie:
+              description: 写入或清除当前集群的登录票据。
+              schema: {type: string}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /api/v1/instances:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: getInstance
+      tags: [实例]
+      summary: 读取实例
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - {$ref: '#/components/parameters/Zone'}
+        - {$ref: '#/components/parameters/Ip'}
+        - {$ref: '#/components/parameters/Port'}
+      responses:
+        '200':
+          description: 读取实例成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Instance'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: registerInstance
+      tags: [实例]
+      summary: 注册实例
+      description: 仅允许创建。相同身份的实例仍存在时返回 409。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Registration'}}
+      responses:
+        '201':
+          description: 注册实例成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Instance'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    patch:
+      operationId: updateInstance
+      tags: [实例]
+      summary: 局部更新实例
+      description: 可携带 expectedState 防止覆盖其他人已经提交的设置。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/InstancePatch'}}
+      responses:
+        '200':
+          description: 局部更新实例成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Instance'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: unregisterInstance
+      tags: [实例]
+      summary: 注销实例
+      description: 未指定状态条件时，重复注销仍返回 204。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - {$ref: '#/components/parameters/Zone'}
+        - {$ref: '#/components/parameters/Ip'}
+        - {$ref: '#/components/parameters/Port'}
+        - name: expectedState
+          in: query
+          required: false
+          schema: {type: string, description: 实例设置标记，更新或注销时可作为 expectedState 提交。}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/instances/heartbeat:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    post:
+      operationId: renewInstance
+      tags: [实例]
+      summary: 续约实例
+      description: 临时实例续约后恢复健康。持久实例只确认存在。实例过期时返回 404，需要重新注册。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/InstanceKey'}}
+      responses:
+        '200':
+          description: 续约实例成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Heartbeat'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/services:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: listServices
+      tags: [发现]
+      summary: 分页列出服务
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - name: page
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}
+        - name: pageSize
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 1000, default: 20}
+      responses:
+        '200':
+          description: 分页列出服务成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ServicePage'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/services/instances:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: discoverInstances
+      tags: [发现]
+      summary: 发现服务实例
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - name: zones
+          in: query
+          required: false
+          description: 用逗号分隔可用区，省略时不限区域。
+          schema: {type: string, example: 'east,west'}
+        - name: availableOnly
+          in: query
+          required: false
+          description: 为 true 时只返回健康、启用且权重大于零的实例。
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: 发现服务实例成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Instances'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: getConfig
+      tags: [配置]
+      summary: 读取当前配置
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      responses:
+        '200':
+          description: 读取当前配置成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Config'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: publishConfig
+      tags: [配置]
+      summary: 发布配置
+      description: 响应为本次操作的快照。正文和格式均未变化时沿用原有修订号。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ConfigWrite'}}
+      responses:
+        '200':
+          description: 发布配置成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Config'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteConfig
+      tags: [配置]
+      summary: 删除配置
+      description: 未指定版本条件时，删除不存在的配置也返回 204。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - name: expectedRevision
+          in: query
+          required: false
+          schema: {type: integer, format: int64, minimum: 0, description: 省略时不检查版本，0 表示期望该键当前不存在。}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/history:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: getConfigHistory
+      tags: [配置]
+      summary: 读取配置历史
+      description: 按修订号降序返回有正文的版本。每个键最多保留 30 条修订，删除标记占用名额但不会返回。
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      responses:
+        '200':
+          description: 读取配置历史成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigHistory'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/watch:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    post:
+      operationId: watchConfigs
+      tags: [配置]
+      summary: 监听配置变化
+      description: reader 也可调用。比较各键的当前修订号，超时未变化时 changes 为空。收到变化后按键读取最新正文。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/WatchRequest'}}
+      responses:
+        '200':
+          description: 监听配置变化成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/WatchResult'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/overview:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: getOverview
+      tags: [运维]
+      summary: 获取命名空间概览
+      description: 包含当前配置正文和最近的审计。clusterId 表示目标集群，nodeId 表示接收请求的节点。
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: 获取命名空间概览成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Overview'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/clusters:
+    get:
+      operationId: listClusters
+      tags: [运维]
+      summary: 列出可见集群
+      description: 已认证的管理员可查看同库全部有节点记录的集群，其他请求仅返回入口集群。
+      responses:
+        '200':
+          description: 列出可见集群成功。
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Cluster'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/namespaces:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    put:
+      operationId: saveNamespace
+      tags: [命名空间]
+      summary: 创建或更新命名空间
+      description: 仅允许管理员操作。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/NamespaceWrite'}}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteNamespace
+      tags: [命名空间]
+      summary: 删除空命名空间
+      description: 仅允许管理员操作。默认空间 public 及仍有生效配置或未过期实例的空间不能删除。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+        - name: namespaceId
+          in: query
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 200}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    Bearer: {type: http, scheme: bearer, description: 角色令牌。显式 Authorization 头优先于浏览器会话。}
+    Cookie:
+      type: apiKey
+      in: cookie
+      name: orbit.default
+      description: 默认集群的票据名为 orbit.default。其他集群使用 orbit. 加入口节点的 ClusterId。
+  parameters:
+    Cluster:
+      name: X-Orbit-Cluster
+      in: header
+      required: false
+      description: 默认使用入口集群。仅已认证的管理员可切换同一数据库中的集群。
+      schema: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+    Console:
+      name: X-Orbit
+      in: header
+      required: false
+      description: 用 Cookie 调用受保护的非 GET 操作时必填。使用 Bearer 时可省略。
+      schema: {type: string, enum: [console]}
+    Namespace:
+      name: namespaceId
+      in: query
+      required: false
+      schema: {type: string, minLength: 1, maxLength: 200, default: public}
+    Group:
+      name: group
+      in: query
+      required: false
+      schema: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+    Service:
+      name: service
+      in: query
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 200, description: 只传服务名，分组使用独立的 group 字段。}
+    Zone:
+      name: zone
+      in: query
+      required: false
+      schema: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+    Ip:
+      name: ip
+      in: query
+      required: true
+      schema: {type: string, description: IPv4 或 IPv6 地址, example: 127.0.0.1}
+    Port:
+      name: port
+      in: query
+      required: true
+      schema: {type: integer, minimum: 1, maximum: 65535}
+    Key:
+      name: key
+      in: query
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 200}
+  responses:
+    Invalid:
+      description: 参数或 JSON 格式错误，或当前模式不支持此操作。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Unauthorized:
+      description: 缺少有效的登录凭据。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Forbidden:
+      description: 来源、角色、集群范围或控制台请求标记不符合要求。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Missing:
+      description: 目标记录或集群不存在，或临时实例已过期。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Conflict:
+      description: 资源已存在、状态或修订号不匹配，或命名空间不可删除。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    TooLarge:
+      description: 请求体、实例元数据或配置正文超过大小限制。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Unsupported:
+      description: 写操作需要 JSON 请求体。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    RateLimited:
+      description: 登录过于频繁。每个来源 IP 每分钟最多 12 次。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Internal:
+      description: 服务内部错误。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Unavailable:
+      description: 节点未就绪或数据库暂不可用。
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    NoContent: {description: 操作成功，无响应正文。}
+  schemas:
+    Problem:
+      type: object
+      required: [status, detail]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string}
+    Health:
+      type: object
+      required: [status, application]
+      properties:
+        status: {type: string, enum: [UP]}
+        application: {type: string, enum: [Orbit]}
+    Login:
+      type: object
+      required: [username, password]
+      additionalProperties: false
+      properties:
+        username: {type: string, enum: [admin, writer, reader]}
+        password: {type: string, format: password, minLength: 24, maxLength: 512, writeOnly: true}
+    Session:
+      type: object
+      required: [username, role]
+      properties:
+        username: {type: string, enum: [admin, writer, reader]}
+        role: {type: string, enum: [admin, writer, reader]}
+    InstanceKey:
+      type: object
+      required: [service, ip, port]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        service: {type: string, minLength: 1, maxLength: 200, description: 只传服务名，分组使用独立的 group 字段。}
+        zone: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+        ip: {type: string, description: IPv4 或 IPv6 地址, example: 127.0.0.1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+    Registration:
+      type: object
+      required: [service, ip, port]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        service: {type: string, minLength: 1, maxLength: 200, description: 只传服务名，分组使用独立的 group 字段。}
+        zone: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+        ip: {type: string, description: IPv4 或 IPv6 地址, example: 127.0.0.1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        weight: {type: number, format: double, minimum: 0, maximum: 10000}
+        enabled: {type: boolean}
+        healthy: {type: boolean}
+        ephemeral: {type: boolean}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+          description: 字符串字典，规范化 JSON 编码后最多 16 KiB。
+      description: 默认权重为 1，启用、健康、临时均为 true，元数据为空字典。
+    InstancePatch:
+      type: object
+      required: [service, ip, port]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        service: {type: string, minLength: 1, maxLength: 200, description: 只传服务名，分组使用独立的 group 字段。}
+        zone: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+        ip: {type: string, description: IPv4 或 IPv6 地址, example: 127.0.0.1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        weight: {type: number, format: double, minimum: 0, maximum: 10000}
+        enabled: {type: boolean}
+        healthy: {type: boolean}
+        ephemeral: {type: boolean}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+          description: 字符串字典，规范化 JSON 编码后最多 16 KiB。
+        expectedState: {type: string, description: 实例设置标记，更新或注销时可作为 expectedState 提交。}
+      description: 定位字段和原实例一致。省略的可变属性保持原值，提供 metadata 会替换整个字典。
+    Instance:
+      type: object
+      required: [namespaceId, group, service, zone, ip, port, weight, enabled, healthy, ephemeral, metadata, lastBeat, stateTag]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        service: {type: string, minLength: 1, maxLength: 200, description: 只传服务名，分组使用独立的 group 字段。}
+        zone: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+        ip: {type: string, description: IPv4 或 IPv6 地址, example: 127.0.0.1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        weight: {type: number, format: double, minimum: 0, maximum: 10000}
+        enabled: {type: boolean}
+        healthy: {type: boolean}
+        ephemeral: {type: boolean}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+          description: 字符串字典，规范化 JSON 编码后最多 16 KiB。
+        lastBeat: {type: integer, format: int64, minimum: 0, description: Unix 毫秒时间}
+        stateTag: {type: string, description: 实例设置标记，更新或注销时可作为 expectedState 提交。}
+    Heartbeat:
+      type: object
+      required: [intervalMs]
+      properties:
+        intervalMs: {type: integer, minimum: 1, description: 建议的下次续约间隔，单位为毫秒。}
+    ServicePage:
+      type: object
+      required: [total, items]
+      properties:
+        total: {type: integer, minimum: 0}
+        items:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200, description: 只传服务名，分组使用独立的 group 字段。}
+    Instances:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Instance'}}
+    ConfigWrite:
+      type: object
+      required: [key, content]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        format: {type: string, enum: [text, json, properties, yaml, xml, html], default: text}
+        content: {type: string, description: UTF-8 正文最多 256 KiB，可为空字符串，不能含空字符。}
+        expectedRevision: {type: integer, format: int64, minimum: 0, description: 省略时不检查版本，0 表示期望该键当前不存在。}
+    Config:
+      type: object
+      required: [namespaceId, group, key, format, content, revision, modifiedAt]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        format: {type: string, enum: [text, json, properties, yaml, xml, html], default: text}
+        content: {type: string, description: UTF-8 正文最多 256 KiB，可为空字符串，不能含空字符。}
+        revision: {type: integer, format: int64, minimum: 1}
+        modifiedAt: {type: integer, format: int64, minimum: 0, description: Unix 毫秒时间}
+    ConfigHistory:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Config'}}
+    WatchItem:
+      type: object
+      required: [key]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        revision: {type: integer, format: int64, minimum: 0, default: 0, description: 客户端已有的修订号，无本地副本时填 0。}
+    WatchRequest:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/WatchItem'}, minItems: 1, maxItems: 256}
+        timeoutMs: {type: integer, minimum: 0, maximum: 30000, default: 30000}
+    Change:
+      type: object
+      required: [namespaceId, group, key, revision, deleted]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        revision: {type: integer, format: int64, minimum: 0}
+        deleted: {type: boolean}
+      description: 当前值已不存在时 deleted 为 true，revision 为 0。
+    WatchResult:
+      type: object
+      required: [changes]
+      properties:
+        changes: {type: array, items: {$ref: '#/components/schemas/Change'}}
+    NamespaceWrite:
+      type: object
+      required: [namespaceId]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 400}
+      description: 省略描述时清空旧描述。
+    Namespace:
+      type: object
+      required: [namespaceId, description]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 400}
+    Cluster:
+      type: object
+      required: [clusterId, onlineNodes, totalNodes]
+      properties:
+        clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        onlineNodes: {type: integer, minimum: 0}
+        totalNodes: {type: integer, minimum: 0, description: 含已离线节点。}
+    Node:
+      type: object
+      required: [clusterId, nodeId, address, version, lastSeen, online]
+      properties:
+        clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        address: {type: string, format: uri}
+        version: {type: string}
+        lastSeen: {type: integer, format: int64, minimum: 0, description: Unix 毫秒时间}
+        online: {type: boolean}
+    AuditEvent:
+      type: object
+      required: [id, namespaceId, action, target, actor, createdAt, nodeId]
+      properties:
+        id: {type: integer, format: int64}
+        namespaceId: {type: string, minLength: 1, maxLength: 200}
+        action: {type: string}
+        target: {type: string}
+        actor: {type: string}
+        createdAt: {type: integer, format: int64, minimum: 0, description: Unix 毫秒时间}
+        nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+    Overview:
+      type: object
+      required: [clusterId, nodeId, provider, version, nodes, namespaceId, namespaces, namespaceDetails, instances, configs, events, role, username,
+        authEnabled]
+      properties:
+        clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        provider: {type: string, enum: [SQLite, PostgreSQL, MySQL]}
+        version: {type: string}
+        nodes: {type: array, items: {$ref: '#/components/schemas/Node'}}
+        namespaceId: {type: string, minLength: 1, maxLength: 200}
+        namespaces:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200}
+        namespaceDetails: {type: array, items: {$ref: '#/components/schemas/Namespace'}}
+        instances: {type: array, items: {$ref: '#/components/schemas/Instance'}}
+        configs: {type: array, items: {$ref: '#/components/schemas/Config'}}
+        events: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}, maxItems: 100}
+        role: {type: string, enum: [admin, writer, reader]}
+        username: {type: string, enum: [admin, writer, reader]}
+        authEnabled: {type: boolean}

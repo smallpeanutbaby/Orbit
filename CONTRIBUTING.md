@@ -1,0 +1,35 @@
+# Orbit 开发约定
+
+目标是让一项需求能从 HTTP 请求一路追踪到用例、事务、测试和文档。先阅读[架构导航](docs/architecture.md)，然后在仓库根目录运行 `python3 tests/verify.py`。验证前端另运行 `node --test tests/config-text.test.cjs tests/console-api.test.cjs`。
+
+## 改哪一层
+
+| 问题 | 首选位置 | 需要保持的边界 |
+| --- | --- | --- |
+| 什么实例可以被选中 | [领域规则](src/Orbit.Domain/Naming/Instance.cs) | 只用输入参数和领域模型，时刻由调用方提供 |
+| 谁负责比较版本并保存审计 | [配置用例](src/Orbit.Application/Configuration/ConfigurationCenter.cs) | 变更与审计使用同一个写回调，返回本次事务产生的版本 |
+| 如何适配不同数据库 | [存储实现](src/Orbit.Infrastructure) | 业务值用 Dapper 参数传入，方言差异留在基础设施 |
+| 怎样接收 HTTP 参数 | [端点与请求模型](src/Orbit/Http) | 按功能分目录，公开响应独立于数据库行模型 |
+| 如何处理选址与失败 | [SDK 传输层](src/Orbit.Client/Http) | 业务调用只通过类型化方法构造路径和参数，写入不自动重放 |
+| 页面如何调用服务 | [控制台请求模块](src/Orbit/wwwroot/api.js) | 将请求构造与 DOM、弹窗、文本差异计算分开测试 |
+
+## 文件与注释
+
+- 每个 C# 手写源文件保留一个同名顶层类型，声明顶格。目录与文件级命名空间一致。入口 `Program.cs` 与 `GlobalUsings.cs` 不放业务类型。
+- 按业务模块组织类型。领域层的 Common 仅用于跨模块的基础错误模型。部署参数归应用层，认证和协议归宿主。测试目录按被测模块对应组织，替身放在 Support。
+- 用中文 XML 文档解释类型职责、公开成员语义和调用前提。分支注释说明约束、并发时序、单位或恢复行为。不要用注释逐字重复语句。生产项目生成 XML 文档，编译警告按错误处理。
+- 项目依赖统一在 [Directory.Packages.props](Directory.Packages.props) 管理。变更版本后执行 `dotnet restore Orbit.slnx --force-evaluate`，核对受影响的 `packages.lock.json` 并一并提交。常规构建使用锁定模式。
+- 不提交本地数据库、密钥、连接字符串、运行日志或构建产物。演示和自动化测试使用独立目录、临时凭据与隔离数据库。
+
+## 变更示范
+
+给实例增加可编辑字段时，先约定缺省值及 PATCH 未提供字段时的行为。在领域层决定该字段是否影响可用性和 `stateTag`，再检查注册、更新、发现和心跳的投影。需要持久化时，为三种数据库同时更新结构和读写映射，已有库必须配套升级路径。仅改建表语句不能改变旧表。
+
+同步检查 [接口约定](docs/openapi.yaml)、[调用文档](docs/api.md)、[SDK](src/Orbit.Client)、[控制台](src/Orbit/wwwroot) 和示例。新接口需确定最低角色、目标集群、失败状态以及是否能安全重试。行为变化写入[升级说明](docs/upgrade.md)。
+
+## 提交前检查
+
+1. 给业务边界写 xUnit 测试。需要数据库锁、真实时间、协议或进程行为时，增加相应的黑盒用例。
+2. 跑 [测试与验收](docs/testing.md) 中适用的命令。涉及持久化时分别运行 PostgreSQL 和 MySQL 集群测试。涉及页面时覆盖桌面与窄屏。
+3. 使用 `git diff --check` 与 `git diff --cached --check` 检查改动。确保文档链接、版本和命令在干净目录中可用。
+4. 提交说明包含用户能观察到的变化、验证范围、升级与回退影响。注明未运行的外部依赖测试。

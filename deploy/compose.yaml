@@ -1,5 +1,6 @@
 name: orbit
 
+# 共享主库和认证设置，节点身份由各服务单独指定。
 x-orbit-environment: &orbit-environment
   ASPNETCORE_URLS: http://0.0.0.0:8848
   Orbit__AllowRemote: "true"
@@ -38,6 +39,7 @@ services:
       start_period: 10s
       retries: 20
 
+  # 首个节点先完成建表，其他节点等健康检查通过后再加入。
   alpha-1:
     <<: *orbit-node
     depends_on:
@@ -68,6 +70,7 @@ services:
     volumes:
       - alpha-keys:/var/lib/orbit/keys
 
+  # beta 使用同一数据库中的另一组业务键，登录票据密钥也独立保存。
   beta-1:
     <<: *orbit-node
     depends_on:

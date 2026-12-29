@@ -1,0 +1,37 @@
+using Orbit.Domain.Clusters;
+using Orbit.Domain.Configuration;
+using Orbit.Domain.Namespaces;
+using Orbit.Domain.Naming;
+
+namespace Orbit.Application.Abstractions;
+
+/// <summary>对同一事务内的查询结果执行变更，提交和回滚由存储入口统一处理。</summary>
+public interface IWriteSession : IReadSession
+{
+    /// <summary>按完整实例键插入或覆盖，包括最近一次心跳时间。</summary>
+    Task SaveInstance(Instance host);
+
+    /// <summary>仅移除指定服务集群和端点的记录。</summary>
+    Task RemoveInstance(InstanceKey key);
+
+    /// <summary>追加发布或删除记录，并按键裁剪超过保留上限的历史。</summary>
+    Task Append(Change change, int historyLimit);
+
+    /// <summary>保存显式命名空间或更新描述，即使没有业务数据也保留。</summary>
+    Task PutSpace(Space space);
+
+    /// <summary>移除命名空间描述，调用方负责先核对当前数据是否为空。</summary>
+    Task DropSpace(string ns);
+
+    /// <summary>与业务变更一起记录审计，避免仅其中一项提交。</summary>
+    Task Audit(string ns, string action, string target, string actor);
+
+    /// <summary>登记会话或更新心跳，调用方先校验节点身份。</summary>
+    Task SaveNode(Member node);
+
+    /// <summary>只释放指定启动会话，防止旧进程退出时清除继任者的租约。</summary>
+    Task ReleaseNode(string nodeId, string sessionId);
+
+    /// <summary>清理过期实例和旧审计。仅单机启动时将 resetEphemeral 设为 true，移除全部临时实例。</summary>
+    Task Sweep(bool resetEphemeral);
+}

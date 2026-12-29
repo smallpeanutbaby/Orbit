@@ -1,0 +1,21 @@
+using Orbit.Domain.Auditing;
+using Orbit.Domain.Clusters;
+using Orbit.Domain.Namespaces;
+
+namespace Orbit.Application.Abstractions;
+
+/// <summary>提供节点、命名空间以及近期审计查询。</summary>
+public interface IOperationsQueries
+{
+    /// <summary>默认只读当前集群，跨集群汇总需在调用前完成授权。</summary>
+    Task<List<Member>> Nodes(bool allClusters = false);
+
+    /// <summary>合并显式空间和当前业务数据隐含的空间。</summary>
+    Task<List<Space>> Spaces();
+
+    /// <summary>按事件编号倒序取该命名空间近期变更。</summary>
+    Task<List<AuditEntry>> Events(string ns);
+
+    /// <summary>只检查未过期实例和当前配置，历史与审计不阻止删除空间。</summary>
+    Task<bool> ContainsData(string ns);
+}

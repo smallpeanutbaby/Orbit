@@ -1,0 +1,84 @@
+name: Orbit verification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check browser logic and HTTP requests
+        run: node --test tests/config-text.test.cjs tests/console-api.test.cjs
+      - name: Check layers, compile, test and exercise real processes
+        run: python3 tests/verify.py
+      - name: Check Compose and build the server image
+        run: |
+          export POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          export ORBIT_DB_PASSWORD=$(openssl rand -hex 32)
+          export ORBIT_ADMIN_TOKEN=$(openssl rand -hex 32)
+          docker compose -f deploy/compose.yaml config -q
+          docker build --tag orbit:ci .
+  databases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 两个临时数据库仅用于当前作业，运行结束后销毁。
+    services:
+      pg:
+        image: postgres:17
+        env:
+          POSTGRES_DB: orbit
+          POSTGRES_USER: orbit
+          POSTGRES_PASSWORD: orbit_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U orbit -d orbit"
+          --health-interval 3s --health-timeout 4s --health-retries 25
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: orbit
+          MYSQL_USER: orbit
+          MYSQL_PASSWORD: orbit_ci
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uorbit -porbit_ci"
+          --health-interval 3s --health-timeout 4s --health-retries 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the server from locked packages
+        run: |
+          dotnet restore src/Orbit/Orbit.csproj --locked-mode
+          dotnet build src/Orbit/Orbit.csproj -c Release --no-restore
+      - name: PostgreSQL cluster
+        env:
+          ORBIT_TEST_PROVIDER: PostgreSQL
+          ORBIT_TEST_CONNECTION_STRING: "Host=127.0.0.1;Port=${{ job.services.pg.ports[5432] }};Database=orbit;Username=orbit;Password=orbit_ci;SSL Mode=Disable"
+        run: python3 tests/cluster.py
+      - name: MySQL cluster
+        if: success() || failure()
+        env:
+          ORBIT_TEST_PROVIDER: MySQL
+          ORBIT_TEST_CONNECTION_STRING: "Server=127.0.0.1;Port=${{ job.services.mysql.ports[3306] }};Database=orbit;User ID=orbit;Password=orbit_ci;SSL Mode=Preferred"
+        run: python3 tests/cluster.py

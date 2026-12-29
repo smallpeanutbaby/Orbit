@@ -1,0 +1,51 @@
+using System.Data.Common;
+using Dapper;
+using Orbit.Infrastructure.Database;
+
+namespace Orbit.Infrastructure.Persistence;
+
+/// <summary>
+/// 一次事务内所有仓储共用的 SQL 执行环境。连接和事务由 OrbitStore 管理，仓储不能自行提交。
+/// 每条业务命令复用相同的取消令牌，超时为 15 秒。
+/// </summary>
+internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDialect dialect,
+    string cluster, bool write, CancellationToken cancel)
+{
+    /// <summary>目标服务端集群。管理员切换集群后可能与接收请求的节点不同。</summary>
+    public string Cluster { get; } = cluster;
+
+    /// <summary>当前连接使用的 SQL 方言。</summary>
+    public SqlDialect Dialect { get; } = dialect;
+
+    /// <summary>只有写入前的单行读取需要保留更新锁，普通查询沿用事务快照。</summary>
+    public string RowLock { get; } = write ? dialect.ForUpdate : "";
+
+    /// <summary>绑定事务、命令超时和取消令牌，确保仓储内的所有查询随调用方一同结束。</summary>
+    private CommandDefinition Command(string sql, object? args) =>
+        new(sql, args, tx, commandTimeout: 15, cancellationToken: cancel);
+
+    /// <summary>执行变更并返回驱动报告的影响行数。</summary>
+    public Task<int> Execute(string sql, object? args = null) => db.ExecuteAsync(Command(sql, args));
+
+    /// <summary>读取首行首列，适用于查询数据库时间、存在性和历史裁剪边界。</summary>
+    public Task<T?> Scalar<T>(string sql, object? args = null) => db.ExecuteScalarAsync<T>(Command(sql, args));
+
+    /// <summary>在会话结束前完整读取结果，避免回调外继续访问已释放的连接。</summary>
+    public async Task<List<T>> Query<T>(string sql, object? args = null) =>
+        (await db.QueryAsync<T>(Command(sql, args))).AsList();
+
+    /// <summary>按唯一键查询。无匹配时返回默认值，多行匹配则暴露数据一致性错误。</summary>
+    public Task<T?> One<T>(string sql, object args) => db.QuerySingleOrDefaultAsync<T>(Command(sql, args));
+
+    /// <summary>按集群和作用域取得事务锁，即使目标业务记录尚未创建也能串行化写入。</summary>
+    public async Task LockScope(string guard)
+    {
+        var p = new { cluster = Cluster, guard };
+        await Execute(Dialect.InsertOnce(
+            "INSERT INTO orbit_guards(cluster_id,scope_id) VALUES(@cluster,@guard)", "scope_id"), p);
+        // 锁行长期保留。事务提交或回滚会释放锁，删除锁行反而可能破坏并发写入的互斥关系。
+        if (Dialect.Engine != Engine.SQLite)
+            await Scalar<string>(
+                "SELECT scope_id FROM orbit_guards WHERE cluster_id=@cluster AND scope_id=@guard FOR UPDATE", p);
+    }
+}

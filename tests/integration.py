@@ -1,7 +1,5 @@
 """Orbit 本地黑盒测试。运行 python3 tests/integration.py，依赖 .NET 10 SDK。"""
 
-import hashlib
-import json
 import os
 from pathlib import Path
 import socket
@@ -10,15 +8,17 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, unquote_plus
-from urllib.request import build_opener, ProxyHandler, Request
+from urllib.error import URLError
+from urllib.request import build_opener, ProxyHandler
+
+from orbit_http import (
+    CONFIGS, DISCOVERY, HEARTBEAT, HISTORY, INSTANCES, OVERVIEW, SERVICES, WATCH,
+    request,
+)
 
 
 PROJECT = Path(__file__).resolve().parents[1] / "src" / "Orbit"
 DOTNET = os.environ.get("DOTNET", "dotnet")
-INSTANCE = "/nacos/v1/ns/instance"
-CONFIG = "/nacos/v1/cs/configs"
 LOCAL = build_opener(ProxyHandler({}))
 
 
@@ -37,6 +37,7 @@ class ApiTests(unittest.TestCase):
         self.addCleanup(self.stop)
         self.start()
 
+    # 缩短临时租期以便测试，只使用分配给当前用例的目录。
     def start(self):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -61,6 +62,7 @@ class ApiTests(unittest.TestCase):
         self.log.seek(0)
         self.fail("服务未就绪\n" + self.log.read().decode("utf-8", errors="replace"))
 
+    # 优先等待正常退出，超时后再强制回收测试进程。
     def stop(self):
         if self.proc is not None and self.proc.poll() is None:
             self.proc.terminate()
@@ -70,62 +72,77 @@ class ApiTests(unittest.TestCase):
                 self.proc.kill()
                 self.proc.wait()
 
-    def request(self, method, path, values=None, *, status=200, headers=None, query=False):
-        params = urlencode(values or {})
-        data = None
-        if method in ("GET", "DELETE") or query:
-            if params:
-                path += "?" + params
-        else:
-            data = params.encode()
-        req = Request(self.base + path, data=data, headers=headers or {}, method=method)
-        try:
-            response = LOCAL.open(req, timeout=8)
-        except HTTPError as err:
-            response = err
-        with response:
-            text = response.read().decode()
-            self.assertEqual(response.status, status, f"{method} {path} -> {text[:300]}")
-            return text
-
-    def get_json(self, path, values):
-        return json.loads(self.request("GET", path, values))
+    def call(self, method, path, values=None, **options):
+        return request(self.base, method, path, values, **options)
 
     def hosts(self, **values):
-        return self.get_json(INSTANCE + "/list", values)["hosts"]
+        return self.call("GET", DISCOVERY, values)["items"]
 
+    def history(self, key):
+        return self.call("GET", HISTORY, key)["items"]
+
+    # 覆盖端点校验、部分更新、元数据、分页和分组隔离。
     def test_registry(self):
-        service = dict(namespaceId="dev", groupName="shop", serviceName="orders")
-        key = dict(service, ip="127.0.0.1", port=8081, clusterName="east")
-        self.request("POST", INSTANCE, dict(key, port=0), status=400)
-        self.request("PUT", INSTANCE, dict(key, weight=2), status=404)
-        self.assertEqual(self.request("POST", INSTANCE, dict(key, ephemeral="false"),
-                                      query=True), "ok")
-        self.request("PUT", INSTANCE, dict(key, ephemeral="false", weight=2.5,
-                                          metadata='{"zone":"A"}'))
-        detail = self.get_json(INSTANCE, key)
+        service = dict(namespaceId="dev", group="shop", service="orders")
+        key = dict(service, ip="127.0.0.1", port=8081, zone="east")
+        self.call("POST", INSTANCES, dict(key, port=0), status=400)
+        self.call("PATCH", INSTANCES, dict(key, weight=2), status=404)
+        created = self.call("POST", INSTANCES, dict(key, ephemeral=False), status=201)
+        self.assertEqual({field: created[field] for field in key}, key)
+        self.assertFalse(created["ephemeral"])
+        self.assertTrue(created["stateTag"])
+        edited = self.call("PATCH", INSTANCES, dict(key, weight=2.5, metadata={"分区": "A + & %"}))
+        detail = self.call("GET", INSTANCES, key)
+        self.assertEqual(edited, detail)
         self.assertEqual(detail["weight"], 2.5)
-        self.assertEqual(detail["metadata"], {"zone": "A"})
-        self.assertEqual(len(self.hosts(**service, clusters="east")), 1)
-        self.assertEqual(self.hosts(**service, clusters="west"), [])
+        self.assertEqual(detail["metadata"], {"分区": "A + & %"})
+        self.assertNotEqual(detail["stateTag"], created["stateTag"])
+        self.assertEqual(self.hosts(**service, zones="east"), [detail])
+        self.assertEqual(self.hosts(**service, zones="west"), [])
         self.assertEqual(self.hosts(**dict(service, namespaceId="prod")), [])
-        self.assertEqual(self.hosts(**dict(service, groupName="other")), [])
-        listing = self.get_json("/nacos/v1/ns/service/list", dict(
-            namespaceId="dev", groupName="shop", pageNo=1, pageSize=10))
-        self.assertEqual(listing["count"], 1)
-        self.assertEqual(listing["doms"], ["orders"])
-        self.assertEqual(self.request("DELETE", INSTANCE, key), "ok")
-        self.request("GET", INSTANCE, key, status=404)
+        self.assertEqual(self.hosts(**dict(service, group="other")), [])
+        page = dict(namespaceId="dev", group="shop", page=1, pageSize=10)
+        self.assertEqual(self.call("GET", SERVICES, page), {"total": 1, "items": ["orders"]})
+        self.assertEqual(self.call("GET", SERVICES, dict(page, page=2)), {"total": 1, "items": []})
+        self.call("GET", SERVICES, dict(page, pageSize=1001), status=400)
+        self.call("DELETE", INSTANCES, key, status=204)
+        self.call("GET", INSTANCES, key, status=404)
         self.assertEqual(self.hosts(**service), [])
 
+    # 验证请求类型、JSON 结构和基础字段，失败的请求不能留下业务数据。
+    def test_json_validation(self):
+        key = dict(service="validate", ip="127.0.0.1", port=8010)
+        self.call("POST", INSTANCES, raw=b"{", status=400)
+        self.call("POST", INSTANCES, key, headers={"Content-Type": "text/plain"}, status=415)
+        for bad in (dict(service="测" * 201), dict(weight=-1), dict(weight=10001),
+                    dict(metadata={"invalid": 12}), dict(metadata=["a"])):
+            with self.subTest(field=next(iter(bad))):
+                self.call("POST", INSTANCES, dict(key, **bad), status=400)
+        # 4000 个汉字约占 12 KiB，转义后会超过 16 KiB。按实际 UTF-8 字节数校验并核对回读结果。
+        accepted = {"标签": "测" * 4000}
+        created = self.call("POST", INSTANCES, dict(key, metadata=accepted), status=201)
+        self.assertEqual(created["metadata"], accepted)
+        self.assertEqual(self.call("GET", INSTANCES, key)["metadata"], accepted)
+        self.call("DELETE", INSTANCES, key, status=204)
+        # 5500 个汉字本身已超过 16 KiB。拒绝请求后，实例和配置都不应存在。
+        self.call("POST", INSTANCES, dict(key, metadata={"标签": "测" * 5500}), status=413)
+        self.call("PUT", CONFIGS, dict(key="oversize", content="测" * 88000), status=413)
+        self.call("GET", CONFIGS, {"key": "oversize"}, status=404)
+        self.assertEqual(self.hosts(service=key["service"]), [])
+
+    # 等待可观察状态变化，不依赖固定的清理任务触发时间。
     def test_heartbeat_recovery_and_expiry(self):
-        key = dict(serviceName="worker", ip="127.0.0.1", port=8082)
-        self.request("POST", INSTANCE, key)
+        key = dict(service="worker", ip="127.0.0.1", port=8082)
+        self.call("POST", HEARTBEAT, key, status=404)
+        created = self.call("POST", INSTANCES, key, status=201)
+        self.assertTrue(created["ephemeral"])
+        self.assertEqual((created["namespaceId"], created["group"], created["zone"]),
+                         ("public", "DEFAULT_GROUP", "DEFAULT"))
 
         def wait_for_states(states):
             deadline = time.monotonic() + 5
             while True:
-                actual = [i["healthy"] for i in self.hosts(serviceName="worker")]
+                actual = [i["healthy"] for i in self.hosts(service="worker")]
                 if actual == states:
                     return
                 if time.monotonic() > deadline:
@@ -134,130 +151,135 @@ class ApiTests(unittest.TestCase):
 
         wait_for_states([True])
         wait_for_states([False])
-        self.assertEqual(self.hosts(serviceName="worker", healthyOnly="true"), [])
-        beat = dict(serviceName="worker", beat=json.dumps(dict(key, cluster="DEFAULT")))
-        response = json.loads(self.request("PUT", INSTANCE + "/beat", beat))
-        self.assertEqual(response["code"], 10200)
-        self.assertGreater(response["clientBeatInterval"], 0)
+        self.assertEqual(self.hosts(service="worker", availableOnly="true"), [])
+        beat = self.call("POST", HEARTBEAT, key)
+        self.assertGreater(beat["intervalMs"], 0)
         wait_for_states([True])
+        self.assertGreater(self.call("GET", INSTANCES, key)["lastBeat"], created["lastBeat"])
         wait_for_states([])
+        self.call("POST", HEARTBEAT, key, status=404)
+        self.call("POST", INSTANCES, key, status=201)
+        wait_for_states([True])
 
+    # 验证中文和特殊字符可往返，旧版本既不能覆盖也不能删除新版本。
     def test_config_revisions_and_isolation(self):
-        key = dict(tenant="dev", group="shop", dataId="orders.yaml")
+        key = dict(namespaceId="dev", group="shop", key="orders.yaml")
         first = "message: '你好 + & = %'\n"
         second = "message: updated\n"
-        self.request("GET", CONFIG, key, status=404)
-        publish = dict(key, content=first, type="yaml", expectedRevision=0)
-        self.assertEqual(self.request("POST", CONFIG, publish), "true")
-        self.assertEqual(self.request("GET", CONFIG, key), first)
-        self.request("GET", CONFIG, dict(key, tenant="prod"), status=404)
-        self.request("GET", CONFIG, dict(key, group="other"), status=404)
-        self.request("POST", CONFIG, publish, status=409)
-        current = self.get_json("/api/overview", {"namespaceId": "dev"})["configs"][0]
-        self.assertEqual(current["type"], "yaml")
+        self.call("GET", CONFIGS, key, status=404)
+        publish = dict(key, content=first, format="yaml", expectedRevision=0)
+        current = self.call("PUT", CONFIGS, publish)
+        self.assertEqual(current["content"], first)
+        self.assertEqual(current["format"], "yaml")
+        self.assertGreater(current["revision"], 0)
+        self.assertEqual(self.call("GET", CONFIGS, key), current)
+        self.call("GET", CONFIGS, dict(key, namespaceId="prod"), status=404)
+        self.call("GET", CONFIGS, dict(key, group="other"), status=404)
+        self.call("PUT", CONFIGS, publish, status=409)
+        self.assertEqual(self.call("GET", OVERVIEW, {"namespaceId": "dev"})["configs"], [current])
         edit = dict(publish, content=second, expectedRevision=current["revision"])
-        self.request("POST", CONFIG, edit)
-        self.request("POST", CONFIG, dict(edit, content="stale"), status=409)
-        self.request("DELETE", CONFIG, dict(key, expectedRevision=current["revision"]), status=409)
-        self.assertEqual(self.request("GET", CONFIG, key), second)
-        history = self.get_json("/api/history", dict(namespaceId="dev", group="shop",
-                                                     dataId="orders.yaml"))
-        self.assertEqual([v["content"] for v in history], [second, first])
-        self.assertGreater(history[0]["revision"], current["revision"])
-        remove = dict(key, expectedRevision=history[0]["revision"])
-        self.assertEqual(self.request("DELETE", CONFIG, remove), "true")
-        self.request("GET", CONFIG, key, status=404)
+        latest = self.call("PUT", CONFIGS, edit)
+        self.call("PUT", CONFIGS, dict(edit, content="stale"), status=409)
+        self.call("DELETE", CONFIGS, dict(key, expectedRevision=current["revision"]), status=409)
+        self.assertEqual(self.call("GET", CONFIGS, key)["content"], second)
+        self.assertEqual(self.history(key), [latest, current])
+        self.assertGreater(latest["revision"], current["revision"])
+        remove = dict(key, expectedRevision=latest["revision"])
+        self.call("DELETE", CONFIGS, remove, status=204)
+        self.call("GET", CONFIGS, key, status=404)
+        self.call("DELETE", CONFIGS, remove, status=409)
+        self.call("DELETE", CONFIGS, key, status=204)
 
+    # 同一正文更改格式也产生新修订，监听按修订号比较，已删除的键使用 0。
     def test_long_poll(self):
-        key = dict(tenant="dev", group="shop", dataId="color")
-        self.request("POST", CONFIG, dict(key, content="blue"))
+        key = dict(namespaceId="dev", group="shop", key="color")
+        initial = self.call("PUT", CONFIGS, dict(key, content="blue", format="text"))
 
-        def listen(content, timeout):
-            # MD5 仅用作 Nacos v1 协议中的内容标记。
-            digest = hashlib.md5(content.encode()).hexdigest()
-            watch = {"Listening-Configs": f"color\x02shop\x02{digest}\x02dev\x01"}
-            headers = {"Long-Pulling-Timeout": str(timeout)}
-            return unquote_plus(self.request("POST", CONFIG + "/listener", watch,
-                                             headers=headers))
+        def listen(revision, timeout):
+            probe = dict(items=[dict(key, revision=revision)], timeoutMs=timeout)
+            return self.call("POST", WATCH, probe)["changes"]
 
-        self.assertEqual(listen("blue", 350), "")
-        changed = "color\x02shop\x02dev\x01"
+        self.assertEqual(listen(initial["revision"], 350), [])
+        self.assertEqual(listen(0, 500), [dict(key, revision=initial["revision"], deleted=False)])
         with ThreadPoolExecutor(max_workers=1) as worker:
-            result = worker.submit(listen, "blue", 5000)
+            result = worker.submit(listen, initial["revision"], 5000)
             with self.assertRaises(TimeoutError):
                 result.result(timeout=0.25)
-            self.request("POST", CONFIG, dict(key, content="green"))
-            self.assertEqual(result.result(timeout=3), changed)
-        self.request("DELETE", CONFIG, key)
-        self.assertEqual(listen("green", 500), changed)
+            latest = self.call("PUT", CONFIGS, dict(key, content="green", format="text"))
+            self.assertEqual(result.result(timeout=3),
+                             [dict(key, revision=latest["revision"], deleted=False)])
+        changed = self.call("PUT", CONFIGS, dict(key, content="green", format="yaml"))
+        self.assertGreater(changed["revision"], latest["revision"])
+        self.assertEqual(listen(latest["revision"], 500),
+                         [dict(key, revision=changed["revision"], deleted=False)])
+        self.call("DELETE", CONFIGS, key, status=204)
+        self.assertEqual(listen(changed["revision"], 500), [dict(key, revision=0, deleted=True)])
+        self.assertEqual(listen(0, 100), [])
 
     def test_concurrent_writers(self):
         # 两个客户端基于同一版本编辑时，只有一个提交可以成功。
-        key = dict(dataId="race", group="dev")
-        self.request("POST", CONFIG, dict(key, content="initial"))
-        revision = self.get_json("/api/overview", {})["configs"][0]["revision"]
+        key = dict(key="race", group="dev")
+        revision = self.call("PUT", CONFIGS, dict(key, content="initial"))["revision"]
 
         def write(content):
-            body = urlencode(dict(key, content=content, expectedRevision=revision)).encode()
-            try:
-                with LOCAL.open(self.base + CONFIG, data=body, timeout=5) as response:
-                    return response.status
-            except HTTPError as e:
-                e.close()
-                return e.code
+            update = dict(key, content=content, expectedRevision=revision)
+            return self.call("PUT", CONFIGS, update, status=None)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             codes = sorted(pool.map(write, ("red", "green")))
         self.assertEqual(codes, [200, 409])
-        self.assertIn(self.request("GET", CONFIG, key), ("red", "green"))
-        self.assertEqual(len(self.get_json("/api/history", key)), 2)
+        self.assertIn(self.call("GET", CONFIGS, key)["content"], ("red", "green"))
+        self.assertEqual(len(self.history(key)), 2)
 
+    # 超过保留上限后重启，最新删除标记必须仍然有效。
     def test_history_limit_and_tombstone(self):
-        key = dict(dataId="feature", group="dev")
+        key = dict(key="feature", group="dev")
         for i in range(32):
-            self.request("POST", CONFIG, dict(key, content=str(i)))
-        history = self.get_json("/api/history", key)
+            self.call("PUT", CONFIGS, dict(key, content=str(i)))
+        history = self.history(key)
         self.assertEqual(len(history), 30)
         self.assertEqual(history[-1]["content"], "2")
-        self.request("DELETE", CONFIG, key)
+        self.call("DELETE", CONFIGS, key, status=204)
         self.stop()
         self.start()
-        self.request("GET", CONFIG, key, status=404)
-        last = self.get_json("/api/history", key)[0]
+        self.call("GET", CONFIGS, key, status=404)
+        last = self.history(key)[0]
         self.assertEqual(last["content"], "31")
-        self.request("POST", CONFIG, dict(key, content=last["content"], expectedRevision=0))
-        self.assertEqual(self.request("GET", CONFIG, key), "31")
+        self.call("PUT", CONFIGS, dict(key, content=last["content"], expectedRevision=0))
+        self.assertEqual(self.call("GET", CONFIGS, key)["content"], "31")
 
+    # 验证同名实例冲突、IPv6、禁用和持久性切换。
     def test_edit_instance_and_filters(self):
-        key = dict(serviceName="billing", ip="::1", port=8800)
-        self.request("POST", INSTANCE, dict(key, ephemeral="false", createOnly="true"))
-        self.request("POST", INSTANCE, dict(key, createOnly="true"), status=409)
-        self.request("PUT", INSTANCE, dict(key, enabled="false", weight=2.5))
-        self.assertEqual(self.hosts(serviceName="billing", healthyOnly="true"), [])
-        self.request("PUT", INSTANCE, dict(key, enabled="true"))
-        detail = self.get_json(INSTANCE, key)
+        key = dict(service="billing", ip="::1", port=8800)
+        self.call("POST", INSTANCES, dict(key, ephemeral=False), status=201)
+        self.call("POST", INSTANCES, key, status=409)
+        self.call("PATCH", INSTANCES, dict(key, enabled=False, weight=2.5))
+        self.assertEqual(self.hosts(service="billing", availableOnly="true"), [])
+        self.call("PATCH", INSTANCES, dict(key, enabled=True))
+        detail = self.call("GET", INSTANCES, key)
         self.assertFalse(detail["ephemeral"])
         self.assertEqual(detail["weight"], 2.5)
-        self.assertEqual(len(self.hosts(serviceName="DEFAULT_GROUP@@billing",
-                                        healthyOnly="true")), 1)
-        self.request("PUT", INSTANCE, dict(key, metadata="{"), status=400)
-        self.request("PUT", INSTANCE, dict(key, weight="NaN"), status=400)
-        self.request("PUT", INSTANCE, dict(key, ephemeral="true"))
+        self.assertEqual(len(self.hosts(service="billing", group="DEFAULT_GROUP",
+                                        availableOnly="true")), 1)
+        self.call("PATCH", INSTANCES, dict(key, metadata="{"), status=400)
+        self.call("PATCH", INSTANCES, dict(key, weight="NaN"), status=400)
+        self.call("PATCH", INSTANCES, dict(key, ephemeral=True))
         self.stop()
         self.start()
-        self.assertEqual(self.hosts(serviceName="billing"), [])
+        self.assertEqual(self.hosts(service="billing"), [])
 
+    # 区分单机重启后应保留的配置与持久实例，以及应清空的临时实例。
     def test_restart(self):
-        key = dict(dataId="feature", group="DEFAULT_GROUP")
-        self.request("POST", CONFIG, dict(key, content="on"))
-        host = dict(serviceName="catalog", ip="127.0.0.1")
-        self.request("POST", INSTANCE, dict(host, port=8081, ephemeral="false"))
-        self.request("POST", INSTANCE, dict(host, port=8082))
-        self.assertEqual(len(self.hosts(serviceName="catalog")), 2)
+        key = dict(key="feature", group="DEFAULT_GROUP")
+        self.call("PUT", CONFIGS, dict(key, content="on"))
+        host = dict(service="catalog", ip="127.0.0.1")
+        self.call("POST", INSTANCES, dict(host, port=8081, ephemeral=False), status=201)
+        self.call("POST", INSTANCES, dict(host, port=8082), status=201)
+        self.assertEqual(len(self.hosts(service="catalog")), 2)
         self.stop()
         self.start()
-        self.assertEqual(self.request("GET", CONFIG, key), "on")
-        hosts = self.hosts(serviceName="catalog")
+        self.assertEqual(self.call("GET", CONFIGS, key)["content"], "on")
+        hosts = self.hosts(service="catalog")
         self.assertEqual([h["port"] for h in hosts], [8081])
         self.assertFalse(hosts[0]["ephemeral"])
 

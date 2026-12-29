@@ -5,9 +5,7 @@
 """
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
-import hashlib
 from http.cookiejar import CookieJar
-import json
 import os
 from pathlib import Path
 import secrets
@@ -17,17 +15,16 @@ import tempfile
 import threading
 import time
 import unittest
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, unquote_plus
-from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
+from urllib.error import URLError
+
+from orbit_http import (
+    CLUSTERS, CONFIGS, DISCOVERY, HEARTBEAT, HISTORY, INSTANCES, NAMESPACES, OVERVIEW,
+    SESSION, WATCH, request,
+)
 
 
 PROJECT = Path(__file__).resolve().parents[1] / "src" / "Orbit"
 DLL = PROJECT / "bin" / "Release" / "net10.0" / "Orbit.dll"
-INSTANCE = "/nacos/v1/ns/instance"
-CONFIG = "/nacos/v1/cs/configs"
-NAMESPACES = "/api/namespaces"
-OVERVIEW = "/api/overview"
 ADMIN, WRITER, READER = (secrets.token_hex(24) for _ in range(3))
 RUN = secrets.token_hex(6)
 
@@ -39,6 +36,7 @@ class Node:
         self.data = data
         self.proc = None
 
+    # 隔离应用环境并为每个节点选择回环端口，显式测试库配置优先。
     def start(self):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -65,6 +63,7 @@ class Node:
         self.stop()
         raise RuntimeError(f"{self.name} 未就绪，检查 Release 构建和测试数据库")
 
+    # 区分强制终止和正常退出，用于验证节点离线与重启。
     def stop(self, crash=False):
         if self.proc is not None and self.proc.poll() is None:
             if crash:
@@ -77,37 +76,12 @@ class Node:
                 self.proc.kill()
                 self.proc.wait()
 
-    def call(self, method, path, values=None, *, token=ADMIN, cookies=None,
-             headers=None, status=200):
-        url, body = self.base + path, None
-        if method in ("GET", "DELETE"):
-            if values:
-                url += "?" + urlencode(values)
-        else:
-            body = urlencode(values or {}).encode()
-        fields = dict(headers or {})
-        handlers = [ProxyHandler({})]
-        if cookies is not None:
-            handlers.append(HTTPCookieProcessor(cookies))
-            fields["X-Orbit"] = "console"
-        elif token is not None:
-            fields["Authorization"] = f"Bearer {token}"
-        req = Request(url, method=method, data=body, headers=fields)
-        try:
-            response = build_opener(*handlers).open(req, timeout=10)
-        except HTTPError as error:
-            response = error
-        with response:
-            text = response.read().decode()
-            if status is None:
-                return response.status
-            if response.status != status:
-                raise AssertionError(f"{self.name} {method} {path} 预期 {status}，"
-                                     f"收到 {response.status} {text[:300]}")
-            return text
+    # 默认以管理员身份调用，可切换为普通角色、浏览器会话或匿名请求。
+    def call(self, method, path, values=None, *, token=ADMIN, **options):
+        return request(self.base, method, path, values, token=token, **options)
 
     def get(self, path, values=None, **options):
-        return json.loads(self.call("GET", path, values, **options))
+        return self.call("GET", path, values, **options)
 
 
 def eventually(check, message, timeout=8):
@@ -133,6 +107,7 @@ class ClusterTests(unittest.TestCase):
             cls.addClassCleanup(node.stop)
             node.start()
 
+    # 先确认实际数据库驱动和账号范围，防止误用 SQLite 跑外部库验收。
     def test_provider_and_authority(self):
         requested = os.environ.get("ORBIT_TEST_PROVIDER", "SQLite")
         current = self.a.get(OVERVIEW)
@@ -140,114 +115,137 @@ class ClusterTests(unittest.TestCase):
         self.a.call("GET", OVERVIEW, token=READER, headers={"X-Orbit-Cluster": "beta"}, status=403)
         self.a.call("GET", OVERVIEW, headers={"X-Orbit-Cluster": "missing-" + RUN}, status=404)
         self.a.call("GET", OVERVIEW, token="incorrect", status=401)
-        self.assertEqual({row["clusterId"] for row in self.a.get("/api/clusters", token=WRITER)}, {"alpha"})
+        self.assertEqual({row["clusterId"] for row in self.a.get(CLUSTERS, token=WRITER)}, {"alpha"})
 
+    # 同时检查 Cookie、角色、空间隔离、操作审计和删除约束。
     def test_auth_and_namespaces(self):
         browser = CookieJar()
         self.a.call("GET", OVERVIEW, cookies=browser, status=401)
-        self.a.call("POST", "/api/login", dict(username="admin", password=ADMIN),
-                    cookies=browser)
+        login = self.a.call("POST", SESSION, dict(username="admin", password=ADMIN), cookies=browser)
+        self.assertEqual(login, {"username": "admin", "role": "admin"})
         self.assertTrue(any(cookie.has_nonstandard_attr("httponly") or
                             cookie.has_nonstandard_attr("HttpOnly") for cookie in browser))
         ns = dict(namespaceId="team-" + RUN)
+        definition = dict(ns, description="共享配置测试")
         for token in (READER, WRITER):
-            self.a.call("POST", NAMESPACES, ns, token=token, status=403)
-        self.a.call("POST", NAMESPACES, dict(ns, description="共享配置测试"), cookies=browser)
+            self.a.call("PUT", NAMESPACES, definition, token=token, status=403)
+        self.a.call("PUT", NAMESPACES, definition, cookies=browser, status=204)
         self.assertIn(ns["namespaceId"], self.peer.get(OVERVIEW)["namespaces"])
         self.assertNotIn(ns["namespaceId"], self.b.get(OVERVIEW)["namespaces"])
 
-        cfg = dict(tenant=ns["namespaceId"], dataId="roles", group="test")
-        host = dict(ns, serviceName="orders", ip="127.0.0.1", port=9001)
-        self.a.call("POST", CONFIG, dict(cfg, content="v1"), token=WRITER)
-        self.a.call("POST", INSTANCE, dict(host, ephemeral="false"), token=WRITER)
-        self.peer.call("POST", CONFIG, dict(cfg, content="v2"), token=READER, status=403)
-        self.peer.call("DELETE", INSTANCE, host, token=READER, status=403)
-        self.assertEqual(self.peer.call("GET", CONFIG, cfg, token=READER), "v1")
-        self.assertEqual(self.peer.get(INSTANCE, host, token=READER)["port"], 9001)
+        cfg = dict(ns, key="roles", group="test")
+        host = dict(ns, service="orders", ip="127.0.0.1", port=9001)
+        self.a.call("PUT", CONFIGS, dict(cfg, content="v1"), token=WRITER)
+        self.a.call("POST", INSTANCES, dict(host, ephemeral=False), token=WRITER, status=201)
+        self.peer.call("PUT", CONFIGS, dict(cfg, content="v2"), token=READER, status=403)
+        self.peer.call("DELETE", INSTANCES, host, token=READER, status=403)
+        self.assertEqual(self.peer.get(CONFIGS, cfg, token=READER)["content"], "v1")
+        self.assertEqual(self.peer.get(INSTANCES, host, token=READER)["port"], 9001)
         events = self.peer.get(OVERVIEW, ns)["events"]
         self.assertTrue({"config.publish", "instance.register"} <=
                         {event["action"] for event in events})
         self.a.call("DELETE", NAMESPACES, ns, status=409)
-        self.peer.call("DELETE", CONFIG, cfg, token=WRITER)
+        self.peer.call("DELETE", CONFIGS, cfg, token=WRITER, status=204)
         self.a.call("DELETE", NAMESPACES, ns, status=409)
-        self.peer.call("DELETE", INSTANCE, host, token=WRITER)
-        self.a.call("DELETE", NAMESPACES, ns, cookies=browser)
+        self.peer.call("DELETE", INSTANCES, host, token=WRITER, status=204)
+        self.a.call("DELETE", NAMESPACES, ns, cookies=browser, status=204)
         self.assertNotIn(ns["namespaceId"], self.peer.get(OVERVIEW)["namespaces"])
-        self.a.call("POST", "/api/logout", cookies=browser)
+        self.a.call("DELETE", NAMESPACES, ns, status=404)
+        self.a.call("DELETE", SESSION, cookies=browser, status=204)
         self.a.call("GET", OVERVIEW, cookies=browser, status=401)
 
+    # 注册、发现和恢复心跳分别走不同节点。
     def test_cross_node_registry(self):
-        service = dict(serviceName="catalog-" + RUN, groupName="retail")
-        host = dict(service, ip="127.0.0.1", port=9100, clusterName="east")
-        for port, area, enabled in ((9101, "east", "false"), (9102, "west", "true")):
-            self.a.call("POST", INSTANCE, dict(host, port=port, clusterName=area,
-                                               enabled=enabled, ephemeral="false"))
+        service = dict(service="catalog-" + RUN, group="retail")
+        host = dict(service, ip="127.0.0.1", port=9100, zone="east")
+        for port, area, enabled in ((9101, "east", False), (9102, "west", True)):
+            self.a.call("POST", INSTANCES, dict(host, port=port, zone=area,
+                                                enabled=enabled, ephemeral=False), status=201)
 
         def ports(node, **options):
-            rows = node.get(INSTANCE + "/list", dict(service, **options))["hosts"]
+            rows = node.get(DISCOVERY, dict(service, **options))["items"]
             return sorted(row["port"] for row in rows)
 
-        self.a.call("POST", INSTANCE, dict(host, ephemeral="true"))
+        self.a.call("POST", INSTANCES, dict(host, ephemeral=True), status=201)
         self.assertEqual(ports(self.peer), [9100, 9101, 9102])
         self.assertEqual(ports(self.b), [])
-        self.assertEqual(ports(self.peer, clusters="east", healthyOnly="true"), [9100])
-        self.assertEqual(ports(self.peer, clusters="west", healthyOnly="true"), [9102])
-        eventually(lambda: ports(self.peer, healthyOnly="true") == [9102],
+        self.assertEqual(ports(self.peer, zones="east", availableOnly="true"), [9100])
+        self.assertEqual(ports(self.peer, zones="west", availableOnly="true"), [9102])
+        eventually(lambda: ports(self.peer, availableOnly="true") == [9102],
                    "节点未根据租约过滤失去心跳的实例")
-        self.assertFalse(self.a.get(INSTANCE, host)["healthy"])
-        beat = self.peer.call("PUT", INSTANCE + "/beat", host, token=WRITER)
-        self.assertEqual(json.loads(beat)["code"], 10200)
-        self.assertEqual(ports(self.a, clusters="east,west", healthyOnly="true"), [9100, 9102])
-        self.peer.call("DELETE", INSTANCE, host)
+        self.assertFalse(self.a.get(INSTANCES, host)["healthy"])
+        beat = self.peer.call("POST", HEARTBEAT, host, token=WRITER)
+        self.assertGreater(beat["intervalMs"], 0)
+        self.assertEqual(ports(self.a, zones="east,west", availableOnly="true"), [9100, 9102])
+        self.peer.call("DELETE", INSTANCES, host, status=204)
         self.assertEqual(ports(self.a), [9101, 9102])
+        self.a.call("POST", HEARTBEAT, host, status=404)
 
+    # 监听方和发布方位于两个进程。另一个集群的同名配置变化不能唤醒本集群监听。
     def test_config_watch_and_cluster_isolation(self):
-        key = dict(dataId="palette-" + RUN, group="shop")
-        self.a.call("POST", CONFIG, dict(key, content="blue"))
-        self.b.call("GET", CONFIG, key, status=404)
-        self.b.call("POST", CONFIG, dict(key, content="green"))
-        self.assertEqual(self.peer.call("GET", CONFIG, key), "blue")
+        key = dict(namespaceId="public", key="palette-" + RUN, group="shop")
+        initial = self.a.call("PUT", CONFIGS, dict(key, content="blue"))
+        self.b.call("GET", CONFIGS, key, status=404)
+        self.b.call("PUT", CONFIGS, dict(key, content="green"))
+        self.assertEqual(self.peer.get(CONFIGS, key), initial)
         select_beta = {"X-Orbit-Cluster": "beta"}
-        self.assertEqual(self.a.call("GET", CONFIG, key, headers=select_beta), "green")
+        self.assertEqual(self.a.get(CONFIGS, key, headers=select_beta)["content"], "green")
         self.assertEqual(self.a.get(OVERVIEW, headers=select_beta)["clusterId"], "beta")
 
-        # 监听方和发布方位于两个进程。MD5 是 v1 协议约定的内容标记。
-        prefix = key["dataId"] + "\x02shop"
-        digest = hashlib.md5(b"blue").hexdigest()
-        probe = {"Listening-Configs": prefix + "\x02" + digest + "\x01"}
+        probe = {"items": [dict(key, revision=initial["revision"])], "timeoutMs": 7000}
         with ThreadPoolExecutor(max_workers=1) as pool:
-            listener = pool.submit(self.peer.call, "POST", CONFIG + "/listener", probe,
-                                   token=READER, headers={"Long-Pulling-Timeout": "7000"})
+            listener = pool.submit(self.peer.call, "POST", WATCH, probe, token=READER)
             with self.assertRaises(TimeoutError):
                 listener.result(timeout=0.25)
-            self.b.call("POST", CONFIG, dict(key, content="amber"))
+            self.b.call("PUT", CONFIGS, dict(key, content="amber"))
             with self.assertRaises(TimeoutError):
                 listener.result(timeout=0.35)
-            self.a.call("POST", CONFIG, dict(key, content="red"))
-            self.assertEqual(unquote_plus(listener.result(timeout=4)), prefix + "\x01")
-        self.assertEqual(self.peer.call("GET", CONFIG, key), "red")
-        self.assertEqual(self.b.call("GET", CONFIG, key), "amber")
+            latest = self.a.call("PUT", CONFIGS, dict(key, content="red"))
+            self.assertEqual(listener.result(timeout=4)["changes"],
+                             [dict(key, revision=latest["revision"], deleted=False)])
+        self.assertEqual(self.peer.get(CONFIGS, key)["content"], "red")
+        self.assertEqual(self.b.get(CONFIGS, key)["content"], "amber")
 
+    def test_cross_node_instance_edit_conflict(self):
+        """控制台甲的旧表单不能覆盖乙已提交的新值，也不能用原状态标记注销实例。"""
+        key = dict(service="edit-" + RUN, ip="127.0.0.1", port=9123, namespaceId="review-" + RUN)
+        self.a.call("POST", INSTANCES, dict(key, ephemeral=False, weight=2), status=201)
+        old = self.a.get(OVERVIEW, {"namespaceId": key["namespaceId"]})["instances"][0]["stateTag"]
+        form = dict(key, expectedState=old)
+        self.assertEqual(self.peer.get(INSTANCES, key)["stateTag"], old)
+        self.peer.call("PATCH", INSTANCES, dict(form, weight=5))
+        self.a.call("PATCH", INSTANCES, dict(form, weight=2, enabled=False), status=409)
+        self.a.call("DELETE", INSTANCES, form, status=409)
+        latest = self.a.get(INSTANCES, key)
+        self.assertEqual(latest["weight"], 5)
+        self.assertTrue(latest["enabled"])
+        self.assertNotEqual(latest["stateTag"], old)
+        self.a.call("DELETE", INSTANCES, dict(key, expectedState=latest["stateTag"]), status=204)
+        self.peer.call("GET", INSTANCES, key, status=404)
+
+    # 用线程屏障让两个进程基于相同修订号提交，必须恰有一次成功。
     def test_concurrent_writers(self):
-        key = dict(dataId="race-" + RUN, group="test")
-        self.a.call("POST", CONFIG, dict(key, content="initial", expectedRevision=0))
-        revision = self.peer.get("/api/history", key)[0]["revision"]
+        key = dict(key="race-" + RUN, group="test")
+        initial = self.a.call("PUT", CONFIGS, dict(key, content="initial", expectedRevision=0))
+        revision = self.peer.get(HISTORY, key)["items"][0]["revision"]
+        self.assertEqual(revision, initial["revision"])
         barrier = threading.Barrier(2, timeout=5)
 
         def edit(node):
             barrier.wait()
             changes = dict(key, content=node.name, expectedRevision=revision)
-            return node.call("POST", CONFIG, changes, token=WRITER, status=None)
+            return node.call("PUT", CONFIGS, changes, token=WRITER, status=None)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             codes = list(pool.map(edit, (self.a, self.peer)))
         self.assertEqual(sorted(codes), [200, 409])
         winner = (self.a, self.peer)[codes.index(200)].name
         for node in (self.a, self.peer):
-            self.assertEqual(node.call("GET", CONFIG, key), winner)
-            history = node.get("/api/history", key)
+            self.assertEqual(node.get(CONFIGS, key)["content"], winner)
+            history = node.get(HISTORY, key)["items"]
             self.assertEqual([item["content"] for item in history], [winner, "initial"])
 
+    # 验证节点失联与重新加入，并检查重启后持久数据仍可读。
     def test_node_liveness_and_persistence(self):
         def seen(node, online):
             return any(row["nodeId"] == self.peer.name and row["clusterId"] == "alpha"
@@ -260,15 +258,15 @@ class ClusterTests(unittest.TestCase):
         self.assertEqual(overview["nodeId"], self.a.name)
         self.assertEqual(overview["clusterId"], "alpha")
         self.assertTrue(overview["provider"])
-        clusters = {c["clusterId"]: c for c in self.a.get("/api/clusters")}
+        clusters = {c["clusterId"]: c for c in self.a.get(CLUSTERS)}
         for name, minimum in (("alpha", 2), ("beta", 1)):
             self.assertGreaterEqual(clusters[name]["onlineNodes"], minimum)
             self.assertGreaterEqual(clusters[name]["totalNodes"], clusters[name]["onlineNodes"])
 
-        key = dict(dataId="durable-" + RUN, group="test")
-        host = dict(serviceName="durable-" + RUN, ip="127.0.0.1", port=9200)
-        self.peer.call("POST", CONFIG, dict(key, content="saved"))
-        self.peer.call("POST", INSTANCE, dict(host, ephemeral="false"))
+        key = dict(key="durable-" + RUN, group="test")
+        host = dict(service="durable-" + RUN, ip="127.0.0.1", port=9200)
+        self.peer.call("PUT", CONFIGS, dict(key, content="saved"))
+        self.peer.call("POST", INSTANCES, dict(host, ephemeral=False), status=201)
         # 直接终止进程，必须依靠数据库中的节点心跳发现离线。
         self.peer.stop(crash=True)
         try:
@@ -282,8 +280,8 @@ class ClusterTests(unittest.TestCase):
                            "等待旧进程的节点租约释放超时")
                 self.a.start()
         eventually(lambda: seen(self.a, True), "节点重启后未恢复在线")
-        self.assertEqual(self.a.call("GET", CONFIG, key), "saved")
-        self.assertFalse(self.peer.get(INSTANCE, host)["ephemeral"])
+        self.assertEqual(self.a.get(CONFIGS, key)["content"], "saved")
+        self.assertFalse(self.peer.get(INSTANCES, host)["ephemeral"])
 
 
 if __name__ == "__main__":

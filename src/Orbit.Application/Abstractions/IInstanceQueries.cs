@@ -1,0 +1,13 @@
+using Orbit.Domain.Naming;
+
+namespace Orbit.Application.Abstractions;
+
+/// <summary>返回存储中的实例原始状态，调用方负责按当前时间过滤过期记录。</summary>
+public interface IInstanceQueries
+{
+    /// <summary>按完整键查询单个端点，写事务还要防止并发修改同一实例。</summary>
+    Task<Instance?> Host(InstanceKey key);
+
+    /// <summary>查询命名空间的实例，可选定具体分组和服务名。</summary>
+    Task<List<Instance>> Hosts(string ns, ServiceKey? service = null);
+}

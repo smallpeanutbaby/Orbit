@@ -1,13 +1,9 @@
 namespace Orbit.Security;
 
-public static class RequestScope
-{
-    public static UserScope Scope(this HttpRequest request) =>
-        (UserScope)request.HttpContext.Items[typeof(UserScope)]!;
-}
-
+/// <summary>在业务路由执行前完成身份识别、读写授权和目标集群选择。</summary>
 internal sealed class ScopeMiddleware(RequestDelegate next, ServerOptions options)
 {
+    /// <summary>先处理公开路由，再校验 Bearer 或 Cookie，最后把已授权的业务范围绑定到当前请求。</summary>
     public async Task InvokeAsync(HttpContext ctx)
     {
         var endpoint = ctx.GetEndpoint();
@@ -22,6 +18,7 @@ internal sealed class ScopeMiddleware(RequestDelegate next, ServerOptions option
         var role = "admin";
         if (access.Enabled)
         {
+            // 请求携带显式认证头时，不能静默回退到浏览器会话。
             var header = request.Headers.Authorization.ToString();
             if (header.Length != 0)
                 role = header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
@@ -39,6 +36,7 @@ internal sealed class ScopeMiddleware(RequestDelegate next, ServerOptions option
                 endpoint.Metadata.GetMetadata<ReadOperation>() is null)
                 throw new ApiError(403, "只读用户不能执行此操作。");
         }
+        // 仅启用身份认证的管理员可切换同库集群。服务实例的机房筛选属于另一维度。
         var cluster = options.Server.ClusterId;
         if (request.Headers.TryGetValue("X-Orbit-Cluster", out var selected) && selected.ToString() != cluster)
         {

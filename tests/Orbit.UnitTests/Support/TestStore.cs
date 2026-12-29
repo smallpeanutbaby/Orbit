@@ -1,0 +1,136 @@
+using Orbit.Application.Abstractions;
+using Orbit.Domain.Auditing;
+using Orbit.Domain.Clusters;
+using Orbit.Domain.Configuration;
+using Orbit.Domain.Namespaces;
+using Orbit.Domain.Naming;
+
+namespace Orbit.UnitTests.Support;
+
+/// <summary>
+/// 应用层测试使用的单会话存储替身。每个用例独立构造，通过调整 Now 触发超时边界。
+/// 字典保存预置数据，列表记录调用意图。真实事务、跨进程锁和版本裁剪由数据库集成测试覆盖。
+/// </summary>
+internal sealed class TestStore : IOrbitStore, IWriteSession
+{
+    // 与业务实现一样，节点和实例共享会话时间。固定起点确保测试不依赖实际运行耗时。
+    public long Now { get; set; } = 100_000;
+    public LeasePolicy Lease { get; } = new(15_000, 30_000);
+    public string Cluster { get; private set; } = "";
+    public string? Guard { get; private set; }
+    public Dictionary<InstanceKey, Instance> Instances { get; } = [];
+    public Dictionary<ConfigKey, ConfigVersion> Versions { get; } = [];
+    public Dictionary<string, Space> Namespaces { get; } = [];
+    public Dictionary<string, Member> Members { get; } = [];
+    public List<AuditEntry> AuditLog { get; } = [];
+    public List<Change> Changes { get; } = [];
+    public List<bool> Sweeps { get; } = [];
+
+    /// <summary>记录读取范围，供节点列表区分当前集群和跨集群查询。</summary>
+    public Task<T> Read<T>(string cluster, Func<IReadSession, Task<T>> query, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        Cluster = cluster;
+        return query(this);
+    }
+
+    /// <summary>记录应用请求的保护范围，直接执行回调。测试替身不模拟数据库锁。</summary>
+    public Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command,
+        CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        Cluster = cluster;
+        Guard = guard;
+        return command(this);
+    }
+
+    // 故意保留过期行，让被测注册中心自行判断租约，避免在替身中重复实现过期规则。
+    public Task<Instance?> Host(InstanceKey key) => Task.FromResult(Instances.GetValueOrDefault(key));
+    public Task<List<Instance>> Hosts(string ns, ServiceKey? service = null) =>
+        Task.FromResult(Instances.Values.Where(h => h.NamespaceId == ns &&
+            (service is null || h.Identity().Service == service)).ToList());
+
+    public Task SaveInstance(Instance host)
+    {
+        Instances[host.Identity()] = host;
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveInstance(InstanceKey key)
+    {
+        Instances.Remove(key);
+        return Task.CompletedTask;
+    }
+
+    public Task<ConfigVersion?> Config(ConfigKey key) => Task.FromResult(Versions.GetValueOrDefault(key));
+    public Task<List<ConfigVersion>> Configs(string ns) =>
+        Task.FromResult(Versions.Values.Where(v => v.NamespaceId == ns).ToList());
+    public Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys) =>
+        Task.FromResult(keys.Where(Versions.ContainsKey).ToDictionary(k => k, k => Versions[k].Revision));
+
+    /// <summary>模拟发布后在同一事务内读回新版本。真实自增和历史裁剪由数据库测试验证。</summary>
+    public Task Append(Change change, int historyLimit)
+    {
+        Changes.Add(change);
+        var key = change.Key;
+        if (change.Content is null) Versions.Remove(key);
+        else Versions[key] = new(key.NamespaceId, key.Group, key.Name, change.Format, change.Content,
+            Versions.Values.Select(v => v.Revision).DefaultIfEmpty(0).Max() + 1, Now);
+        return Task.CompletedTask;
+    }
+
+    // 每个配置键最多预置一个版本，不生成数据库修订号或模拟删除标记。
+    public Task<List<ConfigVersion>> History(ConfigKey key) =>
+        Task.FromResult<List<ConfigVersion>>(Versions.TryGetValue(key, out var row) ? [row] : []);
+
+    public Task<List<Space>> Spaces() => Task.FromResult(Namespaces.Values.ToList());
+    // 删除空间时仅当前实例、配置阻止删除，历史审计记录不计入判定。
+    public Task<bool> ContainsData(string ns) => Task.FromResult(
+        Instances.Keys.Any(k => k.Service.NamespaceId == ns) || Versions.Keys.Any(k => k.NamespaceId == ns));
+
+    public Task PutSpace(Space space)
+    {
+        Namespaces[space.NamespaceId] = space;
+        return Task.CompletedTask;
+    }
+
+    public Task DropSpace(string ns)
+    {
+        Namespaces.Remove(ns);
+        return Task.CompletedTask;
+    }
+
+    public Task<List<AuditEntry>> Events(string ns) =>
+        Task.FromResult(AuditLog.Where(e => e.NamespaceId == ns).ToList());
+
+    /// <summary>按发生顺序记录操作，便于检查事件、操作者和目标之间的对应关系。</summary>
+    public Task Audit(string ns, string action, string target, string actor)
+    {
+        AuditLog.Add(new(AuditLog.Count + 1, ns, action, target, actor, Now, "node-1"));
+        return Task.CompletedTask;
+    }
+
+    public Task<List<Member>> Nodes(bool allClusters = false) =>
+        Task.FromResult(Members.Values.Where(m => allClusters || m.ClusterId == Cluster).ToList());
+
+    public Task SaveNode(Member node)
+    {
+        Members[node.NodeId] = node;
+        return Task.CompletedTask;
+    }
+
+    /// <summary>只有当前会话可以释放节点，旧进程退出不能删除接管者的记录。</summary>
+    public Task ReleaseNode(string nodeId, string sessionId)
+    {
+        if (Members.TryGetValue(nodeId, out var member) && member.SessionId == sessionId)
+            Members.Remove(nodeId);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>记录清理请求是否要求重置所有临时实例，供单机和集群模式对比。</summary>
+    public Task Sweep(bool resetEphemeral)
+    {
+        Sweeps.Add(resetEphemeral);
+        return Task.CompletedTask;
+    }
+}

@@ -1,0 +1,66 @@
+"""Orbit 黑盒测试共用的 HTTP 请求和响应校验。只向用例提供的本机地址发送请求。"""
+
+import json
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
+
+
+API = "/api/v1"
+INSTANCES = API + "/instances"
+HEARTBEAT = INSTANCES + "/heartbeat"
+SERVICES = API + "/services"
+DISCOVERY = SERVICES + "/instances"
+CONFIGS = API + "/configs"
+HISTORY = CONFIGS + "/history"
+WATCH = CONFIGS + "/watch"
+OVERVIEW = API + "/overview"
+CLUSTERS = API + "/clusters"
+NAMESPACES = API + "/namespaces"
+SESSION = API + "/session"
+
+
+def request(base, method, path, values=None, *, status=200, token=None, cookies=None,
+            headers=None, raw=None):
+    """查询和删除通过 URL 传参。写入使用 JSON，raw 仅用于测试损坏的请求。"""
+    fields = {"Accept": "application/json, application/problem+json"}
+    handlers = [ProxyHandler({})]
+    if cookies is not None:
+        handlers.append(HTTPCookieProcessor(cookies))
+        fields["X-Orbit"] = "console"
+    elif token is not None:
+        fields["Authorization"] = f"Bearer {token}"
+
+    url, body = base + path, None
+    if method in ("GET", "DELETE"):
+        if values:
+            url += "?" + urlencode(values)
+    else:
+        fields["Content-Type"] = "application/json"
+        body = raw if raw is not None else json.dumps(
+            values, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    fields.update(headers or {})
+    req = Request(url, method=method, data=body, headers=fields)
+    try:
+        response = build_opener(*handlers).open(req, timeout=10)
+    except HTTPError as error:
+        response = error
+    with response:
+        actual = response.status
+        content = response.read()
+        kind = response.headers.get_content_type()
+    label = f"{method} {path}"
+    if status is not None and actual != status:
+        raise AssertionError(f"{label} 预期 {status}，收到 {actual}，{content[:300].decode(errors='replace')}")
+    if actual == 204:
+        if content:
+            raise AssertionError(f"{label} 的 204 响应不应包含正文")
+        result = None
+    else:
+        if kind not in ("application/json", "application/problem+json"):
+            raise AssertionError(f"{label} 收到非 JSON 响应 {kind}")
+        result = json.loads(content)
+        if actual >= 400 and (result.get("status") != actual or not result.get("detail")):
+            raise AssertionError(f"{label} 的错误响应缺少正确的 status 或 detail")
+    # 并发用例事先不知道哪次写入会成功，先验证响应，再由调用方比较两次状态。
+    return actual if status is None else result

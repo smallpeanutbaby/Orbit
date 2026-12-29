@@ -11,19 +11,18 @@ import subprocess
 import tempfile
 import time
 import unittest
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import build_opener, ProxyHandler, Request
+from urllib.error import URLError
+from urllib.request import build_opener, ProxyHandler
+
+from orbit_http import CONFIGS, DISCOVERY, HISTORY, INSTANCES, request
 
 
 DLL = Path(__file__).resolve().parents[1] / "src/Orbit/bin/Release/net10.0/Orbit.dll"
 LOCAL = build_opener(ProxyHandler({}))
-CONFIG = "/nacos/v1/cs/configs"
-INSTANCE = "/nacos/v1/ns/instance"
 NS, GROUP = "测试环境", "订单 + & %"
-SERVICE = dict(namespaceId=NS, groupName=GROUP, serviceName="查询服务")
-KEY = dict(tenant=NS, group=GROUP, dataId="订单.yaml")
-GONE = dict(KEY, dataId="已删除.yaml")
+SERVICE = dict(namespaceId=NS, group=GROUP, service="查询服务")
+KEY = dict(namespaceId=NS, group=GROUP, key="订单.yaml")
+GONE = dict(KEY, key="已删除.yaml")
 META = {"备注": "中文 + & = % / \"引号\"\n第二行"}
 PAST, CURRENT, NEW = "值: 第一版\n", "值: '中文 + & = %'\n", "值: 升级后\n"
 NOW = 1700000000000
@@ -41,7 +40,7 @@ def seed(db):
         );
         CREATE INDEX by_config ON revisions(ns,grp,data_id,revision DESC);
     """)
-    host = dict(NamespaceId=NS, GroupName=GROUP, ServiceName=SERVICE["serviceName"],
+    host = dict(NamespaceId=NS, GroupName=GROUP, ServiceName=SERVICE["service"],
                 ClusterName="华东", Ip="127.0.0.1", Port=9001, Weight=2.5, Enabled=True,
                 Healthy=True, Ephemeral=False, Metadata=META, LastBeat=NOW)
     identity = [NS, GROUP, host["ServiceName"], host["ClusterName"], host["Ip"], str(host["Port"])]
@@ -49,7 +48,7 @@ def seed(db):
     for rev, key, content in [(5, KEY, PAST), (7, GONE, "旧值"), (11, KEY, CURRENT), (19, GONE, None)]:
         digest = "" if content is None else hashlib.md5(content.encode()).hexdigest()
         db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
-                   (rev, NS, GROUP, key["dataId"], "yaml", content, NOW + rev, digest))
+                   (rev, NS, GROUP, key["key"], "yaml", content, NOW + rev, digest))
     db.commit()
 
 
@@ -64,6 +63,7 @@ class MigrationTests(unittest.TestCase):
             seed(db)
 
     @contextmanager
+    # 在临时目录中运行真实宿主，可分别断言成功启动与迁移中止。
     def server(self, incomplete=False):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -102,50 +102,47 @@ class MigrationTests(unittest.TestCase):
                         proc.kill()
                         proc.wait()
 
-    def call(self, path, params, method="GET", status=200):
-        body = urlencode(params)
-        url = self.base + path
-        if method == "GET":
-            url += "?" + body
-        req = Request(url, data=None if method == "GET" else body.encode(), method=method)
-        try:
-            response = LOCAL.open(req, timeout=5)
-        except HTTPError as error:
-            response = error
-        with response:
-            text = response.read().decode()
-            self.assertEqual(response.status, status, text[:300])
-            return text
+    def call(self, method, path, values, **options):
+        return request(self.base, method, path, values, **options)
 
     def history(self, key):
-        return json.loads(self.call("/api/history", key))
+        return self.call("GET", HISTORY, key)["items"]
 
+    # 旧表保留原来的列名和实例 JSON，读取时校验当前公开接口的字段和类型。
     def test_upgrade_and_restart(self):
         expected = [(11, CURRENT), (5, PAST)]
         for first in (True, False):
             with self.server():
-                hosts = json.loads(self.call(INSTANCE + "/list", SERVICE))["hosts"]
+                hosts = self.call("GET", DISCOVERY, SERVICE)["items"]
                 self.assertEqual(len(hosts), 1)
                 host = hosts[0]
+                self.assertEqual({field: host[field] for field in SERVICE}, SERVICE)
                 self.assertEqual(host["metadata"], META)
                 self.assertFalse(host["ephemeral"])
-                self.assertEqual((host["clusterName"], host["port"], host["lastBeat"]),
-                                 ("华东", 9001, NOW))
+                self.assertEqual((host["zone"], host["port"], host["lastBeat"]), ("华东", 9001, NOW))
+                self.assertTrue(host["stateTag"])
                 self.assertEqual(host["weight"], 2.5 if first else 3.5)
-                self.assertEqual(self.call(CONFIG, KEY), expected[0][1])
-                self.call(CONFIG, GONE, status=404)
+                snapshot = self.call("GET", CONFIGS, KEY)
+                self.assertEqual({field: snapshot[field] for field in KEY}, KEY)
+                self.assertEqual(snapshot["format"], "yaml")
+                self.assertEqual((snapshot["revision"], snapshot["content"]), expected[0])
+                self.call("GET", CONFIGS, GONE, status=404)
                 self.assertEqual([(r["revision"], r["content"]) for r in self.history(GONE)], [(7, "旧值")])
                 history = self.history(KEY)
+                self.assertEqual(history[0], snapshot)
                 self.assertEqual([(r["revision"], r["content"]) for r in history], expected)
-                self.assertEqual(history[-1]["modifiedAt"], NOW + 5)
-                self.assertEqual(history[-1]["md5"], hashlib.md5(PAST.encode()).hexdigest())
+                self.assertEqual(history[-1], dict(KEY, content=PAST, format="yaml",
+                                                   modifiedAt=NOW + 5, revision=5))
                 if first:
-                    update = dict(SERVICE, ip="127.0.0.1", port=9001, clusterName="华东", weight=3.5)
-                    self.assertEqual(self.call(INSTANCE, update, "PUT"), "ok")
-                    edit = dict(KEY, content=NEW, type="yaml", expectedRevision=11)
-                    self.assertEqual(self.call(CONFIG, edit, "POST"), "true")
-                    latest = self.history(KEY)[0]["revision"]
+                    update = dict(SERVICE, ip="127.0.0.1", port=9001, zone="华东",
+                                  weight=3.5, expectedState=host["stateTag"])
+                    saved = self.call("PATCH", INSTANCES, update)
+                    self.assertEqual(saved["weight"], 3.5)
+                    self.assertNotEqual(saved["stateTag"], host["stateTag"])
+                    edit = dict(KEY, content=NEW, format="yaml", expectedRevision=11)
+                    latest = self.call("PUT", CONFIGS, edit)["revision"]
                     self.assertGreater(latest, 19)
+                    self.assertEqual(self.history(KEY)[0]["revision"], latest)
                     expected.insert(0, (latest, NEW))
         with closing(sqlite3.connect(self.file)) as db:
             self.assertEqual(db.execute("SELECT revision FROM orbit_versions ORDER BY revision").fetchall(),
@@ -153,6 +150,7 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT content,live FROM orbit_versions WHERE revision=19").fetchone(),
                              (None, 0))
 
+    # 模拟残缺旧表，确认失败后旧数据及原有结构仍可读取。
     def test_incomplete_schema_stops_without_partial_migration(self):
         with closing(sqlite3.connect(self.file)) as db:
             db.execute("DROP TABLE revisions")

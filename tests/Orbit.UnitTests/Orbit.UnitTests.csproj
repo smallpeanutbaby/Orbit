@@ -13,7 +13,5 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <Using Include="Xunit" />
-    <Using Include="Orbit.Domain" />
-    <Using Include="Orbit.Application.Abstractions" />
   </ItemGroup>
 </Project>

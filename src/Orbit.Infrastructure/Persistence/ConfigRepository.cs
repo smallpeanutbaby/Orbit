@@ -1,88 +1,68 @@
+using Orbit.Domain.Configuration;
+using Orbit.Infrastructure.Database;
+using Orbit.Infrastructure.Persistence.Rows;
+
 namespace Orbit.Infrastructure.Persistence;
 
-internal sealed partial class SqlSession
+/// <summary>维护当前配置、含正文的历史和长轮询所需的修订号，所有操作按服务端集群隔离。</summary>
+internal sealed class ConfigRepository(SqlSessionContext context)
 {
-    private string ConfigId(ConfigKey key) => Key(cluster, key.NamespaceId, key.Group, key.DataId);
+    // 后续查询追加当前版本或历史内容条件。别名与 VersionRow 属性对应。
     private const string Versions = """
         SELECT ns AS NamespaceId, grp AS GroupName, data_id AS DataId, kind, content,
-            revision, modified, digest FROM orbit_versions WHERE cluster_id=@cluster
+            revision, modified FROM orbit_versions WHERE cluster_id=@cluster
         """;
 
-    public async Task<ConfigVersion?> Config(ConfigKey key) =>
-        (await One<VersionRow>(Versions + " AND record_key=@id AND live=1" + RowLock,
-            new { cluster, id = ConfigId(key) }))?.Map();
+    /// <summary>读取唯一生效的版本。删除后没有生效行，写入时读取此行并加锁以核对期望修订号。</summary>
+    public async Task<ConfigVersion?> Current(ConfigKey key) =>
+        (await context.One<VersionRow>(Versions + " AND record_key=@id AND live=1" + context.RowLock,
+            new { cluster = context.Cluster, id = RecordKey.Config(context.Cluster, key) }))?.Map();
 
-    public async Task<List<ConfigVersion>> Configs(string ns) =>
-        (await Query<VersionRow>(Versions + " AND ns=@ns AND live=1 ORDER BY revision DESC",
-            new { cluster, ns })).Select(r => r.Map()).ToList();
+    /// <summary>按修订号倒序列出指定命名空间的当前配置。</summary>
+    public async Task<List<ConfigVersion>> List(string ns) =>
+        (await context.Query<VersionRow>(Versions + " AND ns=@ns AND live=1 ORDER BY revision DESC",
+            new { cluster = context.Cluster, ns })).Select(r => r.Map()).ToList();
 
+    /// <summary>返回保留下来的正文版本，包括当前版本和删除前的内容，跳过删除标记。</summary>
     public async Task<List<ConfigVersion>> History(ConfigKey key) =>
-        (await Query<VersionRow>(Versions + " AND record_key=@id AND content IS NOT NULL ORDER BY revision DESC",
-            new { cluster, id = ConfigId(key) })).Select(r => r.Map()).ToList();
+        (await context.Query<VersionRow>(Versions + " AND record_key=@id AND content IS NOT NULL ORDER BY revision DESC",
+            new { cluster = context.Cluster, id = RecordKey.Config(context.Cluster, key) })).Select(r => r.Map()).ToList();
 
-    public async Task<Dictionary<ConfigKey, string>> Digests(ConfigKey[] keys)
+    /// <summary>批量获取生效版本的修订号，长轮询无需传输正文。不存在或已删除的键不会出现在结果中。</summary>
+    public async Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys)
     {
-        var ids = keys.Select(ConfigId).ToArray();
-        var filter = dialect.Engine == Engine.PostgreSQL ? "= ANY(@ids)" : "IN @ids";
-        var rows = await Query<VersionRow>("""
-            SELECT ns AS NamespaceId, grp AS GroupName, data_id AS DataId, digest FROM orbit_versions
+        var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
+        // Npgsql 可直接绑定数组，其余驱动由 Dapper 将集合展开为 IN 参数列表。
+        var filter = context.Dialect.Engine == Engine.PostgreSQL ? "= ANY(@ids)" : "IN @ids";
+        var rows = await context.Query<VersionRow>("""
+            SELECT ns AS NamespaceId, grp AS GroupName, data_id AS DataId, revision FROM orbit_versions
             WHERE cluster_id=@cluster AND live=1 AND record_key
-            """ + " " + filter, new { cluster, ids });
-        return rows.ToDictionary(r => new ConfigKey(r.NamespaceId, r.GroupName, r.DataId), r => r.Digest);
+            """ + " " + filter, new { cluster = context.Cluster, ids });
+        return rows.ToDictionary(r => new ConfigKey(r.NamespaceId, r.GroupName, r.DataId), r => r.Revision);
     }
 
-    public async Task Append(Change change, int historyLimit)
+    /// <summary>在同一写事务内撤销旧版本的生效状态、追加新修订并裁剪超出条数限制的历史。</summary>
+    public async Task Append(Change change, long now, int historyLimit)
     {
         var key = change.Key;
-        var id = ConfigId(key);
-        await Execute("UPDATE orbit_versions SET live=0 WHERE cluster_id=@cluster AND record_key=@id AND live=1",
-            new { cluster, id });
-        await Execute("""
+        var id = RecordKey.Config(context.Cluster, key);
+        await context.Execute("UPDATE orbit_versions SET live=0 WHERE cluster_id=@cluster AND record_key=@id AND live=1",
+            new { cluster = context.Cluster, id });
+        // 保留 0.2 数据库的非空 digest 列，新增记录只使用 revision 进行变更判断。
+        // 删除也占一个修订号，但正文为 NULL 且 live 为 0。空字符串仍是有效正文。
+        await context.Execute("""
             INSERT INTO orbit_versions(record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live)
-            VALUES(@id,@cluster,@ns,@grp,@DataId,@Type,@Content,@now,@digest,@live)
-            """, new { id, cluster, ns = key.NamespaceId, grp = key.Group, key.DataId,
-                change.Type, change.Content, now = Now, digest = change.Digest(), live = change.Content is null ? 0 : 1 });
+            VALUES(@id,@cluster,@ns,@grp,@DataId,@Type,@Content,@now,'',@live)
+            """, new { id, cluster = context.Cluster, ns = key.NamespaceId, grp = key.Group, DataId = key.Name,
+                Type = change.Format, change.Content, now, live = change.Content is null ? 0 : 1 });
 
-        var obsolete = await db.ExecuteScalarAsync<long?>(Command("""
+        // 修订号在全表分配，同一键的编号可能不连续。按行数定位首个应删除的版本，删除标记也计入上限。
+        var obsolete = await context.Scalar<long?>("""
             SELECT revision FROM orbit_versions WHERE record_key=@id AND cluster_id=@cluster
             ORDER BY revision DESC LIMIT 1 OFFSET @historyLimit
-            """, new { id, cluster, historyLimit }));
+            """, new { id, cluster = context.Cluster, historyLimit });
         if (obsolete.HasValue)
-            await Execute("DELETE FROM orbit_versions WHERE record_key=@id AND cluster_id=@cluster AND revision<=@obsolete",
-                new { id, cluster, obsolete });
-    }
-
-    // 仅由旧版 SQLite 升级流程调用。保留原始修订号及删除标记。
-    public async Task ImportRevisions()
-    {
-        var rows = await Query<VersionRow>("""
-            SELECT ns AS NamespaceId,grp AS GroupName,data_id AS DataId,kind,content,revision,modified,md5 AS Digest
-            FROM revisions ORDER BY revision DESC
-            """);
-        var seen = new HashSet<string>();
-        foreach (var r in rows)
-        {
-            var id = ConfigId(new(r.NamespaceId, r.GroupName, r.DataId));
-            var live = seen.Add(id) && r.Content is not null ? 1 : 0;
-            await Execute("""
-                INSERT INTO orbit_versions(revision,record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live)
-                VALUES(@Revision,@id,@cluster,@NamespaceId,@GroupName,@DataId,@Kind,@Content,@Modified,@Digest,@live)
-                """, new { r.Revision, id, cluster, r.NamespaceId, r.GroupName, r.DataId, r.Kind, r.Content,
-                    r.Modified, r.Digest, live });
-        }
-    }
-
-    private sealed class VersionRow
-    {
-        public string NamespaceId { get; set; } = "";
-        public string GroupName { get; set; } = "";
-        public string DataId { get; set; } = "";
-        public string Kind { get; set; } = "";
-        public string? Content { get; set; }
-        public long Revision { get; set; }
-        public long Modified { get; set; }
-        public string Digest { get; set; } = "";
-        public ConfigVersion Map() => new(NamespaceId, GroupName, DataId, Kind,
-            Content ?? throw new InvalidDataException("配置记录异常。"), Revision, Modified, Digest);
+            await context.Execute("DELETE FROM orbit_versions WHERE record_key=@id AND cluster_id=@cluster AND revision<=@obsolete",
+                new { id, cluster = context.Cluster, obsolete });
     }
 }

@@ -1,14 +1,19 @@
 using System.Diagnostics;
+using Orbit.Application.Clusters;
 
 namespace Orbit.Hosting;
 
+/// <summary>维护本进程的节点租约，在正常关机时主动离开集群。</summary>
 internal sealed class NodeWorker(ClusterManager manager, Deployment server,
     ILogger<NodeWorker> log, IHostApplicationLifetime lifetime) : BackgroundService
 {
     private long _lastRenewal;
+
+    /// <summary>只反映最近一次成功加入或续约的时效，不在每次健康检查中连接数据库。</summary>
     public bool Ready => _lastRenewal != 0 &&
         Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastRenewal)).TotalMilliseconds < server.NodeTimeoutMs;
 
+    /// <summary>开始受理请求前完成入群，重复节点名等错误直接阻止启动。</summary>
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
         await manager.Join(cancellationToken);
@@ -16,6 +21,7 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
         await base.StartAsync(cancellationToken);
     }
 
+    /// <summary>定时更新节点状态，每三轮清理一次过期数据。短时数据库故障交给下一轮重试。</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(server.NodeHeartbeatMs));
@@ -24,6 +30,7 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
         {
             try
             {
+                // 会话已被替换时必须结束旧进程，不能靠后续重试夺回同名节点。
                 if (!await manager.Renew(++count % 3 == 0, stoppingToken))
                 {
                     log.LogError("节点租约已被替换，当前进程停止服务。");
@@ -39,6 +46,7 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
         }
     }
 
+    /// <summary>先停止后台续约，再释放本次会话，避免停止过程中重新上线。</summary>
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken);

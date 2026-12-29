@@ -1,3 +1,4 @@
+/* 基础颜色和中文字体栈。正文、提示、状态及危险操作使用一致的语义色。 */
 :root{
   color-scheme:light;
   --ink:#18233b; --muted:#626f86; --edge:#e2e6ee; --accent:#514ee2;
@@ -7,10 +8,13 @@
 }
 *{box-sizing:border-box}
 body,h1,h2,p{margin:0}
+/* 保持 HTML 隐藏属性优先于下方组件的弹性或网格布局。 */
 [hidden]{display:none!important}
+/* 图标默认继承文字颜色，图表与插图在各自容器中单独设置尺寸。 */
 svg{width:18px;height:18px;flex:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;fill:none}
 .symbols{position:absolute;width:0;height:0}
 a{text-decoration:none;color:inherit}
+/* 原生表单控件共用字体和焦点样式，允许在窄列中收缩。 */
 input,button,textarea,select{font:inherit;color:inherit;min-width:0}
 input:not([type=checkbox]),button,select,textarea{
   border:1px solid #d9dfe9;border-radius:8px;background:#fff;padding:8px 12px;line-height:20px;
@@ -22,6 +26,7 @@ button{justify-content:center;cursor:pointer;transition:background-color .15s,co
 button:hover{background:#f6f6ff;border-color:#bfbcfc;color:#463fc2}
 button:disabled{opacity:.6;cursor:wait}
 :focus-visible{outline:3px solid #a8a3ff;outline-offset:1px}
+/* 强调主操作，破坏性确认与一般提交按钮使用不同颜色。 */
 button.primary{color:white;background:var(--accent);border-color:transparent;box-shadow:0 2px 5px #3723a42b;padding-inline:17px}
 button.primary:hover{background:#4138c1}
 button.primary.destructive{background:var(--red)}
@@ -29,6 +34,7 @@ button.square{padding:0;width:38px;height:38px;color:var(--muted)}
 button.link{color:var(--accent);border:0;background:none;padding:5px 3px;font-weight:500}
 button.link:hover{text-decoration:underline;text-underline-offset:4px}
 button.danger,.error,#connection{color:var(--red)}
+/* 服务行可展开。箭头方向与辅助技术读取的展开状态使用同一属性。 */
 article{border-bottom:1px solid var(--edge)}
 article .row:hover{background:#fafbff}
 .service-name{color:var(--ink);font-size:15px;font-weight:600;text-align:left}
@@ -36,12 +42,14 @@ button.service-name{border:none;padding:4px 0;background:none;justify-content:fl
 .service-name svg{color:var(--muted);width:15px}
 .service-name[aria-expanded=true] svg{transform:rotate(90deg)}
 .muted,time{font-size:13px;color:var(--muted)}
+/* 标签用于展示类型等静态信息，状态标记同时保留图形和文字。 */
 .tag,.status{display:inline-flex;align-items:center;background:#f0f2f7;color:#546075;font-size:12px;padding:3px 9px;border-radius:5px;width:fit-content;font-weight:500}
 .status{border-radius:20px;gap:6px;white-space:nowrap}
 .status::before,#synced.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor}
 .status.ok{background:#e5f8f1;color:var(--teal)}
 .status.bad{background:#ffebef;color:var(--red)}
 .actions{gap:12px}
+/* 同一服务的实例组成一组，首尾行负责外侧圆角。 */
 .hosts{padding:0 24px 16px}
 .host{display:flex;align-items:center;gap:16px;padding:12px 17px;background:var(--sub);border:1px solid var(--edge);font-size:13px;overflow-wrap:anywhere}
 .host:first-child{border-radius:9px 9px 0 0}
@@ -51,6 +59,7 @@ button.service-name{border:none;padding:4px 0;background:none;justify-content:fl
 .host .address{font-weight:600;flex:1.5}
 .host .cluster{flex:1;color:var(--muted)}
 .host .actions{margin-left:auto}
+/* 整页空列表使用插图和操作提示，概览小面板使用下方的简化空状态。 */
 .empty{min-height:295px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:32px 18px;color:var(--muted)}
 .illustration{width:164px;height:96px;margin-bottom:10px}
 .empty h2{color:var(--ink);font-size:16px;margin:2px 0 6px}
@@ -59,6 +68,7 @@ button.service-name{border:none;padding:4px 0;background:none;justify-content:fl
 footer{padding:14px 24px;font-size:13px;color:var(--muted)}
 .empty:not([hidden])+footer{border-top:1px solid var(--edge)}
 #synced.live::before{background:#19af8b;margin-right:8px;vertical-align:2px}
+/* 原生弹窗限制在可视区域内。配置正文与历史差异使用更宽的窗口。 */
 dialog{border:none;padding:0;border-radius:16px;box-shadow:0 18px 60px #1721372b;width:min(540px,94vw);max-height:90dvh;color:inherit}
 dialog.wide{width:min(750px,94vw)}
 dialog::backdrop{background:#16203565}
@@ -68,23 +78,26 @@ body:has(dialog[open]){overflow:hidden}
 .dialog-top button{background:none;border:0;width:30px;height:30px}
 .dialog-actions{border-top:1px solid var(--edge);justify-content:flex-end;gap:12px}
 #fields{padding:22px 24px;display:grid;grid-template-columns:minmax(0,1fr);gap:17px;overflow-wrap:anywhere}
+/* 字段标签与控件纵向排布，成对字段由父级网格控制列数。 */
 .field{display:grid;gap:6px;min-width:0;align-content:start}
 .field>span{font-size:13px;font-weight:550}
 .field :is(input,select,textarea){width:100%;min-width:0}
 input[readonly]{background:var(--sub);color:var(--muted)}
 .pair{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
+/* 多行正文采用等宽字体，保留缩进和换行，长行允许横向滚动。 */
 textarea{resize:vertical;min-height:80px;max-height:50vh;tab-size:2;font:13px/1.65 ui-monospace,Consolas,monospace;background:#fafbfe;white-space:pre;overflow:auto}
 textarea.content{height:min(34vh,270px)}
 .error,#connection{background:#fff0f1;padding:12px 15px;border-radius:8px;overflow-wrap:anywhere;margin:0 24px 16px}
 #connection{margin-inline:0}
 #toast{position:fixed;bottom:40px;left:50%;transform:translateX(-50%);max-width:90%;background:#1f2941;color:white;border-radius:10px;padding:12px 24px;box-shadow:0 6px 16px #18233b22;z-index:30}
 
-/* Shell */
+/* 控制台框架。侧栏宽度、内容边距与面板间距由各响应式断点统一调整。 */
 :root{--rail:216px;--gap:20px;--gutter:32px;--nav:#141c32;--nav-light:#1d2844}
 body{font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
 h1{font-size:25px;line-height:1.45;letter-spacing:.3px}
 h2{font-size:16px;line-height:1.5}
 h1,h2,strong{font-weight:650}
+/* 固定侧栏可独立滚动，在较矮的窗口中也能访问底部会话操作。 */
 #sidebar{display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;width:var(--rail);padding:0 15px;background:var(--nav);color:#f7f9ff;overflow:auto;z-index:22}
 .brand{gap:10px;letter-spacing:-.9px;color:white;font-size:27px;font-weight:680}
 #sidebar .brand{min-height:84px;padding-left:12px}
@@ -95,6 +108,7 @@ nav>span:first-child{margin-top:12px}
 nav a{border-radius:8px;padding:12px 15px;gap:13px;font-weight:500;line-height:20px;color:#c8d0e6}
 nav a svg{width:19px;height:19px;color:#a5b2cf}
 nav a:hover{background:var(--nav-light);color:white}
+/* 导航选中态由哈希路由同步的 aria-current 决定。 */
 nav a[aria-current]{background:#514ee2;color:white;font-weight:600;box-shadow:0 3px 12px #1114262e}
 nav a[aria-current] svg{color:inherit}
 .sidebar-foot{margin-top:auto;padding:46px 5px 20px}
@@ -112,6 +126,7 @@ nav a[aria-current] svg{color:inherit}
 .workspace{margin-left:var(--rail)}
 #startup{display:grid;min-height:100dvh;place-content:center;justify-items:center;gap:14px;color:var(--muted)}
 header{gap:22px;background:white;border-bottom:1px solid var(--edge);height:68px;padding:0 var(--gutter)}
+/* 固定顶部选择器的最大显示宽度，避免较长的集群或命名空间名称挤出刷新按钮。 */
 .scope{gap:9px;color:var(--muted);font-size:13px;white-space:nowrap;min-width:0}
 .scope>svg{color:#76849d}
 .scope + .scope{padding-left:22px;border-left:1px solid var(--edge)}
@@ -123,6 +138,7 @@ header{gap:22px;background:white;border-bottom:1px solid var(--edge);height:68px
 #synced{font-size:12px;color:var(--muted)}
 .check{font-size:13px;cursor:pointer;color:var(--muted)}
 input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+/* 保留原生复选框行为，用开关外观表示自动刷新状态。 */
 #auto{appearance:none;border:0;border-radius:11px;width:32px;height:18px;padding:3px;background:#ccd1e0;cursor:pointer}
 #auto::before{content:"";display:block;border-radius:50%;background:white;width:12px;height:12px;transition:transform .16s}
 #auto:checked{background:var(--accent)}
@@ -133,6 +149,7 @@ input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent)}
 @keyframes rotate{to{transform:rotate(360deg)}}
 main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
 .hero,.filters,footer,.dialog-top,.panel-title,.event-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+/* 标题、主操作和面板头部在各页面共用同一套间距。 */
 .hero{margin:0 0 24px}
 #subheading{margin-top:4px;line-height:20px}
 .hero .actions{gap:10px}
@@ -144,9 +161,10 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
 .more svg{width:15px;height:15px}
 .more:hover{color:#342da9}
 
-/* Overview and nodes */
+/* 运行概览和集群节点。主区容纳图表与节点列表，侧区展示最近操作。 */
 .stats,.dashboard,.dashboard-main,.chart-grid,.cluster-cards{display:grid;gap:var(--gap);min-width:0}
 .stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:var(--gap)}
+/* 统计卡片将图标、标题、计数和跳转标志排列在两行内。 */
 .stats a{display:grid;grid-template-columns:auto 1fr auto;gap:4px 16px;align-items:center;padding:23px 21px;transition:border-color .15s,box-shadow .15s}
 .stats a:hover{border-color:#c6c8f2;box-shadow:0 4px 8px #10205008}
 .stats strong{font-size:29px;line-height:1.15;letter-spacing:-.7px;grid-column:2/4}
@@ -162,6 +180,7 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
 .chart-grid{grid-template-columns:1fr 1fr}
 .health-chart{display:flex;align-items:center;gap:8%;padding:22px 22px 14px}
 .health-chart+.muted{font-size:12px;margin:0 22px 17px}
+/* 健康率文字位于圆环中心。圆弧比例由视图根据真实实例数绘制。 */
 .donut{position:relative;flex:none;width:44%;max-width:144px;min-width:100px}
 .donut svg{display:block;width:100%;height:auto}
 .donut>div{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:1px}
@@ -173,6 +192,7 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
 .dot{width:8px;height:8px;border-radius:2px;background:#cbd2df}
 .green{background:#16b499}
 .coral{background:#f58a84}
+/* 服务集群数量较多时局部滚动，保持同排图表对齐。 */
 .zone-list{display:grid;gap:15px;padding:0 22px;margin:22px 0;max-height:165px;overflow:auto}
 .zone-overview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto;column-gap:13px;font-size:13px;min-height:24px}
 .zone-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:550}
@@ -183,6 +203,7 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
 .small-empty strong{font-size:14px;font-weight:550}
 .small-empty .muted{font-size:12px;text-wrap:balance}
 .dashboard>.panel .small-empty{min-height:320px}
+/* 节点列表与集群切换卡片分别呈现单节点和服务端集群状态。 */
 .node-list{margin-top:18px}
 .node-name{overflow-wrap:anywhere;flex-wrap:wrap;gap:6px}
 .node-name .tag,.cluster-card .tag{background:#efefff;color:var(--accent);padding:2px 6px}
@@ -194,10 +215,11 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
 .cluster-card .muted{margin-top:4px}
 .mono,.address{font:13px ui-monospace,SFMono-Regular,Consolas,monospace}
 
-/* Auditing */
+/* 操作审计。共用时间线结构，概览采用紧凑布局，完整列表保留操作标识。 */
 .timeline{padding:20px 24px}
 .timeline.compact{padding:22px 21px 8px}
 .event{position:relative;display:flex;align-items:flex-start;gap:12px;min-width:0}
+/* 连接线从当前图标下方延伸到下一条记录，末项不绘制。 */
 .event:not(:last-child)::before{content:"";position:absolute;left:15px;top:33px;bottom:3px;border-left:1px solid var(--edge)}
 .event-icon{width:32px;height:32px;background:#f1f3f8;display:grid;place-items:center;flex:none;border-radius:50%;color:#596984}
 .event-icon.config{background:#f0efff;color:#604cdf}
@@ -213,13 +235,14 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
 .compact .event-target{color:#495a74}
 #results.timeline{border-top:1px solid var(--edge)}
 
-/* Lists and editing */
+/* 共用列表、筛选、分页及编辑器布局。 */
 .filters{padding:20px 22px;justify-content:flex-start;flex-wrap:wrap}
 .search{position:relative;flex:1;max-width:380px;min-width:184px}
 .search svg{position:absolute;left:12px;top:10px;color:#7e8da5}
 .search input[type=search]{width:100%;padding-left:38px}
 .filters select{width:17%;min-width:130px;height:38px}
 .filters #health-filter{width:13%;min-width:112px}
+/* 每种列表分别定义列宽，列顺序须与 views.js 里的表头和行渲染函数保持一致。 */
 .row{display:grid;align-items:center;gap:14px;padding:14px 22px;overflow-wrap:anywhere}
 .row>*{min-width:0}
 .row.services{grid-template-columns:1.8fr 1.35fr 1.1fr .68fr .85fr 85px}
@@ -236,19 +259,21 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
 .row button.service-name:hover{color:var(--accent)}
 #pager button{font-size:13px;padding:4px 8px}
 #pager button:disabled{cursor:default}
+/* 对比历史时为差异面板留出高度。字段区独立滚动，确认操作始终可见。 */
 #fields:has(.diff) textarea.content{height:min(19vh,165px)}
 #editor{display:flex;flex-direction:column;max-height:90dvh}
 #fields{overflow:auto;max-width:100%}
 .dialog-top,.dialog-actions,#form-error{flex:none}
 #form-error{max-height:20dvh;overflow:auto}
 #toast{pointer-events:none}
+/* 差异行保留原始空白，新增和删除使用独立颜色并配合正文中的正负号。 */
 .diff{border-radius:8px;border:1px solid var(--edge);max-height:185px;overflow:auto}
 .diff pre{font:13px/1.65 ui-monospace,Consolas,monospace;white-space:pre-wrap;padding:4px 12px;margin:0}
 .diff .muted{padding:12px}
 .removed{background:#ffedef;color:#ab3240}
 .added{background:#e7f8f2;color:#006251}
 
-/* Login */
+/* 登录页。大屏将品牌图形和表单并排，小屏优先保留完整表单。 */
 #login{display:grid;place-items:center;min-height:100dvh;padding:30px 5vw;background:radial-gradient(ellipse at 15% 20%,#e7ecff,transparent 55%),#f4f7fb}
 .login-box{display:grid;grid-template-columns:1fr 1fr;width:min(840px,100%);background:white;box-shadow:0 20px 65px #21396418;border-radius:20px;overflow:hidden}
 .login-art{background:radial-gradient(ellipse at center,#27386e,#141c32 74%);padding:34px 36px;color:#cad5f4}
@@ -260,6 +285,7 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
 #login-form .error{margin:0}
 #sign-in{margin-top:5px}
 
+/* 缩小桌面布局的留白，同时保留常用操作与完整侧栏。 */
 @media(max-width:1300px){
   :root{--rail:194px;--gutter:24px;--gap:16px}
   #sidebar{padding-inline:12px}
@@ -277,6 +303,7 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
   .row.configs{grid-template-columns:1.3fr 1fr .66fr .5fr 1fr 135px}
   .hosts{padding:0 12px 12px}
 }
+/* 将最近操作移到主区下方，释放图表的水平空间。 */
 @media(max-width:1130px){
   :root{--rail:182px;--gutter:20px}
   .dashboard{grid-template-columns:1fr}
@@ -292,6 +319,7 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
   .scope+.scope{padding-left:12px}
   #synced{display:none}
 }
+/* 窄屏取消固定侧栏占位，使用菜单按钮和遮罩控制浮层导航。 */
 @media(max-width:960px){
   :root{--rail:0px}
   #sidebar{display:none;width:225px}
@@ -302,6 +330,7 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
   .scope select{max-width:20vw}
   .login-box{grid-template-columns:42% 58%}
 }
+/* 平板及更小屏幕改用双列统计卡片。列表行可以换行，必要的字段名随值一起显示。 */
 @media(max-width:760px){
   :root{--gutter:16px;--gap:14px}
   header{height:60px;gap:9px}
@@ -332,6 +361,7 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
   .event-body{display:flex;flex-direction:column}
   .pair{gap:8px}
 }
+/* 手机布局按顺序堆叠图表与编辑字段，隐藏次要装饰和可替代的快捷入口。 */
 @media(max-width:590px){
   :root{--gutter:14px;--gap:12px}
   .scope>svg,.stats a>svg{display:none}
@@ -359,4 +389,5 @@ main{max-width:1550px;margin:0 auto;padding:28px var(--gutter) 44px}
   footer{flex-wrap:wrap}
   .host .actions{gap:5px}
 }
+/* 尊重系统减少动态效果的偏好，关闭加载旋转和控件过渡。 */
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

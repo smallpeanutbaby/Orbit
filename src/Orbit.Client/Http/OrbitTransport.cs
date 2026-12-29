@@ -1,0 +1,98 @@
+using System.Net;
+using System.Net.Http.Headers;
+
+namespace Orbit.Client.Http;
+
+/// <summary>统一处理 HTTP 请求编码、令牌附加和节点切换，不解析具体业务接口。</summary>
+internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints, string? token)
+{
+    private readonly HttpClient _http = http ?? throw new ArgumentNullException(nameof(http));
+    private readonly Uri[] _nodes = Validate(endpoints);
+    private readonly AuthenticationHeaderValue? _auth = string.IsNullOrEmpty(token)
+        ? null : new AuthenticationHeaderValue("Bearer", token);
+    // 并发调用共享最近成功的节点索引。每次调用在第一次尝试前读取一次。
+    private int _preferred;
+
+    private static Uri[] Validate(IEnumerable<Uri> endpoints)
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        // 建立固定的去重列表，防止同一地址被重复列出时增加一次调用的重试次数。
+        var nodes = endpoints.Distinct().ToArray();
+        if (nodes.Length == 0 || nodes.Any(uri => uri is null || !uri.IsAbsoluteUri ||
+            uri.Scheme is not ("http" or "https") || uri.Host.Length == 0 ||
+            uri.UserInfo.Length != 0 || uri.PathAndQuery != "/" || uri.Fragment.Length != 0))
+            throw new ArgumentException("请提供同一集群的 HTTP(S) 根地址。", nameof(endpoints));
+        return nodes;
+    }
+
+    internal Task<T> GetAsync<T>(string path, CancellationToken ct) =>
+        ExecuteAsync(HttpMethod.Get, path, null, JsonProtocol.Decode<T>, ct);
+
+    internal Task<T> SendAsync<T>(HttpMethod method, string path, object payload, CancellationToken ct) =>
+        ExecuteAsync(method, path, JsonProtocol.Encode(payload), JsonProtocol.Decode<T>, ct);
+
+    // DELETE 成功时没有正文，不能将空内容交给 JSON 解析器。
+    internal Task DeleteAsync(string path, CancellationToken ct) =>
+        ExecuteAsync(HttpMethod.Delete, path, null, static _ => true, ct);
+
+    /// <summary>一次调用共用不可变的 JSON 字节快照，切换节点时重新创建请求消息。</summary>
+    private async Task<T> ExecuteAsync<T>(HttpMethod method, string path, byte[]? body,
+        Func<byte[], T> decode, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        // 路由只接受固定路径。编码后的参数保留在查询部分，避免影响心跳路径匹配。
+        var route = path.Split('?', 2)[0];
+        if (!route.StartsWith('/') || route.StartsWith("//", StringComparison.Ordinal) ||
+            route.Contains('%') || route.Split('/').Any(p => p is "." or "..") ||
+            path.Contains('\\') || path.Contains('#') || path.Any(char.IsControl))
+            throw new ArgumentException("路径必须从单个 / 开始，禁止绝对地址、路径跳转和片段。", nameof(path));
+
+        // 只重发读取和续约。即便是条件更新，前一节点也可能已提交，调用方应先核对状态。
+        var canRetry = method == HttpMethod.Get || (method == HttpMethod.Post && route == ApiRoute.Heartbeat);
+        var start = Volatile.Read(ref _preferred);
+        for (var attempt = 0; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var index = (start + attempt) % _nodes.Length;
+            var node = _nodes[index];
+            var target = new Uri(node, path);
+            // URI 合并后再核对协议与主机端口，校验通过后才附加令牌。
+            if (target.Scheme != node.Scheme || target.Authority != node.Authority || target.UserInfo.Length != 0)
+                throw new ArgumentException("请求地址超出节点范围。", nameof(path));
+            using var request = new HttpRequestMessage(method, target);
+            request.Headers.Authorization = _auth;
+            if (body is not null)
+            {
+                request.Content = new ByteArrayContent(body);
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+            }
+            try
+            {
+                using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+                var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                    throw new OrbitException(response.StatusCode, JsonProtocol.ErrorDetail(bytes));
+
+                var result = decode(bytes);
+                Volatile.Write(ref _preferred, index);
+                return result;
+            }
+            catch (Exception ex) when (canRetry && attempt + 1 < _nodes.Length &&
+                                       !ct.IsCancellationRequested && IsTransient(ex))
+            {
+                // 只在仍有候选节点时继续，最后一个节点的异常直接交给调用方。
+            }
+        }
+    }
+
+    // 调用方取消已在异常过滤器中排除。HttpClient 的单次超时也可能表现为取消异常。
+    private static bool IsTransient(Exception error) => error switch
+    {
+        OperationCanceledException or TimeoutException => true,
+        HttpRequestException { StatusCode: HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable
+            or HttpStatusCode.GatewayTimeout } => true,
+        HttpRequestException { StatusCode: null } e => e.HttpRequestError is HttpRequestError.Unknown
+            or HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.ResponseEnded,
+        _ => false
+    };
+}

@@ -6,11 +6,15 @@
   <title>Orbit · 控制台</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="app.css">
+  <!-- 按依赖顺序加载接口模块、共享状态、配置文本处理、编辑表单和视图。全部就绪后再读取首次快照。 -->
+  <script defer src="api.js"></script>
   <script defer src="app.js"></script>
+  <script defer src="config-text.js"></script>
   <script defer src="editor.js"></script>
   <script defer src="views.js"></script>
 </head>
 <body>
+  <!-- 图标集中定义，页面标记与动态创建的按钮通过符号 ID 共用。 -->
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
     <symbol id="network" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1.5"/><rect x="2" y="16" width="7" height="6" rx="1.5"/><rect x="15" y="16" width="7" height="6" rx="1.5"/><path d="M12 8v4m-6.5 4v-4h13v4"/></symbol>
     <symbol id="config" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 18h8m4 0h6M3 12h11m4 0h3"/><circle cx="9" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="13" cy="18" r="2"/></symbol>
@@ -33,6 +37,7 @@
     <symbol id="arrow-up" viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></symbol>
     <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 4-2 8-8 11-6-3-8-7-8-11V5Zm-4 9 3 3 5-5"/></symbol>
   </svg>
+  <!-- 首次请求要求认证或会话过期时，由脚本从工作区切换到登录表单。 -->
   <div id="login" hidden>
     <div class="login-box">
       <div class="login-art">
@@ -61,13 +66,16 @@
       </form>
     </div>
   </div>
+  <!-- 首次请求结束前显示启动占位，避免未确认权限时提前展示操作项。 -->
   <div id="startup"><img src="mark.svg" alt="" width="50" height="50"><noscript>请启用 JavaScript 以使用 Orbit 控制台。</noscript></div>
   <div id="shell" hidden>
+    <!-- 小屏导航展开时显示遮罩，遮罩和侧栏关闭按钮都可收起菜单。 -->
     <button id="shade" aria-label="关闭导航" hidden></button>
     <aside id="sidebar">
       <div class="brand"><img src="mark.svg" alt="" width="38" height="38">Orbit<span id="version"></span>
         <button aria-label="收起导航" id="close-menu" class="square"><svg aria-hidden="true"><use href="#close"/></svg></button>
       </div>
+      <!-- 链接片段与 app.js 中的页面键对应，当前项通过 aria-current 标记。 -->
       <nav aria-label="控制台">
         <span>工作台</span>
         <a href="#overview"><svg aria-hidden="true"><use href="#grid"/></svg>运行概览</a>
@@ -78,6 +86,7 @@
         <a href="#namespaces"><svg aria-hidden="true"><use href="#layers"/></svg>命名空间</a>
         <a href="#events"><svg aria-hidden="true"><use href="#clock"/></svg>操作审计</a>
       </nav>
+      <!-- 侧栏底部显示存储类型和当前会话，只有启用认证时才显示退出入口。 -->
       <div class="sidebar-foot">
         <div class="status-line"><svg aria-hidden="true"><use href="#storage"/></svg><span id="provider">—</span></div>
         <div class="profile">
@@ -88,6 +97,7 @@
       </div>
     </aside>
     <div class="workspace">
+      <!-- 顶部选择器决定请求的数据范围，列表中的可用区下拉框只进行本地筛选。 -->
       <header>
         <button class="square" aria-label="展开导航" id="menu" aria-expanded="false" aria-controls="sidebar"><svg aria-hidden="true"><use href="#menu-icon"/></svg></button>
         <div class="scope">
@@ -99,6 +109,7 @@
           <select id="namespace" aria-label="当前命名空间"><option>public</option></select>
           <button id="add-ns" class="square" title="新建命名空间" aria-label="新建命名空间" hidden><svg aria-hidden="true"><use href="#plus"/></svg></button>
         </div>
+        <!-- 自动刷新开关与立即刷新按钮共享同一套请求和状态显示。 -->
         <div class="sync">
           <span id="synced">连接中</span>
           <label class="check" title="每 5 秒刷新"><input type="checkbox" id="auto" aria-label="自动刷新" checked><span>自动刷新</span></label>
@@ -106,6 +117,7 @@
         </div>
       </header>
       <main>
+        <!-- 页标题和主操作随当前视图更新，按钮初始隐藏，待服务端确认角色后按需显示。 -->
         <div class="hero">
           <div><h1 id="heading">运行概览</h1><p class="muted" id="subheading"></p></div>
           <div class="actions">
@@ -114,6 +126,7 @@
           </div>
         </div>
         <div id="connection" role="alert" hidden></div>
+        <!-- 统计卡片链接到相关列表，数值来自当前命名空间的完整快照。 -->
         <section class="stats" aria-label="当前命名空间概况" hidden>
           <a href="#services" class="panel">
             <i><svg aria-hidden="true"><use href="#network"/></svg></i><span>注册服务</span><strong id="services-count">—</strong>
@@ -132,17 +145,20 @@
             <svg aria-hidden="true"><use href="#arrow-up"/></svg>
           </a>
         </section>
+        <!-- 运行概览和集群节点面板由 views.js 在这里生成。 -->
         <div id="board"></div>
+        <!-- 列表区在服务、配置、命名空间和审计之间复用，渲染时按页面切换控件。 -->
         <section class="panel list" aria-labelledby="heading" hidden>
           <div class="filters">
-            <div class="search"><svg aria-hidden="true"><use href="#search-icon"/></svg><input id="search" type="search" placeholder="搜索服务名或 IP" aria-label="搜索列表"></div>
+            <div class="search"><svg aria-hidden="true"><use href="#search-icon"/></svg><input id="search" type="search" placeholder="搜索服务名、IP 或可用区" aria-label="搜索列表"></div>
             <select id="group" aria-label="按分组筛选"><option value="">全部分组</option></select>
-            <select id="zone" aria-label="服务集群"><option value="">全部服务集群</option></select>
+            <select id="zone" aria-label="可用区"><option value="">全部可用区</option></select>
             <select id="health-filter" aria-label="健康状态"><option value="">全部状态</option><option value="ok">健康</option><option value="bad">不健康</option><option value="off">已禁用</option><option value="ready">可用</option><option value="unavailable">不可用</option></select>
             <button type="button" class="link" id="clear">重置</button>
           </div>
           <div id="cols" class="row titles"></div>
           <div id="results"></div>
+      <!-- 无数据和无匹配项共用此区域，按钮随筛选条件及角色切换。 -->
       <div id="empty" class="empty" hidden>
         <svg viewBox="0 0 170 100" class="illustration" aria-hidden="true">
           <g fill="none" stroke="#c6c8f9" stroke-width="1.5" stroke-linejoin="round">
@@ -167,6 +183,7 @@
       </main>
     </div>
   </div>
+  <!-- 编辑、历史预览与删除确认共用原生对话框，editor.js 按任务填充字段和提交方法。 -->
   <dialog id="modal" aria-labelledby="modal-title">
     <form id="editor" method="post">
       <div class="dialog-top">
@@ -178,6 +195,7 @@
       <div class="dialog-actions"><button type="button" id="cancel">取消</button><button id="submit" class="primary" type="submit">确定</button></div>
     </form>
   </dialog>
+  <!-- 短时结果提示通过状态区域播报，提交错误保留在弹窗内部。 -->
   <div id="toast" role="status" hidden></div>
 </body>
 </html>

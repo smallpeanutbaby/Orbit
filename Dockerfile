@@ -1,3 +1,4 @@
+# 先复制项目声明和锁文件，业务代码修改可以复用依赖还原层。
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /source
 COPY Directory.*.props ./
@@ -9,6 +10,7 @@ RUN dotnet restore src/Orbit/Orbit.csproj --locked-mode
 COPY src/ src/
 RUN dotnet publish src/Orbit/Orbit.csproj -c Release --no-restore -p:UseAppHost=false -o /out
 
+# 运行镜像只复制发布结果，数据和票据密钥分别挂卷。
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends curl \

@@ -24,6 +24,7 @@ CORE_EXCLUDES = (
 
 
 def references(file, element, attribute):
+    # 统一处理 Windows 和 Unix 的相对路径分隔符。
     for item in ElementTree.parse(file).iter(element):
         if attribute in item.attrib:
             yield (file.parent / item.attrib[attribute].replace("\\", "/")).resolve()
@@ -47,14 +48,51 @@ def dependencies(project):
 
 
 class Architecture(unittest.TestCase):
+    """文件布局是仓库约定。类型声明必须顶格书写，嵌套的私有类型不单独计算。"""
+
+    def test_source_layout(self):
+        # 限定手写源码，跳过 SDK 自动生成代码。命名空间按项目名与相对目录拼接。
+        declaration = re.compile(
+            r"^(?:(?:public|internal|sealed|abstract|static|readonly|ref|partial|file)\s+)*"
+            r"(?:record(?: struct| class)?|class|struct|enum|interface)\s+(\w+)", re.MULTILINE)
+        for file in references(ROOT / "Orbit.slnx", "Project", "Path"):
+            folder = file.parent
+            for path in folder.rglob("*.cs"):
+                relative = path.relative_to(folder)
+                if {"bin", "obj"}.intersection(relative.parts):
+                    continue
+                code = path.read_text(encoding="utf-8-sig")
+                with self.subTest(path=path.relative_to(ROOT)):
+                    types = declaration.findall(code)
+                    if path.name in {"Program.cs", "GlobalUsings.cs"}:
+                        self.assertFalse(types, "入口和全局引用文件不得混入业务类型")
+                        continue
+                    self.assertEqual(types, [path.stem], "一个文件只声明一个同名顶层类型")
+                    expected = ".".join((file.stem, *relative.parent.parts))
+                    self.assertRegex(code, rf"(?m)^namespace {re.escape(expected)};$")
+                    self.assertIn("/// <summary>", code, "请写明类型的业务职责")
+
+    def test_domain_modules(self):
+        # 新增业务目录可以扩展此清单。领域层不能在根目录重新堆放杂项类型。
+        domain = PROJECTS[DOMAIN].parent
+        self.assertEqual(list(domain.glob("*.cs")), [])
+        for module in ("Naming", "Configuration", "Clusters", "Namespaces", "Auditing", "Common"):
+            self.assertTrue(any((domain / module).glob("*.cs")), module)
+
     def test_solution(self):
         paths = set(references(ROOT / "Orbit.slnx", "Project", "Path"))
+        # 把示例和测试一起纳入构建，避免新增项目未加入解决方案而逃过验证。
+        actual = {p.resolve() for root in ("src", "tests", "examples")
+                  for p in (ROOT / root).rglob("*.csproj")
+                  if not {"bin", "obj"}.intersection(p.relative_to(ROOT).parts)}
+        self.assertSetEqual(paths, actual)
         for project in PROJECTS.values():
             with self.subTest(project=project.stem):
                 self.assertTrue(project.is_file(), f"缺少 {project.relative_to(ROOT)}")
                 self.assertIn(project, paths)
 
     def test_project_reference_direction(self):
+        # 限制跨层引用，同时检查各层必须依赖的上游项目。
         for name, project in PROJECTS.items():
             with self.subTest(project=name):
                 actual = set(references(project, "ProjectReference", "Include"))
@@ -68,6 +106,7 @@ class Architecture(unittest.TestCase):
                     self.assertIn(PROJECTS[INFRA], actual)
 
     def test_dependency_boundaries(self):
+        # 除项目引用外，还检查直接包引用和 using，避免把 SQL 驱动引入领域层。
         for name in (DOMAIN, APP, HOST, "Orbit.Client"):
             forbidden = ("Dapper",) + (CORE_EXCLUDES if name != HOST else ())
             for path, dependency in dependencies(PROJECTS[name]):

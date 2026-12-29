@@ -1,16 +1,31 @@
 using Orbit.Infrastructure.Database;
+using Orbit.Application.Clusters;
+using Orbit.Domain.Naming;
 
 namespace Orbit.Hosting;
 
+/// <summary>在启动时解析并验证宿主配置，向下层分别交付部署信息和数据库选项。</summary>
 public sealed class ServerOptions
 {
+    /// <summary>本次部署的节点身份、运行模式和两类租约。</summary>
     public required Deployment Server { get; init; }
+
+    /// <summary>存储引擎与连接设置，连接字符串不进入控制台快照。</summary>
     public required DatabaseOptions Database { get; init; }
+
+    /// <summary>HTTP 服务监听地址。首个地址还用于生成默认节点名和展示地址。</summary>
     public required string[] Urls { get; init; }
+
+    /// <summary>显式开启远端访问后仍须启用认证。</summary>
     public required bool AllowRemote { get; init; }
+
+    /// <summary>启动时构建的角色与令牌映射。</summary>
     public required Access Access { get; init; }
+
+    /// <summary>可选的登录票据保护密钥目录。未指定时密钥生命周期与当前进程一致。</summary>
     public string? KeyDirectory { get; init; }
 
+    /// <summary>在打开数据库和监听端口之前校验地址、认证、目录、集群标识和时序约束。</summary>
     public static ServerOptions Read(WebApplicationBuilder builder)
     {
         var config = builder.Configuration;
@@ -25,6 +40,7 @@ public sealed class ServerOptions
             !string.IsNullOrEmpty(u.UserInfo) || u.Scheme is not ("http" or "https") || (!u.IsLoopback && !remote)))
             throw new InvalidOperationException("监听地址不符合要求。远程访问需设置 Orbit__AllowRemote=true 并启用认证。");
 
+        // 相对路径统一以内容根目录为基准，避免数据库和密钥落在静态文件目录内。
         string SafeDirectory(string path)
         {
             var absolute = Path.GetFullPath(path, builder.Environment.ContentRootPath);
@@ -40,6 +56,7 @@ public sealed class ServerOptions
         if (mode is not ("cluster" or "standalone") || mode == "standalone" && db.Engine != Engine.SQLite)
             throw new InvalidOperationException("Mode 支持 Cluster，SQLite 还支持 Standalone。");
 
+        // 节点心跳和业务实例续约是两套时钟，修改其中之一不会调整另一套。
         var beat = section.GetValue("NodeHeartbeatMs", 2000);
         var timeout = section.GetValue("NodeTimeoutMs", 10000);
         var lease = new LeasePolicy(section.GetValue("UnhealthyAfterMs", 15000), section.GetValue("ExpireAfterMs", 30000));
@@ -62,6 +79,7 @@ public sealed class ServerOptions
         };
     }
 
+    /// <summary>节点配置和请求中的服务端集群选择使用相同的标识规则。</summary>
     public static string CheckId(string id) => id.Length is > 0 and <= 100 &&
         id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')
             ? id : throw Fault.Invalid("集群与节点 ID 只能包含字母、数字、点、下划线和连字符，最长 100 字符。");

@@ -1,55 +1,114 @@
-using System.Security.Cryptography;
-using System.Text.Json;
+using Orbit.Application.Abstractions;
+using Orbit.Application.Clusters;
+using Orbit.Domain.Auditing;
+using Orbit.Domain.Clusters;
+using Orbit.Domain.Configuration;
+using Orbit.Domain.Namespaces;
+using Orbit.Domain.Naming;
 
 namespace Orbit.Infrastructure.Persistence;
 
-internal sealed partial class SqlSession(DbConnection db, DbTransaction tx, SqlDialect dialect,
-    string cluster, bool write, CancellationToken cancel) : IWriteSession
+/// <summary>
+/// 将一次读写涉及的仓储组合为应用层会话。会话统一决定数据库时间、过期边界和审计来源，
+/// 各仓储只处理对应的表。所有调用须在存储回调内依次完成。
+/// </summary>
+internal sealed class SqlSession : IWriteSession
 {
-    private string SourceNode { get; set; } = "";
-    public long Now { get; private set; }
-    public LeasePolicy Lease { get; private set; } = null!;
+    private readonly InstanceRepository _instances;
+    private readonly ConfigRepository _configs;
+    private readonly NodeRepository _nodes;
+    private readonly NamespaceRepository _spaces;
+    private readonly AuditRepository _audit;
 
-    private string RowLock => write ? dialect.ForUpdate : "";
-    private CommandDefinition Command(string sql, object? args = null) =>
-        new(sql, args, tx, commandTimeout: 15, cancellationToken: cancel);
-    private Task<int> Execute(string sql, object args) => db.ExecuteAsync(Command(sql, args));
-    private async Task<List<T>> Query<T>(string sql, object? args = null) =>
-        (await db.QueryAsync<T>(Command(sql, args))).AsList();
-    private Task<T?> One<T>(string sql, object args) => db.QuerySingleOrDefaultAsync<T>(Command(sql, args));
+    /// <inheritdoc />
+    public long Now { get; }
 
-    // 完整复合键以 JSON 数组编码，避免特殊字符拼接歧义和超长复合索引。
-    private static string Key(params string[] parts) =>
-        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(parts)));
+    /// <inheritdoc />
+    public LeasePolicy Lease { get; }
 
-    public async Task Start(Deployment server)
+    /// <summary>最后心跳等于此时刻的临时实例也已过期，列表、删除检查和清理使用同一边界。</summary>
+    private long ExpiryCutoff => Now - Lease.ExpireAfterMs;
+
+    /// <summary>把仓储绑定至同一个事务上下文，防止在同一次操作中使用不同连接或时钟。</summary>
+    private SqlSession(SqlSessionContext context, NodeRepository nodes, string source, long now, LeasePolicy lease)
     {
-        SourceNode = server.NodeId;
-        Now = await db.ExecuteScalarAsync<long>(Command(dialect.Clock));
-        if (cluster == server.ClusterId) Lease = server.Lease;
-        else
-        {
-            var rows = await Query<PolicyRow>(
-                "SELECT unhealthy_ms AS Unhealthy,expire_ms AS Expiry FROM orbit_clusters WHERE cluster_id=@cluster",
-                new { cluster });
-            if (rows.Count == 0) throw Fault.Missing("服务端集群不存在。");
-            Lease = new(rows[0].Unhealthy, rows[0].Expiry);
-        }
+        Now = now;
+        Lease = lease;
+        _instances = new(context);
+        _configs = new(context);
+        _nodes = nodes;
+        _spaces = new(context);
+        _audit = new(context, source);
     }
 
-    private sealed class PolicyRow
+    /// <summary>在已取得必要锁的事务中读取一次时钟。跨集群请求使用目标集群的租约，审计记录入口节点。</summary>
+    public static async Task<SqlSession> Open(SqlSessionContext context, Deployment server)
     {
-        public int Unhealthy { get; set; }
-        public int Expiry { get; set; }
+        var now = await context.Scalar<long>(context.Dialect.Clock);
+        var nodes = new NodeRepository(context);
+        var lease = context.Cluster == server.ClusterId ? server.Lease : await nodes.ReadLease();
+        return new SqlSession(context, nodes, server.NodeId, now, lease);
     }
 
-    public async Task LockScope(string guard)
+    /// <inheritdoc />
+    public Task<Instance?> Host(InstanceKey key) => _instances.Find(key);
+
+    /// <inheritdoc />
+    public Task<List<Instance>> Hosts(string ns, ServiceKey? service = null) => _instances.List(ns, service);
+
+    /// <inheritdoc />
+    public Task SaveInstance(Instance host) => _instances.Save(host);
+
+    /// <inheritdoc />
+    public Task RemoveInstance(InstanceKey key) => _instances.Remove(key);
+
+    /// <inheritdoc />
+    public Task<ConfigVersion?> Config(ConfigKey key) => _configs.Current(key);
+
+    /// <inheritdoc />
+    public Task<List<ConfigVersion>> Configs(string ns) => _configs.List(ns);
+
+    /// <inheritdoc />
+    public Task<List<ConfigVersion>> History(ConfigKey key) => _configs.History(key);
+
+    /// <inheritdoc />
+    public Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys) => _configs.Revisions(keys);
+
+    /// <inheritdoc />
+    public Task Append(Change change, int historyLimit) => _configs.Append(change, Now, historyLimit);
+
+    /// <inheritdoc />
+    public Task<List<Member>> Nodes(bool allClusters = false) => _nodes.List(allClusters);
+
+    /// <inheritdoc />
+    public Task SaveNode(Member node) => _nodes.Save(node);
+
+    /// <inheritdoc />
+    public Task ReleaseNode(string nodeId, string sessionId) => _nodes.Release(nodeId, sessionId);
+
+    /// <inheritdoc />
+    public Task<List<Space>> Spaces() => _spaces.List(ExpiryCutoff);
+
+    /// <inheritdoc />
+    public Task<bool> ContainsData(string ns) => _spaces.ContainsData(ns, ExpiryCutoff);
+
+    /// <inheritdoc />
+    public Task PutSpace(Space space) => _spaces.Put(space);
+
+    /// <inheritdoc />
+    public Task DropSpace(string ns) => _spaces.Drop(ns);
+
+    /// <inheritdoc />
+    public Task Audit(string ns, string action, string target, string actor) =>
+        _audit.Append(ns, action, target, actor, Now);
+
+    /// <inheritdoc />
+    public Task<List<AuditEntry>> Events(string ns) => _audit.Recent(ns);
+
+    /// <summary>单机重启时清除所有临时实例，集群节点只清除过期实例。审计保留 30 天。</summary>
+    public async Task Sweep(bool resetEphemeral)
     {
-        var p = new { cluster, guard };
-        await Execute(dialect.InsertOnce(
-            "INSERT INTO orbit_guards(cluster_id,scope_id) VALUES(@cluster,@guard)", "scope_id"), p);
-        if (dialect.Engine != Engine.SQLite)
-            await db.ExecuteScalarAsync<string>(Command(
-                "SELECT scope_id FROM orbit_guards WHERE cluster_id=@cluster AND scope_id=@guard FOR UPDATE", p));
+        await _instances.RemoveExpired(resetEphemeral ? long.MaxValue : ExpiryCutoff);
+        await _audit.RemoveBefore(Now - 30L * 86400000);
     }
 }

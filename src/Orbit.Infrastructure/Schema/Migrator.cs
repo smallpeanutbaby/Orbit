@@ -1,32 +1,45 @@
-using System.Text.Json;
+using System.Data.Common;
+using Dapper;
+using Orbit.Application.Clusters;
+using Orbit.Infrastructure.Database;
+using Orbit.Infrastructure.Persistence;
 
 namespace Orbit.Infrastructure.Schema;
 
-// 启动时对数据库级别的架构变更加锁。MySQL DDL 会隐式提交，使用连接级命名锁。
+/// <summary>启动时准备数据库结构，按需导入 0.1 版 SQLite 数据，并检查节点与集群策略是否相容。</summary>
 internal sealed class Migrator(SqlDialect sql, Deployment server)
 {
+    /// <summary>在首次接受请求前串行执行建表、旧库检查和集群登记。失败时让启动流程退出。</summary>
     public async Task Run(DbConnection db, CancellationToken cancel)
     {
         var mysql = sql.Engine == Engine.MySQL;
+        // SQLite 要在写事务开始前切换日志模式。MySQL 建表会隐式提交，用同一连接持有命名锁。
         if (sql.Engine == Engine.SQLite) await db.ExecuteAsync("PRAGMA journal_mode=WAL");
         if (mysql && await db.ExecuteScalarAsync<int>("SELECT GET_LOCK('orbit_schema_v2',30)") != 1)
             throw new TimeoutException("无法取得数据库迁移锁。");
         try
         {
+            // PostgreSQL 的迁移锁随事务结束释放。SQLite 依靠写事务串行化本次升级。
             await using var tx = mysql ? null : await db.BeginTransactionAsync(cancel);
             if (sql.Engine == Engine.PostgreSQL)
                 await db.ExecuteAsync("SELECT pg_advisory_xact_lock(70544282)", transaction: tx);
             await EnsureTables(db, tx);
-            if (sql.Engine == Engine.SQLite) await ImportV1(db, tx!, cancel);
+            if (sql.Engine == Engine.SQLite)
+            {
+                var context = new SqlSessionContext(db, tx!, sql, server.ClusterId, true, cancel);
+                await new LegacyImporter(context).Run();
+            }
             await RegisterCluster(db, tx);
             if (tx is not null) await tx.CommitAsync(cancel);
         }
         finally
         {
+            // 连接可能回到池中，显式释放命名锁。释放锁不会撤销 MySQL 已完成的建表操作。
             if (mysql) await db.ExecuteAsync("SELECT RELEASE_LOCK('orbit_schema_v2')");
         }
     }
 
+    /// <summary>首个节点写入运行模式和实例租约。后续集群节点须与已有策略相同，避免同一实例出现两种失效判定。</summary>
     private async Task RegisterCluster(DbConnection db, DbTransaction? tx)
     {
         var p = new { cluster = server.ClusterId, bad = server.Lease.UnhealthyAfterMs,
@@ -49,8 +62,10 @@ internal sealed class Migrator(SqlDialect sql, Deployment server)
             "当前集群的运行模式或租约超时与数据库记录不一致。请统一同一集群的设置。");
     }
 
+    /// <summary>创建缺失的表和索引并记录第 2 步。已存在的表不会自动改列或校正字段类型。</summary>
     private async Task EnsureTables(DbConnection db, DbTransaction? tx)
     {
+        // 表名、列和索引均由下方固定定义提供。MySQL 的索引随新表创建，其他驱动可单独补建索引。
         async Task Table(string name, string fields, params (string Name, string Columns)[] indexes)
         {
             var mysql = sql.Engine == Engine.MySQL;
@@ -65,6 +80,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server)
         const string ns = "ns VARCHAR(200) NOT NULL";
         await Table("orbit_schema", "step_id INTEGER PRIMARY KEY");
         await Table("orbit_clusters", $"{cluster} PRIMARY KEY, unhealthy_ms INTEGER NOT NULL, expire_ms INTEGER NOT NULL, standalone INTEGER NOT NULL");
+        // 空作用域用于节点管理，非空作用域对应单个命名空间。锁行与可删除的业务记录分开保存。
         await Table("orbit_guards", $"{cluster}, scope_id VARCHAR(200) NOT NULL, PRIMARY KEY(cluster_id,scope_id)");
         await Table("orbit_spaces", $"{cluster}, {ns}, description VARCHAR(400) NOT NULL, PRIMARY KEY(cluster_id,ns)");
         await Table("orbit_nodes", $"""
@@ -79,6 +95,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server)
             enabled INTEGER NOT NULL, healthy INTEGER NOT NULL, ephemeral INTEGER NOT NULL,
             metadata {sql.Body} NOT NULL, last_beat BIGINT NOT NULL
             """, ("ix_hosts_lookup","cluster_id,ns,grp,service_name"), ("ix_hosts_expiry","cluster_id,ephemeral,last_beat"));
+        // revision 是全表唯一的修订号，record_key 标识逻辑配置，live 标记当前可读取的版本。
         await Table("orbit_versions", $"""
             revision {sql.Identity}, record_key CHAR(64) NOT NULL, {cluster}, {ns}, grp VARCHAR(200) NOT NULL,
             data_id VARCHAR(200) NOT NULL, kind VARCHAR(20) NOT NULL, content {sql.Body},
@@ -89,25 +106,5 @@ internal sealed class Migrator(SqlDialect sql, Deployment server)
             target TEXT NOT NULL, actor VARCHAR(100) NOT NULL, created_at BIGINT NOT NULL, node_id VARCHAR(100) NOT NULL
             """, ("ix_events_lookup","cluster_id,ns,event_id"));
         await db.ExecuteAsync(sql.InsertOnce("INSERT INTO orbit_schema(step_id) VALUES(2)", "step_id"), transaction: tx);
-    }
-
-    private async Task ImportV1(DbConnection db, DbTransaction tx, CancellationToken cancel)
-    {
-        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM orbit_schema WHERE step_id=1", transaction:tx) > 0) return;
-        var legacy = await db.ExecuteScalarAsync<int>(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('instances','revisions')", transaction:tx);
-        if (legacy == 1) throw new InvalidDataException("旧版数据库不完整，已停止迁移。");
-        if (legacy == 2)
-        {
-            var session = new SqlSession(db, tx, sql, server.ClusterId, true, cancel);
-            await session.Start(server);
-            foreach (var json in await db.QueryAsync<string>("SELECT payload FROM instances", transaction: tx))
-            {
-                var host = JsonSerializer.Deserialize<Instance>(json) ?? throw new InvalidDataException("旧版实例无法解析。");
-                await session.SaveInstance(host);
-            }
-            await session.ImportRevisions();
-        }
-        await db.ExecuteAsync("INSERT INTO orbit_schema(step_id) VALUES(1)", transaction:tx);
     }
 }

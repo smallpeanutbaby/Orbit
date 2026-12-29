@@ -1,66 +1,91 @@
-# Orbit HTTP API
+# Orbit JSON API
 
-接口以 [Nacos v1 HTTP](https://nacos.io/en/docs/v1/open-api/) 为参考。以下示例适用于未开启认证的本机模式。开启认证后需在每条命令中使用 `-H "Authorization: Bearer $ORBIT_TOKEN"`。
+[首页](../README.md) · [OpenAPI 3.0](openapi.yaml) · [C# 客户端](client.md) · [升级说明](upgrade.md)
 
-下列示例使用 Bash 和 curl。请求参数通过查询字符串或 URL 编码表单传递，使用 UTF-8。接口默认使用 `public` 命名空间、`DEFAULT_GROUP` 分组和 `DEFAULT` 集群。示例会在 `orbit-example` 命名空间中写入数据。
+业务根地址为 `http://127.0.0.1:8848/api/v1`。以下表格省略此前缀。就绪检查独立位于 `GET /health`。请求和响应采用 UTF-8。GET 与 DELETE 从查询串定位资源，POST、PUT、PATCH 接受 `application/json` 对象。数字和布尔值按 JSON 原生类型传递。写入时请勿把读取结果整份回传，服务端会拒绝未声明的 JSON 字段。
 
-```sh
-base=http://127.0.0.1:8848/nacos/v1
+## 请求范围
 
-# 注册一个持久实例。直接使用 HTTP 注册时必须显式指定 ephemeral=false 才会持久化
-curl -fsS "$base/ns/instance" \
-  -d 'namespaceId=orbit-example&serviceName=orders&ip=127.0.0.1&port=8080&ephemeral=false'
+| 字段 | 缺省 | 含义 |
+| --- | --- | --- |
+| `namespaceId` | `public` | 业务环境。可以显式创建，也可由当前实例和配置推导 |
+| `group` | `DEFAULT_GROUP` | 命名空间内的分组 |
+| `zone` | `DEFAULT` | 业务实例所在的可用区 |
+| `X-Orbit-Cluster` 请求头 | 入口节点所属集群 | 只有开启认证的管理员可以指定同库的其他服务端集群 |
 
-# 发现可用实例
-curl -fsS "$base/ns/instance/list?namespaceId=orbit-example&serviceName=orders&healthyOnly=true"
+业务标识去除两端空白后长度为 1 至 200，不接受控制字符。时间戳按 Unix 毫秒返回。认证启用时，API 客户端附带 `Authorization: Bearer <令牌>`。浏览器登录使用 HttpOnly Cookie，所有非 GET 业务请求还应带 `X-Orbit: console`。角色配置见[参数参考](settings.md)。
 
-# 发布并读取配置。expectedRevision=0 仅允许新建
-curl -fsS "$base/cs/configs" \
-  -d 'tenant=orbit-example&group=DEFAULT_GROUP&dataId=orders.yaml&type=yaml&expectedRevision=0' \
-  --data-urlencode 'content=pageSize: 20'
-curl -i "$base/cs/configs?tenant=orbit-example&group=DEFAULT_GROUP&dataId=orders.yaml"
+## 注册与发现
+
+实例键由 `namespaceId, group, service, zone, ip, port` 组成。可写字段包括 `weight`（0 至 10000，默认 1）、`enabled`、`healthy`、`ephemeral`（均默认 true）和 `metadata`（字符串字典，规范化 JSON 最大 16 KiB）。响应另含 `lastBeat` 与 `stateTag`。
+
+| 方法与资源 | 输入 | 成功结果 |
+| --- | --- | --- |
+| POST `/instances` | 实例键与设置 | 201 实例，键重复返回 409 |
+| GET `/instances` | 实例键 | 200 实例，不存在或过期为 404 |
+| PATCH `/instances` | 实例键、要修改的字段及可选 `expectedState` | 200 更新后的实例。传入 metadata 会整体替换 |
+| DELETE `/instances` | 实例键及可选 `expectedState` | 204 无正文 |
+| POST `/instances/heartbeat` | 实例键 | 200 返回 `intervalMs`，实例丢失返回 404 |
+| GET `/services/instances` | `service`、命名空间、分组、可选 `zones` 和 `availableOnly` | 200 返回 `items` 数组，找不到时为空 |
+| GET `/services` | 命名空间、分组、`page`、`pageSize` | 200 返回 `total` 及服务名数组 `items`。默认第 1 页，每页 20 条，最多 1000 条 |
+
+### 注册、发现、清理
+
+下列 Bash 示例使用默认本机环境。使用临时命名空间，执行完会清理实例。后面的配置示例沿用相同终端中的变量。
+
+```bash
+set -e
+base=http://127.0.0.1:8848/api/v1
+ns="api-$(date +%s)-$$"
+body="{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"zone\":\"east\",\"ip\":\"127.0.0.1\",\"port\":18081}"
+target="namespaceId=$ns&service=orders&zone=east&ip=127.0.0.1&port=18081"
+curl -fsS "$base/instances" -H 'Content-Type: application/json' -d "$body"
+curl -fsS "$base/instances/heartbeat" -H 'Content-Type: application/json' -d "$body"
+curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&zones=east,west&availableOnly=true"
+curl -fsS -X DELETE "$base/instances?$target"
 ```
 
-## 接口与行为
+- `availableOnly=true` 仅返回启用、健康且权重大于 0 的实例。缺省为 false，仍然排除已过期实例。调用方负责地址选择。
+- 临时实例应按 `intervalMs` 周期续约。默认每 5 秒续约，距上次心跳满 15 秒变为不健康，满 30 秒移除。404 时先确认目标集群和实例键，再重新注册。持久实例通过 `ephemeral:false` 创建，由管理员维护健康状态。
+- 管理端编辑或注销时，将读取到的 `stateTag` 作为 `expectedState` 提交。目标设置已变化会返回 409，重新读取后再决策。标记忽略心跳时间与临时健康波动。若删除后以完全相同设置重建，标记可能相同。
 
-| 方法 | 路径 | 用途 |
+## 配置发布、监听与恢复
+
+配置键由 `namespaceId, group, key` 组成。快照还包括 `format, content, revision, modifiedAt`。正文允许空字符串，不能含空字符，UTF-8 最多 256 KiB。格式支持 text、json、properties、yaml、xml、html，仅保存标记，不检查语法。
+
+| 方法与资源 | 输入 | 成功结果 |
 | --- | --- | --- |
-| GET | `/health` | 节点就绪检查，租约续约过期后返回 503 |
-| POST | `/api/login` | 表单字段 username 和 password。成功返回用户角色并设置 HttpOnly Cookie |
-| POST | `/api/logout` | 清除浏览器的会话 Cookie |
-| GET | `/api/clusters` | 按权限列出集群与在线节点数 |
-| POST / DELETE | `/api/namespaces` | 管理员创建或编辑、删除空命名空间，参数 namespaceId、description |
-| POST / PUT | `/nacos/v1/ns/instance` | 注册或覆盖 / 部分更新已有实例 |
-| GET / DELETE | `/nacos/v1/ns/instance` | 查询单个实例 / 注销 |
-| GET | `/nacos/v1/ns/instance/list` | 发现实例，可指定 `clusters` 与 `healthyOnly` |
-| GET | `/nacos/v1/ns/service/list` | 以 `pageNo`、`pageSize` 分页，返回 `count` 和 `doms` |
-| PUT | `/nacos/v1/ns/instance/beat` | 接受 ip、port 等表单字段或 `beat` JSON 字符串 |
-| POST / GET / DELETE | `/nacos/v1/cs/configs` | 发布 / 读取原文 / 删除配置 |
-| POST | `/nacos/v1/cs/configs/listener` | 最长 30 秒的配置长轮询 |
-| GET | `/api/overview?namespaceId=public` | 控制台的命名空间、实例和当前配置快照 |
-| GET | `/api/history?namespaceId=public&group=DEFAULT_GROUP&dataId=orders.yaml` | 按时间倒序返回可恢复的内容版本 |
+| PUT `/configs` | 配置键、正文、格式及可选 `expectedRevision` | 200 该次提交的配置快照 |
+| GET `/configs` | 配置键 | 200 当前快照，已删除或未创建为 404 |
+| DELETE `/configs` | 配置键及可选 `expectedRevision` | 204 无正文 |
+| GET `/configs/history` | 配置键 | 200 返回 `items`，按修订号倒序，跳过删除标记 |
+| POST `/configs/watch` | `items` 中每项为配置键及上次读取的 `revision`，`timeoutMs` 为等待毫秒数 | 200 返回 `changes`。即使无变化也返回 JSON |
 
-### 实例
+`expectedRevision=0` 要求当前配置不存在。正数要求与当前修订号完全一致。省略则无条件写入。相同正文和格式的重复发布返回原版本。只有格式改变也会生成新版本。版本号全库分配，同一个键的版本号可能不连续。
 
-实例由 `namespaceId + groupName + serviceName + clusterName + ip + port` 定位。可传入 `weight`、`enabled`、`healthy`、`ephemeral` 及扁平 JSON 对象字符串 `metadata`。默认权重 1。指定 `createOnly=true` 时注册已存在的实例会返回 409。查询可用实例时，`healthyOnly=true` 同时排除未启用、零权重和不健康的实例。客户端自行按权重选择节点。
+```bash
+created=$(curl -fsS -X PUT "$base/configs" -H 'Content-Type: application/json' \
+  -d "{\"namespaceId\":\"$ns\",\"key\":\"color\",\"content\":\"blue\",\"expectedRevision\":0}")
+rev=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
+curl -fsS "$base/configs/watch" -H 'Content-Type: application/json' \
+  -d "{\"items\":[{\"namespaceId\":\"$ns\",\"key\":\"color\",\"revision\":0}],\"timeoutMs\":0}"
+curl -fsS -X DELETE "$base/configs?namespaceId=$ns&key=color&expectedRevision=$rev"
+curl -fsS "$base/configs/history?namespaceId=$ns&key=color"
+```
 
-- HTTP 注册默认是临时实例，默认每 5 秒发一次心跳。15 秒未收到心跳会标为不健康，30 秒后移除。心跳响应体含 `clientBeatInterval` 和 `code`，10200 表示成功，20404 表示实例不存在，需重新注册。
-- 控制台默认注册持久实例。持久实例不依赖心跳，健康状态由管理者设置，Orbit 不会主动访问业务地址。重启时仅恢复持久实例。
-- 服务列表由实例推导。移除最后一个实例后，服务从列表消失。命名空间列表包含显式创建的命名空间及当前数据中出现的命名空间。删除空命名空间不会清除历史和审计记录。
+每次可监听 1 至 256 项。等待范围 0 至 30000 毫秒，默认 30000，0 表示立即比较。每个变化项包含配置键、当前 `revision` 和 `deleted`。未持有配置时传 0。服务端当前不存在而客户端仍持有旧值时返回 `revision: 0, deleted: true`。无变化时返回 `{"changes":[]}`。取回最新快照并应用成功后，再携带该快照版本继续监听。长轮询只通知当前差异，不能用于逐条重放所有中间变更。
 
-### 配置
+每个键保留最近 30 次变更，删除标记也占名额。恢复已删除的配置可按原键查询历史，选取保留的 `content` 与 `format`，再用 `expectedRevision: 0` 发布。恢复仍存在的配置应传当前版本。两种情况都要先核对返回状态。
 
-配置由 `tenant + group + dataId` 定位，`tenant` 与控制台的命名空间 ID 对应。内容用 `content` 传递，最大 256 KiB。类型支持 text、json、properties、yaml、xml、html，仅作为标记，不解析或执行内容。GET 响应头包含 `Content-MD5` 和 `X-Config-Revision`。不存在时返回 404。
+## 管理与会话
 
-- 发布或删除时可传 `expectedRevision`。0 要求当前配置不存在，正数要求当前版本一致，冲突返回 409。省略时无条件写入。控制台默认执行版本检查。重复发布相同内容和类型不会生成新版本。
-- 版本号由数据库全局递增。每个配置键保留最近 30 次变更，含删除标记。删除后当前内容不可读，但旧内容可能仍在历史中。可通过历史接口找回旧版本再发布。
-- 长轮询使用表单字段 `Listening-Configs`。每条记录按 dataId、group、内容 MD5、可选 tenant 的顺序排列。字段分隔为字符 0x02，记录以 0x01 结束。首次监听的 MD5 可为空。请求头 `Long-Pulling-Timeout` 单位为毫秒。一次最多监听 256 条。发生变化时返回 URL 编码的键列表，超时返回空字符串。可运行测试中的 `test_long_poll` 查看完整示例。
+| 方法与资源 | 权限及返回 |
+| --- | --- |
+| POST `/session` | 提交 `username` 和 `password`，成功返回角色并设置 Cookie。仅启用认证后可用 |
+| DELETE `/session` | 注销当前浏览器，返回 204 |
+| GET `/overview?namespaceId=public` | 当前空间的实例、配置正文和最近 100 条审计，另含目标集群的节点和命名空间 |
+| GET `/clusters` | 数组，每项含 `clusterId`、`onlineNodes` 和 `totalNodes`。认证管理员可见全部同库集群 |
+| PUT `/namespaces` | 管理员传 `namespaceId` 和可选 `description`，创建或更新描述，返回 204 |
+| DELETE `/namespaces` | 管理员按 `namespaceId` 删除空空间，保留历史和审计，返回 204 |
 
-
-## 集群和权限
-
-- API 客户端使用 `Authorization: Bearer <角色令牌>`。网页使用登录 Cookie，修改操作还需 `X-Orbit: console`。如果两者同时提供，优先校验 Bearer。
-- 默认读写当前节点所属的服务端集群。已登录的管理员可指定 `X-Orbit-Cluster` 选择同库的其他已注册集群。服务实例的 `clusterName` 表示服务所在机房或可用区，与这个 HTTP 头相互独立。
-- `/api/overview` 按命名空间返回实例、当前配置正文与最近 100 条变更。节点、命名空间和集群列表按服务端集群返回。海量配置环境应按键使用配置读取接口，避免高频拉取全量快照。
-- 账号来自环境变量，角色为 admin、writer 和 reader。writer 可管理实例与配置，reader 可读取和监听。admin 可额外管理命名空间、跨集群查看和写入。审计记录角色及节点，不保存配置正文、登录口令和连接字符串。
-- 未认证 401，权限不足 403，未找到 404，版本冲突或删除非空命名空间 409，超大配置 413，登录限流 429，存储异常 503。配置写入超时后先读回修订号与内容，再决定是否重试。
+reader 可读和监听，writer 还可写实例与配置，admin 可额外管理空间并跨集群操作。业务失败的响应是 Problem Details JSON，程序应判断 HTTP 状态码，`detail` 供人阅读。400 为参数错误，401 需认证，403 无权限或请求来源不符，404 未找到，409 并发冲突或资源非空，413 内容过大，415 请求格式错误，429 登录限流，503 存储异常或节点未就绪。写请求超时后先查实际状态，再决定是否重试。

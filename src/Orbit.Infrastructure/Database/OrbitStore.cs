@@ -1,14 +1,24 @@
-using Microsoft.Data.Sqlite;
-using Orbit.Infrastructure.Schema;
 using System.Data;
+using Microsoft.Data.Sqlite;
+using Orbit.Application.Abstractions;
+using Orbit.Application.Clusters;
+using Orbit.Infrastructure.Persistence;
+using Orbit.Infrastructure.Schema;
 
 namespace Orbit.Infrastructure.Database;
 
+/// <summary>
+/// 管理数据库初始化和事务边界。每次读写为指定集群建立独立的会话，
+/// 在回调完成且提交成功后才向应用层返回结果。
+/// </summary>
 public sealed class OrbitStore(DatabaseOptions options, Deployment server) : IOrbitStore, IDisposable
 {
     private readonly SqlDialect _dialect = new(options.Engine);
+
+    // 独占性取决于打开的文件句柄。进程退出后即使 server.lock 仍在，也可以重新取得锁。
     private FileStream? _exclusive;
 
+    /// <summary>在节点加入集群之前创建本地目录、取得单机锁并执行数据库迁移。</summary>
     public async Task Initialize(CancellationToken cancel)
     {
         if (options.Engine == Engine.SQLite)
@@ -23,27 +33,37 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server) : IOr
         await new Migrator(_dialect, server).Run(db, cancel);
     }
 
+    /// <summary>让一次查询中的多次读取使用同一事务快照和租约判断时刻。</summary>
     public Task<T> Read<T>(string cluster, Func<IReadSession, Task<T>> query, CancellationToken cancel) =>
         Run(cluster, false, null, query, cancel);
 
+    /// <summary>
+    /// 在同一事务中执行变更与审计。guard 为命名空间名时串行化该空间的写入，
+    /// 空串用于节点管理，null 用于只需锁定目标实例的心跳。
+    /// </summary>
     public Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command, CancellationToken cancel) =>
         Run(cluster, true, guard, command, cancel);
 
+    /// <summary>按数据库能力选择隔离方式。回调异常或取消时，释放未提交的事务并向上抛出错误。</summary>
     private async Task<T> Run<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work, CancellationToken cancel)
     {
         await using var db = options.Create();
         await db.OpenAsync(cancel);
+        // SQLite 写事务提前申请写权限，避免先读后写时升级锁。外部库的写事务搭配显式行锁，
+        // 让等锁结束后的业务查询可以读到前一个写入者已提交的结果。
         await using var tx = db is SqliteConnection sqlite
             ? sqlite.BeginTransaction(deferred: !write)
             : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted : IsolationLevel.RepeatableRead, cancel);
 
-        var session = new SqlSession(db, tx, _dialect, cluster, write, cancel);
-        if (guard is not null) await session.LockScope(guard);
-        await session.Start(server);
+        var context = new SqlSessionContext(db, tx, _dialect, cluster, write, cancel);
+        if (guard is not null) await context.LockScope(guard);
+        // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
+        var session = await SqlSession.Open(context, server);
         var result = await work(session);
         await tx.CommitAsync(cancel);
         return result;
     }
 
+    /// <summary>释放单机 SQLite 的独占句柄。每次请求的连接由对应的事务方法释放。</summary>
     public void Dispose() => _exclusive?.Dispose();
 }

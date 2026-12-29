@@ -1,16 +1,13 @@
+using System.Data.Common;
 using System.Net;
 using System.Text.Json;
-using System.Data.Common;
 
 namespace Orbit.Http;
 
-public sealed class ApiError(int status, string message) : Exception(message)
-{
-    public int Status { get; } = status;
-}
-
+/// <summary>在路由、登录和静态资源之前统一设置响应头、执行来源检查并映射错误。</summary>
 internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settings, ILogger<RequestBoundary> log)
 {
+    /// <summary>按实际请求来源判断本机与同源约束。未发送响应头时才可改写错误结果。</summary>
     public async Task InvokeAsync(HttpContext context, IHostApplicationLifetime lifetime)
     {
         var req = context.Request;
@@ -42,6 +39,7 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
         }
         catch (Exception error) when (!res.HasStarted)
         {
+            // 区分业务冲突、输入错误和存储暂时不可用，客户端据此决定是否重新读取或稍后重试。
             var (status, message) = error switch
             {
                 ApiError ex => (ex.Status, ex.Message),
@@ -51,7 +49,6 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
                     Failure.TooLarge => 413, _ => 400
                 }, f.Message),
                 BadHttpRequestException ex => (ex.StatusCode, "请求格式或大小不符合要求。"),
-                InvalidDataException => (400, "表单格式或大小不符合要求。"),
                 JsonException => (400, "JSON 格式不正确。"),
                 DbException => (503, "数据存储暂不可用，请稍后重试。"),
                 _ => (500, "内部错误，请检查服务端日志。")
@@ -59,9 +56,7 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
             if (status >= 500)
                 log.LogError("请求 {RequestId} {Path} 失败，类型 {Type}，位置 {Stack}",
                     context.TraceIdentifier, req.Path, error.GetType().Name, error.StackTrace);
-            res.StatusCode = status;
-            res.ContentType = "text/plain; charset=utf-8";
-            await res.WriteAsync(message);
+            await Results.Problem(detail: message, statusCode: status).ExecuteAsync(context);
         }
     }
 }
