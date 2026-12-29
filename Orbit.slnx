@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/examples/">
+    <Project Path="examples/DemoClient/DemoClient.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Orbit/Orbit.csproj" />
+  </Folder>
+</Solution>
