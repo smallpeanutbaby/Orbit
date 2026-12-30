@@ -8,21 +8,32 @@
 
 For ASP.NET Core and Worker applications, start with [Orbit.Extensions](hosting.en.md). It connects configuration to `IConfiguration` and manages registration with the host. For gateways, choose [Orbit.Yarp or Orbit.Ocelot](gateways.en.md). Each adapter brings in Orbit.Client and subscribes to available endpoints in the background.
 
-## Use the SDK independently
+## Install
 
-`Orbit.Client` is a standalone library in this repository. Your application references just the client package. Deploy the server separately. From the repository root, build a local NuGet package.
+Your application references only `Orbit.Client`. Deploy the server separately. Once a version is published to nuget.org, run this command in your .NET 10 application directory.
 
-```sh
-dotnet pack src/Orbit.Client -c Release -o ./artifacts/packages
-```
-
-From a .NET 10 application outside this repository, replace the example path with the output directory from the previous step. This command uses a local package source.
-
-```sh
-dotnet add package Orbit.Client --version 0.0.1 --source /path/to/Orbit/artifacts/packages
+```bash
+dotnet add package Orbit.Client --version 0.0.1
 ```
 
 Within the same solution, you can use a project reference instead, as shown in [DemoClient](../examples/DemoClient/DemoClient.csproj). Choose one reference method per application.
+
+### Use local packages
+
+Build versions that are not yet published from source. These steps cover all four packages. First, pack them from the repository root.
+
+```bash
+dotnet restore Orbit.slnx --locked-mode
+dotnet pack Orbit.slnx -c Release --no-restore -o ./artifacts/packages
+```
+
+Then add the output directory as a NuGet source. You only need to do this once. Keep the nuget.org source enabled for third-party dependencies.
+
+```bash
+dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
+```
+
+You can then run `dotnet add package` as usual. Alternatively, open a successful push to `main` in [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml), then download and extract `orbit-nuget` and use it in place of your own build. NuGet caches packages by version, so raise the version number before you pack changed content.
 
 ## Register and discover an instance
 

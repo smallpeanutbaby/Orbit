@@ -17,17 +17,9 @@
 | YARP 网关 | `Orbit.Yarp` | Orbit.Client、Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
 | Ocelot 网关 | `Orbit.Ocelot` | Orbit.Client、Ocelot 25.0.3、MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
 
-在 [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) 中打开主分支通过验证的推送记录，下载并解压 `orbit-nuget` 构建产物。已有包时，将 `Orbit.Client` 和所选适配包的 `.nupkg` 放在同一个目录。也可以从仓库根目录生成全部包。
+版本发布到 nuget.org 后，在已有的 ASP.NET Core 项目中安装。下面演示 YARP，使用 Ocelot 时将包名换为 `Orbit.Ocelot`。尚未发布的版本请先[添加本地包源](client.md#使用本地包)。
 
 ```bash
-dotnet restore Orbit.slnx --locked-mode
-dotnet pack Orbit.slnx -c Release --no-restore -o ./artifacts/packages
-```
-
-在已有的 ASP.NET Core 项目中，把本地包目录加入 NuGet 源，保留能还原第三方依赖的源。下面演示 YARP，使用 Ocelot 时将包名换为 `Orbit.Ocelot`。只需添加一次本地源。示例不要求将 Orbit 发布到公共包源。
-
-```bash
-dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
 dotnet add package Orbit.Yarp --version 0.0.1
 ```
 

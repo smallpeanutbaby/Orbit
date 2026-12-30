@@ -63,6 +63,22 @@ python3 -m http.server 8080 -d dist
 
 流程只上传该提交通过验证的原包，不重新编译，也不需要在仓库中保存 API Key。中途失败可以重新运行，已上传的包会跳过。
 
+## 发布服务端镜像
+
+服务端镜像发布到 `ghcr.io/smallpeanutbaby/orbit`，版本号取自 [Directory.Build.props](Directory.Build.props) 的 `Version`，与 NuGet 包的版本无关。流程不会覆盖已发布的版本，内容有变化时先提高版本号。
+
+1. 等待主分支最新提交的验证流程通过。
+2. 在 GitHub Actions 中选择 [Publish server image](.github/workflows/publish-image.yml)，从 `main` 运行，无须填写参数。
+
+流程重新构建该提交的 linux/amd64 镜像，启动并通过健康检查后推送版本标签，再更新 `latest`。推送使用本次运行的临时令牌，仓库不保存长期密钥。
+
+首次发布的镜像默认私有。拉取前用具有 `read:packages` 权限的 GitHub 个人访问令牌（classic）登录，密码处填写令牌。
+
+```sh
+docker login ghcr.io -u smallpeanutbaby
+docker pull ghcr.io/smallpeanutbaby/orbit:latest
+```
+
 ## 修改发布与恢复流程
 
 - 只读路径使用 `IReleaseQueries`。追加和更新申请只能经写会话的 `ReleaseCommands`。配置基线、审批状态与审计需要同一笔事务。

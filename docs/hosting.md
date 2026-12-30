@@ -8,14 +8,9 @@
 
 ## 安装
 
-在仓库根目录生成本地包，再到自己的 .NET 10 项目中引用。
+版本发布到 nuget.org 后，在自己的 .NET 10 项目中安装。尚未发布的版本请先[添加本地包源](client.md#使用本地包)。
 
 ```bash
-dotnet pack Orbit.slnx -c Release -o ./artifacts/packages
-```
-
-```bash
-dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
 dotnet add package Orbit.Extensions --version 0.0.1
 ```
 
@@ -69,7 +64,7 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | 发布格式 | 展开方式 |
 | --- | --- |
 | `json`、`xml` | 与 .NET 官方配置源一致 |
-| `yaml` | 单个文档，根节点为映射，支持锚点和 `<<` 合并键 |
+| `yaml` | 单个文档，根节点为映射，键为标量，支持 `<<` 合并键。别名只能引用前文定义的锚点 |
 | `properties` | 点号转换为层级，`Db.Host` 读作 `Db:Host`。键中需要保留点号时写作 `\.` |
 | `text`、`html` | 整段正文作为一个值，用配置键名读取 |
 

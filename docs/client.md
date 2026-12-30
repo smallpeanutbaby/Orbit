@@ -8,21 +8,32 @@
 
 ASP.NET Core 和 Worker 应用推荐从 [Orbit.Extensions](hosting.md) 开始，它把配置接入 `IConfiguration`，并随宿主管理注册。网关项目可直接选用 [Orbit.Yarp 或 Orbit.Ocelot](gateways.md)。两个适配包都会引入 Orbit.Client，在后台订阅可用实例。
 
-## 独立使用 SDK
+## 安装
 
-`Orbit.Client` 是仓库内的独立类库。业务应用只需引用这个包，服务端单独部署。在仓库根目录生成本地 NuGet 包。
+业务应用只需引用 `Orbit.Client`，服务端单独部署。版本发布到 nuget.org 后，在自己的 .NET 10 应用目录中执行以下命令。
 
-```sh
-dotnet pack src/Orbit.Client -c Release -o ./artifacts/packages
-```
-
-在仓库外的 .NET 10 应用目录中执行以下命令，将示例路径替换为刚才的输出目录。这里使用的是本地包源。
-
-```sh
-dotnet add package Orbit.Client --version 0.0.1 --source /path/to/Orbit/artifacts/packages
+```bash
+dotnet add package Orbit.Client --version 0.0.1
 ```
 
 同一解决方案内也可直接添加项目引用，见 [DemoClient](../examples/DemoClient/DemoClient.csproj)。两种引用方式选一种即可。
+
+### 使用本地包
+
+尚未发布的版本可以从源码生成，以下步骤适用于全部四个包。先在仓库根目录打包。
+
+```bash
+dotnet restore Orbit.slnx --locked-mode
+dotnet pack Orbit.slnx -c Release --no-restore -o ./artifacts/packages
+```
+
+再把输出目录加入 NuGet 源，只需添加一次。请保留 nuget.org 源，用来还原第三方依赖。
+
+```bash
+dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
+```
+
+之后照常执行 `dotnet add package`。也可以在 [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) 中打开主分支通过验证的推送记录，下载并解压 `orbit-nuget`，用它代替自己生成的目录。NuGet 按版本号缓存包，内容变化后请先提高版本号再打包。
 
 ## 跑通一次注册与发现
 

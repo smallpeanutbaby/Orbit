@@ -8,14 +8,9 @@ Use `Orbit.Extensions` in ASP.NET Core and Worker applications. It merges Orbit 
 
 ## Install
 
-Build local packages from the repository root, then reference them from your .NET 10 project.
+Once a version is published to nuget.org, install it in your .NET 10 project. For versions that are not yet published, first [add a local package source](client.en.md#use-local-packages).
 
 ```bash
-dotnet pack Orbit.slnx -c Release -o ./artifacts/packages
-```
-
-```bash
-dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
 dotnet add package Orbit.Extensions --version 0.0.1
 ```
 
@@ -69,7 +64,7 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | Release format | How it is expanded |
 | --- | --- |
 | `json`, `xml` | Same rules as the built-in .NET configuration sources |
-| `yaml` | A single document with a mapping at the root. Anchors and `<<` merge keys are supported |
+| `yaml` | A single document with a mapping at the root and scalar keys. `<<` merge keys are supported. Aliases must refer to anchors defined earlier |
 | `properties` | Dots become levels, so `Db.Host` is read as `Db:Host`. Write `\.` to keep a dot in a key |
 | `text`, `html` | The entire content is one value, read by the configuration key's name |
 
