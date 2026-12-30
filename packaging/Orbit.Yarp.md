@@ -51,11 +51,13 @@ await app.RunAsync();
 - 每个集群只绑定一次，`ClusterConfig.Destinations` 留空。用 `OrbitServiceTarget` 的参数限定命名空间、分组和可用区。
 - 只转发到健康、启用且权重大于零的实例。`WeightedPolicy` 按权重分流，省略时使用 YARP 默认策略。
 - 下游使用 HTTPS 时传入 `scheme: "https"`，证书须对实例地址有效。
-- 取得首份实例列表前没有可转发的目标。与 Orbit 断线时沿用最后的地址，撤销读取权限后清空。断线期间下线的实例仍可能收到请求，可启用 YARP 的被动健康检查排除。
+- 取得首份实例列表前没有可转发的目标。与 Orbit 断线时沿用最后的地址，撤销读取权限后清空。
+- 实例无法连接时自动换一个实例，最多尝试三个，并在 10 秒内避开故障实例。崩溃瞬间已经发出的请求仍会失败。设置 `HealthCheck.Passive` 可改用自己的摘除策略。
 
 ---
 
 - Bind each cluster once and leave `ClusterConfig.Destinations` empty. Use the `OrbitServiceTarget` arguments to limit the namespace, group and zones.
 - Only healthy, enabled instances with a positive weight receive traffic. `WeightedPolicy` splits traffic by weight. Without it, YARP uses its default policy.
 - Pass `scheme: "https"` for HTTPS backends. The certificate must be valid for the instance address.
-- There are no destinations until the first instance list arrives. While disconnected from Orbit, the gateway keeps the last addresses. It clears them when read access is revoked. An instance that stops during a disconnect may still receive requests. YARP passive health checks can exclude it.
+- There are no destinations until the first instance list arrives. While disconnected from Orbit, the gateway keeps the last addresses. It clears them when read access is revoked.
+- If an instance cannot be reached, the request moves to another, up to three in total, and the failed instance is avoided for 10 seconds. Requests already sent when an instance crashes still fail. Set `HealthCheck.Passive` to use your own exclusion policy.

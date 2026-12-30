@@ -17,7 +17,7 @@ public sealed class ClusterManagerTests
     public async Task JoinEnsuresPublicNamespaceAndOnlyResetsLeasesInStandaloneMode(bool standalone)
     {
         var node = new ClusterManager(_store, Deployment with { Standalone = standalone });
-        await node.Join(default);
+        await node.Join(null, default);
 
         Assert.True(_store.Namespaces.ContainsKey("public"));
         Assert.Equal(standalone, Assert.Single(_store.Sweeps));
@@ -30,11 +30,15 @@ public sealed class ClusterManagerTests
     {
         var original = new ClusterManager(_store, Deployment);
         var replacement = new ClusterManager(_store, Deployment);
-        await original.Join(default);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => replacement.Join(default));
-
-        _store.Now += Deployment.NodeTimeoutMs;
-        await replacement.Join(default);
+        await original.Join(null, default);
+        // 旧记录没有变化时等待，到期后接管，不需要重新启动进程。
+        var waits = new List<TimeSpan>();
+        await replacement.Join(timeout =>
+        {
+            waits.Add(timeout);
+            _store.Now += Deployment.NodeTimeoutMs;
+        }, default);
+        Assert.Equal(TimeSpan.FromMilliseconds(Deployment.NodeTimeoutMs), Assert.Single(waits));
         var session = _store.Members[Deployment.NodeId].SessionId;
         _store.Now += Deployment.NodeHeartbeatMs;
 
@@ -46,12 +50,42 @@ public sealed class ClusterManagerTests
         Assert.Equal(_store.Now, _store.Members[Deployment.NodeId].LastSeen);
     }
 
+    /// <summary>等待期间旧记录仍在续约或已由第三个进程接管，说明标识重复，应立即报错而不是继续等待。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RejectsNodeNameThatIsStillInUse(bool renewed)
+    {
+        await new ClusterManager(_store, Deployment).Join(null, default);
+        var live = _store.Members[Deployment.NodeId];
+        var changed = renewed ? live with { LastSeen = live.LastSeen + 1 } : live with { SessionId = "other" };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new ClusterManager(_store, Deployment)
+            .Join(_ => _store.Members[Deployment.NodeId] = changed, default));
+        Assert.Contains("Orbit__NodeId", error.Message);
+        Assert.Equal(changed, _store.Members[Deployment.NodeId]);
+    }
+
+    /// <summary>进程停止或数据库时间回退时结束等待，不会一直卡在启动阶段。</summary>
+    [Fact]
+    public async Task TakeoverWaitIsBounded()
+    {
+        var deployment = Deployment with { NodeTimeoutMs = 600 };
+        await new ClusterManager(_store, deployment).Join(null, default);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ClusterManager(_store, deployment).Join(null, default));
+        Assert.Contains("数据库服务器的时间", error.Message);
+
+        using var stop = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new ClusterManager(_store, Deployment).Join(_ => stop.Cancel(), stop.Token));
+    }
+
     /// <summary>验证集群摘要同时记录在线数和总数，跨集群统计仅在显式请求时返回。</summary>
     [Fact]
     public async Task SummaryCountsOfflineNodesSeparatelyAndRespectsClusterScope()
     {
         var manager = new ClusterManager(_store, Deployment);
-        await manager.Join(default);
+        await manager.Join(null, default);
         var live = _store.Members[Deployment.NodeId];
         await _store.SaveNode(live with { NodeId = "two", LastSeen = 0 });
         await _store.SaveNode(live with { ClusterId = "beta", NodeId = "three" });
@@ -67,7 +101,7 @@ public sealed class ClusterManagerTests
     public async Task RetirementUsesTheSameLeaseBoundaryAsRenewal()
     {
         var node = new ClusterManager(_store, Deployment);
-        await node.Join(default);
+        await node.Join(null, default);
         await Assert.ThrowsAsync<Orbit.Domain.Common.Fault>(() => node.Retire(new("alpha", "admin"), "one", default));
         Assert.Empty(_store.AuditLog);
         _store.Now += Deployment.NodeTimeoutMs;

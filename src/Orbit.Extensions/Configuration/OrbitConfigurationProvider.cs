@@ -16,6 +16,8 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
     // 最近处理过的修订号，0 表示配置不存在。灰度撤销后会变小，只能比较是否相等。
     private long _revision;
     private Task? _watch;
+    private volatile Candidate? _candidate;
+    private bool _rejected;
 
     /// <summary>必需配置无法读取时抛出异常以终止启动。重复调用只重新读取，不会增加订阅。</summary>
     public override void Load()
@@ -53,13 +55,14 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
 
     private async Task WatchAsync(CancellationToken ct)
     {
+        if (source.Probe is { } probe) probe.Applied += () => _ = RetryAsync(ct);
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 // SDK 负责断线重连。首帧总会触发一次读取，补上启动读取与订阅建立之间的变更。
                 await foreach (var _ in source.Client.Configs.StreamAsync(source.Key, ct).ConfigureAwait(false))
-                    if (await RefreshAsync(ct).ConfigureAwait(false)) NotifyChanged();
+                    if (await RefreshAsync(retry: false, ct).ConfigureAwait(false)) NotifyChanged();
             }
             catch (Exception) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)
@@ -73,20 +76,39 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
         }
     }
 
+    // 选项可能同时依赖两项配置，例如下限和上限。先到的一项校验失败时，等另一项生效后再试一次。
+    private async Task RetryAsync(CancellationToken ct)
+    {
+        try
+        {
+            if (await RefreshAsync(retry: true, ct).ConfigureAwait(false)) NotifyChanged();
+        }
+        catch (Exception) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            source.Logger.LogWarning("重试配置 {Key} 失败，保留当前值，错误类型 {Error}", source.Key, ex.GetType().Name);
+        }
+    }
+
     /// <summary>以读取结果为准更新配置，返回应用是否需要重新加载。</summary>
-    private async Task<bool> RefreshAsync(CancellationToken ct)
+    /// <param name="retry">只重新判断上次被拒绝的修订号，没有时不发送请求。</param>
+    /// <param name="ct">配置源释放时取消。</param>
+    private async Task<bool> RefreshAsync(bool retry, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            // 必须在持有锁时判断。两项配置同时发布时，另一项可能在本项校验期间生效。
+            if (retry && !_rejected) return false;
             // 收到通知时 SDK 可能已作废本地快照。修订号没有变化也要读取，才能为下次启动留下最新快照。
             var current = (await source.Client.Configs.ReadAsync(source.Key, ct).ConfigureAwait(false)).Value;
-            if (current.Revision == _revision) return false;
+            if (current.Revision == _revision && !retry) return false;
+            _rejected = false;
             try { Apply(current); }
             catch (FormatException ex)
             {
-                // 同一修订号重试也不会成功，记为已处理并等待下一次发布。
-                _revision = current.Revision;
+                // 记为已处理，等待下一次发布或其他配置变化。
+                (_revision, _rejected) = (current.Revision, true);
                 source.Logger.LogError("忽略配置 {Key} 的修订号 {Revision}，保留当前值。{Reason}",
                     source.Key, current.Revision, ex.Message);
                 return false;
@@ -96,9 +118,17 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
         }
         catch (Exception ex) when (IsMissing(ex))
         {
-            if (_revision == 0) return false;
+            if (_revision == 0 && !retry) return false;
+            _rejected = false;
             if (source.Optional)
             {
+                try { Check(Empty()); }
+                catch (FormatException error)
+                {
+                    (_revision, _rejected) = (0, true);
+                    source.Logger.LogError("可选配置 {Key} 已删除，保留当前值。{Reason}", source.Key, error.Message);
+                    return false;
+                }
                 Clear();
                 source.Logger.LogInformation("可选配置 {Key} 已删除", source.Key);
                 return true;
@@ -113,15 +143,45 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
 
     private void Apply(ConfigSnapshot snapshot)
     {
-        Data = ConfigParser.Parse(snapshot, source.Section);
-        _revision = snapshot.Revision;
+        var values = ConfigParser.Parse(snapshot, source.Section);
+        Check(values);
+        (Data, _revision) = (values, snapshot.Revision);
     }
+
+    /// <summary>生效前先用新值试算应用的选项。数字写成文字这类错误，生效后会让每次读取选项都抛出异常。</summary>
+    /// <exception cref="FormatException">新值会让原本可用的选项失效。异常信息只包含键名，不包含值。</exception>
+    private void Check(IDictionary<string, string?> values)
+    {
+        if (source.Probe is not { } probe) return;
+        IReadOnlySet<string> broken;
+        _candidate = new(values);
+        try { broken = probe.FindBroken(); }
+        finally { _candidate = null; }
+        if (broken.Count == 0) return;
+        // 现有配置下就无法创建的选项与这次发布无关。
+        var affected = broken.Except(probe.FindBroken()).ToArray();
+        if (affected.Length == 0) return;
+        var changed = values.Where(item => !Data.TryGetValue(item.Key, out var old) || old != item.Value).Select(item => item.Key)
+            .Concat(Data.Keys.Where(key => !values.ContainsKey(key))).Order(StringComparer.OrdinalIgnoreCase).Take(5);
+        throw new FormatException($"新值无法用于选项 {string.Join("、", affected)}，请检查类型和取值范围，有变化的键包括 {string.Join("、", changed)}。");
+    }
+
+    // 只有试算线程读到候选值，其他请求继续使用当前配置。
+    private Candidate? Visible => _candidate is { } candidate && candidate.IsCurrentThread ? candidate : null;
+
+    public override bool TryGet(string key, out string? value) =>
+        Visible is { } candidate ? candidate.TryGet(key, out value) : base.TryGet(key, out value);
+
+    public override IEnumerable<string> GetChildKeys(IEnumerable<string> earlierKeys, string? parentPath) =>
+        Visible is { } candidate ? candidate.GetChildKeys(earlierKeys, parentPath) : base.GetChildKeys(earlierKeys, parentPath);
 
     private void Clear()
     {
-        Data = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        Data = Empty();
         _revision = 0;
     }
+
+    private static Dictionary<string, string?> Empty() => new(StringComparer.OrdinalIgnoreCase);
 
     // 回调会执行应用代码，例如选项校验。异常不能中断订阅，调用时也不能持有锁。
     private void NotifyChanged()
@@ -131,6 +191,7 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
         {
             source.Logger.LogError(ex, "应用处理配置 {Key} 的变更时出错", source.Key);
         }
+        source.Probe?.NotifyApplied();
     }
 
     private static bool IsMissing(Exception error) => error is OrbitException { StatusCode: HttpStatusCode.NotFound };
@@ -141,4 +202,13 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
 
     /// <summary>停止订阅，不等待后台任务结束。</summary>
     public void Dispose() => _stop.Cancel();
+
+    private sealed class Candidate : ConfigurationProvider
+    {
+        private readonly int _thread = Environment.CurrentManagedThreadId;
+
+        internal Candidate(IDictionary<string, string?> values) => Data = values;
+
+        internal bool IsCurrentThread => _thread == Environment.CurrentManagedThreadId;
+    }
 }

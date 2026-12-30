@@ -367,6 +367,37 @@ class ClusterTests(unittest.TestCase):
         self.assertEqual(self.a.get(CONFIGS, key)["content"], "saved")
         self.assertFalse(self.peer.get(INSTANCES, host)["ephemeral"])
 
+    # 进程崩溃后由守护程序立即拉起，旧租约还没有到期。同一个新进程应等待并接管，不能退出。
+    def test_crashed_node_restarts_under_the_same_name(self):
+        lease = dict(Orbit__NodeTimeoutMs="6000")
+        node = Node(self.a.data, "restart-" + RUN, "solo")
+        self.addCleanup(node.stop)
+        node.start(**lease)
+        node.stop(crash=True)
+        # 等待期间收到停止信号时正常退出，不留下新的记录。
+        waiting = threading.Thread(target=lambda: self.assertRaises(RuntimeError, node.start, node.base, **lease))
+        crashed = node.proc
+        waiting.start()
+        eventually(lambda: node.proc is not crashed, "没有启动新进程")
+        time.sleep(1.5)
+        if os.name != "nt":
+            node.proc.terminate()
+            self.assertEqual(node.proc.wait(5), 0, "等待接管时没有正常退出")
+        else:
+            node.proc.kill()
+        waiting.join()
+        node.start(node.base, **lease)
+
+        # 原节点仍在运行时，同名的另一个进程必须自行退出，不能影响原节点。
+        twin = Node(self.a.data, node.cluster, "solo")
+        self.addCleanup(twin.stop)
+        started = time.monotonic()
+        with self.assertRaises(RuntimeError):
+            twin.start(**lease)
+        self.assertLess(time.monotonic() - started, 20, "重名的节点没有及时退出")
+        self.assertEqual([row["nodeId"] for row in node.get(OVERVIEW)["nodes"] if row["online"]], [node.name])
+        self.assertEqual(node.get("/health")["status"], "UP")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

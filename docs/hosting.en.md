@@ -75,7 +75,14 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | Access denied or content cannot be expanded at startup | Startup fails | Startup fails |
 | Disconnected while running | Keeps current values and reconnects | Keeps current values and reconnects |
 | Content that cannot be expanded is released while running | Keeps current values and logs an error | Keeps current values and logs an error |
+| Values that do not fit the application's options are released while running | Keeps current values and logs an error | Keeps current values and logs an error |
 | Deleted while running | Keeps current values and logs a warning. The next startup fails | Removes the keys and falls back to other sources |
+
+Before a new revision takes effect, it is tried against the options that follow configuration changes, meaning types bound with `services.Configure<T>(section)` or `BindConfiguration`. If an option can no longer be created, for example because a number is now text or `Validate` fails, the whole revision is ignored. The log lists the option types and the changed keys. If an option depends on two configurations, the first to arrive may be rejected. It is retried automatically once the other takes effect.
+
+- The server does not know your application's types, so the release itself still succeeds. Check it in a test environment or with a [canary release](releases.en.md) first.
+- A newly started application reads the bad value. Add `ValidateOnStart()` so that it fails at startup rather than while handling requests.
+- Values read directly through `configuration["key"]` or `GetValue` are not checked.
 
 Each configuration uses one SSE connection. Logs include the configuration key, revision, and error type, but never the content.
 

@@ -2,6 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Orbit.Client;
+using Orbit.Extensions.Configuration;
 
 namespace Orbit.Extensions;
 
@@ -12,6 +13,7 @@ internal sealed class OrbitSession : IHostedService, IDisposable
 
     internal OrbitClient Client { get; }
     internal DeferredLogger Logger { get; } = new();
+    internal OptionsProbe Probe { get; } = new();
 
     internal OrbitSession(OrbitOptions options)
     {
@@ -35,6 +37,7 @@ internal sealed class OrbitSession : IHostedService, IDisposable
     public Task StopAsync(CancellationToken cancellationToken)
     {
         Logger.Attach(NullLogger.Instance);
+        Probe.Detach();
         return Task.CompletedTask;
     }
 

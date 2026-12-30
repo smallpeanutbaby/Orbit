@@ -70,6 +70,7 @@ Publish `orders.json` in Orbit, for example `{ "MaxItems": 20 }`, and the app pi
 - 后添加的配置源优先，因此 Orbit 默认覆盖环境变量和命令行。需要环境变量优先时，在 `AddConfig` 之后再调用 `builder.Configuration.AddEnvironmentVariables()`。
 - 必需配置在启动时缺失、无权限或无法读取，应用不会启动。`optional: true` 允许配置不存在或 Orbit 暂时不可用。
 - 运行中断线、发布了无法解析的正文或误删必需配置时，应用保留当前值。
+- 新值会让 `Configure<T>` 绑定的选项无法创建时，例如数字写成文字，也保留当前值并记录错误。新启动的应用仍会读到它，建议加上 `ValidateOnStart()`。
 
 ---
 
@@ -77,6 +78,7 @@ Publish `orders.json` in Orbit, for example `{ "MaxItems": 20 }`, and the app pi
 - Later sources win, so Orbit overrides environment variables and the command line. To reverse that, call `builder.Configuration.AddEnvironmentVariables()` after `AddConfig`.
 - Startup fails if a required configuration is missing, forbidden or unreadable. `optional: true` allows it to be absent or Orbit to be temporarily unavailable.
 - The app keeps its current values if the connection drops, the new content cannot be parsed or a required configuration is deleted.
+- It also keeps them, and logs an error, if the new values would break options bound with `Configure<T>`, such as text in place of a number. A newly started app still reads the bad value, so add `ValidateOnStart()`.
 
 ## 注册与调用 · Registration and calls
 
