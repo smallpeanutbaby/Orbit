@@ -26,3 +26,7 @@ artifacts/
 *.orbit.*.tmp
 core
 core.*
+
+# 官网构建
+node_modules/
+site/dist/
