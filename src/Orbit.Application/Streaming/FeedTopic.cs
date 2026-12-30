@@ -6,7 +6,6 @@ namespace Orbit.Application.Streaming;
 /// <summary>一个订阅目标的最新状态，以及下次需要重新读取它的条件。除快照外的字段由所属循环加锁访问。</summary>
 internal sealed class FeedTopic(StreamTarget target)
 {
-    private (string, bool)[] _signature = [];
     private volatile StreamSnapshot? _current;
 
     internal StreamTarget Target { get; } = target;
@@ -29,10 +28,10 @@ internal sealed class FeedTopic(StreamTarget target)
     /// <summary>保存新状态，返回订阅者能看到的内容是否变化。普通心跳只更新续约时间，不算变化。</summary>
     internal bool Update(StreamSnapshot snapshot, long cursor, long dueAt, long round)
     {
-        (string, bool)[] signature = [.. snapshot.Hosts.Select(host => (host.StateTag, host.Healthy))];
         var changed = _current is not { } previous || previous.Revision != snapshot.Revision ||
-            previous.Canary != snapshot.Canary || !signature.SequenceEqual(_signature);
-        (_current, _signature, _cursor, _dueAt, ReadRound) = (snapshot, signature, cursor, dueAt, round);
+            previous.Canary != snapshot.Canary || previous.Items.Count != snapshot.Items.Count ||
+            previous.Items.Zip(snapshot.Items).Any(pair => !pair.First.Matches(pair.Second));
+        (_current, _cursor, _dueAt, ReadRound) = (snapshot, cursor, dueAt, round);
         return changed;
     }
 

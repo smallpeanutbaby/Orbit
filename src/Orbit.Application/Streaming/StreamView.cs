@@ -36,6 +36,9 @@ public sealed class StreamView : IDisposable
     /// <summary>读取目标的最新状态，须在首次等待成功后调用。</summary>
     public StreamSnapshot this[StreamTarget target] => _topics[target].Current;
 
+    /// <summary>本节点上订阅同一目标的人数，包括自己。</summary>
+    public int Observers(StreamTarget target) => _feed.Observers(_topics[target]);
+
     /// <summary>取消订阅。最后一位订阅者离开后停止读取数据库。</summary>
     public void Dispose() => _feed.Detach(this);
 

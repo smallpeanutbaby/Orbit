@@ -1053,11 +1053,12 @@ paths:
         - {$ref: '#/components/parameters/Service'}
         - {name: zones, in: query, description: 逗号分隔的可用区, schema: {type: string}}
         - {name: availableOnly, in: query, schema: {type: boolean, default: false}}
+        - {name: incremental, in: query, description: 为 true 时，首个事件之后只推送有变化的实例, schema: {type: boolean, default: false}}
         - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
         - {name: clientId, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
       responses:
         '200':
-          description: service 事件包含 Instances 全量列表，ping 为心跳，denied 表示授权已失效。
+          description: service 事件包含 Instances 全量列表，service-changes 事件包含 InstanceChanges，仅在 incremental 为 true 时出现。ping 为心跳，denied 表示授权已失效。
           content:
             text/event-stream:
               schema: {type: string}
@@ -1465,6 +1466,22 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Instance'}}
+    InstanceChanges:
+      type: object
+      required: [updated, removed, total]
+      properties:
+        updated: {type: array, description: 新增的实例，以及设置或健康状态有变化的实例。, items: {$ref: '#/components/schemas/Instance'}}
+        removed:
+          type: array
+          description: 已下线或不再满足筛选条件的实例。
+          items:
+            type: object
+            required: [zone, ip, port]
+            properties:
+              zone: {type: string}
+              ip: {type: string}
+              port: {type: integer, minimum: 1, maximum: 65535}
+        total: {type: integer, minimum: 0, description: 应用变化后的实例总数。与本地数量不符时应重新连接。}
     ConfigWrite:
       type: object
       required: [key, content]

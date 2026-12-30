@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Orbit.Application.Streaming;
 using Orbit.Domain.Identity;
@@ -12,9 +11,16 @@ internal static class EventWriter
     private const int HeartbeatMs = 5000;
     // 心跳对齐到整秒，同一秒到期的连接可以合并查询。实际间隔为 4 到 5 秒。
     private const int SlotMs = 1000;
+    private const int ChunkSize = 64 * 1024;
+    // 向全部订阅者推送一次的数据量越大，下一次推送间隔越久，期间的变更合并为一次。约为每秒 100 MiB。
+    private const int BytesPerMs = 100 * 1024;
+    private const int MaxPauseMs = 5000;
+    private static readonly byte[] Ping = EventFrame.Encode("ping", new { });
+    private static readonly byte[] Denied = EventFrame.Encode("denied", new { });
 
     internal static async Task Run(HttpRequest request, IHostApplicationLifetime lifetime,
-        StreamTarget target, StreamClient client, Func<Permissions, bool> allows, Func<StreamSnapshot, object?> select)
+        StreamTarget target, StreamClient client, Func<Permissions, bool> allows, Func<StreamSnapshot, byte[]?> select,
+        bool paced = false)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(request.HttpContext.RequestAborted,
             lifetime.ApplicationStopping);
@@ -30,29 +36,39 @@ internal static class EventWriter
         response.ContentType = "text/event-stream; charset=utf-8";
         using var view = services.GetRequiredService<ChangeFeed>().Observe(request.Scope().ClusterId, target);
         var heartbeatAt = NextHeartbeat();
+        var resumeAt = 0L;
         while (true)
         {
-            string frame;
+            byte[] frame;
             bool allowed;
             if (heartbeatAt - Environment.TickCount64 is var left and > 0)
             {
+                if (resumeAt - Environment.TickCount64 is var pause and > 0)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(left, pause)), ct);
+                    continue;
+                }
                 if (!await view.WaitAsync(TimeSpan.FromMilliseconds(left), ct) || select(view[target]) is not { } update) continue;
-                allowed = await access.Allowed(ct);
-                // Web 默认 JSON 编码将换行转义，单条事件的 data 始终只占一行。
-                frame = $"event: {target.Kind}\ndata: {JsonSerializer.Serialize(update, JsonSerializerOptions.Web)}\n\n";
+                allowed = access.Account is { } account
+                    ? await access.StillAllowed(await services.GetRequiredService<AccountVersions>().ReadAsync(account, ct), ct)
+                    : await access.Allowed(ct);
+                frame = update;
+                if (paced)
+                    resumeAt = Environment.TickCount64 +
+                        Math.Min(MaxPauseMs, frame.Length * (long)view.Observers(target) / BytesPerMs);
             }
             else
             {
                 var state = await services.GetRequiredService<ConnectionChecks>().CheckAsync(connection.Lease, access.Account, ct);
                 if (!state.Alive) return;
                 allowed = await access.StillAllowed(state.AccountVersion, ct);
-                frame = "event: ping\ndata: {}\n\n";
+                frame = Ping;
                 heartbeatAt = NextHeartbeat();
             }
             if (!allowed)
             {
                 if (!response.HasStarted) throw new ApiError(ApiErrorCode.PermissionDenied, "订阅授权已失效。");
-                await Send(response, "event: denied\ndata: {}\n\n", ct);
+                await Send(response, Denied, ct);
                 return;
             }
             await Send(response, frame, ct);
@@ -61,11 +77,17 @@ internal static class EventWriter
 
     private static long NextHeartbeat() => (Environment.TickCount64 + HeartbeatMs) / SlotMs * SlotMs;
 
-    private static async Task Send(HttpResponse response, string frame, CancellationToken ct)
+    private static async Task Send(HttpResponse response, ReadOnlyMemory<byte> frame, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(10));
-        await response.WriteAsync(frame, deadline.Token);
+        // 分块写出并逐块计时。大列表不会整个积压在内存中，接收较慢但仍有进展的连接也不会断开。
+        while (frame.Length > 0)
+        {
+            var size = Math.Min(frame.Length, ChunkSize);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            await response.Body.WriteAsync(frame[..size], deadline.Token);
+            frame = frame[size..];
+        }
         await response.Body.FlushAsync(deadline.Token);
     }
 }

@@ -212,23 +212,23 @@ public sealed class ServiceClient
         var cacheKey = DiscoveryPath(service, namespaceId, group, areas, availableOnly);
         var path = ApiRoute.Query(ApiRoute.Services + "/stream", ("namespaceId", namespaceId), ("group", group),
             ("service", service), ("zones", areas is null ? null : string.Join(",", areas)),
-            ("availableOnly", availableOnly), ("appId", _appId), ("clientId", _clientId));
+            ("availableOnly", availableOnly), ("incremental", true), ("appId", _appId), ("clientId", _clientId));
         var disconnected = false;
-        await foreach (var update in EventStream.Read<ItemList<ServiceInstance>>(_transport, path, "service", cacheKey, ct)
-            .ConfigureAwait(false))
+        var list = new ServiceList();
+        await foreach (var items in EventStream.Read(_transport, path, list.Apply, cacheKey, ct).ConfigureAwait(false))
         {
-            if (update is null)
+            if (items is null)
             {
+                list.Reset();
                 if (!disconnected) yield return new([], DateTimeOffset.MinValue, true);
                 disconnected = true;
                 continue;
             }
-            if (update.Items.Any(h => h.Service != service || h.NamespaceId != namespaceId || h.Group != group))
+            if (items.Any(h => h.Service != service || h.NamespaceId != namespaceId || h.Group != group))
                 throw new InvalidDataException("服务推送中的目标不匹配。");
             disconnected = false;
             // 使用 DiscoverAsync 相同的缓存地址，断线后的显式读取可使用最新收到的路由表。
-            yield return await _transport.ReadAsync(cacheKey,
-                () => Task.FromResult<IReadOnlyList<ServiceInstance>>(update.Items), ct).ConfigureAwait(false);
+            yield return await _transport.ReadAsync(cacheKey, () => Task.FromResult(items), ct).ConfigureAwait(false);
         }
     }
 

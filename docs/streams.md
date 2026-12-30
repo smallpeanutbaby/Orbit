@@ -4,7 +4,7 @@
 
 [控制台](console.md) · [应用中心](applications.md) · [C# 客户端](client.md) · [HTTP 契约](openapi.yaml)
 
-需要观察某个服务的可用地址或单个配置的当前版本时，使用 Server-Sent Events（SSE）。连接建立后，服务端立即发送当前视图，之后仅在视图变化时发送新的完整状态。多个配置键也可共用现有的批量长轮询接口。
+需要观察某个服务的可用地址或单个配置的当前版本时，使用 Server-Sent Events（SSE）。连接建立后，服务端立即发送当前视图，之后仅在视图变化时推送。服务订阅可以选择每次接收完整列表，或只接收有变化的实例。多个配置键也可共用现有的批量长轮询接口。
 
 ![订阅与监听页按服务查询在线客户端](images/subscriptions.png)
 
@@ -32,6 +32,30 @@ curl -fsS -X PUT "$api/configs" -H 'Content-Type: application/json' \
 ```bash
 curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&appId=shop-web&availableOnly=true'
 ```
+
+## 只接收变化的实例
+
+默认情况下，每次变化都推送完整的实例列表。实例或订阅者较多时，加上 `incremental=true` 只接收变化的部分。C# SDK 已默认使用，无须设置。
+
+```bash
+curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&availableOnly=true&incremental=true'
+```
+
+每条连接的首个事件仍是 `service`，带有完整列表。之后的变化用 `service-changes` 推送。
+
+```text
+event: service-changes
+data: {"updated":[{"zone":"east","ip":"10.0.0.8","port":8080,"stateTag":"..."}],"removed":[{"zone":"east","ip":"10.0.0.3","port":8080}],"total":12}
+```
+
+自行实现客户端时按以下规则处理。
+
+1. 收到 `service` 时，用其中的 `items` 替换整份本地列表。变化的实例过半时，服务端也会推送完整列表。
+2. 收到 `service-changes` 时，先按 `zone`、`ip` 和 `port` 删除 `removed` 中的实例，再用 `updated` 新增或覆盖。`updated` 中每个实例的字段与完整列表相同，上例省略了一部分。
+3. 本地实例数应等于 `total`。不相等时断开重连，重新取得完整列表。
+4. 断线后丢弃本地列表，不要把新连接的增量应用到旧列表。
+
+不再满足 `zones` 或 `availableOnly` 的实例也会出现在 `removed` 中。普通心跳不推送，所以没有变化的实例会保留较早的 `lastBeat`。
 
 ## 接入 C# 应用
 
@@ -80,7 +104,7 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 
 | 操作 | 查询参数与返回 |
 | --- | --- |
-| `GET /api/v1/services/stream` | 必填 `service`，可传 `zones`、`availableOnly`。HTTP 默认显示全部未过期实例。事件名为 `service`，结构与普通服务发现一致 |
+| `GET /api/v1/services/stream` | 必填 `service`，可传 `zones`、`availableOnly`、`incremental`。HTTP 默认显示全部未过期实例。`service` 事件的结构与普通服务发现一致，`service-changes` 事件见[只接收变化的实例](#只接收变化的实例) |
 | `GET /api/v1/configs/stream` | 必填 `key`。事件名为 `config`，结构与批量监听中的一项一致。需要配置读取权限 |
 | `POST /api/v1/configs/watch` | 批量监听请求体另可传 `appId`。同一请求内对重复键去重登记，`timeoutMs=0` 的立即比较不登记 |
 | `GET /api/v1/subscriptions` | 管理员按 `namespaceId` 查看当前连接。可按 `kind=service` 或 `kind=config`、`group`、`name`、`appId` 精确筛选。默认第 1 页，每页 50 行，最多 500 行 |
@@ -92,6 +116,7 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 - 反向代理需允许长响应并关闭缓存与缓冲。服务端每隔 4 到 5 秒用 `ping` 事件保活。设置空闲超时时须考虑数据库与网络抖动。不要将访问令牌写入查询字符串。
 - 每个节点对每个集群只运行一个变更读取循环，SSE 和配置长轮询共用。循环最多每 400 毫秒用一次查询检查各命名空间有无新提交，本机提交后立即检查。没有变更时，查库量不随资源数和连接数增长。
 - 有新提交时，只重新读取该空间内被订阅的资源。实例失联和过期按租约时间检查。失联实例在恢复或过期之前，每轮都会重新读取。直接修改数据库不产生审计记录，最多约 40 秒后由定期核对发现。压测时应关注单个空间的写入频率和其中被订阅的资源数。
+- 筛选条件相同的订阅者共用一份推送内容，只序列化一次。接收完整列表的连接会限速，间隔按列表大小乘以本节点订阅该服务的连接数计算，约为每秒 100 MiB，最长 5 秒，期间的变更合并为一次。小服务感觉不到限速，大服务请使用增量推送。
 - 数据库中断不超过约 2 秒时，现有连接通常可以保留。持续不可用时连接会关闭，由客户端重连到其他节点。
-- 服务端推送数据前重新验证授权，空闲连接在每次心跳时成批核对账号版本。拒绝后发送 `denied` 并关闭连接，尚未开始响应时使用 HTTP 403。订阅目录使用独立的 `orbit_streams` 表，不进入灾备快照。正常退出主动清理，进程异常退出后 45 秒过期，后续接入或续约时回收。
+- 服务端推送数据前重新验证授权，同时等待推送的连接共用一次账号查询。空闲连接在每次心跳时成批核对账号版本。拒绝后发送 `denied` 并关闭连接，尚未开始响应时使用 HTTP 403。订阅目录使用独立的 `orbit_streams` 表，不进入灾备快照。正常退出主动清理，进程异常退出后 45 秒过期，后续接入或续约时回收。
 - [多节点用例](../tests/streams.py)验证跨节点可见性、权限撤销、连接释放和批量长轮询。[真实 SDK 演练](../tests/sdk.py)验证入口停止后自动转移到存活节点。

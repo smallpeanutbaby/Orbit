@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import random
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -36,6 +37,46 @@ def scrape(node):
     request = Request(node.base + "/metrics", headers={"Authorization": f"Bearer {ADMIN}"})
     with build_opener(ProxyHandler({})).open(request, timeout=10) as response:
         return response.read().decode().splitlines()
+
+
+def frame(stream):
+    """读取一帧，返回事件类型和内容。"""
+    header, data, blank = (stream.readline().decode() for _ in range(3))
+    if not (header.startswith("event: ") and data.startswith("data: ") and blank == "\n"):
+        raise AssertionError("缺少完整的 SSE 帧")
+    return header[7:-1], json.loads(data[6:])
+
+
+class Mirror:
+    """按公开协议维护一份实例列表，并记录收到的事件类型。"""
+
+    def __init__(self, stream):
+        self.stream, self.items, self.kinds = stream, {}, []
+
+    def follow(self, done):
+        """持续应用事件，直到列表满足条件。"""
+        deadline = time.monotonic() + 15
+        while not self.items or not done(self.items):
+            if time.monotonic() > deadline:
+                raise AssertionError("列表没有收敛")
+            kind, data = frame(self.stream)
+            if kind == "ping":
+                continue
+            self.kinds.append(kind)
+            if kind == "service":
+                self.items = {self.address(item): item for item in data["items"]}
+                continue
+            if kind != "service-changes" or len(self.kinds) == 1:
+                raise AssertionError("首个事件应为完整列表，之后只能是列表或增量")
+            for item in data["removed"]:
+                del self.items[self.address(item)]
+            self.items.update({self.address(item): item for item in data["updated"]})
+            if len(self.items) != data["total"]:
+                raise AssertionError("增量与总数不符")
+
+    @staticmethod
+    def address(item):
+        return item["zone"], item["ip"], item["port"]
 
 
 def receive(stream, event):
@@ -96,6 +137,50 @@ class Streams(unittest.TestCase):
             self.assertEqual(receive(stream, "ping"), {})
             self.assertGreater(self.b.get(DIRECTORY, filters)["items"][0]["lastSeen"], row["lastSeen"])
         eventually(lambda: self.b.get(DIRECTORY, filters)["total"] == 0, "断开后订阅者未释放")
+
+    def test_incremental_updates_match_full_list(self):
+        """只推送变化的订阅者，与每次接收完整列表的订阅者得到相同的结果，任何筛选条件下都是如此。"""
+        service = dict(SCOPE, service="fleet")
+        self.a.get(SERVICE, dict(service, incremental="maybe"), status=400)
+
+        def host(number, **values):
+            return dict(service, ip=f"10.0.0.{number}", port=80, zone="west" if number % 3 else "east", ephemeral=False, **values)
+
+        for number in range(1, 31):
+            self.a.call("POST", INSTANCES, host(number), status=201)
+        picks = random.Random(7)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            streams = [connect(node, SERVICE, dict(service, incremental=incremental, **filters))
+                       for node, filters in ((self.a, {}), (self.b, dict(availableOnly=True)), (self.a, dict(zones="west,east", availableOnly=True)))
+                       for incremental in (True, False)]
+            try:
+                mirrors = [Mirror(stream) for stream in streams]
+                work = [pool.submit(mirror.follow, lambda items: ("west", "10.0.9.9", 80) in items) for mirror in mirrors]
+                alive = set(range(1, 31))
+                for step in range(40):
+                    number, node = picks.choice(sorted(alive)), picks.choice((self.a, self.b))
+                    action = picks.randrange(4)
+                    if action == 0 and len(alive) > 20:
+                        alive.discard(number)
+                        node.call("DELETE", INSTANCES + "?" + urlencode(host(number)), status=204)
+                    elif action == 1:
+                        alive.add(100 + step)
+                        node.call("POST", INSTANCES, host(100 + step), status=201)
+                    else:
+                        node.call("PATCH", INSTANCES, host(number, weight=step + 1, enabled=picks.random() < 0.6))
+                self.a.call("POST", INSTANCES, dict(host(1), ip="10.0.9.9", zone="west"), status=201)
+                for future in work:
+                    future.result(timeout=20)
+            finally:
+                for stream in streams:
+                    stream.close()
+        for changes, full in zip(mirrors[::2], mirrors[1::2]):
+            self.assertEqual(changes.items, full.items)
+            self.assertEqual(changes.kinds[0], "service")
+            self.assertIn("service-changes", changes.kinds)
+            self.assertEqual(set(full.kinds), {"service"})
+        self.assertEqual(len(mirrors[0].items), len(alive) + 1)
+        self.assertLess(len(mirrors[2].items), len(alive) + 1)
 
     def test_concurrent_config_observers(self):
         """两个连接在同一节点观察同一个键，一个断开不影响另一个。推送不得泄漏正文。"""

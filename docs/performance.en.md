@@ -58,21 +58,24 @@ In [`tests/fleet_load.py`](../tests/fleet_load.py), every simulated instance use
 python3 -B tests/fleet_load.py --instances 1000 --services 100 --subscribers 1000
 ```
 
-It uses a temporary SQLite database by default. For an external database, set `ORBIT_TEST_PROVIDER` and `ORBIT_TEST_CONNECTION_STRING`, and point them only to a dedicated empty database. `--nodes 2` starts two nodes. `--crash 10` stops heartbeats for a tenth of the instances and checks the cleanup.
+It uses a temporary SQLite database by default. For an external database, set `ORBIT_TEST_PROVIDER` and `ORBIT_TEST_CONNECTION_STRING`, and point them only to a dedicated empty database. `--nodes 2` starts two nodes. `--crash 10` stops heartbeats for a tenth of the instances and checks the cleanup. Subscribers receive only the instances that changed, as the SDK does. Add `--full` to receive the complete list every time.
 
 ### Results on 2026-12-30
 
-The test ran Orbit 0.5.1 with Python 3.13, PostgreSQL 16, and MySQL 8.0. The load generator, one Orbit node, and the database shared one 4-core Linux machine, so separate machines should do better. The PostgreSQL connection pool was limited to 40. Apart from the single large service, every service had 10 instances and the rolling deployment replaced 10% of them. Latencies are in milliseconds and list p50, p95, and p99.
+The test ran Orbit 0.5.1 with Python 3.13, PostgreSQL 16, and MySQL 8.0. The load generator, one Orbit node, and the database shared one 4-core Linux machine, so separate machines should do better. The PostgreSQL connection pool was limited to 40. Every service had 10 instances, except in the two rows where all instances belong to one service. The rolling deployment replaced 10% of the instances unless noted. Latencies are in milliseconds and list p50, p95, and p99.
 
 | Database | Instances / services / subscribers | Registrations per second | Steady heartbeat | Rolling deployment notification | Maximum heartbeats per second | Peak memory |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| PostgreSQL | 1000 / 100 / 1000 | 205 | 5 / 7 / 11 | 61 / 73 / 80 | 2598 | 277 MiB |
-| PostgreSQL | 5000 / 500 / 5000 | 257 | 4 / 15 / 64 | 73 / 141 / 232 | 2607 | 616 MiB |
+| PostgreSQL | 1000 / 100 / 1000 | 230 | 4 / 6 / 13 | 59 / 63 / 73 | 2250 | 262 MiB |
+| PostgreSQL | 5000 / 500 / 5000 | 301 | 4 / 10 / 46 | 80 / 139 / 214 | 2388 | 635 MiB |
+| PostgreSQL | 1000 / 1 / 1000 | 214 | 5 / 7 / 8 | 74 / 92 / 108 | 2668 | 290 MiB |
+| PostgreSQL, 2% replaced | 3000 / 1 / 3000 | 259 | 4 / 7 / 42 | 131 / 161 / 207 | 2727 | 595 MiB |
 | PostgreSQL | 10000 / 1000 / 9000 | 232 | 75 / 2039 / 2251 | 1411 / 2767 / 3148 | 1762 | 1011 MiB |
 | MySQL | 1000 / 100 / 1000 | 216 | 4 / 6 / 8 | 61 / 71 / 83 | 2006 | 270 MiB |
 | MySQL | 5000 / 500 / 5000 | 194 | 9 / 50 / 159 | 157 / 349 / 506 | 1768 | 635 MiB |
 | SQLite | 1000 / 100 / 1000 | 277 | 2 / 189 / 453 | 57 / 207 / 211 | 2328 | 249 MiB |
-| PostgreSQL, 2% replaced | 1000 / 1 / 1000 | 234 | 4 / 6 / 9 | 3452 / 6566 / 7586 | 2975 | 1270 MiB |
+
+The results for MySQL, SQLite, and 10000 instances predate incremental updates, when every change pushed the complete list.
 
 No run dropped a subscription, missed a change, or marked a running instance as unhealthy. The MySQL run with 5000 instances had 4 heartbeats that returned 503, for the reason given below. The other runs had no failed requests. In a separate run, 10% of 1000 instances stopped sending heartbeats. After 34 seconds, discovery had removed only those instances.
 
@@ -81,10 +84,25 @@ No run dropped a subscription, missed a change, or marked a running instance as 
 
 ### Known limits
 
-- **One large service.** Every change to an instance sends the complete list to each subscriber of that service, so the volume grows with instances times subscribers. The last row of the table replaced only 20 instances but sent 2.7 GiB, and the heartbeat p99 reached 4.6 seconds meanwhile. With 300 instances and 300 subscribers, notifications took 195 / 355 / 418 milliseconds.
+- **First list of a large service.** Every new connection receives the complete list once. When 3000 subscribers connected at the same time to a service with 3000 instances, the server sent 2.9 GiB. It took about 11 seconds to reach all of them, and the heartbeat p99 was about 5 seconds meanwhile. The same happens when many clients reconnect after a node restarts.
+- **Clients without incremental updates.** If your own client does not pass `incremental=true`, every change to a large service still sends the complete list. See [Incremental updates for large services](#incremental-updates-for-large-services).
 - **Concurrent SQLite writes.** When the write lock is busy, the driver waits and retries, so a few heartbeats take hundreds of milliseconds. The maximum heartbeat rate varied widely between runs, from 428 to 2328 per second. Use an external database for larger fleets.
 - **MySQL deadlocks.** Removing expired instances and a heartbeat at the same moment occasionally take locks in opposite order. MySQL rolls one of them back, and the heartbeat returns 503. The SDK recovers with its next heartbeat, and the lease is not affected.
 - **Connections.** Each node's connection pool allows up to 100 connections by default, while PostgreSQL allows only 100 in total. When connections run out, requests return 503, and instances expire if that lasts too long. [Limit the pool](operations.en.md#set-the-database-connection-pool) when you run several nodes.
+
+### Incremental updates for large services
+
+Previously, every change to an instance made the server build and send a complete list for each subscriber of the service, with one account query each. Now subscribers with the same filters share the payload, the SDK receives only [the instances that changed](streams.en.md#receive-only-the-instances-that-changed), and connections that push at the same time share one account query. The table shows results from the same machine. All 1000 instances and 1000 subscribers belong to one service, and 20 instances are replaced within 15 seconds.
+
+| Measurement | Before | Incremental | Still receiving complete lists |
+| --- | ---: | ---: | ---: |
+| Data sent | 2945 MiB | 10 MiB | 1977 MiB |
+| Rolling deployment notification | 5165 / 7217 / 7516 | 72 / 94 / 98 | 2269 / 3742 / 4848 |
+| Heartbeat during the rolling deployment | 2887 / 5814 / 6318 | 4 / 10 / 19 | 9 / 1309 / 1517 |
+| p95 to open all subscriptions | 4550 | 1669 | 1757 |
+| Peak memory | 1209 MiB | 281 MiB | 327 MiB |
+
+With 300 instances and 300 subscribers, notifications dropped from 234 / 395 / 458 to 35 / 60 / 63 milliseconds.
 
 ### Index use for fixed-length keys
 

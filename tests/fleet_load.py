@@ -155,7 +155,7 @@ class Fleet:
         service = f"service-{number % self.args.services:04}"
         link = Connection(self.nodes[(number + 1) % len(self.nodes)].base, self.token)
         query = urlencode(dict(namespaceId=NAMESPACE, group="load", service=service, appId="fleet",
-                               clientId=str(number)))
+                               clientId=str(number), incremental=not self.args.full))
         # HTTP/1.0 响应不分块，可以直接按空行切分 SSE 帧。
         message = link.head("GET", f"{API}/services/stream?{query}", "HTTP/1.0")
         started, first = time.perf_counter(), True
@@ -169,7 +169,7 @@ class Fleet:
                     frame = await link.reader.readuntil(b"\n\n")
                     now = time.perf_counter()
                     self.received += len(frame)
-                    if not frame.startswith(b"event: service"):
+                    if not frame.startswith((b"event: service\n", b"event: service-changes\n")):
                         continue
                     if first:
                         first = False
@@ -363,6 +363,7 @@ def main():
     for name, default in dict(instances=1000, services=100, subscribers=1000, nodes=1, seconds=15,
                               concurrency=100, replace=10, crash=0).items():
         parser.add_argument("--" + name, type=int, default=default)
+    parser.add_argument("--full", action="store_true", help="每次变更都接收完整列表，与不支持增量的客户端一致")
     args = parser.parse_args()
     if not (1 <= args.services <= args.instances <= 60000 and 0 <= args.replace <= 100 and 0 <= args.crash <= 100
             and 1 <= args.subscribers <= 60000 and 1 <= args.nodes <= 5 and args.seconds >= 6 and args.concurrency >= 1):

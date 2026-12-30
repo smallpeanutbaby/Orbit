@@ -161,7 +161,8 @@ public sealed class ConfigClient
         var path = ApiRoute.Query(ApiRoute.Configs + "/stream", ("namespaceId", key.NamespaceId),
             ("group", key.Group), ("key", key.Key), ("clientId", _clientId), ("appId", _appId));
         long? previous = null;
-        await foreach (var change in EventStream.Read<ConfigChange>(_transport, path, "config", ReadPath(key), ct)
+        await foreach (var change in EventStream.Read(_transport, path,
+            (kind, data) => kind == "config" ? JsonProtocol.Decode<ConfigChange>(data) : null, ReadPath(key), ct)
             .ConfigureAwait(false))
         {
             if (change is null) continue;

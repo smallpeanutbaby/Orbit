@@ -7,14 +7,15 @@ namespace Orbit.Client.Http;
 /// <summary>使用 .NET 的 SSE 解析器消费无限响应。断线、限流和服务端错误按退避重新连接，协议和授权错误立即上报。</summary>
 internal static class EventStream
 {
-    internal static async IAsyncEnumerable<T?> Read<T>(OrbitTransport transport, string path, string kind,
-        string cacheKey, [EnumeratorCancellation] CancellationToken ct) where T : class
+    // decode 把一种业务事件转换为结果，不认识的事件类型返回 null。每次断线都交付一个 null，之后的首个事件来自新连接。
+    internal static async IAsyncEnumerable<T?> Read<T>(OrbitTransport transport, string path,
+        Func<string, byte[], T?> decode, string cacheKey, [EnumeratorCancellation] CancellationToken ct) where T : class
     {
         var delay = 250;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            await using (var events = Connection<T>(transport, path, kind, ct).GetAsyncEnumerator())
+            await using (var events = Connection(transport, path, decode, ct).GetAsyncEnumerator())
             {
                 while (true)
                 {
@@ -45,8 +46,8 @@ internal static class EventStream
         }
     }
 
-    private static async IAsyncEnumerable<T> Connection<T>(OrbitTransport transport, string path, string kind,
-        [EnumeratorCancellation] CancellationToken ct)
+    private static async IAsyncEnumerable<T> Connection<T>(OrbitTransport transport, string path,
+        Func<string, byte[], T?> decode, [EnumeratorCancellation] CancellationToken ct) where T : class
     {
         using var response = await transport.ConnectAsync(path, ct).ConfigureAwait(false);
         var type = response.Content.Headers.ContentType?.MediaType;
@@ -62,13 +63,13 @@ internal static class EventStream
             ct.ThrowIfCancellationRequested();
             if (frame.EventType == "denied")
                 throw new OrbitException(HttpStatusCode.Forbidden, OrbitErrorCodes.PermissionDenied, "订阅授权已失效。");
-            if (frame.EventType == kind)
+            if (frame.EventType != "ping")
             {
                 // 消费者处理上一帧的时间不占用网络读取超时。
                 idle.CancelAfter(Timeout.InfiniteTimeSpan);
-                yield return JsonProtocol.Decode<T>(frame.Data);
+                yield return decode(frame.EventType, frame.Data)
+                    ?? throw new InvalidDataException("未知的 Orbit 事件类型。");
             }
-            else if (frame.EventType != "ping") throw new InvalidDataException("未知的 Orbit 事件类型。");
             idle.CancelAfter(timeout);
         }
     }

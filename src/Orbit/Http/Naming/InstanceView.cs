@@ -18,6 +18,9 @@ internal sealed record InstanceView(
     long LastBeat,
     string StateTag)
 {
-    internal static InstanceView From(Instance h) => new(h.NamespaceId, h.GroupName, h.ServiceName, h.ClusterName,
-        h.Ip, h.Port, h.Weight, h.Enabled, h.Healthy, h.Ephemeral, h.Metadata, h.LastBeat, h.StateTag);
+    internal static InstanceView From(Instance h) => From(h, h.StateTag);
+
+    /// <summary>已有状态标记时直接使用，省去重复计算。</summary>
+    internal static InstanceView From(Instance h, string stateTag) => new(h.NamespaceId, h.GroupName, h.ServiceName,
+        h.ClusterName, h.Ip, h.Port, h.Weight, h.Enabled, h.Healthy, h.Ephemeral, h.Metadata, h.LastBeat, stateTag);
 }
