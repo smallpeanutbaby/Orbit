@@ -19,6 +19,7 @@ internal sealed class ReleaseRow
     public string? Reviewer { get; set; }
     public long CreatedAt { get; set; }
     public long UpdatedAt { get; set; }
+    public string? Targets { get; set; }
     public int Deleted { get; set; }
 
     public ConfigKey Identity() => new(NamespaceId, GroupName, DataId);
@@ -27,11 +28,12 @@ internal sealed class ReleaseRow
     public ConfigRelease Map(SqlSessionContext context)
     {
         var key = Identity();
-        var binding = ConfigProtection.Binding(RecordKey.Config(context.Cluster, key), Kind, CreatedAt, Baseline, Percentage, Author);
+        var binding = ConfigProtection.Binding(RecordKey.Config(context.Cluster, key), Kind, CreatedAt, Baseline, Percentage, Author, Targets);
         var body = Content is null ? null : context.Protection.Reveal(Content, Digest, binding);
-        return new(Id, new Change(key, Kind, body, Baseline), Percentage, State, Author, Reviewer, CreatedAt, UpdatedAt);
+        return new(Id, new Change(key, Kind, body, Baseline), Percentage, State, Author, Reviewer, CreatedAt, UpdatedAt,
+            CanaryTargets.Parse(Targets));
     }
 
     public ReleaseSummary Summary() => new(Id, NamespaceId, GroupName, DataId, Kind, Deleted != 0,
-        Baseline, Percentage, State, Author, Reviewer, CreatedAt, UpdatedAt);
+        Baseline, Percentage, State, Author, Reviewer, CreatedAt, UpdatedAt, CanaryTargets.Parse(Targets));
 }

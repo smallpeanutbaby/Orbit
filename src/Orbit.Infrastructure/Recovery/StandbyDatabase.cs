@@ -29,7 +29,7 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         using var input = new SnapshotStream(file, key, false);
         var header = input.Read<SnapshotHeader>();
-        if (header.Format is not (1 or 2) || header.Cluster != server.ClusterId || header.Unhealthy != server.Lease.UnhealthyAfterMs
+        if (header.Format is < 1 or > SnapshotTable.CurrentFormat || header.Cluster != server.ClusterId || header.Unhealthy != server.Lease.UnhealthyAfterMs
             || header.Expire != server.Lease.ExpireAfterMs || header.Timestamp <= 0)
             throw new InvalidDataException("快照版本、来源集群或租约参数不符。");
 
@@ -41,15 +41,15 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         if (previous == header.Timestamp) return previous;
         foreach (var table in SnapshotTable.Durable)
         {
-            // 旧格式不含应用和配额。导入旧快照时不能遗留上一份快照的新增数据。
-            if (header.Format == 1 && table.Name is "orbit_fences" or "orbit_applications" or "orbit_quotas")
+            // 旧格式不含后来增加的表。导入旧快照时不能遗留上一份快照的数据。
+            if (header.Format < table.Since)
             {
                 await db.ExecuteAsync($"DELETE FROM {table.Name}", transaction: tx);
                 continue;
             }
             var preserveIds = _sql.Engine == Engine.SqlServer && table.Identity is not null;
             if (preserveIds) await db.ExecuteAsync($"SET IDENTITY_INSERT {table.Name} ON", transaction: tx);
-            try { await Replace(table, db, tx, input, ct); }
+            try { await Replace(table, table.FieldsIn(header.Format), db, tx, input, ct); }
             finally
             {
                 if (preserveIds) await db.ExecuteAsync($"SET IDENTITY_INSERT {table.Name} OFF", transaction: tx);
@@ -71,12 +71,12 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
     }
 
     // 备库独占数据库，单表替换不会保留来源已删除的数据。
-    private async Task Replace(SnapshotTable table, DbConnection db, DbTransaction tx, SnapshotStream input, CancellationToken ct)
+    private async Task Replace(SnapshotTable table, string columns, DbConnection db, DbTransaction tx, SnapshotStream input, CancellationToken ct)
     {
         if (input.Read<string>() != table.Name) throw new InvalidDataException("快照表顺序错误。");
-        var fields = table.Fields.Split(',');
+        var fields = columns.Split(',');
         var index = Array.IndexOf(fields, "cluster_id");
-        var command = $"INSERT INTO {table.Name}({table.Fields}) VALUES({string.Join(',', fields.Select((_, i) => "@v" + i))})";
+        var command = $"INSERT INTO {table.Name}({columns}) VALUES({string.Join(',', fields.Select((_, i) => "@v" + i))})";
         await db.ExecuteAsync(new CommandDefinition($"DELETE FROM {table.Name}", transaction: tx, cancellationToken: ct));
         while (true)
         {

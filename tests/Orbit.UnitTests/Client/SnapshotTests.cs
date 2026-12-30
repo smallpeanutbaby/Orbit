@@ -58,6 +58,25 @@ public sealed class SnapshotTests : IDisposable
         Assert.Equal(5, handler.Calls.Count);
     }
 
+    /// <summary>读取和长轮询携带相同的标签，写错的标签在创建客户端时就报错。</summary>
+    [Fact]
+    public async Task LabelsAccompanyReadsAndWatches()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.OK)
+        {
+            JsonBody = i => i switch { 2 => Content, 4 => """{"changes":[]}""", _ => Identity }
+        };
+        using var http = new HttpClient(handler);
+        var api = new OrbitClient(http, Nodes, "a", "alpha", labels: new Dictionary<string, string> { ["region"] = "hz" }).Configs;
+        var current = await api.GetAsync(Config);
+        await api.WatchAsync([new(Config, current.Revision)]);
+        Assert.Contains("labels=region%3Dhz", handler.Calls[1].Uri.Query);
+        using var watch = JsonDocument.Parse(handler.Calls[3].Body!);
+        Assert.Equal("hz", watch.RootElement.GetProperty("labels").GetProperty("region").GetString());
+        foreach (var name in new[] { "", "a=b", "a,b", new string('x', 65) })
+            Assert.Throws<ArgumentException>(() => new OrbitClient(http, Nodes, labels: new Dictionary<string, string> { [name] = "hz" }));
+    }
+
     /// <summary>配置读取与长轮询按同一个客户端身份选择灰度版本，快照在重启后仍可使用。</summary>
     [Fact]
     public async Task EncryptedCacheExpiresAtDeadlineAndSeparatesIdentities()

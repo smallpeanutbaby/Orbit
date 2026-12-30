@@ -35,8 +35,8 @@ public sealed class StreamTargetTests
     {
         var canary = new Canary(new("public", "team", "orders"), 13, 100, 42);
         var snapshot = new StreamSnapshot([], 42, canary);
-        Assert.Equal(42, snapshot.ForClient(null));
-        Assert.Equal(canary.Revision, snapshot.ForClient("web-01"));
-        Assert.Equal(43, (snapshot with { Revision = 43 }).ForClient("web-01"));
+        Assert.Equal(42, snapshot.ForReader(ConfigReader.Anonymous));
+        Assert.Equal(canary.Revision, snapshot.ForReader(new("web-01", null, ClientLabels.None)));
+        Assert.Equal(43, (snapshot with { Revision = 43 }).ForReader(new("web-01", null, ClientLabels.None)));
     }
 }

@@ -52,7 +52,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
                 await RegisterCluster(db, tx);
                 await ClusterProfile.Record(db, tx, server.ClusterId, policy, sql);
             }
-            foreach (var step in new[] { 4, 5 })
+            foreach (var step in new[] { 4, 5, 6 })
                 await db.ExecuteAsync(sql.Step(step), transaction: tx);
             if (tx is not null) await tx.CommitAsync(cancel);
         }
@@ -103,7 +103,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
         const string cluster = "cluster_id VARCHAR(100) NOT NULL";
         const string ns = "ns VARCHAR(200) NOT NULL";
         await Table("orbit_schema", "step_id INTEGER PRIMARY KEY");
-        if (await db.ExecuteScalarAsync<int>("SELECT COALESCE(MAX(step_id),0) FROM orbit_schema", transaction: tx) > 5)
+        if (await db.ExecuteScalarAsync<int>("SELECT COALESCE(MAX(step_id),0) FROM orbit_schema", transaction: tx) > 6)
             throw new InvalidOperationException("数据库版本高于当前服务，请使用匹配的版本。");
         await Table("orbit_replica", "slot_id INTEGER PRIMARY KEY, role_name VARCHAR(16) NOT NULL, source_id VARCHAR(100) NOT NULL, snapshot_at BIGINT NOT NULL");
         await Table("orbit_candidate", "slot_id INTEGER PRIMARY KEY, candidate_id CHAR(32) NOT NULL");

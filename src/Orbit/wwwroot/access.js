@@ -57,4 +57,24 @@ function cloneTargets(profile, source, ids) {
   return allowed.filter(id => id !== source.namespaceId).concat(allowed.filter(id => id === source.namespaceId));
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {hasAccess, pageVisible, releaseActions, maySubmitConfig, cloneTargets};
+// 把表单中的灰度范围转换为请求字段。标签写作 region=hz|sh, env=test，同名标签可以有多个值。
+function canaryScope({percentage,targetIps = '',targetLabels = ''}, tr = text => text) {
+  const list = (text,separator) => text.split(separator).map(item => item.trim()).filter(Boolean);
+  const ips = list(targetIps,/[,，\s]/), labels = {};
+  for (const item of list(targetLabels,/[,，]/)) {
+    const [name,...rest] = item.split('=');
+    const values = list(rest.join('='),'|');
+    if (!name.trim() || !values.length) throw new Error(tr('标签写法为 名称=值，多个值用竖线分隔。'));
+    labels[name.trim()] = [...labels[name.trim()] || [],...values];
+  }
+  const share = Number(percentage || 0), targeted = ips.length + Object.keys(labels).length > 0;
+  if (!share && !targeted) throw new Error(tr('请填写灰度比例，或指定 IP、标签。'));
+  return {percentage:share,targets:targeted ? {ips,labels} : undefined};
+}
+
+function describeTargets({ips,labels}) {
+  return [...ips,...Object.entries(labels).map(([name,values]) => name + '=' + values.join('|'))].join('  ');
+}
+
+if (typeof module !== 'undefined' && module.exports)
+  module.exports = {hasAccess, pageVisible, releaseActions, maySubmitConfig, cloneTargets, canaryScope, describeTargets};

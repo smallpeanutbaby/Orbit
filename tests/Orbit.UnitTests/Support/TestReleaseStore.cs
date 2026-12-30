@@ -31,5 +31,5 @@ internal sealed class TestReleaseStore : IReleaseStore
 
     public Task<List<Canary>> Canaries(ConfigKey[] keys) =>
         Task.FromResult(_rows.Values.Where(r => r.Status == "canary" && keys.Contains(r.Change.Key))
-            .Select(r => new Canary(r.Change.Key, r.Id, r.Percentage, r.Change.ExpectedRevision!.Value)).ToList());
+            .Select(r => new Canary(r.Change.Key, r.Id, r.Percentage, r.Change.ExpectedRevision!.Value, r.Targets)).ToList());
 }

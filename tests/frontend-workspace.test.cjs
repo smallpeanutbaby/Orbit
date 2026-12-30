@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const {createOrbitApi} = require('../src/Orbit/wwwroot/api.js');
 const {applicationNeighbors,matchingApplications} = require('../src/Orbit/wwwroot/applications.js');
 const {distinctResources} = require('../src/Orbit/wwwroot/relations.js');
-const {pageVisible,cloneTargets} = require('../src/Orbit/wwwroot/access.js');
+const {pageVisible,cloneTargets,canaryScope,describeTargets} = require('../src/Orbit/wwwroot/access.js');
 const {quotaValue} = require('../src/Orbit/wwwroot/config-tools.js');
 
 function capture() {
@@ -143,4 +143,13 @@ test('应用排序不改变原目录，更新时间与服务数相同时按编�
   assert.deepEqual(codes('recent'),['a','c','b']);
   assert.deepEqual(codes('services'),['b','a','c']);
   assert.deepEqual(codes(''),['c','a','b']);
+});
+
+test('灰度范围可以只指定客户端，也可以另加比例，写错的标签在提交前报错', () => {
+  assert.deepEqual(canaryScope({percentage:'10'}),{percentage:10,targets:undefined});
+  assert.deepEqual(canaryScope({percentage:'0',targetIps:'10.0.1.8，10.0.3.0/24\n10.0.4.1',targetLabels:'region = hz | sh, env=test, region=bj'}),
+    {percentage:0,targets:{ips:['10.0.1.8','10.0.3.0/24','10.0.4.1'],labels:{region:['hz','sh','bj'],env:['test']}}});
+  for (const values of [{percentage:'0'},{percentage:''},{percentage:'5',targetLabels:'region'},{percentage:'5',targetLabels:'=hz'},{percentage:'5',targetLabels:'region=|'}])
+    assert.throws(() => canaryScope(values));
+  assert.equal(describeTargets({ips:['10.0.1.8'],labels:{region:['hz','sh']}}),'10.0.1.8  region=hz|sh');
 });

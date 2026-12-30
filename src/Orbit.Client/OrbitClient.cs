@@ -31,12 +31,13 @@ public sealed class OrbitClient
     /// <param name="token">可选的 Bearer 令牌原值。令牌轮换后重新构造客户端。</param>
     /// <param name="expectedClusterId">发送业务请求前核对每个候选节点的本机集群。省略时信任给定地址列表。</param>
     /// <param name="snapshots">启用离线读取需要显式指定集群和本地快照策略。</param>
-    /// <param name="clientId">灰度配置的稳定客户端标识，普通读取和监听共用。省略时仅读取正式版本。</param>
+    /// <param name="clientId">灰度配置的稳定客户端标识，普通读取和监听共用。标识和标签都省略时仅读取正式版本。</param>
     /// <param name="appId">应用中心编码，供订阅者目录归属展示，不参与授权。</param>
-    /// <exception cref="ArgumentException">地址、集群或快照策略无效。</exception>
+    /// <param name="labels">应用所在地域、环境等标签，用于命中按标签灰度的配置，不参与授权。</param>
+    /// <exception cref="ArgumentException">地址、集群、标签或快照策略无效。</exception>
     public OrbitClient(HttpClient http, IEnumerable<Uri> endpoints, string? token = null,
         string? expectedClusterId = null, SnapshotOptions? snapshots = null, string? clientId = null,
-        string? appId = null)
+        string? appId = null, IEnumerable<KeyValuePair<string, string>>? labels = null)
     {
         if (expectedClusterId is not null || snapshots is not null)
             ArgumentException.ThrowIfNullOrWhiteSpace(expectedClusterId);
@@ -44,7 +45,7 @@ public sealed class OrbitClient
         if (appId is not null) ApplicationClient.ValidateCode(appId);
         Applications = new(_transport);
         Subscriptions = new(_transport);
-        Configs = new(_transport, clientId, appId);
+        Configs = new(_transport, clientId, appId, new ClientLabels(labels));
         Services = new(_transport, clientId?.Trim(), appId);
     }
 

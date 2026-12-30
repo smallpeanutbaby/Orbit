@@ -4,7 +4,7 @@ namespace Orbit.Http.Configuration;
 
 /// <summary>批量监听一次，限制单次请求中需要查询的键数。</summary>
 internal sealed record WatchRequest(WatchItem?[]? Items, int TimeoutMs = 30_000, string? ClientId = null,
-    string? AppId = null)
+    string? AppId = null, Dictionary<string, string?>? Labels = null)
 {
     internal Watch[] Probes()
     {

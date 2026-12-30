@@ -3,12 +3,15 @@
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import json
 import os
 from pathlib import Path
 import secrets
 import sqlite3
 import tempfile
 import unittest
+from urllib.parse import urlencode
+from urllib.request import build_opener, ProxyHandler, Request
 
 from cluster import ADMIN, READER, RUN, WRITER, Node
 from orbit_http import API, CONFIGS, HISTORY, NAMESPACES, WATCH
@@ -109,6 +112,65 @@ class ReleaseTests(unittest.TestCase):
         deletion = self.propose(None, published["revision"], delete=True)
         self.decide(deletion, "approve")
         self.peer.get(CONFIGS, self.key, status=404)
+
+    def test_targets_select_the_same_clients_everywhere(self):
+        """按 IP 和标签灰度。单键读取、长轮询和 SSE 在两个节点上结果一致，加密轮换后仍可放量。"""
+        keys = new_key()
+        for node in (self.primary, self.peer):
+            node.start(Orbit__ConfigKeys=keys)
+        stable = self.primary.call("PUT", CONFIGS, dict(self.key, content="blue"))
+        revision = stable["revision"]
+        targets = dict(ips=["127.0.0.1/32"], labels=dict(region=["hz", "sh"], env=["test"]))
+        for percentage, invalid in ((100, targets), (None, dict(ips=["10.0.0.1/24"])), (None, dict(labels=dict(env=[])))):
+            self.propose_targets("green", revision, invalid, percentage, status=400)
+        # 本机的来源地址都是 127.0.0.1，因此先用不会命中的网段检查标签。
+        labelled = self.propose_targets("green", revision, dict(targets, ips=["10.0.3.0/24"]))
+        self.assertEqual((labelled["percentage"], labelled["targets"]["ips"]), (0, ["10.0.3.0/24"]))
+        self.decide(labelled, "approve")
+        listed = self.peer.get(RELEASES, self.ns)["items"][0]
+        self.assertEqual(listed["targets"], labelled["targets"])
+        hit, miss = dict(labels="env=test,region=sh"), dict(labels="env=prod,region=sh", clientId="web-1")
+        cursor = None
+        for node in (self.primary, self.peer):
+            chosen = node.get(CONFIGS, dict(self.key, **hit), token=READER)
+            self.assertEqual(chosen["content"], "green")
+            cursor = chosen["revision"]
+            for other in (miss, {}):
+                self.assertEqual(node.get(CONFIGS, dict(self.key, **other), token=READER), stable)
+            for labels, seen in ((dict(env="test", region="sh"), cursor), (dict(env="prod", region="sh"), revision)):
+                body = dict(items=[dict(self.key, revision=0)], timeoutMs=0, labels=labels)
+                self.assertEqual(node.call("POST", WATCH, body, token=READER)["changes"][0]["revision"], seen)
+            self.assertEqual(self.first_event(node, hit)["revision"], cursor)
+            self.assertEqual(self.first_event(node, miss)["revision"], revision)
+        self.primary.get(CONFIGS, dict(self.key, labels="env"), status=400)
+        self.decide(labelled, "cancel", token=WRITER)
+        self.assertEqual(self.peer.get(CONFIGS, dict(self.key, **hit)), stable)
+
+        addressed = self.propose_targets("violet", revision, targets)
+        self.decide(addressed, "approve")
+        self.assertEqual(self.peer.get(CONFIGS, dict(self.key, clientId="web-1"))["content"], "violet")
+        self.assertEqual(self.peer.get(CONFIGS, self.key), stable)
+        self.primary.stop()
+        self.peer.stop()
+        self.primary.start(Orbit__ConfigKeys=new_key() + "," + keys)
+        self.assertEqual(self.decide(addressed, "promote")["status"], "published")
+        self.assertEqual(self.primary.get(CONFIGS, self.key)["content"], "violet")
+
+    def propose_targets(self, value, baseline, targets, percentage=None, status=200):
+        body = dict(self.key, content=value, expectedRevision=baseline, targets=targets)
+        if percentage is not None:
+            body["percentage"] = percentage
+        return self.primary.call("POST", RELEASES, body, token=WRITER, status=status)
+
+    def first_event(self, node, reader):
+        """读取 SSE 的首个配置事件后断开。"""
+        query = urlencode(dict(self.key, **reader))
+        request = Request(node.base + CONFIGS + "/stream?" + query, headers={"Authorization": "Bearer " + READER})
+        with build_opener(ProxyHandler({})).open(request, timeout=10) as stream:
+            for line in stream:
+                if line.startswith(b"data:") and b"revision" in line:
+                    return json.loads(line[5:])
+        self.fail("没有收到配置事件")
 
     def test_catalog_restore_and_import_transaction(self):
         """批量导入中途出错时整批回滚，按组检索、删除找回、版本冲突与权限过滤均走真实 SQL。"""

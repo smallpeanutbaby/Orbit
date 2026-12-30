@@ -200,7 +200,7 @@ function configDialog(c) {
     const content = configTextForPublish(c?.content, values.content);
     if (values.method && values.method !== 'direct') {
       await api.propose({...values,content,namespaceId}, c?.revision ?? 0,
-        values.method === 'canary' ? Number(values.percentage) : 100);
+        values.method === 'canary' ? canaryScope(values,tr) : undefined);
       return tr('申请已提交，请在发布审批中查看');
     }
     await api.publishConfig({...values,content,namespaceId}, c?.revision ?? 0);
@@ -215,7 +215,7 @@ function removeConfig(c) {
   dialog(tr('确认删除配置？'), [el('strong','',key),hint(tr('将删除 {0} / {1} 下的当前配置。历史版本仍会保留。',namespaceId,group)),releaseFields(false,true)],
     tr('确认提交'), async values => {
       if (values.method && values.method !== 'direct') {
-        await api.propose(c, c.revision, 100, true);
+        await api.propose(c, c.revision, undefined, true);
         return tr('删除申请已提交');
       }
       await api.deleteConfig(c);

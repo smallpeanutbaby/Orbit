@@ -20,11 +20,12 @@ internal static class StreamEndpoints
         var key = ConfigAddress.FromQuery(request);
         request.Demand(key);
         var client = new StreamClient(request.Field("appId"), request.Field("clientId"));
+        var reader = request.Reader();
         long? previous = null;
 
         byte[]? Select(StreamSnapshot snapshot)
         {
-            var revision = snapshot.ForClient(client.ClientId);
+            var revision = snapshot.ForReader(reader);
             if (previous == revision) return null;
             previous = revision;
             return EventFrame.Encode(StreamTarget.ConfigKind,

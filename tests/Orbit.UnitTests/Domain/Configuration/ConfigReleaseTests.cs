@@ -48,12 +48,27 @@ public sealed class ConfigReleaseTests
     {
         var small = new Canary(Key, 1, 20, 7);
         var large = new Canary(Key, 2, 50, 7);
-        var clients = Enumerable.Range(1, 100).Select(n => $"instance-{n}").ToArray();
+        var clients = Enumerable.Range(1, 100).Select(n => new ConfigReader($"instance-{n}", null, ClientLabels.None)).ToArray();
         var selected = clients.Where(c => small.Matches(c, 7)).ToArray();
         Assert.NotEmpty(selected);
         Assert.NotEqual(clients.Length, selected.Length);
         Assert.All(selected, c => Assert.True(large.Matches(c, 7)));
         Assert.All(clients, c => Assert.False(large.Matches(c, 8)));
         Assert.NotEqual(small.Revision, large.Revision);
+    }
+
+    /// <summary>指定客户端时可以不带百分比，但不能写成全量。首次创建和删除仍不允许灰度。</summary>
+    [Fact]
+    public void TargetsReplaceOrExtendThePercentage()
+    {
+        var targets = CanaryTargets.Create(["10.0.1.8"], null);
+        Assert.Equal(0, ConfigRelease.Submit(Edit, Current, null, "alice", 10, targets).Percentage);
+        Assert.Equal(30, ConfigRelease.Submit(Edit, Current, 30, "alice", 10, targets).Percentage);
+        Assert.Equal(100, ConfigRelease.Submit(Edit, Current, null, "alice", 10).Percentage);
+        Assert.Throws<Fault>(() => ConfigRelease.Submit(Edit, Current, 100, "alice", 10, targets));
+        Assert.Throws<Fault>(() => ConfigRelease.Submit(Edit with { ExpectedRevision = 0 }, null, null, "alice", 10, targets));
+        Assert.Throws<Fault>(() => ConfigRelease.Submit(Edit with { Content = null }, Current, null, "alice", 10, targets));
+        var pending = ConfigRelease.Submit(Edit, Current, null, "alice", 10, targets);
+        Assert.Equal("canary", pending.Decide("approve", "bob", 11).Status);
     }
 }

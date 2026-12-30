@@ -19,6 +19,6 @@ public sealed record StreamSnapshot(IReadOnlyList<Instance> Hosts, long Revision
             .GetOrAdd(filter.Key, _ => new(() => new([.. Items.Where(item => filter.Accepts(item.Host))]))).Value;
 
     /// <summary>只对命中当前基线的客户端推送灰度修订号。没有发布或已删除时返回零。</summary>
-    public long ForClient(string? clientId) =>
-        clientId is not null && Canary is not null && Canary.Matches(clientId, Revision) ? Canary.Revision : Revision;
+    public long ForReader(ConfigReader reader) =>
+        Canary is not null && Canary.Matches(reader, Revision) ? Canary.Revision : Revision;
 }

@@ -39,7 +39,7 @@ public sealed class SnapshotWriter(DatabaseOptions database, string cluster)
             """, args, tx);
         await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         using var output = new SnapshotStream(file, key, true);
-        output.Write(new SnapshotHeader(2, cluster, stamp, policy.Unhealthy, policy.Expiry));
+        output.Write(new SnapshotHeader(SnapshotTable.CurrentFormat, cluster, stamp, policy.Unhealthy, policy.Expiry));
         foreach (var table in SnapshotTable.Durable)
         {
             output.Write(table.Name);
