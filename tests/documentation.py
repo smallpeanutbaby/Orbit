@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 READMES = (ROOT / "README.md", ROOT / "README.en.md")
+PACKAGES = sorted(ROOT.glob("packaging/*.md"))
 GUIDES = [*ROOT.glob("CONTRIBUTING*.md"), *ROOT.glob("docs/**/*.md"), *ROOT.glob("deploy/**/*.md")]
 
 
@@ -111,6 +112,21 @@ class Documentation(unittest.TestCase):
         commands = bash.findall(chinese)
         self.assertTrue(commands)
         self.assertEqual(commands, bash.findall(english))
+        code = re.compile(r"^```(?:csharp|json)\n.*?^```$", re.MULTILINE | re.DOTALL)
+        self.assertEqual(code.findall(chinese), code.findall(english))
+
+    def test_package_guides(self):
+        """包说明随包发布后不能修改。先中文后英文，两部分的代码应一致，且不含仓库外无法打开的链接。"""
+        self.assertTrue(PACKAGES)
+        for path in PACKAGES:
+            with self.subTest(document=path.name):
+                source = path.read_text(encoding="utf-8")
+                chinese, english = source.split("\n# English guide\n")
+                self.assertIn("\n# 中文说明\n", chinese)
+                code = re.compile(r"^```.*?^```$", re.MULTILINE | re.DOTALL)
+                self.assertTrue(code.findall(chinese))
+                self.assertEqual(code.findall(chinese), code.findall(english))
+                self.assertEqual(re.findall(r"\]\((?!https://)[^)]*\)|github\.com", source), [])
 
 
 if __name__ == "__main__":
