@@ -19,6 +19,12 @@ public interface IOperationsQueries
     /// <summary>按事件编号倒序取该命名空间近期变更。</summary>
     Task<List<AuditEntry>> Events(string ns);
 
+    /// <summary>
+    /// 读取各命名空间最新的审计编号，作为判断是否有新提交的变更位置。没有记录的空间不出现在结果中。
+    /// 实例、配置和灰度的变更都与审计同事务提交，且编号按提交顺序递增。心跳不改变该位置。
+    /// </summary>
+    Task<Dictionary<string, long>> ChangeCursors(string[] namespaces);
+
     /// <summary>检查应用、未过期实例、当前配置和活动申请，历史与审计不阻止删除空间。</summary>
     Task<bool> ContainsData(string ns);
 

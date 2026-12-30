@@ -6,8 +6,8 @@ public interface IStreamStore
     /// <summary>原子登记已经全部授权的监听项。</summary>
     Task Register(StreamLease lease, CancellationToken ct);
 
-    /// <summary>续约活动连接。若租约已被清理则关闭连接，让客户端重新登记。</summary>
-    Task<bool> Renew(StreamLease lease, CancellationToken ct);
+    /// <summary>成批续约只含一个目标的连接，返回仍然有效的租约。已被清理的连接应关闭，让客户端重新登记。</summary>
+    Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, CancellationToken ct);
 
     /// <summary>关闭连接时移除该连接的全部目标。</summary>
     Task Remove(StreamLease lease, CancellationToken ct);

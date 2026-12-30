@@ -92,6 +92,9 @@ internal sealed class SqlSession : IWriteSession
     public Task<List<Instance>> Hosts(string ns, ServiceKey? service = null) => _instances.List(ns, service);
 
     /// <inheritdoc />
+    public Task<List<Instance>> Hosts(string ns, string group, string[] services) => _instances.List(ns, group, services);
+
+    /// <inheritdoc />
     public Task SaveInstance(Instance host) => _instances.Save(host);
 
     /// <inheritdoc />
@@ -141,6 +144,9 @@ internal sealed class SqlSession : IWriteSession
 
     /// <inheritdoc />
     public Task<List<AuditEntry>> Events(string ns) => _audit.Recent(ns);
+
+    /// <inheritdoc />
+    public Task<Dictionary<string, long>> ChangeCursors(string[] namespaces) => _audit.Latest(namespaces);
 
     /// <summary>单机重启时清除所有临时实例，集群节点只清除过期实例。审计保留 30 天。</summary>
     public async Task Sweep(bool resetEphemeral)

@@ -20,6 +20,8 @@ internal static class ServiceRegistration
         services.AddSingleton<Orbit.Application.Streaming.IStreamStore>(
             new Orbit.Infrastructure.Streaming.StreamStore(settings.Database));
         services.AddSingleton<Orbit.Application.Streaming.Subscriptions>();
+        services.AddSingleton<Orbit.Application.Streaming.ChangeFeed>();
+        services.AddSingleton<Orbit.Application.Streaming.ConnectionChecks>();
         services.AddSingleton<Orbit.Application.Applications.ApplicationCatalog>();
         services.AddSingleton<ConfigManagement>();
         services.AddSingleton<Registry>();

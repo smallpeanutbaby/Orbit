@@ -95,6 +95,10 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         Task.FromResult(Instances.Values.Where(h => h.NamespaceId == ns &&
             (service is null || h.Identity().Service == service)).ToList());
 
+    public Task<List<Instance>> Hosts(string ns, string group, string[] services) =>
+        Task.FromResult(Instances.Values.Where(h => h.NamespaceId == ns && h.GroupName == group &&
+            services.Contains(h.ServiceName)).ToList());
+
     public Task SaveInstance(Instance host)
     {
         Instances[host.Identity()] = host;
@@ -146,6 +150,10 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
 
     public Task<List<AuditEntry>> Events(string ns) =>
         Task.FromResult(AuditLog.Where(e => e.NamespaceId == ns).ToList());
+
+    public Task<Dictionary<string, long>> ChangeCursors(string[] namespaces) =>
+        Task.FromResult(AuditLog.Where(e => namespaces.Contains(e.NamespaceId))
+            .GroupBy(e => e.NamespaceId).ToDictionary(g => g.Key, g => g.Max(e => e.Id)));
 
     /// <summary>按发生顺序记录操作，便于检查事件、操作者和目标之间的对应关系。</summary>
     public Task Audit(string ns, string action, string target, string actor)

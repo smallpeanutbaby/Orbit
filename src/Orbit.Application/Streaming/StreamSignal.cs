@@ -1,40 +1,11 @@
-using System.Threading.Channels;
-
 namespace Orbit.Application.Streaming;
 
-/// <summary>仅在业务事务成功提交后唤醒本机活跃主题。通知不携带正文，连续提交可合并为一次读取。</summary>
+/// <summary>业务事务成功提交后通知本机的变更读取循环。通知不携带正文，其他节点的提交由循环定时发现。</summary>
 public sealed class StreamSignal
 {
-    private readonly Lock _gate = new();
-    private readonly Dictionary<(string, string), HashSet<ChannelWriter<bool>>> _writers = [];
+    /// <summary>参数依次为集群和命名空间。处理方须立即返回，不能阻塞提交路径。</summary>
+    internal event Action<string, string>? Committed;
 
-    /// <summary>没有订阅者时不分配任务。容量为一的信号通道不阻塞提交路径。</summary>
-    public void Notify(string cluster, string ns)
-    {
-        lock (_gate)
-        {
-            if (_writers.TryGetValue((cluster, ns), out var channels))
-                foreach (var writer in channels) writer.TryWrite(true);
-        }
-    }
-
-    internal void Add(string cluster, string ns, ChannelWriter<bool> writer)
-    {
-        lock (_gate)
-        {
-            if (!_writers.TryGetValue((cluster, ns), out var channels))
-                _writers[(cluster, ns)] = channels = [];
-            channels.Add(writer);
-        }
-    }
-
-    internal void Remove(string cluster, string ns, ChannelWriter<bool> writer)
-    {
-        lock (_gate)
-        {
-            var channels = _writers[(cluster, ns)];
-            channels.Remove(writer);
-            if (channels.Count == 0) _writers.Remove((cluster, ns));
-        }
-    }
+    /// <summary>没有订阅者时不产生任何开销。</summary>
+    public void Notify(string cluster, string ns) => Committed?.Invoke(cluster, ns);
 }

@@ -14,4 +14,7 @@ public interface IInstanceQueries
 
     /// <summary>查询命名空间的实例，可选定具体分组和服务名。</summary>
     Task<List<Instance>> Hosts(string ns, ServiceKey? service = null);
+
+    /// <summary>一次查询同一分组内的多个服务，结果不保证顺序。</summary>
+    Task<List<Instance>> Hosts(string ns, string group, string[] services);
 }

@@ -38,6 +38,24 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
     public Task<Account?> Resolve(string cluster, string digest, CancellationToken ct) =>
         Lookup(cluster, "token_hash", digest, ct);
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<string, string>> Versions(string cluster, IReadOnlyCollection<string> usernames,
+        CancellationToken ct)
+    {
+        await using var db = database.Create();
+        await db.OpenAsync(ct);
+        var versions = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var names in usernames.Chunk(500))
+        {
+            var filter = _sql.Engine == Engine.PostgreSQL ? "=ANY(@names)" : " IN @names";
+            foreach (var (name, stamp) in await db.QueryAsync<(string, string)>(new CommandDefinition(
+                         "SELECT username,stamp FROM orbit_accounts WHERE cluster_id=@cluster AND username" + filter,
+                         new { cluster, names }, commandTimeout: 15, cancellationToken: ct)))
+                versions[name] = stamp;
+        }
+        return versions;
+    }
+
     // 仅由上述两个方法提供固定列名。用户名、令牌摘要与集群均通过参数绑定。
     private async Task<Account?> Lookup(string cluster, string column, string value, CancellationToken ct)
     {

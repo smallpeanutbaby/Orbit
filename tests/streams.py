@@ -5,11 +5,12 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
 import unittest
 from urllib.parse import urlencode
 from urllib.request import Request, ProxyHandler, build_opener
 
-from cluster import Node, RUN, READER, eventually
+from cluster import ADMIN, Node, RUN, READER, eventually
 from orbit_http import API, SERVICES, CONFIGS, INSTANCES, WATCH, HEARTBEAT
 
 DIRECTORY = API + "/subscriptions"
@@ -29,6 +30,12 @@ def connect(node, path, params, token=READER):
         response.close()
         raise AssertionError("预期 SSE 响应")
     return response
+
+
+def scrape(node):
+    request = Request(node.base + "/metrics", headers={"Authorization": f"Bearer {ADMIN}"})
+    with build_opener(ProxyHandler({})).open(request, timeout=10) as response:
+        return response.read().decode().splitlines()
 
 
 def receive(stream, event):
@@ -107,6 +114,42 @@ class Streams(unittest.TestCase):
             self.b.call("DELETE", CONFIGS, key, status=204)
             self.assertEqual(receive(first, "config"), dict(key, revision=0, deleted=True))
         eventually(lambda: self.a.get(DIRECTORY, SCOPE)["total"] == 0, "监听者未移除")
+
+    def test_idle_streams_share_database_reads(self):
+        """空闲订阅共用一次变更检查，数据库事务数不随连接和目标数量增长。"""
+        def reads():
+            return next(float(line.split()[1]) for line in scrape(self.a) if line.startswith("orbit_database_seconds_count"))
+
+        streams = []
+        try:
+            for i in range(40):
+                streams.append(connect(self.a, SERVICE, dict(SCOPE, service=f"idle-{i}")))
+                receive(streams[-1], "service")
+            time.sleep(0.5)
+            before = reads()
+            time.sleep(4)
+            # 每秒 2.5 轮检查，另有节点续约。每个目标独立轮询时至少为 160 次。
+            self.assertLess(reads() - before, 40)
+            self.b.call("POST", INSTANCES, dict(SCOPE, service="idle-39", ip="127.0.0.1", port=9100, ephemeral=False), status=201)
+            self.assertEqual(len(receive(streams[-1], "service")["items"]), 1)
+        finally:
+            for stream in streams:
+                stream.close()
+
+    def test_idle_connection_closes_after_revocation(self):
+        """没有数据推送时，心跳成批核对账号版本。被撤销的连接关闭，同批的其他账号不受影响。"""
+        grants = [dict(SCOPE, resource="config", name="quiet", access="read")]
+        issued = [self.a.call("POST", API + "/accounts", dict(username=name, kind="service", grants=grants), status=201)
+                  for name in ("idle-kept", "idle-revoked")]
+        key = dict(SCOPE, key="quiet")
+        with connect(self.a, CONFIG, key, issued[0]["token"]) as kept, connect(self.a, CONFIG, key, issued[1]["token"]) as revoked:
+            for stream in (kept, revoked):
+                self.assertEqual(receive(stream, "config")["revision"], 0)
+                self.assertEqual(receive(stream, "ping"), {})
+            self.b.call("POST", API + "/accounts/idle-revoked/revoke", dict(version=issued[1]["account"]["version"]))
+            self.assertEqual(receive(revoked, "denied"), {})
+            self.assertEqual(revoked.readline(), b"")
+            self.assertEqual(receive(kept, "ping"), {})
 
     def test_authorization_rechecked_before_push(self):
         """动态账号只能监听获准的键。撤销后，在下一次提交或心跳时关闭连接。"""
