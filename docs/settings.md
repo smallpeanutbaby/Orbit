@@ -32,11 +32,12 @@
 | --- | --- | --- |
 | `ASPNETCORE_URLS` | `http://127.0.0.1:8848` | 使用宿主的 `urls` 配置。多个 HTTP(S) 绝对地址用分号分隔，地址中不得含用户信息 |
 | `Orbit__AllowRemote` | `false` | 关闭时只允许回环监听，访问来源须为回环地址，Host 须为 localhost 或回环 IP。开启时必须配置管理员令牌 |
+| `Orbit__TrustedProxies` | 未设置 | 可提交 `X-Forwarded-For` 和 `X-Forwarded-Proto` 的代理，用逗号分隔 IP 或 CIDR 网段。未设置时忽略所有转发头。须同时开启 `Orbit__AllowRemote`，不接受 `/0` 和域名 |
 | `Orbit__ClusterId` | `default` | 同一数据库内的数据范围。可用 ASCII 字母、数字、点、下划线和连字符，共 1 到 100 个字符 |
 | `Orbit__NodeId` | 机器名加连字符和首个监听端口 | 字符规则同集群 ID。同一集群内不能与在线节点重名 |
 | `Orbit__AdvertisedAddress` | 第一个监听地址 | 展示在节点列表的地址。使用最长 512 字符的 HTTP(S) 绝对地址，不含用户信息、查询串或片段 |
 
-允许其他主机连接时，还需显式配置非回环监听地址。使用 HTTPS 时需同时为宿主或网关提供证书。浏览器请求带有 `Origin` 时，其协议、主机和端口必须与应用实际收到的请求一致。部署代理后先验证登录、写操作和 Cookie 传递。
+允许其他主机连接时，还需显式配置非回环监听地址。使用 HTTPS 时需同时为宿主或网关提供证书。浏览器请求带有 `Origin` 时，其协议、主机和端口必须与应用收到的请求一致。由代理提供 HTTPS 时须[登记代理地址](operations.md#通过-https-反向代理访问)，部署后先验证登录、写操作和 Cookie 传递。
 
 [Dockerfile](../Dockerfile) 将监听地址改为 `http://0.0.0.0:8848`，数据与票据密钥目录分别为 `/var/lib/orbit/data` 和 `/var/lib/orbit/keys`。使用此监听地址时还应显式提供 `Orbit__AllowRemote=true` 和管理员令牌。[Compose 示例](../deploy/compose.yaml) 已声明这两个参数，宿主映射仅绑定回环地址。
 
@@ -109,7 +110,7 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 
 三个部署令牌须互不相同，每个长度 24 到 512 个非空白可打印 ASCII 字符。配置任一角色都必须同时设置管理员令牌。全部留空会关闭认证，本机模式下不能管理动态账号或切换同库其他集群。团队隔离时保留管理员令牌并创建[个人和服务账号](identity.md)，不要向业务方分发覆盖全入口集群的共享令牌。
 
-控制台 Cookie 名为 `orbit.<ClusterId>`，启用 HttpOnly、SameSite=Strict，Secure 取决于应用实际收到的 HTTPS 请求。会话固定四小时，访问不续期。多节点需共享密钥目录、集群 ID 和部署令牌。部署令牌轮换并重启后，已更新的节点会拒绝用旧令牌签发的票据。动态账号更改授权或撤销后，其他节点在下一次请求重新核对账号版本。
+控制台 Cookie 名为 `orbit.<ClusterId>`，启用 HttpOnly、SameSite=Strict，Secure 在应用直接收到 HTTPS 请求，或已登记的代理报告 HTTPS 时启用。会话固定四小时，访问不续期。多节点需共享密钥目录、集群 ID 和部署令牌。部署令牌轮换并重启后，已更新的节点会拒绝用旧令牌签发的票据。动态账号更改授权或撤销后，其他节点在下一次请求重新核对账号版本。
 
 **正文密钥。** `Orbit__ConfigKeys` 接受以逗号分隔的 Base64 字符串，每项解码为 32 字节且不能重复。首项用于 AES-256-GCM 新写入，其余项读取旧版本。启动时按本节点所属集群分批重写尚未使用首个密钥的配置和申请正文，保留修订号。已有密文时必须提供相应密钥。旧 SQLite 导入源表、元数据、审计、控制台导出文件和其他备份仍需独立保护。
 
@@ -180,7 +181,7 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 
 | 项目 | 约束 |
 | --- | --- |
-| 登录 | 每个节点、每个来源 IP 每分钟最多 12 次。超出返回 429 |
+| 登录 | 每个节点、每个来源 IP 每分钟最多 12 次。超出返回 429。未登记代理时，同一代理后的用户共用额度 |
 | 请求与标识 | 请求体上限 1 MiB，业务标识通常 1 到 200 字符，空间描述最多 400 字符 |
 | 实例 | 权重 0 到 10000，字符串元数据序列化后最多 16 KiB |
 | 配置 | UTF-8 正文最多 256 KiB，每键保留最近 30 次修订，含删除记录 |

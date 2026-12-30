@@ -22,8 +22,43 @@ dotnet run --project src/Orbit -c Release --no-restore
 
 1. Start one node and wait for `/health` to return 200. Check the identity, database, version, and expected application data. If table creation fails, inspect the startup logs before restarting.
 2. Additional nodes must share the database, cluster ID, lease settings, tokens, approval policy, and configuration encryption keys. Give each node its own `NodeId`, listening address, and advertised address. To reuse browser sessions across nodes, persist and share the cluster’s `KeyDirectory`.
-3. For remote connections, explicitly set `Orbit__AllowRemote=true` and use a management network with TLS. The browser’s origin, host, and scheme must match the request as received by Orbit. This release does not automatically trust headers forwarded by proxies.
+3. For remote connections, explicitly set `Orbit__AllowRemote=true` and use a management network with TLS. If a proxy provides HTTPS, register its address as described in the [next section](#access-through-an-https-reverse-proxy). Otherwise console sign-in returns 403.
 4. Register a test instance on one node and read it from another. Stop a node and verify that clients can still discover the instance through the remaining nodes. A database outage may cause every node sharing that database to fail readiness checks at once. Follow the [recovery guide](recovery.en.md).
+
+## Access through an HTTPS reverse proxy
+
+When a proxy terminates HTTPS, Orbit receives an HTTP request from the proxy's IP. Orbit uses `X-Forwarded-Proto` and `X-Forwarded-For` only from registered proxies. It needs them to check the browser origin, set the Secure attribute on the cookie, and limit sign-in attempts per actual client. In this example, nginx and Orbit run on the same host.
+
+```bash
+export ASPNETCORE_URLS=http://127.0.0.1:8848
+export Orbit__AllowRemote=true
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin token}"
+export Orbit__TrustedProxies=127.0.0.1
+```
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name orbit.example.com;
+    ssl_certificate     /etc/nginx/tls/orbit.crt;
+    ssl_certificate_key /etc/nginx/tls/orbit.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:8848;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+    }
+}
+```
+
+- **Register only the proxies.** Set `Orbit__TrustedProxies` to the peer addresses that Orbit sees. Separate multiple IPs or CIDR ranges with commas. Any program that can connect from these addresses can claim any client IP, so never list an office network or your whole internal network. In container deployments, the peer is usually the bridge gateway or the proxy container's subnet. Clients should also not be able to reach the Orbit port without going through the proxy.
+- **The proxy must overwrite or append the headers.** Passing through a client's own `X-Forwarded-For` defeats the sign-in limit. With several proxies, register each one. Inner proxies append to `X-Forwarded-For` and keep the outer `X-Forwarded-Proto`.
+- **Pass Host unchanged.** Include the port when it is not the default. In nginx, use `$http_host`. Orbit does not read `X-Forwarded-Host`.
+- **Verify the result.** Sign in with a browser, publish a test configuration, and confirm in the developer tools that the cookie is Secure. If sign-in reports "The browser used HTTPS but the server received HTTP", check the registered address and `X-Forwarded-Proto`.
 
 ## Inspect nodes and alerts
 

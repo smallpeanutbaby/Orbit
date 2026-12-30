@@ -11,6 +11,7 @@ const orbitEnglishProblems = Object.freeze({
   "集群与节点 ID 只能包含字母、数字、点、下划线和连字符，最长 100 字符。": "Cluster and node IDs allow up to 100 letters, digits, periods, underscores, or hyphens.",
   "仅允许本机访问。": "This server accepts local requests only.",
   "不接受跨站请求。": "Cross-site requests are not allowed.",
+  "浏览器使用 HTTPS，但服务端收到的是 HTTP。请在服务端设置 Orbit__TrustedProxies，并让代理传递 X-Forwarded-Proto。": "The browser used HTTPS but the server received HTTP. Set Orbit__TrustedProxies on the server and have the proxy send X-Forwarded-Proto.",
   "请直接打开控制台。": "Open the console directly.",
   "请求格式或大小不符合要求。": "Check the request format and size.",
   "JSON 格式不正确。": "Invalid JSON.",

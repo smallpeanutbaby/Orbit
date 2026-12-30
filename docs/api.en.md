@@ -197,7 +197,7 @@ Use the `X-Trace-Id` response header to correlate requests with server logs. App
 | Status | Next step |
 | --- | --- |
 | 400, 413, 415 | Check parameters and syntax, byte limits, and Content-Type |
-| 401, 403 | For 401, authenticate again. For 403, check resource grants, the target cluster, request origin, and console header |
+| 401, 403 | For 401, authenticate again. For 403, check resource grants, the target cluster, request origin, and console header. Behind an HTTPS proxy, also [register the proxy](operations.en.md#access-through-an-https-reverse-proxy) |
 | 404, 405 | Confirm that the resource exists, the ephemeral instance has not expired, and the method is correct |
 | 409 | Read the latest revision, instance settings, account version, or request state again. Check the approval policy and whether a namespace must be empty |
 | 429, 503 | Wait for the next login window after rate limiting. Check readiness and alerts for an unavailable node or storage failure |

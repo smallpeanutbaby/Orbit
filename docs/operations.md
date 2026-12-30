@@ -22,8 +22,43 @@ dotnet run --project src/Orbit -c Release --no-restore
 
 1. 启动一个节点，等待 `/health` 返回 200。核对身份、数据库、版本及目标业务数据。建表失败时先看启动日志，避免循环重启。
 2. 增加节点时共用数据库、集群 ID、租期、令牌、审批策略和正文密钥。每个节点单独设置 `NodeId`、监听地址和对外展示地址。需要跨节点复用浏览器会话时，持久化并共享同集群的 `KeyDirectory`。
-3. 需要远程连接时，显式开启 `Orbit__AllowRemote=true`，使用管理网络和 TLS。浏览器的 Origin、Host、协议必须与服务实际接收的请求一致。当前版本不会自动信任代理提交的转发头。
+3. 需要远程连接时，显式开启 `Orbit__AllowRemote=true`，使用管理网络和 TLS。由代理提供 HTTPS 时，按[下一节](#通过-https-反向代理访问)登记代理地址，否则控制台登录返回 403。
 4. 从不同节点分别登记和读取同一个测试实例。再关停一个节点，确认客户端能从其他节点发现实例。数据库不可用时，同库所有节点都可能同时失去就绪状态，按[容灾手册](recovery.md)处理。
+
+## 通过 HTTPS 反向代理访问
+
+代理负责 HTTPS 时，Orbit 收到的是 HTTP 请求和代理的 IP。登记代理地址后，Orbit 才会采用代理提交的 `X-Forwarded-Proto` 和 `X-Forwarded-For`，用于核对浏览器来源、设置 Cookie 的 Secure 属性，并按真实客户端限制登录次数。以下示例中 nginx 与 Orbit 在同一主机。
+
+```bash
+export ASPNETCORE_URLS=http://127.0.0.1:8848
+export Orbit__AllowRemote=true
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin token}"
+export Orbit__TrustedProxies=127.0.0.1
+```
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name orbit.example.com;
+    ssl_certificate     /etc/nginx/tls/orbit.crt;
+    ssl_certificate_key /etc/nginx/tls/orbit.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:8848;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+    }
+}
+```
+
+- **只登记代理本身。** `Orbit__TrustedProxies` 填写 Orbit 实际看到的对端地址，可用逗号分隔多个 IP 或 CIDR 网段。能从这些地址连接的程序都可以冒充任意客户端 IP，不要填写办公网或整个内网。容器部署时对端通常是网桥网关或代理容器所在网段，还应避免客户端绕过代理直接访问 Orbit 端口。
+- **代理必须重写或追加转发头。** 直接透传客户端提交的 `X-Forwarded-For` 会让登录限流失效。经过多级代理时登记每一级，内层代理向 `X-Forwarded-For` 追加来源，并保留外层的 `X-Forwarded-Proto`。
+- **原样传递 Host。** 使用非默认端口时须包含端口，nginx 用 `$http_host`。Orbit 不读取 `X-Forwarded-Host`。
+- **验证结果。** 在浏览器登录并发布一条测试配置，在开发者工具中确认 Cookie 带有 Secure。登录提示“浏览器使用 HTTPS，但服务端收到的是 HTTP”时，检查登记的地址和 `X-Forwarded-Proto`。
 
 ## 检查节点与告警
 

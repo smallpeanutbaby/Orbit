@@ -35,6 +35,7 @@ The following issues were reproduced on 0.5.1 at [d7ab0bf](https://github.com/sm
 | A process that crashes and restarts at the same address gets 409 on registration until the old lease expires | `MaintainAsync` accepts a maximum wait. It registers after the old lease ends and never overwrites an active instance. [SDK guide](client.en.md) |
 | A single 500 or 429 ends a subscription or polling loop, and gateways then clear their destinations and wait 5 seconds | Subscriptions use the same retry range as renewals and reconnect to another node with backoff. Permission failures and other 4xx responses still end them immediately. [Unit tests](../tests/Orbit.UnitTests/Client/StreamClientTests.cs) |
 | The first configuration notification deletes a valid offline snapshot, so an application restarted during an outage cannot read its configuration | The snapshot stays when the revision matches and is discarded after an update or deletion. The example now reads with `ReadAsync` first. [Unit tests](../tests/Orbit.UnitTests/Client/SnapshotTests.cs) |
+| Console sign-in returns 403 when a reverse proxy provides HTTPS, and everyone behind the same proxy shares one sign-in allowance | Once the proxy is registered, origin checks and limits use the browser's actual scheme and source IP. Unregistered forwarded headers are ignored. [Proxy tests](../tests/proxy.py) · [Setup](operations.en.md) |
 
 ## Fixes in the 0.4 baseline
 
