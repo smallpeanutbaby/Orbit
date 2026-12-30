@@ -30,7 +30,7 @@ public sealed class OrbitOcelotTests
         Assert.Throws<InvalidOperationException>(() => builder.AddOrbitDiscovery(orders));
     }
 
-    /// <summary>首帧前、范围不匹配及授权撤销后都应返回空列表，不能回退到上一次命中的地址。</summary>
+    /// <summary>首帧前、范围不匹配及授权撤销后都应返回空列表。断线时沿用最后的地址，重连后加入新实例。</summary>
     [Fact]
     public async Task SharesOneSubscriptionAcrossRequestsAndInvalidatesOnDenial()
     {
@@ -94,6 +94,13 @@ public sealed class OrbitOcelotTests
                 if (lease.Data.DownstreamHost == "192.0.2.2") hits++;
             }
             Assert.InRange(hits, 1_500, 2_500);
+
+            await stream.DisconnectAsync();
+            while (stream.Calls < 2) await Task.Delay(10, limit.Token);
+            Assert.Equal(2, (await provider.GetAsync()).Count);
+            Assert.False((await balancer.LeaseAsync(new DefaultHttpContext())).IsError);
+            await stream.SendAsync(ServiceFrames.Frame("192.0.2.9"), limit.Token);
+            await WaitForCount(provider, 3, limit.Token);
             await stream.SendAsync("event: denied\ndata: {}\n\n", limit.Token);
             await WaitForCount(provider, 0, limit.Token);
             Assert.IsType<ServicesAreEmptyError>(Assert.Single((await balancer.LeaseAsync(new DefaultHttpContext())).Errors));

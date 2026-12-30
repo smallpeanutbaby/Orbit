@@ -15,8 +15,8 @@ builder.Services.AddOcelot(builder.Configuration)
     .AddOrbitDiscovery(new OrbitServiceTarget("orders"));
 ```
 
-在配置文件中设置 `GlobalConfiguration.ServiceDiscoveryProvider.Type` 为 `OrbitDiscoveryProvider`，路由的 `ServiceName` 为 `orders`。构建宿主后调用 `await app.UseOcelot()`。将 `LoadBalancerOptions.Type` 设为 `OrbitWeighted` 可按实例权重分流。
+在配置文件中设置 `GlobalConfiguration.ServiceDiscoveryProvider.Type` 为 `OrbitDiscoveryProvider`，路由的 `ServiceName` 为 `orders`。构建宿主后调用 `await app.UseOcelot()`。将 `LoadBalancerOptions.Type` 设为 `OrbitWeighted` 可按实例权重分流。与 Orbit 断线时沿用最后的地址，撤销读取权限后清空。
 
-Set `GlobalConfiguration.ServiceDiscoveryProvider.Type` to `OrbitDiscoveryProvider` and the route's `ServiceName` to `orders`. Call `await app.UseOcelot()` after building the host. Set `LoadBalancerOptions.Type` to `OrbitWeighted` to split traffic by instance weight.
+Set `GlobalConfiguration.ServiceDiscoveryProvider.Type` to `OrbitDiscoveryProvider` and the route's `ServiceName` to `orders`. Call `await app.UseOcelot()` after building the host. Set `LoadBalancerOptions.Type` to `OrbitWeighted` to split traffic by instance weight. The gateway keeps the last addresses while disconnected from Orbit and clears them when read access is revoked.
 
 [中文接入指南](https://github.com/smallpeanutbaby/Orbit/blob/main/docs/gateways.md) · [English guide](https://github.com/smallpeanutbaby/Orbit/blob/main/docs/gateways.en.md) · [Example](https://github.com/smallpeanutbaby/Orbit/tree/main/examples/OcelotGateway)

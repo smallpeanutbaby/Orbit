@@ -10,6 +10,7 @@ internal sealed class OrbitDiscoveryProvider(OrbitServiceTarget target) : IServi
     private (Service Service, double Weight)[] _services = [];
 
     internal OrbitServiceTarget Target { get; } = target;
+    internal int Count => Volatile.Read(ref _services).Length;
     internal static IServiceDiscoveryProvider Empty { get; } = new NoDestinations();
 
     // 更换整批服务，避免转发线程看到同一快照的不完整状态。协议和路径只由网关路由指定。

@@ -10,7 +10,7 @@ using Yarp.ReverseProxy.Model;
 
 namespace Orbit.GatewayTests.Yarp;
 
-/// <summary>以真实 YARP 配置提供程序和内存 SSE 验证目标变更、路由隔离及断开保护。</summary>
+/// <summary>以真实 YARP 配置提供程序和内存 SSE 验证目标变更、路由隔离，以及断线与撤权的不同处理。</summary>
 public sealed class OrbitYarpTests
 {
     /// <summary>调用者必须明确指定服务。静态目标和非 HTTP(S) 协议在启动时拒绝。</summary>
@@ -85,6 +85,13 @@ public sealed class OrbitYarpTests
             // 只调整权重也要更新目标，权重策略从元数据读取新值。
             var weighted = await Publish(stream, source, ServiceFrames.Frame(("127.0.0.1", 2.5)), limit.Token);
             Assert.Equal("2.5", Assert.Single(weighted.Destinations!).Value.Metadata!["orbit.weight"]);
+
+            // 注册中心断线时不改动目标。重连后立即加入新实例，尚未重新注册的旧实例先保留。
+            await stream.DisconnectAsync();
+            while (stream.Calls < 2) await Task.Delay(10, limit.Token);
+            Assert.Same(weighted, Assert.Single(source.GetConfig().Clusters));
+            var recovered = await Publish(stream, source, ServiceFrames.Frame("192.0.2.9"), limit.Token);
+            Assert.Equal(new[] { "127.0.0.1:8080", "192.0.2.9:8080" }, recovered.Destinations!.Keys.Order(StringComparer.Ordinal));
             var denied = await Publish(stream, source, "event: denied\ndata: {}\n\n", limit.Token);
             Assert.Empty(denied.Destinations!);
         }

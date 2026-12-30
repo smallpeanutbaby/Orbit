@@ -9,10 +9,18 @@ namespace Orbit.GatewayTests;
 /// <summary>两个网关测试共享的内存 SSE 连接，测试主动发送完整快照并统计对注册中心的请求次数。</summary>
 internal sealed class ServiceFrames : HttpMessageHandler
 {
-    private readonly Pipe _pipe = new();
+    private volatile Pipe _pipe = new();
     private int _calls;
     internal int Calls => Volatile.Read(ref _calls);
     internal PipeWriter Writer => _pipe.Writer;
+
+    /// <summary>断开当前连接。之后写入的帧由下一条连接接收。</summary>
+    internal async Task DisconnectAsync()
+    {
+        var closed = _pipe;
+        _pipe = new Pipe();
+        await closed.Writer.CompleteAsync();
+    }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {

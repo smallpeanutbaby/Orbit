@@ -7,7 +7,6 @@ namespace Orbit.Client.Services;
 /// <remarks>首次选择时建立一条 SSE 订阅，之后只读内存。与 Orbit 断线时沿用最后收到的列表，读取权限被撤销时清空。</remarks>
 public sealed class ServiceSelector : IDisposable
 {
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
     private readonly OrbitClient _client;
     private readonly OrbitServiceTarget _target;
     private readonly long _cooldownMs;
@@ -38,7 +37,9 @@ public sealed class ServiceSelector : IDisposable
         ObjectDisposedException.ThrowIf(_stopping.IsCancellationRequested, this);
         // 不继承首个调用方的上下文，避免把一次请求的跟踪信息带入长期订阅。
         if (Interlocked.Exchange(ref _started, 1) == 0)
-            ThreadPool.UnsafeQueueUserWorkItem(static selector => _ = selector.RunAsync(), this, preferLocal: false);
+            ThreadPool.UnsafeQueueUserWorkItem(static selector => _ = selector._target.TrackAsync(selector._client,
+                endpoints => selector.Publish(new(endpoints, null)),
+                error => selector.Publish(selector._state with { Error = error }), ct: selector._stopping), this, preferLocal: false);
         if (!_ready.Task.IsCompleted) await _ready.Task.WaitAsync(ct).ConfigureAwait(false);
         var state = _state;
         if (state.Endpoints is not { Count: > 0 } endpoints)
@@ -68,39 +69,6 @@ public sealed class ServiceSelector : IDisposable
         _stop.Cancel();
         _ready.TrySetException(new ObjectDisposedException(nameof(ServiceSelector)));
         _ = _ready.Task.Exception;
-    }
-
-    private async Task RunAsync()
-    {
-        while (!_stopping.IsCancellationRequested)
-        {
-            try
-            {
-                await foreach (var update in _target.StreamAsync(_client, _stopping).ConfigureAwait(false))
-                {
-                    if (!update.IsStale) Publish(new(update.Value, null));
-                    else if (_state.Endpoints is null) await LoadSnapshotAsync().ConfigureAwait(false);
-                }
-            }
-            catch (Exception) when (_stopping.IsCancellationRequested) { return; }
-            catch (OrbitException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-                or HttpStatusCode.NotFound)
-            {
-                Publish(new([], ex));
-            }
-            catch (Exception ex)
-            {
-                Publish(_state with { Error = ex });
-            }
-            await Task.Delay(RetryDelay, _stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        }
-    }
-
-    // 进程启动时注册中心不可用，启用了离线快照的客户端仍可读到上次的列表。
-    private async Task LoadSnapshotAsync()
-    {
-        try { Publish(new((await _target.ReadAsync(_client, _stopping).ConfigureAwait(false)).Value, null)); }
-        catch (Exception ex) when (!_stopping.IsCancellationRequested) { Publish(new(null, ex)); }
     }
 
     private void Publish(State state)

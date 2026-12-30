@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using Orbit.Client;
@@ -83,6 +84,41 @@ public sealed class ServiceSelectorTests : IDisposable
             return false;
         }));
         Assert.Equal(HttpStatusCode.Forbidden, Assert.IsType<OrbitException>(error.InnerException).StatusCode);
+    }
+
+    /// <summary>注册中心停机后，租约过期会使首份列表缺少仍在运行的实例。宽限期内保留它们，重新出现后注销立即生效。</summary>
+    [Fact]
+    public async Task RetainsUnregisteredInstancesBrieflyAfterReconnect()
+    {
+        var lists = new ConcurrentQueue<string>();
+        var errors = new ConcurrentQueue<Exception>();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_limit.Token);
+        _server.Publish(("10.0.0.1", 1), ("10.0.0.2", 1), ("10.0.0.3", 1));
+        var tracking = _orders.TrackAsync(Connect(), list => lists.Enqueue(string.Join(' ', list
+            .Select(item => item.Address.Address.ToString()[^1]).Order())), errors.Enqueue, TimeSpan.FromSeconds(2), stop.Token);
+        await Until(() => Task.FromResult(lists.Contains("1 2 3")));
+        _server.Disconnect();
+        await Until(() => Task.FromResult(!errors.IsEmpty));
+        Assert.Single(lists);
+
+        // 恢复时只有实例 1 完成注册，随后实例 2 重新注册又正常注销，实例 3 一直没有回来。
+        _server.Publish(("10.0.0.1", 1));
+        _server.Reconnect();
+        await Until(() => Task.FromResult(lists.Count == 2));
+        _server.Publish(("10.0.0.1", 1), ("10.0.0.2", 1));
+        await Until(() => Task.FromResult(lists.Count == 3));
+        _server.Publish(("10.0.0.1", 1));
+        await Until(() => Task.FromResult(lists.Count == 5));
+        Assert.Equal(new[] { "1 2 3", "1 2 3", "1 2 3", "1 3", "1" }, lists);
+
+        _server.Deny();
+        await Until(() => Task.FromResult(lists.Last() == ""));
+        await stop.CancelAsync();
+        await tracking;
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            _ = _orders.TrackAsync(Connect(), _ => { }, reconnectGrace: TimeSpan.FromSeconds(-1));
+        });
     }
 
     /// <summary>从未取得列表时立即报告原因，不让请求一直等待。注册中心恢复后自动可用，空列表给出明确错误。</summary>

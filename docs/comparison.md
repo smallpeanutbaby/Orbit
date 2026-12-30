@@ -51,7 +51,7 @@
 | 精确订阅与重连 | 已实现 | [服务流](../src/Orbit/Http/Streaming/StreamEndpoints.cs)发送首次快照与后续变更，[SDK](../src/Orbit.Client/Http/EventStream.cs)在断线后退避重连。慢连接只保留最新快照，不能据此回放全部历史。 |
 | 模糊订阅 | 未实现 | [订阅目标](../src/Orbit.Domain/Streaming/StreamTarget.cs)按单个资源确定。缺少按服务名、组名模式接收服务新增或删除事件的接口。此处比较的是服务目录变化。 |
 | 订阅与发布诊断 | 部分 | [连接目录](../src/Orbit.Application/Streaming/SubscriptionFilter.cs)支持按应用、资源、分组与类型查询活动连接。缺少全体注册客户端清单、按客户端查询发布内容、由服务反查发布端及负责节点的完整视图。 |
-| 容灾与推空保护 | 部分 | [快照](../src/Orbit.Client/Snapshots/SnapshotStore.cs)可在网络异常时提供限时旧值。缺少人工切入本地应急路由、启动时预载缓存、忽略空推送和独立后台对账开关。SSE 断线会显式返回标记为过期的空列表。 |
+| 容灾与推空保护 | 部分 | [快照](../src/Orbit.Client/Snapshots/SnapshotStore.cs)可在网络异常时提供限时旧值。缺少人工切入本地应急路由、启动时预载缓存、忽略空推送和独立后台对账开关。SSE 断线会显式返回标记为过期的空列表，`ServiceSelector`、`HttpClient` 和两个网关适配包则沿用最后的地址。 |
 | 节点寻址与客户端指标 | 部分 | [传输层](../src/Orbit.Client/Http/OrbitTransport.cs)对固定地址列表进行集群校验与切换。缺动态地址服务器刷新、客户端订阅数及发现请求失败数等专用指标。 |
 | DNS 服务发现 | 未实现 | [发现接口](../src/Orbit/Http/Naming/ServiceEndpoints.cs)输出 HTTP 数据。没有内置 UDP/TCP 解析服务，也不能通过 A、AAAA、SRV 查询实例。 |
 

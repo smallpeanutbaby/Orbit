@@ -69,13 +69,28 @@ public sealed class OrbitServiceTarget
         }
     }
 
-    // 注册中心不可用时返回有效期内的本地快照。
-    internal async Task<ReadResult<IReadOnlyList<ServiceEndpoint>>> ReadAsync(OrbitClient client, CancellationToken ct)
+    /// <summary>持续跟踪可用实例，直到取消。用于需要在注册中心故障期间继续转发流量的网关和客户端。</summary>
+    /// <remarks>断线、限流或响应无效时不调用 <paramref name="publish"/>，调用方沿用上一份列表。读取权限被撤销时发布空列表。
+    /// 从未取得列表时，启用了离线快照的客户端会先发布有效期内的本地副本。回调依次执行，不应抛出异常。</remarks>
+    /// <param name="client">由调用方管理的客户端。</param>
+    /// <param name="publish">收到完整列表时调用，用新列表替换旧列表。</param>
+    /// <param name="report">订阅中断时报告原因，之后会自动重试。异常可能包含响应详情，不要直接写入日志。</param>
+    /// <param name="reconnectGrace">重连后保留尚未重新注册的原有实例的时长，默认 10 秒。</param>
+    /// <param name="ct">停止跟踪。</param>
+    public Task TrackAsync(OrbitClient client, Action<IReadOnlyList<ServiceEndpoint>> publish,
+        Action<Exception>? report = null, TimeSpan? reconnectGrace = null, CancellationToken ct = default)
     {
-        var result = await client.Services.ReadAsync(Service, NamespaceId, Group,
-            Zones.Count == 0 ? null : Zones, availableOnly: true, ct: ct).ConfigureAwait(false);
-        return new(Endpoints(result.Value), result.CapturedAt, result.IsStale);
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(publish);
+        var grace = reconnectGrace ?? TimeSpan.FromSeconds(10);
+        if (grace < TimeSpan.Zero || grace > TimeSpan.FromHours(1)) throw new ArgumentOutOfRangeException(nameof(reconnectGrace));
+        return new ServiceTracker(this, client, publish, report, grace).RunAsync(ct);
     }
+
+    // 注册中心不可用时返回有效期内的本地快照。
+    internal async Task<IReadOnlyList<ServiceEndpoint>> ReadAsync(OrbitClient client, CancellationToken ct) =>
+        Endpoints((await client.Services.ReadAsync(Service, NamespaceId, Group,
+            Zones.Count == 0 ? null : Zones, availableOnly: true, ct: ct).ConfigureAwait(false)).Value);
 
     private static string Validate(string value, string parameter)
     {

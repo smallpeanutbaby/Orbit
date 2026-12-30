@@ -27,7 +27,7 @@ node --test tests/*.test.cjs
 | 运行保障 | [operations.py](../tests/operations.py) | 精简概览、审计游标、探活切换、告警、退役、跨集群策略和跟踪 |
 | C# 接入 | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | 冷启动、重连、实例重建和保留用户编辑。暂停进程的测试依赖 POSIX 信号 |
 | 宿主接入 | [Extensions](../tests/Orbit.UnitTests/Extensions) · [hosting.py](../tests/hosting.py) | 正文格式、热更新、删除与错误正文、断网启动、随宿主注册和注销、按服务名调用与故障切换 |
-| NuGet 与网关 | [packages.py](../tests/packages.py) · [Orbit.GatewayTests](../tests/Orbit.GatewayTests) · [gateways.py](../tests/gateways.py) | 在仓库外只使用 NuGet 包编译示例，检查服务范围、真实转发、权重比例和断线摘除 |
+| NuGet 与网关 | [packages.py](../tests/packages.py) · [Orbit.GatewayTests](../tests/Orbit.GatewayTests) · [gateways.py](../tests/gateways.py) | 在仓库外只使用 NuGet 包编译示例，检查服务范围、真实转发、权重比例和断线期间持续转发 |
 
 单独运行时先构建 `dotnet build Orbit.slnx -c Release`。例如 `python3 tests/operations.py` 或 `dotnet test tests/Orbit.UnitTests -c Release --no-build --filter FullyQualifiedName~Configuration`。进程测试使用真实时钟，机器负载过高时先检查节点是否在超时预算内启动，避免通过放宽断言掩盖业务故障。
 

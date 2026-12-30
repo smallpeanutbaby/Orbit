@@ -15,7 +15,7 @@ builder.Services.AddReverseProxy().LoadFromMemory(
     .AddOrbitCluster("sales", new OrbitServiceTarget("orders"));
 ```
 
-在构建宿主后调用 `app.MapReverseProxy()`。首次快照前或断线时，集群不提供可转发的实例。将 `LoadBalancingPolicy` 设为 `OrbitWeighted` 可按实例权重分流。
-Call `app.MapReverseProxy()` after building the host. The cluster has no destinations until the initial snapshot arrives or while the subscription is disconnected. Set `LoadBalancingPolicy` to `OrbitWeighted` to split traffic by instance weight.
+在构建宿主后调用 `app.MapReverseProxy()`。首次快照前集群没有可转发的实例。与 Orbit 断线时沿用最后的地址，撤销读取权限后清空。将 `LoadBalancingPolicy` 设为 `OrbitWeighted` 可按实例权重分流。
+Call `app.MapReverseProxy()` after building the host. The cluster has no destinations until the initial snapshot arrives. It keeps the last addresses while disconnected from Orbit and clears them when read access is revoked. Set `LoadBalancingPolicy` to `OrbitWeighted` to split traffic by instance weight.
 
 [中文接入指南](https://github.com/smallpeanutbaby/Orbit/blob/main/docs/gateways.md) · [English guide](https://github.com/smallpeanutbaby/Orbit/blob/main/docs/gateways.en.md) · [Example](https://github.com/smallpeanutbaby/Orbit/tree/main/examples/YarpGateway)
