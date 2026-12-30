@@ -12,6 +12,8 @@ The server includes the console. After restarting, expand the desktop sidebar an
 
 Deleting a namespace now permanently removes its configuration history, recycle bin, and finished release requests, and keeps only audit entries. Export or back up anything you need first. Namespaces deleted before this update may still have old history, which the update does not clean up. To clear it, recreate the namespace with the same ID, confirm that nothing in it needs to be kept, and delete it again.
 
+In the new SDK, heartbeats, `StreamAsync`, and `SubscribeAsync` keep retrying after 408, 429, 499, and 5xx responses instead of throwing. If your alerts rely on that exception, check `IsStale` on service subscriptions and monitor server readiness instead. Applications that use offline snapshots should read configurations with `ReadAsync` instead of `GetAsync`, and read once before subscribing.
+
 ## Assess the scope of the upgrade
 
 | Current version | Changes to plan for |

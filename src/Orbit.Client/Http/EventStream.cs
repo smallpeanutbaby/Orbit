@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 
 namespace Orbit.Client.Http;
 
-/// <summary>使用 .NET 的 SSE 解析器消费无限响应。断线按退避重新连接，协议和授权错误立即上报。</summary>
+/// <summary>使用 .NET 的 SSE 解析器消费无限响应。断线、限流和服务端错误按退避重新连接，协议和授权错误立即上报。</summary>
 internal static class EventStream
 {
     internal static async IAsyncEnumerable<T?> Read<T>(OrbitTransport transport, string path, string kind,
@@ -29,7 +29,7 @@ internal static class EventStream
                         throw;
                     }
                     catch (Exception ex) when (!ct.IsCancellationRequested &&
-                        (OrbitTransport.IsTransient(ex) || ex is IOException)) { break; }
+                        (OrbitTransport.IsRetryable(ex) || ex is IOException)) { break; }
                     ct.ThrowIfCancellationRequested();
                     delay = 250;
                     yield return events.Current;

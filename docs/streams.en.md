@@ -51,28 +51,29 @@ await foreach (var state in orbit.Services.StreamAsync("orders", zones: ["east"]
 
 ```csharp
 var key = new ConfigKey("checkout");
-await foreach (var change in orbit.Configs.StreamAsync(key, ct))
+
+async Task ReloadAsync()
 {
-    if (change.Deleted)
-    {
-        Console.WriteLine("Missing configuration. Applying the default policy.");
-        continue;
-    }
     try
     {
-        var current = await orbit.Configs.GetAsync(key, ct);
-        Console.WriteLine($"Read revision {current.Revision}");
+        var current = await orbit.Configs.ReadAsync(key, ct);
+        Console.WriteLine($"Revision {current.Value.Revision}, stale: {current.IsStale}");
     }
     catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
     {
-        Console.WriteLine("Configuration was deleted after notification.");
+        Console.WriteLine("Missing configuration. Applying the default policy.");
     }
 }
+
+// No notification arrives until the stream connects, so read once first. With offline snapshots, this also starts from the old version during an outage.
+await ReloadAsync();
+await foreach (var change in orbit.Configs.StreamAsync(key, ct))
+    await ReloadAsync();
 ```
 
 - `Services.StreamAsync` defaults to `availableOnly=true`. It delivers only healthy, enabled instances with positive weights. On disconnection, it emits one empty list with `IsStale=true`. After reconnecting, it emits the current routing table. If your application allows stale data during an outage, explicitly call `ReadAsync` with caching enabled and check the timestamp.
-- `Configs.StreamAsync` delivers revision notifications. A disconnect does not generate a deletion event. After reconnecting, the client compares the incoming revision to the last observed revision. Rolling back a canary can decrease the number. The application handles content validation, switching versions, retries, and fallback.
-- The SDK uses `ResponseHeadersRead` for long-lived responses and applies `HttpClient.Timeout` while establishing the connection. It selects an entry node again and reconnects with jittered backoff if a frame takes more than 18 seconds to arrive, it reaches EOF, the network fails temporarily, or it receives 502, 503, or 504. Every new connection checks `expectedClusterId` when supplied. Access denial or a malformed response ends enumeration.
+- `Configs.StreamAsync` delivers revision notifications. A disconnect does not generate a deletion event. After reconnecting, the client compares the incoming revision to the last observed revision. Rolling back a canary can decrease the number. Notifications carry no content. Reading with `ReadAsync` updates the [offline snapshot](client.en.md), while `GetAsync` does not. The application handles content validation, switching versions, retries, and fallback.
+- The SDK uses `ResponseHeadersRead` for long-lived responses and applies `HttpClient.Timeout` while establishing the connection. It selects an entry node again and reconnects with jittered backoff if a frame takes more than 18 seconds to arrive, it reaches EOF, the network fails temporarily, or it receives 408, 429, 499, or any 5xx. Every new connection checks `expectedClusterId` when supplied. Access denial, any other 4xx, or a malformed response ends enumeration.
 - The server keeps only the latest pending view for each connection. It can coalesce changes and does not replay individual historical events on reconnect. Use the audit log and configuration history when you need records of each change.
 
 ## Endpoints and permissions

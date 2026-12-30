@@ -133,6 +133,63 @@ public sealed class SnapshotTests : IDisposable
         await Assert.ThrowsAsync<OrbitException>(() => api.ReadAsync(Config));
     }
 
+    /// <summary>首次通知只报告当前版本。与本地副本一致时保留，已更新或删除时作废，断网后不能读到已知的旧值。</summary>
+    [Theory]
+    [InlineData(true, 5)]
+    [InlineData(true, 6)]
+    [InlineData(true, 0)]
+    [InlineData(false, 5)]
+    [InlineData(false, 6)]
+    [InlineData(false, 0)]
+    public async Task NotificationKeepsOnlyTheMatchingSnapshot(bool stream, long revision)
+    {
+        var change = $$"""{"namespaceId":"public","group":"DEFAULT_GROUP","key":"config","revision":{{revision}},"deleted":{{(revision == 0 ? "true" : "false")}}}""";
+        var online = true;
+        using var http = new HttpClient(new RoutedHandler(path => !online ? null : path switch
+        {
+            "/api/v1/identity" => (Identity, "application/json"),
+            "/api/v1/configs" => (Content, "application/json"),
+            "/api/v1/configs/watch" => ($$"""{"changes":[{{change}}]}""", "application/json"),
+            _ => ($"event: config\ndata: {change}\n\n", "text/event-stream")
+        }));
+        var api = new OrbitClient(http, Nodes, expectedClusterId: "alpha",
+            snapshots: new(_directory.FullName, _key, TimeSpan.FromMinutes(1))).Configs;
+        var fresh = await api.ReadAsync(Config);
+        if (stream)
+        {
+            await using var iter = api.StreamAsync(Config).GetAsyncEnumerator();
+            Assert.True(await iter.MoveNextAsync());
+            Assert.Equal(revision, iter.Current.Revision);
+        }
+        else Assert.Equal(revision, Assert.Single(await api.WatchAsync([new(Config, 0)])).Revision);
+
+        online = false;
+        if (revision == fresh.Value.Revision)
+        {
+            var cached = await api.ReadAsync(Config);
+            Assert.True(cached.IsStale);
+            Assert.Equal(fresh.Value, cached.Value);
+            Assert.Equal(fresh.CapturedAt, cached.CapturedAt);
+        }
+        else
+        {
+            Assert.Empty(_directory.GetFiles());
+            await Assert.ThrowsAsync<OrbitException>(() => api.ReadAsync(Config));
+        }
+    }
+
+    // 按路径返回正文和媒体类型，返回 null 表示服务端不可用。
+    private sealed class RoutedHandler(Func<string, (string Body, string Type)?> route) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(route(request.RequestUri!.AbsolutePath) is not { } reply
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(reply.Body, Encoding.UTF8, reply.Type)
+                });
+    }
+
     /// <summary>服务发现按查询维度隔离，不能将其他可用区的实例当成本地实例。</summary>
     [Fact]
     public async Task DiscoveryScopeIncludesZone()
