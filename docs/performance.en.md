@@ -122,7 +122,7 @@ Previously, when the SQLite write lock was busy, the driver held a thread and re
 
 Previously on MySQL, the removal of expired instances and a heartbeat at the same moment occasionally waited for each other. MySQL rolled one of them back, and the heartbeat returned 503. This happened even when no instance had expired, because the cleanup also locked the live instance with the oldest heartbeat. It occurred 4 times in one run with 5000 instances. Now both [take locks in the same order](architecture.en.md#transactions-locks-and-health).
 
-In the stress test, 5 nodes each ran the cleanup every 300 milliseconds, 20 times as often as by default, while 48 instances sent heartbeats continuously. Before the change, up to 6 deadlocks occurred within 5 seconds. After it, all 8654 heartbeats in 40 seconds succeeded without a deadlock.
+In the stress test, 5 nodes each ran the cleanup every 300 milliseconds, 20 times as often as by default, while 48 instances sent heartbeats continuously. Before the change, up to 7 deadlocks occurred within 5 seconds. After it, all 8654 heartbeats in 40 seconds succeeded without a deadlock.
 
 ### Index use for fixed-length keys
 
