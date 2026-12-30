@@ -38,7 +38,9 @@
 
 ## 官网
 
-首页源码在 [site](site)，文档页由 `docs` 中的指南生成。主分支更新后，[发布流程](.github/workflows/pages.yml)自动部署到 GitHub Pages。
+首页源码在 [site](site)，文档页由 `docs` 中的指南生成。仓库公开时，主分支更新后由[发布流程](.github/workflows/pages.yml)自动部署到 GitHub Pages。仓库私有时，该流程只检查能否生成，不部署。
+
+首次上线先公开仓库，再在 **Settings → Pages** 把 Source 选为 **GitHub Actions**，然后在 Actions 中手动运行一次 Website 流程。
 
 ```bash
 cd site
@@ -47,8 +49,8 @@ npm run build
 python3 -m http.server 8080 -d dist
 ```
 
-- **官网对所有人公开，仓库私有时也一样。** 公开哪些指南由 [build.mjs](site/build.mjs) 的 `groups` 决定，新指南加入清单后才会发布。
-- 仓库私有时，指向源码的链接在官网上只保留文字。仓库公开后，下一次部署会自动恢复这些链接。
+- **官网对所有人公开。** 公开哪些指南由 [build.mjs](site/build.mjs) 的 `groups` 决定，新指南加入清单后才会发布。
+- 本地生成的页面默认不含仓库链接，指向源码的链接只保留文字。设置 `REPOSITORY_URL` 可以预览部署后的链接。
 - 站内链接、图片或标题锚点失效时，构建会失败并列出位置。
 - 首页图标取自控制台的 `index.html`。首页截图在 `site/images`，中英文各一套，使用深色主题、1440×900 窗口和 2 倍缩放。控制台界面变化后重新截图，并核对 [home.mjs](site/home.mjs) 中 `shots` 记录的高亮位置。
 

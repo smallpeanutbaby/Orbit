@@ -1,5 +1,5 @@
 name: Website
-# 合并前只检查能否生成，主分支更新后才发布到 GitHub Pages。
+# 合并前和仓库私有时只检查能否生成。仓库公开后，主分支更新才发布到 GitHub Pages。
 on:
   push:
     branches: [main]
@@ -33,7 +33,7 @@ jobs:
           node-version: '22'
       - name: Read the Pages address
         id: pages
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && !github.event.repository.private
         uses: actions/configure-pages@v6
       - name: Build the site and check its links
         working-directory: site
@@ -45,11 +45,11 @@ jobs:
           npm ci --ignore-scripts
           npm run build
       - uses: actions/upload-pages-artifact@v5
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && !github.event.repository.private
         with:
           path: site/dist
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
