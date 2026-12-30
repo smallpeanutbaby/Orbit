@@ -76,6 +76,12 @@ internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseSto
     }
 
     /// <inheritdoc />
+    public async Task<List<ConfigRelease>> Active(string ns) =>
+        (await context.Query<ReleaseRow>(Projection + """
+            ,content,digest FROM orbit_releases WHERE cluster_id=@cluster AND ns=@ns AND state='canary'
+            """, new { cluster = context.Cluster, ns })).Select(row => row.Map(context)).ToList();
+
+    /// <inheritdoc />
     public async Task<List<Canary>> Canaries(ConfigKey[] keys)
     {
         var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();

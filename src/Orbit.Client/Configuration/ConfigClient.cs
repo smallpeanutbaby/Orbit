@@ -24,20 +24,23 @@ public sealed class ConfigClient
 
     private string ReadPath(ConfigKey key) => key.Query(ApiRoute.Configs, clientId: _clientId, labels: _labels.Text);
 
-    /// <summary>读取当前配置。键不存在时抛出状态码为 404 的 <see cref="OrbitException"/>。</summary>
+    /// <summary>
+    /// 读取当前配置。键不存在时抛出状态码为 404 的 <see cref="OrbitException"/>。
+    /// 所有节点都连不上数据库时返回服务端保留的副本，此时 <see cref="ConfigSnapshot.CapturedAt"/> 不为空。
+    /// </summary>
     public async Task<ConfigSnapshot> GetAsync(ConfigKey key, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(key);
-        var snapshot = await _transport.GetAsync<ConfigSnapshot>(ReadPath(key), ct).ConfigureAwait(false);
+        var (snapshot, capturedAt) = await _transport.GetCurrentOrCopyAsync<ConfigSnapshot>(ReadPath(key), ct).ConfigureAwait(false);
         snapshot.Verify(key);
-        return snapshot;
+        return snapshot with { CapturedAt = capturedAt };
     }
 
-    /// <summary>优先读取远端。已启用本地快照且远端暂时不可用时，返回标有 IsStale 的旧版本。</summary>
+    /// <summary>优先读取远端。取得的是服务端副本，或远端不可用而使用本地快照时，结果标有 IsStale。</summary>
     public Task<ReadResult<ConfigSnapshot>> ReadAsync(ConfigKey key, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return _transport.ReadAsync(ReadPath(key), () => GetAsync(key, ct), ct);
+        return _transport.ReadAsync(ReadPath(key), () => GetAsync(key, ct), ct, snapshot => snapshot.CapturedAt);
     }
 
     /// <summary>发布配置并直接返回本次提交的快照，无需再次读取来推断版本。</summary>

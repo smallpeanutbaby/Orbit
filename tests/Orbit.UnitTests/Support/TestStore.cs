@@ -112,6 +112,10 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
     }
 
     public Task<ConfigVersion?> Config(ConfigKey key) => Task.FromResult(Versions.GetValueOrDefault(key));
+    public Task<List<ConfigVersion>> Configs(ConfigKey[] keys) =>
+        Task.FromResult(keys.Where(Versions.ContainsKey).Select(key => Versions[key]).ToList());
+    public Task<List<string>> ConfigNamespaces() => Task.FromResult(Versions.Keys.Select(key => key.NamespaceId).Distinct().ToList());
+    public bool IsUnavailable(Exception error) => false;
     public Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys) =>
         Task.FromResult(keys.Where(Versions.ContainsKey).ToDictionary(k => k, k => Versions[k].Revision));
 

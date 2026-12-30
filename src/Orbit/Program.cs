@@ -76,6 +76,8 @@ app.UseAuthentication();
 app.UseMiddleware<ScopeMiddleware>();
 
 app.MapGet("/health", Readiness.Check).WithMetadata(new PublicOperation());
+app.MapGet("/health/live", Readiness.Live).WithMetadata(new PublicOperation());
+app.MapGet("/health/read", Readiness.CheckReads).WithMetadata(new PublicOperation());
 // 所有业务路由在一个版本前缀下注册，健康检查保持独立。
 var api = app.MapGroup("/api/v1");
 api.MapAccounts(settings.Access);

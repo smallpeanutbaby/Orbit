@@ -103,6 +103,11 @@ internal sealed class SqlSession : IWriteSession
     /// <inheritdoc />
     public Task<ConfigVersion?> Config(ConfigKey key) => _configs.Current(key);
 
+    /// <inheritdoc />
+    public Task<List<ConfigVersion>> Configs(ConfigKey[] keys) => _configs.Current(keys);
+
+    /// <inheritdoc />
+    public Task<List<string>> ConfigNamespaces() => _configs.Namespaces();
 
     /// <inheritdoc />
     public Task<List<ConfigVersion>> History(ConfigKey key) => _configs.History(key);

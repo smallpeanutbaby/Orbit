@@ -46,7 +46,8 @@ internal sealed class ScopeMiddleware(RequestDelegate next, ServerOptions option
         {
             var header = values.ToString();
             return header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                ? await auth.Token(header[7..], false, ctx.RequestAborted) : null;
+                ? await auth.Token(header[7..], false, ctx.RequestAborted,
+                    ctx.GetEndpoint()?.Metadata.GetMetadata<OutageOperation>() is not null) : null;
         }
         var identity = await auth.Session(ctx);
         if (identity is not null && !HttpMethods.IsGet(request.Method) && request.Headers["X-Orbit"] != "console")

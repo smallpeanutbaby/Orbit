@@ -20,13 +20,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
             if (canary is null || !canary.Matches(reader, stable.Revision)) return stable;
             var active = await db.Releases.Find(key.NamespaceId, canary.Id)
                 ?? throw new InvalidDataException("缺少生效中的申请。");
-            return stable with
-            {
-                Format = active.Change.Format,
-                Content = active.Change.Content ?? throw new InvalidDataException("灰度申请缺少正文。"),
-                Revision = canary.Revision,
-                ModifiedAt = active.UpdatedAt
-            };
+            return active.Replace(stable);
         }, cancel);
 
     /// <summary>读取尚可恢复的正文，包括已经删除的配置的历史版本。</summary>

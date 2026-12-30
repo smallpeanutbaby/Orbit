@@ -26,6 +26,18 @@ public sealed record ConfigRelease(long Id, Change Change, int Percentage, strin
         return new(0, change, share, "pending", author, null, now, now, targets);
     }
 
+    /// <summary>监听和读取用于判断是否命中的元数据，不含正文。</summary>
+    public Canary ToCanary() => new(Change.Key, Id, Percentage, Change.ExpectedRevision ?? 0, Targets);
+
+    /// <summary>命中灰度的客户端读到的版本。修订号使用灰度游标，与监听返回的一致。</summary>
+    public ConfigVersion Replace(ConfigVersion stable) => stable with
+    {
+        Format = Change.Format,
+        Content = Change.Content ?? throw new InvalidDataException("灰度申请缺少正文。"),
+        Revision = ToCanary().Revision,
+        ModifiedAt = UpdatedAt
+    };
+
     /// <summary>审核和放量需要独立于作者的身份。撤销灰度只移除候选版本，稳定版本无需回写。</summary>
     public ConfigRelease Decide(string action, string actor, long now)
     {

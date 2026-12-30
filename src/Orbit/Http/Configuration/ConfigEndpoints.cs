@@ -1,5 +1,8 @@
+using System.Globalization;
 using Orbit.Application.Configuration;
+using Orbit.Application.Operations;
 using Orbit.Domain.Configuration;
+using Orbit.Application.Outage;
 using Orbit.Application.Streaming;
 using Orbit.Domain.Streaming;
 using Orbit.Http.Streaming;
@@ -12,7 +15,7 @@ internal static class ConfigEndpoints
     internal static void MapConfigs(this RouteGroupBuilder api)
     {
         var configs = api.MapGroup("/configs");
-        configs.MapGet("", Get);
+        configs.MapGet("", Get).WithMetadata(new OutageOperation());
         configs.MapPut("", Publish);
         configs.MapDelete("", Delete);
         configs.MapGet("/history", History);
@@ -22,11 +25,20 @@ internal static class ConfigEndpoints
         configs.MapReleases();
     }
 
-    private static async Task<IResult> Get(HttpRequest request, ConfigurationCenter center, CancellationToken ct)
+    private static async Task<IResult> Get(HttpRequest request, ConfigurationCenter center, OutageMirror mirror,
+        RuntimeMetrics metrics, CancellationToken ct)
     {
         var key = ConfigAddress.FromQuery(request);
         request.Demand(key);
-        return Results.Ok(await center.Get(request.Scope(), key, ct, request.Reader()));
+        var (scope, reader) = (request.Scope(), request.Reader());
+        var result = await mirror.Config(scope, key, reader, limit => center.Get(scope, key, limit, reader), ct);
+        if (result.CapturedAt is { } time)
+        {
+            // 告知客户端这是数据库中断前的内容，并说明截止时间。
+            request.HttpContext.Response.Headers["X-Orbit-Captured-At"] = time.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
+            metrics.Count("outage_reads");
+        }
+        return Results.Ok(result.Value);
     }
 
     private static async Task<IResult> Publish(HttpRequest request, ConfigurationCenter center, CancellationToken ct)

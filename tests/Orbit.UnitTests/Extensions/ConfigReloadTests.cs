@@ -144,6 +144,22 @@ public sealed class ConfigReloadTests
         Assert.Equal(1, _server.Streams);
     }
 
+    /// <summary>服务端数据库中断时可以用副本启动。运行中不会被副本替换，恢复后重新读取。</summary>
+    [Fact]
+    public async Task ServerCopiesStartTheAppButDoNotReplaceItsValues()
+    {
+        _server.Set("json", """{"Size":1}""", 5);
+        _server.Copied = true;
+        using var config = Build();
+        Assert.Equal("1", config["Size"]);
+        Assert.Contains(_log.Lines, line => line.Contains("副本"));
+        await Until(() => _server.Reads >= 2);
+        _server.Set("json", """{"Size":2}""", 6);
+        Assert.Equal("1", config["Size"]);
+        _server.Copied = false;
+        await Until(() => config["Size"] == "2");
+    }
+
     /// <summary>订阅首帧会作废本地快照，读取后应重新写入，使下次断网重启仍可用。</summary>
     [Fact]
     public async Task RestartsFromSnapshotWhileOffline()
@@ -159,7 +175,7 @@ public sealed class ConfigReloadTests
             _server.Offline = true;
             using var config = Build(snapshots: options);
             Assert.Equal("1", config["Size"]);
-            Assert.Contains(_log.Lines, line => line.Contains("本地快照"));
+            Assert.Contains(_log.Lines, line => line.Contains("副本"));
             _server.Set("json", """{"Size":2}""", 6);
             _server.Offline = false;
             await Until(() => config["Size"] == "2");

@@ -9,6 +9,12 @@ public interface IConfigQueries
     /// <summary>只查当前版本，未发布或已删除时返回 null。</summary>
     Task<ConfigVersion?> Config(ConfigKey key);
 
+    /// <summary>批量读取正式版，未发布或已删除的键不出现在结果中。</summary>
+    Task<List<ConfigVersion>> Configs(ConfigKey[] keys);
+
+    /// <summary>列出存在正式版配置的命名空间。</summary>
+    Task<List<string>> ConfigNamespaces();
+
     /// <summary>概览仅取当前配置元数据，不载入配置正文。</summary>
     Task<List<ConfigMetadata>> ConfigMetadata(string ns);
 

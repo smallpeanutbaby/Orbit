@@ -75,6 +75,9 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     public Task<T> Read<T>(string cluster, Func<IReadSession, Task<T>> query, CancellationToken cancel) =>
         Run(cluster, false, null, query, cancel);
 
+    /// <inheritdoc />
+    public bool IsUnavailable(Exception error) => error is DbException;
+
     /// <summary>
     /// 在同一事务中执行变更与审计。guard 为命名空间名时串行化该空间的写入，
     /// 空串用于节点管理，null 用于只需锁定目标实例的心跳。

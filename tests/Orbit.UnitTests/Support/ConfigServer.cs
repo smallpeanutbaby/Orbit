@@ -16,6 +16,8 @@ internal sealed class ConfigServer(string key = "orders") : HttpMessageHandler
     internal ConcurrentQueue<RecordedRequest> Calls { get; } = [];
     internal volatile HttpStatusCode Status = HttpStatusCode.OK;
     internal volatile bool Offline;
+    /// <summary>读取由服务端副本响应，推送不受影响。</summary>
+    internal volatile bool Copied;
     internal int Reads => Calls.Count(call => call.Uri.AbsolutePath == "/api/v1/configs");
     internal int Streams => Calls.Count(call => call.Uri.AbsolutePath == "/api/v1/configs/stream");
 
@@ -55,13 +57,19 @@ internal sealed class ConfigServer(string key = "orders") : HttpMessageHandler
         {
             "/api/v1/identity" => Json(new { clusterId = "test", nodeId = "one", version = "test" }),
             "/api/v1/configs/stream" => Stream(current?.Revision ?? 0),
-            _ when current is { } value => Json(new
+            _ when current is { } value => Mark(Json(new
             {
                 namespaceId = "public", group = "DEFAULT_GROUP", key,
                 format = value.Format, content = value.Content, revision = value.Revision, modifiedAt = 1
-            }),
+            })),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") }
         });
+    }
+
+    private HttpResponseMessage Mark(HttpResponseMessage response)
+    {
+        if (Copied) response.Headers.Add("X-Orbit-Captured-At", "1767225600000");
+        return response;
     }
 
     private HttpResponseMessage Stream(long revision)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.ExceptionServices;
@@ -9,6 +10,8 @@ namespace Orbit.Client.Http;
 internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints, string? token,
     string? expectedClusterId, SnapshotOptions? snapshots)
 {
+    // 服务端用内存副本响应时携带，值为副本最后一次与数据库核对的 Unix 毫秒时间。
+    private const string CapturedAtHeader = "X-Orbit-Captured-At";
     private readonly HttpClient _http = http ?? throw new ArgumentNullException(nameof(http));
     private readonly Uri[] _nodes = Validate(endpoints);
     private readonly AuthenticationHeaderValue? _auth = string.IsNullOrEmpty(token)
@@ -33,16 +36,48 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
     internal Task<T> GetAsync<T>(string path, CancellationToken ct) =>
         ExecuteAsync(HttpMethod.Get, path, null, JsonProtocol.Decode<T>, ct);
 
+    /// <summary>读取数据库中断时仍能响应的接口，同时返回副本的时间。取自数据库时为空。</summary>
+    internal async Task<(T Value, DateTimeOffset? CapturedAt)> GetCurrentOrCopyAsync<T>(string path, CancellationToken ct)
+    {
+        var best = await GetOnceAsync<T>(path, ct).ConfigureAwait(false);
+        // 可能只有这个节点连不上数据库。其他节点能取得当前值时不使用副本。
+        for (var other = 1; best.CapturedAt is not null && other < _nodes.Length; other++)
+        {
+            PreferNext();
+            try
+            {
+                var next = await GetOnceAsync<T>(path, ct).ConfigureAwait(false);
+                if (next.CapturedAt is null || next.CapturedAt > best.CapturedAt) best = next;
+            }
+            // 其余节点都已尝试过。
+            catch (Exception ex) when (!ct.IsCancellationRequested && IsRetryable(ex)) { break; }
+        }
+        return best;
+    }
+
+    private async Task<(T Value, DateTimeOffset? CapturedAt)> GetOnceAsync<T>(string path, CancellationToken ct)
+    {
+        using var response = await SendRequest(HttpMethod.Get, path, null, stream: false, ct).ConfigureAwait(false);
+        return (JsonProtocol.Decode<T>(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false)), CapturedAt(response));
+    }
+
+    private static DateTimeOffset? CapturedAt(HttpResponseMessage response) =>
+        response.Headers.TryGetValues(CapturedAtHeader, out var values) &&
+        long.TryParse(values.First(), NumberStyles.None, CultureInfo.InvariantCulture, out var milliseconds) &&
+        milliseconds <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+            ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds) : null;
+
     internal Task<T> SendAsync<T>(HttpMethod method, string path, object payload, CancellationToken ct) =>
         ExecuteAsync(method, path, JsonProtocol.Encode(payload), JsonProtocol.Decode<T>, ct);
 
     // 离线数据只能由带来源标志的显式读取接口返回，普通读取始终走网络。
-    internal async Task<ReadResult<T>> ReadAsync<T>(string path, Func<Task<T>> fetch, CancellationToken ct)
+    internal async Task<ReadResult<T>> ReadAsync<T>(string path, Func<Task<T>> fetch, CancellationToken ct,
+        Func<T, DateTimeOffset?>? capturedAt = null)
     {
         if (_snapshots is not null)
-            return await _snapshots.ReadAsync(path, fetch, ct).ConfigureAwait(false);
+            return await _snapshots.ReadAsync(path, fetch, ct, capturedAt).ConfigureAwait(false);
         var value = await fetch().ConfigureAwait(false);
-        return new(value, DateTimeOffset.UtcNow, false);
+        return capturedAt?.Invoke(value) is { } time ? new(value, time, true) : new(value, DateTimeOffset.UtcNow, false);
     }
 
     internal void Invalidate(string path) => _snapshots?.Invalidate(path);

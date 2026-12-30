@@ -139,6 +139,8 @@ const orbitEnglishProblems = Object.freeze({
 
   // 命名空间、集群与节点告警
   "节点续约失败，请检查数据库连接": "Node lease renewal failed. Check the database connection.",
+  "数据库暂不可用，配置读取使用内存副本": "The database is unavailable. Configuration reads are served from the in-memory copy.",
+  "数据库暂不可用，没有可用的内存副本": "The database is unavailable and there is no in-memory copy to serve.",
   "备份失败，保留上次完整快照": "Backup failed. The last complete snapshot is still available.",
   "无法读取或写回探活状态": "Failed to read or update health check status.",
   "服务端集群不存在。": "Server cluster not found.",

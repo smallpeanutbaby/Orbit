@@ -34,7 +34,7 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
         {
             var result = await source.Client.Configs.ReadAsync(source.Key, ct).ConfigureAwait(false);
             if (result.IsStale)
-                source.Logger.LogWarning("Orbit 不可用，配置 {Key} 使用 {CapturedAt:O} 的本地快照", source.Key, result.CapturedAt);
+                source.Logger.LogWarning("Orbit 不可用，配置 {Key} 使用 {CapturedAt:O} 的副本", source.Key, result.CapturedAt);
             Apply(result.Value);
         }
         catch (Exception ex) when (source.Optional && IsMissing(ex))
@@ -101,7 +101,10 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
             // 必须在持有锁时判断。两项配置同时发布时，另一项可能在本项校验期间生效。
             if (retry && !_rejected) return false;
             // 收到通知时 SDK 可能已作废本地快照。修订号没有变化也要读取，才能为下次启动留下最新快照。
-            var current = (await source.Client.Configs.ReadAsync(source.Key, ct).ConfigureAwait(false)).Value;
+            var result = await source.Client.Configs.ReadAsync(source.Key, ct).ConfigureAwait(false);
+            // 故障期间的副本可能比正在使用的值更旧，保留当前值，恢复后重新读取。
+            if (result.IsStale && _revision != 0) throw new TimeoutException("暂时只能读到旧副本。");
+            var current = result.Value;
             if (current.Revision == _revision && !retry) return false;
             _rejected = false;
             try { Apply(current); }
