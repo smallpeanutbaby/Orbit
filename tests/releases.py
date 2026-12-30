@@ -9,6 +9,7 @@ from pathlib import Path
 import secrets
 import sqlite3
 import tempfile
+import time
 import unittest
 from urllib.parse import urlencode
 from urllib.request import build_opener, ProxyHandler, Request
@@ -152,6 +153,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.peer.get(CONFIGS, self.key), stable)
         self.primary.stop()
         self.peer.stop()
+        if os.name == "nt":
+            # Windows 上只能强制结束进程，更换密钥前须等节点记录超时。
+            time.sleep(3.5)
         self.primary.start(Orbit__ConfigKeys=new_key() + "," + keys)
         self.assertEqual(self.decide(addressed, "promote")["status"], "published")
         self.assertEqual(self.primary.get(CONFIGS, self.key)["content"], "violet")

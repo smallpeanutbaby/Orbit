@@ -129,9 +129,9 @@ jobs:
           python3 tests/soak.py
 
   sdks:
-    runs-on: ubuntu-latest
+    # 使用各 SDK 承诺支持的最低版本。更新的系统镜像不再提供 Python 3.9。
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # 使用各 SDK 承诺支持的最低版本。
     steps:
       - uses: actions/checkout@v4
         with:
