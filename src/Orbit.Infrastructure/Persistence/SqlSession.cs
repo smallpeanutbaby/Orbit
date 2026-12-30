@@ -41,6 +41,7 @@ internal sealed class SqlSession : IWriteSession
 
     private readonly SqlSessionContext _context;
     private readonly InstanceRepository _instances;
+    private readonly ServiceRepository _services;
     private readonly ConfigRepository _configs;
     private readonly QuotaRepository _quotas;
     private readonly NodeRepository _nodes;
@@ -63,6 +64,7 @@ internal sealed class SqlSession : IWriteSession
         Now = now;
         Lease = lease;
         _instances = new(context);
+        _services = new(context);
         _configs = new(context);
         _quotas = new(context);
         ReleaseCommands = new ReleaseRepository(context);
@@ -84,6 +86,16 @@ internal sealed class SqlSession : IWriteSession
 
     /// <inheritdoc />
     public Task<ServicePage> Services(ServiceFilter filter) => _instances.Services(filter, ExpiryCutoff);
+
+    /// <inheritdoc />
+    public Task<List<ServiceSettings>> ServiceSettings(string ns, string? group = null, string[]? services = null) =>
+        _services.List(ns, group, services);
+
+    /// <inheritdoc />
+    public Task SaveServiceSettings(ServiceSettings settings) => _services.Save(settings);
+
+    /// <inheritdoc />
+    public Task<bool> RemoveServiceSettings(ServiceKey service) => _services.Remove(service);
 
     /// <inheritdoc />
     public Task<Instance?> Host(InstanceKey key) => _instances.Find(key);

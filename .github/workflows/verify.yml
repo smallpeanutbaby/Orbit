@@ -103,6 +103,7 @@ jobs:
           python3 tests/cluster.py
           python3 tests/identity.py
           python3 tests/releases.py
+          python3 tests/services.py
           python3 tests/operations.py
           python3 tests/applications.py
           python3 tests/quota.py
@@ -118,6 +119,7 @@ jobs:
           python3 tests/cluster.py
           python3 tests/identity.py
           python3 tests/releases.py
+          python3 tests/services.py
           python3 tests/operations.py
           python3 tests/applications.py
           python3 tests/quota.py

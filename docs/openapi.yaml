@@ -24,6 +24,35 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /health/live:
+    get:
+      operationId: getLiveness
+      tags: [运维]
+      summary: 检查进程是否存活
+      description: 进程能响应 HTTP 就返回 200，不检查数据库。用于判断是否需要重启容器。
+      security: []
+      responses:
+        '200':
+          description: 进程正在运行。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Health'}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /health/read:
+    get:
+      operationId: getReadHealth
+      tags: [运维]
+      summary: 检查能否读取配置
+      description: 节点就绪，或数据库不可用但本节点仍有可用的配置副本时返回 200。用于只转发读请求的负载均衡。
+      security: []
+      responses:
+        '200':
+          description: 可以读取配置。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Health'}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/session:
     post:
       operationId: login
@@ -195,6 +224,34 @@ paths:
         '415': {$ref: '#/components/responses/Unsupported'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/instances/batch:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    post:
+      operationId: changeInstances
+      tags: [实例]
+      summary: 批量管理实例
+      description: 在一个事务内注册、更新或注销 1 到 100 个实例，须属于同一命名空间。任何一项失败时全部不生效，提示会指出是第几项。注销已经不存在的实例不算错误。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/InstanceBatch'}}
+      responses:
+        '200':
+          description: 整批已生效。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/InstanceBatchResult'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/services:
     parameters:
       - {$ref: '#/components/parameters/Cluster'}
@@ -243,7 +300,7 @@ paths:
         - name: availableOnly
           in: query
           required: false
-          description: 为 true 时只返回健康、启用且权重大于零的实例。
+          description: 为 true 时只返回健康、启用且权重大于零的实例。保护阈值生效时也返回不健康的实例。
           schema: {type: boolean, default: false}
       responses:
         '200':
@@ -254,6 +311,68 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/services/settings:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: getServiceSettings
+      tags: [发现]
+      summary: 读取服务设置
+      description: 没有保存过时返回缺省值。
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+      responses:
+        '200':
+          description: 服务设置。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ServiceSettings'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: saveServiceSettings
+      tags: [发现]
+      summary: 保存服务设置
+      description: 整体替换原有设置。服务可以还没有实例。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ServiceSettings'}}
+      responses:
+        '200':
+          description: 保存后的设置。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ServiceSettings'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: resetServiceSettings
+      tags: [发现]
+      summary: 移除服务设置
+      description: 恢复缺省值，实例不受影响。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+      responses:
+        '204': {description: 已恢复缺省值。}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/configs:
@@ -275,6 +394,10 @@ paths:
       responses:
         '200':
           description: 读取当前配置成功。
+          headers:
+            X-Orbit-Captured-At:
+              description: Unix 毫秒时间。只在数据库不可用时出现，表示配置来自本节点在该时间取得的副本。
+              schema: {type: integer, format: int64}
           content:
             application/json: {schema: {$ref: '#/components/schemas/Config'}}
         '400': {$ref: '#/components/responses/Invalid'}
@@ -1063,7 +1186,7 @@ paths:
           content:
             text/event-stream:
               schema: {type: string}
-              example: "event: service\ndata: {\"items\":[]}\n\n"
+              example: "event: service\ndata: {\"items\":[],\"protected\":false}\n\n"
         '400': {$ref: '#/components/responses/Invalid'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -1383,6 +1506,29 @@ components:
       properties:
         username: {type: string, minLength: 1, maxLength: 64}
         role: {type: string, enum: [admin, writer, reader]}
+    InstanceBatch:
+      type: object
+      required: [action, items]
+      additionalProperties: false
+      properties:
+        action: {type: string, enum: [register, update, remove], description: register 要求实例不存在，update 只修改提交的属性，remove 只使用定位字段和 expectedState。}
+        items: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/InstancePatch'}}
+    InstanceBatchResult:
+      type: object
+      required: [count, items]
+      properties:
+        count: {type: integer, minimum: 0, description: 写入或实际移除的实例数。}
+        items: {type: array, description: 按提交顺序返回写入后的实例，注销时为空。, items: {$ref: '#/components/schemas/Instance'}}
+    ServiceSettings:
+      type: object
+      required: [service, protectThreshold]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        service: {type: string, minLength: 1, maxLength: 200, description: 只传服务名，分组使用独立的 group 字段。}
+        protectThreshold: {type: number, format: double, minimum: 0, maximum: 1, description: 健康实例的占比低于此值时，也返回不健康的实例。0 表示不保护。}
+        description: {type: string, maxLength: 400, default: ''}
     InstanceKey:
       type: object
       required: [service, ip, port]
@@ -1471,12 +1617,13 @@ components:
           items: {type: string, minLength: 1, maxLength: 200, description: 只传服务名，分组使用独立的 group 字段。}
     Instances:
       type: object
-      required: [items]
+      required: [items, protected]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Instance'}}
+        protected: {type: boolean, description: 保护阈值已生效，此时 availableOnly 的结果也包含不健康的实例。}
     InstanceChanges:
       type: object
-      required: [updated, removed, total]
+      required: [updated, removed, total, protected]
       properties:
         updated: {type: array, description: 新增的实例，以及设置或健康状态有变化的实例。, items: {$ref: '#/components/schemas/Instance'}}
         removed:
@@ -1490,6 +1637,7 @@ components:
               ip: {type: string}
               port: {type: integer, minimum: 1, maximum: 65535}
         total: {type: integer, minimum: 0, description: 应用变化后的实例总数。与本地数量不符时应重新连接。}
+        protected: {type: boolean, description: 保护阈值已生效，此时 availableOnly 的结果也包含不健康的实例。}
     ConfigWrite:
       type: object
       required: [key, content]
@@ -1600,7 +1748,7 @@ components:
         nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
     Overview:
       type: object
-      required: [clusterId, nodeId, provider, version, nodes, namespaceId, namespaces, namespaceDetails, instances, configs, events, role, username, grants,
+      required: [clusterId, nodeId, provider, version, nodes, namespaceId, namespaces, namespaceDetails, instances, services, configs, events, role, username, grants,
         authEnabled]
       properties:
         clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
@@ -1613,6 +1761,7 @@ components:
           type: array
           items: {type: string, minLength: 1, maxLength: 200}
         namespaceDetails: {type: array, items: {$ref: '#/components/schemas/Namespace'}}
+        services: {type: array, description: 保存过设置的服务。, items: {$ref: '#/components/schemas/ServiceSettings'}}
         instances: {type: array, items: {$ref: '#/components/schemas/Instance'}}
         configs: {type: array, items: {$ref: '#/components/schemas/ConfigMetadata'}}
         events: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}, maxItems: 100}

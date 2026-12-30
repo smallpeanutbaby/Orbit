@@ -99,6 +99,19 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         Task.FromResult(Instances.Values.Where(h => h.NamespaceId == ns && h.GroupName == group &&
             services.Contains(h.ServiceName)).ToList());
 
+    public Dictionary<ServiceKey, ServiceSettings> Settings { get; } = [];
+    public Task<List<ServiceSettings>> ServiceSettings(string ns, string? group = null, string[]? services = null) =>
+        Task.FromResult(Settings.Values.Where(s => s.Service.NamespaceId == ns && (group is null || s.Service.GroupName == group) &&
+            (services is null || services.Contains(s.Service.ServiceName))).ToList());
+
+    public Task SaveServiceSettings(ServiceSettings settings)
+    {
+        Settings[settings.Service] = settings;
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> RemoveServiceSettings(ServiceKey service) => Task.FromResult(Settings.Remove(service));
+
     public Task SaveInstance(Instance host)
     {
         Instances[host.Identity()] = host;

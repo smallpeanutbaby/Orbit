@@ -91,7 +91,7 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
                 object? value = row[i].ValueKind switch
                 {
                     JsonValueKind.String => row[i].GetString(),
-                    JsonValueKind.Number when fields[i] == "weight" => row[i].GetDouble(),
+                    JsonValueKind.Number when SnapshotTable.IsDecimal(fields[i]) => row[i].GetDouble(),
                     JsonValueKind.Number => row[i].GetInt64(),
                     JsonValueKind.Null => null,
                     _ => throw new InvalidDataException("快照列类型异常。")

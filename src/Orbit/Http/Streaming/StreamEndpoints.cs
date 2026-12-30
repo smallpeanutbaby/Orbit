@@ -58,9 +58,9 @@ internal static class StreamEndpoints
                 {
                     updated = delta.Updated.Select(View),
                     removed = delta.Removed.Select(address => new { zone = address.ClusterName, address.Ip, address.Port }),
-                    delta.Total
+                    delta.Total, delta.Protected
                 })
-                : EventFrame.Share(current, StreamTarget.ServiceKind, view => new { items = view.Items.Select(View) });
+                : EventFrame.Share(current, StreamTarget.ServiceKind, view => new { items = view.Items.Select(View), view.Protected });
         }
 
         return EventWriter.Run(request, lifetime, StreamTarget.Service(key), client,

@@ -19,11 +19,15 @@ internal sealed record SnapshotTable(string Name, string Fields, string? Identit
         new("orbit_quotas", "cluster_id,ns,max_keys,max_bytes,used_keys,used_bytes", Since: 2),
         new("orbit_spaces", "cluster_id,ns,description"),
         new("orbit_hosts", "host_key,cluster_id,ns,grp,service_name,zone_name,ip,port,weight,enabled,healthy,ephemeral,metadata,last_beat"),
+        new("orbit_services", "record_key,cluster_id,ns,grp,service_name,protect_threshold,description", Since: 3),
         new("orbit_versions", "revision,record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live", "revision"),
         new("orbit_events", "event_id,cluster_id,ns,event_name,target,actor,created_at,node_id", "event_id"),
         new("orbit_accounts", "cluster_id,username,token_hash,stamp,profile"),
         new("orbit_releases", "release_id,record_key,cluster_id,ns,grp,data_id,kind,content,digest,baseline,percentage,state,author,reviewer,created_at,updated_at,targets", "release_id", Added: "targets")
     ];
+
+    /// <summary>以双精度小数保存的列，其余数值列都是整数。</summary>
+    internal static bool IsDecimal(string field) => field is "weight" or "protect_threshold";
 
     /// <summary>指定格式的快照中每行的列。</summary>
     internal string FieldsIn(int format) =>

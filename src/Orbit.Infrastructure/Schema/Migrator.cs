@@ -133,6 +133,10 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             enabled INTEGER NOT NULL, healthy INTEGER NOT NULL, ephemeral INTEGER NOT NULL,
             metadata {sql.Body} NOT NULL, last_beat BIGINT NOT NULL
             """, ("ix_hosts_lookup","cluster_id,ns,grp,service_name"), ("ix_hosts_expiry","cluster_id,ephemeral,last_beat"));
+        await Table("orbit_services", $"""
+            record_key CHAR(64) PRIMARY KEY, {cluster}, {ns}, grp VARCHAR(200) NOT NULL, service_name VARCHAR(200) NOT NULL,
+            protect_threshold DOUBLE PRECISION NOT NULL, description VARCHAR(400) NOT NULL
+            """, ("ix_services_lookup","cluster_id,ns,grp,service_name"));
         // revision 是全表唯一的修订号，record_key 标识逻辑配置，live 标记当前可读取的版本。
         await Table("orbit_versions", $"""
             revision {sql.Identity}, record_key CHAR(64) NOT NULL, {cluster}, {ns}, grp VARCHAR(200) NOT NULL,

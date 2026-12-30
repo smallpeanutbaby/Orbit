@@ -7,6 +7,7 @@ const {createOrbitApi} = require('../src/Orbit/wwwroot/api.js');
 const {applicationNeighbors,matchingApplications} = require('../src/Orbit/wwwroot/applications.js');
 const {distinctResources} = require('../src/Orbit/wwwroot/relations.js');
 const {pageVisible,cloneTargets,canaryScope,describeTargets} = require('../src/Orbit/wwwroot/access.js');
+const {groupServices,batchItems} = require('../src/Orbit/wwwroot/services.js');
 const {quotaValue} = require('../src/Orbit/wwwroot/config-tools.js');
 
 function capture() {
@@ -152,4 +153,29 @@ test('灰度范围可以只指定客户端，也可以另加比例，写错的�
   for (const values of [{percentage:'0'},{percentage:''},{percentage:'5',targetLabels:'region'},{percentage:'5',targetLabels:'=hz'},{percentage:'5',targetLabels:'region=|'}])
     assert.throws(() => canaryScope(values));
   assert.equal(describeTargets({ips:['10.0.1.8'],labels:{region:['hz','sh']}}),'10.0.1.8  region=hz|sh');
+});
+
+test('没有实例但保存过设置的服务也会列出，健康占比低于阈值时标记为保护中', () => {
+  const host = (port,healthy,enabled = true) => ({group:'shop',service:'orders',zone:'east',ip:'10.0.0.1',port,healthy,enabled,weight:1});
+  const settings = {group:'shop',service:'orders',protectThreshold:0.5,description:'订单'};
+  // 停用的实例不计入总数，因此这里是一半健康，恰好达到阈值。
+  const [orders,billing] = groupServices([host(1,true),host(2,false),host(3,false,false)],
+    [settings,{group:'shop',service:'billing',protectThreshold:1,description:''}]);
+  assert.deepEqual([orders.name,orders.hosts.length,orders.protected],['orders',3,false]);
+  assert.deepEqual([billing.hosts.length,billing.protected,billing.saved],[0,false,true]);
+  assert.equal(groupServices([host(1,true),host(2,false),host(3,false)],[settings])[0].protected,true);
+  assert.equal(groupServices([host(1,false)])[0].protected,false);
+});
+
+test('批量操作为每个实例携带读取时的设置标记，设置按完整的服务标识保存', async () => {
+  const {api,calls} = capture();
+  const host = {namespaceId:'prod',group:'shop',service:'orders',zone:'east',ip:'10.0.0.1',port:80,stateTag:'t1',lastBeat:5,metadata:{}};
+  const target = {namespaceId:'prod',group:'shop',service:'orders'};
+  await api.batchInstances('update',batchItems([host],{enabled:false}));
+  await api.saveService({...target,protectThreshold:0.5,description:''});
+  await api.resetService(target);
+  assert.deepEqual(calls.map(c => [c.method,c.path]),[['POST','/api/v1/instances/batch'],
+    ['PUT','/api/v1/services/settings'],['DELETE','/api/v1/services/settings']]);
+  assert.deepEqual(calls[0].body,{action:'update',items:[{...target,zone:'east',ip:'10.0.0.1',port:80,enabled:false,expectedState:'t1'}]});
+  assert.deepEqual(calls[2].query,target);
 });

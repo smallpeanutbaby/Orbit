@@ -9,6 +9,12 @@ public interface IInstanceQueries
     /// <summary>在当前会话内按授权、分组和租约过滤服务，去重后返回总数与指定页。</summary>
     Task<ServicePage> Services(ServiceFilter filter);
 
+    /// <summary>读取已保存的服务设置，没有保存过的服务不出现在结果中。</summary>
+    /// <param name="ns">命名空间。</param>
+    /// <param name="group">省略时返回整个命名空间的设置。</param>
+    /// <param name="services">分组内的服务名，省略时不限。</param>
+    Task<List<ServiceSettings>> ServiceSettings(string ns, string? group = null, string[]? services = null);
+
     /// <summary>按完整键查询单个端点，写事务还要防止并发修改同一实例。</summary>
     Task<Instance?> Host(InstanceKey key);
 

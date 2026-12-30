@@ -1,4 +1,5 @@
 using Orbit.Application.Naming;
+using Orbit.Application.Streaming;
 
 namespace Orbit.Http.Naming;
 
@@ -9,18 +10,42 @@ internal static class ServiceEndpoints
     {
         api.MapGet("/services", List);
         api.MapGet("/services/instances", Discover);
+        api.MapGet("/services/settings", Settings);
+        api.MapPut("/services/settings", Configure);
+        api.MapDelete("/services/settings", Reset);
     }
 
     private static async Task<IResult> Discover(HttpRequest request, Registry registry, CancellationToken ct)
     {
         var key = InstanceAddress.ForService(request.Field("namespaceId"), request.Field("group"), request.Field("service"));
         request.Demand(key);
-        var zones = (request.Field("zones") ?? "").Split(',',
-            StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        var zones = (request.Field("zones") ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (!bool.TryParse(request.Field("availableOnly") ?? "false", out var available))
             throw Fault.Invalid("availableOnly 只能为 true 或 false。");
-        var hosts = await registry.Discover(request.Scope(), key, zones, available, ct);
-        return Results.Ok(new { items = hosts.Select(InstanceView.From) });
+        var found = await registry.Discover(request.Scope(), key, new InstanceFilter(zones, available), ct);
+        return Results.Ok(new { items = found.Items.Select(InstanceView.From), found.Protected });
+    }
+
+    private static async Task<IResult> Settings(HttpRequest request, Registry registry, CancellationToken ct)
+    {
+        var key = InstanceAddress.ForService(request.Field("namespaceId"), request.Field("group"), request.Field("service"));
+        request.Demand(key);
+        return Results.Ok(ServiceSettingsView.From(await registry.Settings(request.Scope(), key, ct)));
+    }
+
+    private static async Task<IResult> Configure(HttpRequest request, Registry registry, CancellationToken ct)
+    {
+        var settings = (await request.Body<ServiceSettingsRequest>()).ToSettings();
+        request.Demand(settings.Service, true);
+        return Results.Ok(ServiceSettingsView.From(await registry.Configure(request.Scope(), settings, ct)));
+    }
+
+    private static async Task<IResult> Reset(HttpRequest request, Registry registry, CancellationToken ct)
+    {
+        var key = InstanceAddress.ForService(request.Field("namespaceId"), request.Field("group"), request.Field("service"));
+        request.Demand(key, true);
+        await registry.Reset(request.Scope(), key, ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> List(HttpRequest request, Registry registry, CancellationToken ct)

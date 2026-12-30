@@ -14,6 +14,10 @@ internal static class RecordKey
         Encode(cluster, key.Service.NamespaceId, key.Service.GroupName, key.Service.ServiceName,
             key.ClusterName, key.Ip, key.Port.ToString(CultureInfo.InvariantCulture));
 
+    /// <summary>服务设置的主键，与实例所属的可用区和地址无关。</summary>
+    public static string Service(string cluster, ServiceKey key) =>
+        Encode(cluster, key.NamespaceId, key.GroupName, key.ServiceName);
+
     /// <summary>同一配置的所有修订共享一个逻辑键。</summary>
     public static string Config(string cluster, ConfigKey key) =>
         Encode(cluster, key.NamespaceId, key.Group, key.Name);

@@ -36,7 +36,7 @@ internal static class SchemaCheck
                 var name = reader.GetName(j);
                 var type = reader.GetDataTypeName(j).ToUpperInvariant();
                 var valid = Numbers.Contains(name) ? type.Contains("INT")
-                    : name == "weight" ? type.Contains("DOUBLE") || type is "REAL" or "FLOAT8" or "FLOAT"
+                    : SnapshotTable.IsDecimal(name) ? type.Contains("DOUBLE") || type is "REAL" or "FLOAT8" or "FLOAT"
                     : type.Contains("CHAR") || type.Contains("TEXT") || type == "STRING";
                 if (!valid) throw new InvalidDataException($"不兼容的列类型 {table.Name}.{name} ({type})。");
             }

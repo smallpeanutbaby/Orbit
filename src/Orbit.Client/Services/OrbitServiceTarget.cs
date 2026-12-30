@@ -113,7 +113,7 @@ public sealed class OrbitServiceTarget
             if (row.NamespaceId != NamespaceId || row.Group != Group || row.Service != Service)
                 throw new InvalidDataException("注册中心返回了其他服务范围的实例。");
             if (_zones.Count > 0 && !_zones.Contains(row.Zone)) continue;
-            if (!row.Healthy || !row.Enabled || !double.IsFinite(row.Weight) || row.Weight <= 0) continue;
+            if (!row.Enabled || !double.IsFinite(row.Weight) || row.Weight <= 0) continue;
             if (row.Port is < 1 or > 65535 || !IPAddress.TryParse(row.Ip, out var ip) ||
                 (!row.Ip.Contains(':') && row.Ip != ip.ToString()))
                 throw new InvalidDataException("注册中心返回的实例地址无效。");

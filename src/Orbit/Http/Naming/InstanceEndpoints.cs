@@ -13,6 +13,7 @@ internal static class InstanceEndpoints
         instances.MapPatch("", Save);
         instances.MapDelete("", Delete);
         instances.MapPost("/heartbeat", Heartbeat);
+        instances.MapPost("/batch", Batch);
     }
 
     private static async Task<IResult> Get(HttpRequest request, Registry registry, CancellationToken ct)
@@ -39,6 +40,19 @@ internal static class InstanceEndpoints
         request.Demand(key.Service, true);
         await registry.Remove(request.Scope(), key, ct, request.Field("expectedState"));
         return Results.NoContent();
+    }
+
+    // 先核对全部实例的权限，再开始写入，避免部分授权的请求泄露其他服务的状态。
+    private static async Task<IResult> Batch(HttpRequest request, Registry registry, CancellationToken ct)
+    {
+        var body = await request.Body<InstanceBatch>();
+        var changes = body.Changes();
+        foreach (var service in changes.Select(change => change.Key.Service).Distinct()) request.Demand(service, true);
+        if (body.Action == "remove")
+            return Results.Ok(new { count = await registry.RemoveAll(request.Scope(), changes, ct), items = Array.Empty<InstanceView>() });
+        if (body.Action is not ("register" or "update")) throw Fault.Invalid("action 须为 register、update 或 remove。");
+        var hosts = await registry.RegisterAll(request.Scope(), changes, body.Action == "update", ct);
+        return Results.Ok(new { count = hosts.Count, items = hosts.Select(InstanceView.From) });
     }
 
     // 续约与间隔都取自同一事务的租约策略，失效实例必须重新注册。

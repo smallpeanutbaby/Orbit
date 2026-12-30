@@ -1,5 +1,6 @@
 using Orbit.Application.Abstractions;
 using Orbit.Application.Naming;
+using Orbit.Application.Streaming;
 using Orbit.Domain.Common;
 using Orbit.Domain.Naming;
 using Orbit.UnitTests.Support;
@@ -32,7 +33,7 @@ public sealed class RegistryTests
 
         Assert.Equal(Failure.Missing, error.Kind);
         Assert.Empty(_store.AuditLog);
-        Assert.Empty(await _registry.Discover(Scope, Key.Service, [], false, default));
+        Assert.Empty((await _registry.Discover(Scope, Key.Service, new([], false), default)).Items);
     }
 
     /// <summary>只允许新建的注册请求对存活实例报告冲突，对已过期的同一标识创建新租约。</summary>
@@ -73,9 +74,60 @@ public sealed class RegistryTests
         _store.Instances[west] = Instance.Apply(west, null, Defaults, _store.Now);
         _store.Instances[zero] = Instance.Apply(zero, null, Defaults with { Weight = 0 }, _store.Now);
 
-        var visible = await _registry.Discover(Scope, Key.Service, ["east"], true, default);
-        Assert.Equal(Key, Assert.Single(visible).Identity());
+        var visible = await _registry.Discover(Scope, Key.Service, new(["east"], true), default);
+        Assert.Equal(Key, Assert.Single(visible.Items).Identity());
+        Assert.False(visible.Protected);
     }
+
+    /// <summary>健康占比低于阈值时返回失联的实例，但不返回停用的实例。其他服务的设置不起作用。</summary>
+    [Fact]
+    public async Task ProtectionReturnsUnhealthyInstancesOnlyBelowTheThreshold()
+    {
+        var saved = InstancePort(8081) with { Healthy = false };
+        _store.Instances[saved.Identity()] = saved;
+        var stopped = InstancePort(8082) with { Healthy = false, Enabled = false };
+        _store.Instances[stopped.Identity()] = stopped;
+        Task<Discovery> Find() => _registry.Discover(Scope, Key.Service, new([], true), default);
+
+        Assert.Equal([8080], (await Find()).Items.Select(host => host.Port));
+        await _registry.Configure(Scope, ServiceSettings.Create(Key.Service with { ServiceName = "other" }, 1, null), default);
+        Assert.False((await Find()).Protected);
+        // 恰好达到阈值时不保护。
+        await _registry.Configure(Scope, ServiceSettings.Create(Key.Service, 0.5, "订单"), default);
+        Assert.False((await Find()).Protected);
+
+        await _registry.Configure(Scope, ServiceSettings.Create(Key.Service, 0.6, "订单"), default);
+        var guarded = await Find();
+        Assert.True(guarded.Protected);
+        Assert.Equal([8080, 8081], guarded.Items.Select(host => host.Port));
+
+        Assert.True(await _registry.Reset(Scope, Key.Service, default));
+        Assert.False(await _registry.Reset(Scope, Key.Service, default));
+        Assert.Equal(0, (await _registry.Settings(Scope, Key.Service, default)).ProtectThreshold);
+        Assert.Equal([8080], (await Find()).Items.Select(host => host.Port));
+        Assert.Equal("service.delete", _store.AuditLog[^1].Action);
+    }
+
+    /// <summary>一批中的错误指出是第几项，重复的实例、跨命名空间和超出数量的批次直接拒绝。</summary>
+    [Fact]
+    public async Task BatchReportsTheFailingItemAndRejectsInvalidBatches()
+    {
+        InstanceChange Change(int port) => new(Key with { Port = port }, Defaults, null);
+        var error = await Assert.ThrowsAsync<Fault>(() => _registry.RegisterAll(Scope, [Change(8090), Change(8080)], false, default));
+        Assert.Equal(ErrorCode.InstanceExists, error.Code);
+        Assert.StartsWith("第 2 项：", error.Message);
+
+        var other = new InstanceChange(Key with { Service = Key.Service with { NamespaceId = "prod" } }, Defaults, null);
+        InstanceChange[][] invalid = [[], [Change(1), Change(1)], [Change(1), other],
+            [.. Enumerable.Range(1, Registry.BatchLimit + 1).Select(Change)]];
+        foreach (var batch in invalid)
+            Assert.Equal(Failure.Invalid, (await Assert.ThrowsAsync<Fault>(() => _registry.RegisterAll(Scope, batch, false, default))).Kind);
+
+        Assert.Equal(1, await _registry.RemoveAll(Scope, [Change(8080), Change(9999)], default));
+        Assert.DoesNotContain(Key, _store.Instances.Keys);
+    }
+
+    private Instance InstancePort(int port) => Instance.Apply(Key with { Port = port }, null, Defaults, _store.Now);
 
     /// <summary>旧注册者续约时的状态冲突不能延长新注册者的租期。</summary>
     [Fact]

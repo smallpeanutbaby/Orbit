@@ -10,6 +10,7 @@ internal static class ApiRoute
     internal const string Heartbeat = Instances + "/heartbeat";
     internal const string Subscriptions = "/api/v1/subscriptions";
     internal const string Services = "/api/v1/services";
+    internal const string ServiceSettings = Services + "/settings";
     internal const string Configs = "/api/v1/configs";
 
     internal static string Query(string path, params (string Name, object? Value)[] fields)

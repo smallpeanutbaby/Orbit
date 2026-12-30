@@ -55,6 +55,14 @@ const orbitEnglishProblems = Object.freeze({
   "请填写有效的 IPv4 或 IPv6 地址。": "Enter a valid IPv4 or IPv6 address.",
   "port 必须在 1 到 65535 之间。": "port must be between 1 and 65535.",
   "缺少有效端口。": "Enter a valid port.",
+  "保护阈值须在 0 到 1 之间。": "The protection threshold must be between 0 and 1.",
+  "服务描述最长 400 个字符，不能包含空字符。": "Service descriptions allow up to 400 characters and cannot contain null characters.",
+  "请提供 protectThreshold。": "Specify protectThreshold.",
+  "请提供 items。": "Specify items.",
+  "items 不能包含 null。": "items cannot contain null.",
+  "action 须为 register、update 或 remove。": "action must be register, update, or remove.",
+  "同一批实例须属于同一命名空间。": "All instances in a batch must belong to the same namespace.",
+  "本批实例重复。": "The batch contains duplicate instances.",
   "实例已过期或不存在，请重新注册。": "The instance has expired or does not exist. Register it again.",
   "应用编码须以小写字母或数字开头，限 1 到 64 个小写字母、数字、点、下划线或连字符。": "Application codes must contain 1–64 lowercase letters, digits, periods, underscores, or hyphens and start with a letter or digit.",
   "应用说明最长 500 个字符，不能包含空字符。": "Application descriptions allow up to 500 characters and cannot contain null characters.",
@@ -163,7 +171,12 @@ function englishProblem(message, status) {
   if (typeof message !== 'string' || !/[\u3400-\u9fff]/u.test(message)) return message;
   if (Object.hasOwn(orbitEnglishProblems, message)) return orbitEnglishProblems[message];
 
+  // 批量操作在原因前注明是第几项。
+  const item = /^第 (\d+) 项：(.+)$/s.exec(message);
+  if (item) return 'Item ' + item[1] + ': ' + englishProblem(item[2],status);
+
   const patterns = [
+    [/^每批需包含 1 至 (\d+) 个实例。$/, 'A batch must contain 1–$1 instances.'],
     [/^请只提供一个 (.+)。$/, 'Supply $1 only once.'],
     [/^(.+) 长度应为 1 到 200，不能含控制字符。$/, '$1 must contain 1–200 characters without control characters.'],
     [/^(.+) 必须在 1 到 (\d+) 之间。$/, '$1 must be between 1 and $2.'],

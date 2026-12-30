@@ -37,7 +37,7 @@ internal static class ManagementEndpoints
             scope.ClusterId, server.NodeId, server.Provider, server.Version, snapshot.Nodes,
             namespaceId = ns, namespaces = snapshot.Spaces.Select(x => x.NamespaceId),
             namespaceDetails = snapshot.Spaces, instances = snapshot.Instances.Select(InstanceView.From),
-            snapshot.Configs, snapshot.Events, permissions.Role, permissions.Grants, username = scope.Actor,
+            services = snapshot.Services.Select(ServiceSettingsView.From), snapshot.Configs, snapshot.Events, permissions.Role, permissions.Grants, username = scope.Actor,
             authEnabled = options.Access.Enabled
         });
     }
