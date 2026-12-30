@@ -71,14 +71,14 @@ The test ran Orbit 0.5.1 with Python 3.13, PostgreSQL 16, and MySQL 8.0. The loa
 | PostgreSQL | 1000 / 1 / 1000 | 214 | 5 / 7 / 8 | 74 / 92 / 108 | 2668 | 290 MiB |
 | PostgreSQL, 2% replaced | 3000 / 1 / 3000 | 259 | 4 / 7 / 42 | 131 / 161 / 207 | 2727 | 595 MiB |
 | PostgreSQL | 10000 / 1000 / 9000 | 232 | 75 / 2039 / 2251 | 1411 / 2767 / 3148 | 1762 | 1011 MiB |
-| MySQL | 1000 / 100 / 1000 | 216 | 4 / 6 / 8 | 61 / 71 / 83 | 2006 | 270 MiB |
-| MySQL | 5000 / 500 / 5000 | 194 | 9 / 50 / 159 | 157 / 349 / 506 | 1768 | 635 MiB |
+| MySQL | 1000 / 100 / 1000 | 205 | 5 / 7 / 11 | 62 / 74 / 105 | 1824 | 269 MiB |
+| MySQL | 5000 / 500 / 5000 | 181 | 11 / 93 / 363 | 192 / 483 / 722 | 1794 | 603 MiB |
 | SQLite | 1000 / 100 / 1000 | 681 | 2 / 4 / 9 | 61 / 77 / 98 | 1717 | 254 MiB |
 | SQLite | 5000 / 500 / 5000 | 605 | 3 / 1019 / 1237 | 83 / 141 / 191 | 1994 | 652 MiB |
 
-The results for MySQL and 10000 instances predate incremental updates, when every change pushed the complete list. The steady phase of the SQLite run with 5000 instances includes heartbeats that were delayed while the subscribers connected. In another run, leaving out the first 3 seconds of that phase gave 2 / 19 / 60 milliseconds.
+The results for 10000 instances predate incremental updates, when every change pushed the complete list. The MySQL run with 5000 instances almost fully used the processor and varied between runs. The p95 of its rolling deployment notifications ranged from 349 to 1369 milliseconds. The steady phase of the SQLite run with 5000 instances includes heartbeats that were delayed while the subscribers connected. In another run, leaving out the first 3 seconds of that phase gave 2 / 19 / 60 milliseconds.
 
-No run dropped a subscription, missed a change, or marked a running instance as unhealthy. The MySQL run with 5000 instances had 4 heartbeats that returned 503, for the reason given below. The other runs had no failed requests. In a separate run, 10% of 1000 instances stopped sending heartbeats. After 34 seconds, discovery had removed only those instances.
+No run had a failed request, dropped a subscription, missed a change, or marked a running instance as unhealthy. In a separate run, 10% of 1000 instances stopped sending heartbeats. After 34 seconds, discovery had removed only those instances.
 
 - **Scale.** This machine still had headroom at 5000 instances. At 10000 the processor was almost fully used and the heartbeat p95 was about 2 seconds. That is well below the 15-second unhealthy threshold, and no instance was misjudged.
 - **Two nodes.** With 5000 instances spread over two nodes, rolling deployment notifications took 81 / 222 / 321 milliseconds. Both nodes shared the same machine, so this run shows only that several nodes work, not how well they scale.
@@ -88,7 +88,6 @@ No run dropped a subscription, missed a change, or marked a running instance as 
 - **First list of a large service.** Every new connection receives the complete list once. When 3000 subscribers connected at the same time to a service with 3000 instances, the server sent 2.9 GiB. It took about 11 seconds to reach all of them, and the heartbeat p99 was about 5 seconds meanwhile. The same happens when many clients reconnect after a node restarts.
 - **Clients without incremental updates.** If your own client does not pass `incremental=true`, every change to a large service still sends the complete list. See [Incremental updates for large services](#incremental-updates-for-large-services).
 - **SQLite writes.** SQLite allows only one writer at a time, so registrations, heartbeats, configuration changes, and new subscriptions wait in line. When 5000 subscribers connected at the same time, heartbeats waited about 4 seconds and returned to normal once the backlog was cleared. Use an external database if you need several machines or failover.
-- **MySQL deadlocks.** Removing expired instances and a heartbeat at the same moment occasionally take locks in opposite order. MySQL rolls one of them back, and the heartbeat returns 503. The SDK recovers with its next heartbeat, and the lease is not affected.
 - **Connections.** Each node's connection pool allows up to 100 connections by default, while PostgreSQL allows only 100 in total. When connections run out, requests return 503, and instances expire if that lasts too long. [Limit the pool](operations.en.md#set-the-database-connection-pool) when you run several nodes.
 
 ### Incremental updates for large services
@@ -118,6 +117,12 @@ Previously, when the SQLite write lock was busy, the driver held a thread and re
 | 5000 instances, heartbeat during the rolling deployment | 29273 / 34008 / 36168 | 9 / 70 / 123 |
 | 5000 instances, rolling deployment notification | 8148 / 11877 / 13414 | 83 / 141 / 191 |
 | 5000 instances, false unhealthy marks | 40 | 0 |
+
+### Deadlocks between cleanup and heartbeats
+
+Previously on MySQL, the removal of expired instances and a heartbeat at the same moment occasionally waited for each other. MySQL rolled one of them back, and the heartbeat returned 503. This happened even when no instance had expired, because the cleanup also locked the live instance with the oldest heartbeat. It occurred 4 times in one run with 5000 instances. Now both [take locks in the same order](architecture.en.md#transactions-locks-and-health).
+
+In the stress test, 5 nodes each ran the cleanup every 300 milliseconds, 20 times as often as by default, while 48 instances sent heartbeats continuously. Before the change, up to 6 deadlocks occurred within 5 seconds. After it, all 8654 heartbeats in 40 seconds succeeded without a deadlock.
 
 ### Index use for fixed-length keys
 

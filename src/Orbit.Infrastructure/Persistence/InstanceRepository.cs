@@ -95,7 +95,22 @@ internal sealed class InstanceRepository(SqlSessionContext context)
         new { id = RecordKey.Host(context.Cluster, key), cluster = context.Cluster });
 
     /// <summary>删除最后心跳不晚于指定时刻的临时实例，持久实例不参与清理。</summary>
-    public Task RemoveExpired(long cutoff) =>
-        context.Execute("DELETE FROM orbit_hosts WHERE cluster_id=@cluster AND ephemeral=1 AND last_beat<=@cutoff",
+    public async Task RemoveExpired(long cutoff)
+    {
+        // 直接按到期时间删除会先锁索引再锁数据行，还会锁住相邻的正常实例。心跳的加锁顺序相反，两者会死锁。
+        // 因此先不加锁查出候选，再像心跳一样从主键开始锁定，取得锁后重新确认仍然过期。
+        var keys = await context.Query<string>(
+            "SELECT host_key FROM orbit_hosts WHERE cluster_id=@cluster AND ephemeral=1 AND last_beat<=@cutoff",
             new { cluster = context.Cluster, cutoff });
+        foreach (var ids in keys.Chunk(500))
+        {
+            // 条件只含主键，避免数据库改用到期时间的索引。
+            var rows = await context.Query<HostRow>(HostSql + context.UpdateHint + " WHERE host_key" +
+                context.Dialect.AnyKey("@ids") + context.RowLock, new { ids });
+            var expired = rows.Select(row => row.Map()).Where(host => host.Ephemeral && host.LastBeat <= cutoff)
+                .Select(host => RecordKey.Host(context.Cluster, host.Identity())).ToArray();
+            if (expired.Length > 0)
+                await context.Execute("DELETE FROM orbit_hosts WHERE host_key" + context.Dialect.AnyKey("@expired"), new { expired });
+        }
+    }
 }
