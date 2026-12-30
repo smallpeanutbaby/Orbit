@@ -178,6 +178,29 @@ One Orbit node connected to PostgreSQL through a proxy with a fixed delay. The 1
 
 With a 32-millisecond round trip, 4 of the simultaneous registrations waited too long and returned 503. All succeeded when retried.
 
+## Long run
+
+On 2026-12-30, two Orbit nodes sharing one PostgreSQL 16 database ran for 100 minutes on one 4-core Linux machine. High request rates packed many operations into a short time.
+
+- 300 instances sent a heartbeat every second, 5 times the default rate. Each instance was replaced after 1 to 4 minutes.
+- Three tasks kept releasing, reading, and deleting configuration. Every release was read back and compared at once.
+- 120 subscriptions disconnected and reconnected every 20 to 90 seconds.
+- Three applications using the SDK ran alongside. One of them kept calling the other two through `HttpClient` and YARP.
+
+All 1.94 million operations and 240,000 service calls succeeded, and no read returned old configuration. The 1.8 million heartbeats equal about two days for 50 instances at the default rate.
+
+| Measurement | Minutes 5 to 20 | Last 20 minutes |
+| --- | ---: | ---: |
+| Average memory of the two nodes | 163 / 180 MiB | 166 / 191 MiB |
+| Average memory of the three applications | 131 / 133 / 143 MiB | 125 / 127 / 138 MiB |
+| Open files and connections per node | 509 / 504 | 500 / 493 |
+| Average database connections | 30 | 20 |
+| Heartbeat p50 | 3.4 milliseconds | 3.4 milliseconds |
+
+In the last 40 minutes, the first node's memory did not grow, and the second grew by about 2 MiB per hour. 100 minutes is too short to tell normal variation from a slow leak, so keep watching `orbit_memory_bytes` in production.
+
+The database grew by about 9 MiB per hour, which matches the number of new audit records. Audit records are kept for 30 days, so reserve space if you make frequent changes.
+
 ## Legacy SQLite migration sample
 
 After building Release, run `python3 tests/migration_load.py`. The script populates a temporary directory with 1,000 application keys, 20 versions per key, 1,024 ASCII bytes of content per version, and a small set of legacy compatibility data. It uses a real server to import the data and query the new tables, checking total history and current active rows.
