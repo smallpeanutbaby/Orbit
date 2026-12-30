@@ -72,6 +72,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     private async Task<T> Execute<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work,
         CancellationToken cancel)
     {
+        using var turn = write ? await options.EnterWriteAsync(cancel) : null;
         await using var db = options.Create();
         var started = Stopwatch.GetTimestamp();
         try { await db.OpenAsync(cancel); }

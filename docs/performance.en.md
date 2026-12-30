@@ -73,9 +73,10 @@ The test ran Orbit 0.5.1 with Python 3.13, PostgreSQL 16, and MySQL 8.0. The loa
 | PostgreSQL | 10000 / 1000 / 9000 | 232 | 75 / 2039 / 2251 | 1411 / 2767 / 3148 | 1762 | 1011 MiB |
 | MySQL | 1000 / 100 / 1000 | 216 | 4 / 6 / 8 | 61 / 71 / 83 | 2006 | 270 MiB |
 | MySQL | 5000 / 500 / 5000 | 194 | 9 / 50 / 159 | 157 / 349 / 506 | 1768 | 635 MiB |
-| SQLite | 1000 / 100 / 1000 | 277 | 2 / 189 / 453 | 57 / 207 / 211 | 2328 | 249 MiB |
+| SQLite | 1000 / 100 / 1000 | 681 | 2 / 4 / 9 | 61 / 77 / 98 | 1717 | 254 MiB |
+| SQLite | 5000 / 500 / 5000 | 605 | 3 / 1019 / 1237 | 83 / 141 / 191 | 1994 | 652 MiB |
 
-The results for MySQL, SQLite, and 10000 instances predate incremental updates, when every change pushed the complete list.
+The results for MySQL and 10000 instances predate incremental updates, when every change pushed the complete list. The steady phase of the SQLite run with 5000 instances includes heartbeats that were delayed while the subscribers connected. In another run, leaving out the first 3 seconds of that phase gave 2 / 19 / 60 milliseconds.
 
 No run dropped a subscription, missed a change, or marked a running instance as unhealthy. The MySQL run with 5000 instances had 4 heartbeats that returned 503, for the reason given below. The other runs had no failed requests. In a separate run, 10% of 1000 instances stopped sending heartbeats. After 34 seconds, discovery had removed only those instances.
 
@@ -86,7 +87,7 @@ No run dropped a subscription, missed a change, or marked a running instance as 
 
 - **First list of a large service.** Every new connection receives the complete list once. When 3000 subscribers connected at the same time to a service with 3000 instances, the server sent 2.9 GiB. It took about 11 seconds to reach all of them, and the heartbeat p99 was about 5 seconds meanwhile. The same happens when many clients reconnect after a node restarts.
 - **Clients without incremental updates.** If your own client does not pass `incremental=true`, every change to a large service still sends the complete list. See [Incremental updates for large services](#incremental-updates-for-large-services).
-- **Concurrent SQLite writes.** When the write lock is busy, the driver waits and retries, so a few heartbeats take hundreds of milliseconds. The maximum heartbeat rate varied widely between runs, from 428 to 2328 per second. Use an external database for larger fleets.
+- **SQLite writes.** SQLite allows only one writer at a time, so registrations, heartbeats, configuration changes, and new subscriptions wait in line. When 5000 subscribers connected at the same time, heartbeats waited about 4 seconds and returned to normal once the backlog was cleared. Use an external database if you need several machines or failover.
 - **MySQL deadlocks.** Removing expired instances and a heartbeat at the same moment occasionally take locks in opposite order. MySQL rolls one of them back, and the heartbeat returns 503. The SDK recovers with its next heartbeat, and the lease is not affected.
 - **Connections.** Each node's connection pool allows up to 100 connections by default, while PostgreSQL allows only 100 in total. When connections run out, requests return 503, and instances expire if that lasts too long. [Limit the pool](operations.en.md#set-the-database-connection-pool) when you run several nodes.
 
@@ -103,6 +104,20 @@ Previously, every change to an instance made the server build and send a complet
 | Peak memory | 1209 MiB | 281 MiB | 327 MiB |
 
 With 300 instances and 300 subscribers, notifications dropped from 234 / 395 / 458 to 35 / 60 / 63 milliseconds.
+
+### Queued SQLite writes
+
+Previously, when the SQLite write lock was busy, the driver held a thread and retried every 150 milliseconds. More concurrent writes meant more waiting threads, which also slowed down reads and heartbeats. Now writes in the same process [wait in an asynchronous queue](architecture.en.md#transactions-locks-and-health), and the next one starts as soon as the previous one finishes. The table shows results before and after the change on the same machine.
+
+| Scenario | Before | After |
+| --- | ---: | ---: |
+| 1000 instances, steady heartbeat | 2 / 153 / 355 | 2 / 4 / 9 |
+| 1000 instances, rolling deployment notification | 55 / 181 / 361 | 61 / 77 / 98 |
+| 1000 instances, maximum heartbeats per second | 789 | 1717 |
+| 5000 instances, p95 to open all subscriptions | 17533 | 3917 |
+| 5000 instances, heartbeat during the rolling deployment | 29273 / 34008 / 36168 | 9 / 70 / 123 |
+| 5000 instances, rolling deployment notification | 8148 / 11877 / 13414 | 83 / 141 / 191 |
+| 5000 instances, false unhealthy marks | 40 | 0 |
 
 ### Index use for fixed-length keys
 

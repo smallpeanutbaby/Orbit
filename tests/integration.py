@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -239,6 +240,27 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(codes, [200, 409])
         self.assertIn(self.call("GET", CONFIGS, key)["content"], ("red", "green"))
         self.assertEqual(len(self.history(key)), 2)
+
+    # 写锁被其他进程占用时，排队的写入不能占满线程而拖慢读取，锁释放后要全部成功。
+    def test_waiting_writers_do_not_block_reads(self):
+        self.call("PUT", CONFIGS, dict(key="ready", content="on"))
+        lock = sqlite3.connect(Path(self.data.name) / "orbit.db", isolation_level=None)
+        self.addCleanup(lock.close)
+        lock.execute("BEGIN IMMEDIATE")
+        with ThreadPoolExecutor(max_workers=60) as pool:
+            writes = [pool.submit(self.call, "PUT", CONFIGS, dict(key=f"queued-{i}", content="on")) for i in range(60)]
+            try:
+                time.sleep(0.5)
+                slowest = 0
+                for _ in range(10):
+                    started = time.monotonic()
+                    self.assertEqual(self.call("GET", CONFIGS, dict(key="ready"))["content"], "on")
+                    slowest = max(slowest, time.monotonic() - started)
+                self.assertFalse(any(write.done() for write in writes))
+            finally:
+                lock.execute("ROLLBACK")
+            self.assertEqual(len({write.result(timeout=15)["revision"] for write in writes}), len(writes))
+        self.assertLess(slowest, 1)
 
     # 超过保留上限后重启，最新删除标记必须仍然有效。
     def test_history_limit_and_tombstone(self):
