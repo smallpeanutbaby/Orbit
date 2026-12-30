@@ -16,7 +16,6 @@
 [data-theme=dark] .overview-board{--soft:var(--edge);--on:#38d1b2;--pause:#f8b24e;--down:#fb7d89}
 [data-theme=dark] :is(.overview-board .panel,.flow-point:not(.current),.login-box){background:var(--surface);border-color:var(--edge)}
 [data-theme=dark] .readiness-dial circle:not([class]){stroke:var(--sub)}
-[data-theme=dark] :is(.service-matrix thead small,.service-ratio,.zone-none){color:var(--muted)}
 [data-theme=dark] .service-ratio.failed strong{color:var(--down)}
 [data-theme=dark] .service-ratio.paused strong{color:var(--pause)}
 [data-theme=dark] .zone-cell:hover{background:var(--selected)}

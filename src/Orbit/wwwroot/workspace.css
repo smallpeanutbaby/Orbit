@@ -120,8 +120,10 @@
 .alerts .panel-title{flex-wrap:wrap}
 
 @media(max-width:1170px) and (min-width:761px){
-  .row.configs{grid-template-columns:1.4fr 1fr .62fr .45fr 1.2fr 162px}
+  .row.configs{grid-template-columns:1.3fr .9fr .72fr .4fr 1.2fr 202px;font-size:13px}
   .row.services{grid-template-columns:1.5fr 1fr 1fr .65fr .8fr 135px}
+  html:lang(en) .row.configs{grid-template-columns:1.15fr .85fr .68fr .6fr 1.05fr 264px}
+  html:lang(en) .row.services{grid-template-columns:1.4fr 1fr .95fr .75fr .85fr 190px}
   .row .actions{gap:1px 7px}
   .host{flex-wrap:wrap;gap:10px}
 }
@@ -188,8 +190,8 @@
   .catalog-layout{order:4}
 }
 
-/* 宽屏下为英文操作列留足一行，避免数据表中只有最后一个按钮换行。 */
-@media(min-width:1301px){
+/* 英文操作列比中文宽，单独留足一行，避免按钮换行。 */
+@media(min-width:1171px){
   html:lang(en) .row.configs{grid-template-columns:1.55fr 1.1fr .6fr .54fr 1.35fr 292px}
   html:lang(en) .row.services{grid-template-columns:1.8fr 1.35fr 1.1fr .68fr .85fr 195px}
 }

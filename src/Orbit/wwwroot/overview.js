@@ -115,7 +115,7 @@ function serviceMatrix(items) {
     for (const zone of slice) {
       const name = el('span','',zone.name);
       name.title = zone.name;
-      labels.append(el('th','',name,el('small','',zone.ready + ' / ' + zone.total + tr(' 可用'))));
+      labels.append(el('th','',name,el('small','',zone.ready + ' / ' + zone.total,el('span','ratio-label',tr(' 可用')))));
     }
     labels.append(el('th','',tr('可用'),el('span','ratio-label',tr(' / 总数'))));
     const body = el('tbody','');
