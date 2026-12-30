@@ -8,14 +8,9 @@ Use `Orbit.Extensions` in ASP.NET Core and Worker applications. It merges Orbit 
 
 ## Install
 
-Build local packages from the repository root, then reference them from your .NET 10 project.
+Once a version is published to nuget.org, install it in your .NET 10 project. For versions that are not yet published, first [add a local package source](client.en.md#use-local-packages).
 
 ```bash
-dotnet pack Orbit.slnx -c Release -o ./artifacts/packages
-```
-
-```bash
-dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
 dotnet add package Orbit.Extensions --version 0.0.1
 ```
 

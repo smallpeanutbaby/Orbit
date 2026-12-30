@@ -7,6 +7,7 @@
 </p>
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#connect-a-net-application">Connect an app</a> ·
   <a href="docs/console.en.md">Console</a> ·
   <a href="docs/client.en.md">C# SDK</a> ·
   <a href="docs/gateways.en.md">Gateways</a> ·
@@ -19,7 +20,7 @@ Orbit brings application owners, service instances, configuration, and release h
 
 **0.5.1** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.0.1** · [Orbit.Extensions](docs/hosting.en.md) for `IConfiguration`, automatic registration, and calls by service name · [Orbit.Client](docs/client.en.md) for the SDK alone · [Orbit.Yarp or Orbit.Ocelot](docs/gateways.en.md) for gateways
+**NuGet 0.0.1** · [Orbit.Extensions](docs/hosting.en.md) for `IConfiguration`, automatic registration, and calls by service name · [Orbit.Client](docs/client.en.md) for the SDK alone · [Orbit.Yarp or Orbit.Ocelot](docs/gateways.en.md) for gateways · MIT license for all four packages
 
 ![Orbit dashboard with available instances by service and zone, server nodes, and recent activity](docs/images/overview.en.png)
 
@@ -63,7 +64,57 @@ dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 
 Orbit manages service registrations and application profiles separately. To record ownership, team, and dependencies, create a profile in **Applications**.
 
-> Local requests have administrator access by default. Before sharing a deployment, [enable authentication](docs/identity.en.md), configure TLS, and consider [encrypting configuration content](docs/releases.en.md).
+> Local requests have administrator access by default. Before sharing a deployment, [enable authentication](docs/identity.en.md), configure TLS, and consider [encrypting configuration content](docs/releases.en.md). If a reverse proxy provides HTTPS, also [register its address](docs/operations.en.md#access-through-an-https-reverse-proxy). Console sign-in fails without it.
+
+## Connect a .NET application
+
+This ASP.NET Core example loads its configuration from Orbit and registers itself.
+
+1. In the console, create the configuration `orders.json` in the `public` namespace. Choose the `json` format and enter `{ "MaxItems": 20 }`. The configuration is required by default, so the application won’t start without it.
+2. Install the package in your .NET 10 web project. Until 0.0.1 is published to nuget.org, first [add the local package source](docs/client.en.md#use-local-packages).
+
+```bash
+dotnet add package Orbit.Extensions --version 0.0.1
+```
+
+3. Add the connection settings to `appsettings.json`. If the server requires authentication, supply the token through the `OrbitClient__Token` environment variable.
+
+```json
+{
+  "OrbitClient": {
+    "Endpoints": [ "http://127.0.0.1:8848" ],
+    "ClusterId": "default",
+    "AppId": "orders-api"
+  }
+}
+```
+
+4. Replace `Program.cs` with the following code and run the application.
+
+```csharp
+using Microsoft.Extensions.Options;
+using Orbit.Extensions;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.UseUrls("http://*:8080");
+builder.AddOrbit()
+    .AddConfig("orders.json", section: "Orders")
+    .AddRegistration("orders", port: 8080);
+builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orders"));
+
+var app = builder.Build();
+app.MapGet("/settings", (IOptionsMonitor<OrderSettings> settings) => settings.CurrentValue);
+await app.RunAsync();
+
+public sealed class OrderSettings
+{
+    public int MaxItems { get; set; } = 10;
+}
+```
+
+Open [/settings](http://127.0.0.1:8080/settings) to see `{"maxItems":20}`, and find `orders` in **Service discovery**. Change `MaxItems` in the console and submit it. Refresh the page to see the new value without restarting the application.
+
+For calls by service name, startup during outages, and multiple registrations, see the [hosting guide](docs/hosting.en.md).
 
 ## Features and limits
 

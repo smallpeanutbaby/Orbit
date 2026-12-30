@@ -8,14 +8,9 @@
 
 ## 安装
 
-在仓库根目录生成本地包，再到自己的 .NET 10 项目中引用。
+版本发布到 nuget.org 后，在自己的 .NET 10 项目中安装。尚未发布的版本请先[添加本地包源](client.md#使用本地包)。
 
 ```bash
-dotnet pack Orbit.slnx -c Release -o ./artifacts/packages
-```
-
-```bash
-dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
 dotnet add package Orbit.Extensions --version 0.0.1
 ```
 
