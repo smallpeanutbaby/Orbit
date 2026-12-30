@@ -8,7 +8,7 @@ This guide covers two tasks. During normal operation, copy a server cluster’s 
 
 ## Snapshot format and consensus
 
-Orbit 0.0.1 writes format 2 snapshots and can import legacy format 1. Format 1 omits applications, quotas, and writer identities, leaving those tables empty after a restore. Never substitute an old snapshot that lacks the writer binding for a backup of a primary with consensus enabled.
+Orbit 0.0.1 writes format 3 snapshots and can import legacy formats 1 and 2. Format 1 omits applications, quotas, and writer identities. Format 2 omits service settings and the IPs and labels targeted by canaries. After a restore, that data is empty. Upgrade the standby first, because an older standby cannot read format 3. Never substitute an old snapshot that lacks the writer binding for a backup of a primary with consensus enabled.
 
 With [write consensus](consensus.en.md) enabled, the original etcd cluster must be online when the target runs `promote`. Supply the same connection settings. The standby requests a handoff using a candidate identity generated locally. Stop writes and isolate the old primary as described below. This prevents old entry nodes from serving stale reads or committing previously authorized transactions that are still in flight. If the local commit fails after the handoff, isolate both sides and retry promotion against the same standby directory or database.
 
@@ -16,7 +16,7 @@ With [write consensus](consensus.en.md) enabled, the original etcd cluster must 
 
 | Restored from the snapshot | Recreate or supply separately |
 | --- | --- |
-| Applications and resource associations, configuration quotas and counters, write consensus binding | The SDK reestablishes subscriptions. The independent target generates its own candidate identity |
+| Applications and resource associations, configuration quotas and counters, service settings, write consensus binding | The SDK reestablishes subscriptions. The independent target generates its own candidate identity |
 | Namespaces, persistent instances, stable configuration, retained history, and deletion markers for one `ClusterId` | Clients register ephemeral instances again. New processes rebuild node sessions, namespace locks, and expiration clocks |
 | Approvals, canary state, dynamic account profiles, token digests, and retained audit records | Server settings, fixed-role tokens, session ticket keys, configuration keyring, snapshot key, monitoring settings, and health probes |
 

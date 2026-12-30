@@ -99,7 +99,7 @@ All packages target .NET 10. If you’re not sure which one you need, choose `Or
 | YARP gateway | [Orbit.Yarp](docs/gateways.en.md), ideally with Orbit.Extensions | Orbit instances as cluster destinations, with optional weighting | Orbit.Client, YARP 2.3 |
 | Ocelot gateway | [Orbit.Ocelot](docs/gateways.en.md), ideally with Orbit.Extensions | Orbit instances as downstream addresses, with optional weighting | Orbit.Client, Ocelot 25 |
 
-The other three packages build on `Orbit.Client` and include it, so you don’t need to install it separately. With `Orbit.Extensions` in a gateway project, one call to `builder.AddOrbit()` sets up the connection, and you can publish routes through Orbit too. Applications in other languages can use the [HTTP API](docs/api.en.md) directly.
+The other three packages build on `Orbit.Client` and include it, so you don’t need to install it separately. With `Orbit.Extensions` in a gateway project, one call to `builder.AddOrbit()` sets up the connection, and you can publish routes through Orbit too. Java, Go, Python, and Node.js applications have [their own SDKs](docs/sdks.en.md).
 
 The four packages share one version number and are upgraded independently of the server. Until 0.0.1 is published to nuget.org, build the packages from the repository root and add the output directory as a NuGet source. You only need to do this once. Keep the nuget.org source, which provides the third-party dependencies.
 
@@ -209,6 +209,7 @@ Each request picks an instance by the weights set in the console. If a connectio
 
 | Situation | What the application does |
 | --- | --- |
+| The database behind Orbit is down | Can still read configuration, even after a restart, for up to 30 minutes by default. Everything else waits for the database. See [reading configuration during a database outage](docs/operations.en.md#keep-reading-configuration-during-a-database-outage) |
 | It loses its connection to Orbit | Keeps the current configuration, calls services at the last known addresses, and reconnects in the background |
 | Orbit is unavailable at startup | Startup fails if a required configuration can’t be read. With `optional: true`, the application uses other sources until Orbit is back. You can also enable [encrypted snapshots](docs/hosting.en.md#start-while-orbit-is-unavailable) |
 | Someone publishes content the application can’t read, such as JSON with an array at the root, or text where a number belongs | Keeps the current values and logs an error. The server rejects content with syntax errors at publication |
@@ -240,9 +241,9 @@ await app.RunAsync();
 
 The first argument of `AddOrbitCluster` is the YARP cluster ID used by your routes. `OrbitServiceTarget` names the service in Orbit. For complete route configuration, weighting, and Ocelot, see the [gateway guide](docs/gateways.en.md).
 
-### Use the HTTP API
+### Connect applications in other languages
 
-Applications in other languages can call the HTTP API. For example, list the available `orders` instances:
+Java, Go, Python, and Node.js have [SDKs with the same features](docs/sdks.en.md): register instances, discover services, and read and watch configuration. In any other language, call the HTTP API. For example, list the available `orders` instances:
 
 ```bash
 curl -fsS "http://127.0.0.1:8848/api/v1/services/instances?service=orders&availableOnly=true"
@@ -256,7 +257,7 @@ Every edit carries the revision it started from. If someone else has changed the
 
 1. **Submit.** Edit the content in **Configuration** and review the diff. If you work alone, publish directly and the change takes effect immediately.
 2. **Approve.** With `Orbit__RequireApproval=true` on the server, changes must be submitted as requests. Another administrator reviews the diff and approves it.
-3. **Canary.** A request can specify a percentage, such as 20%. Included clients read the new value, and everyone else keeps the old one. The client ID determines who is included, so set `OrbitClient:ClientId` in applications that take part.
+3. **Canary.** A request can specify a percentage, such as 20%. Included clients read the new value, and everyone else keeps the old one. The client ID determines who is included, so set `OrbitClient:ClientId` in applications that take part. You can also [target IP ranges or labels](docs/releases.en.md#target-ips-or-labels) to start with certain machines.
 4. **Promote or cancel.** Promote the release if everything looks good. Otherwise cancel it, and the included clients return to the original version.
 
 To undo a full release, publish an earlier version from its history. Deleted configuration can be restored from the **Recycle bin**. Orbit keeps the last 30 changes for each key. See [releases and recovery](docs/releases.en.md) for the steps and rules.
@@ -266,13 +267,13 @@ To undo a full release, publish an earlier version from its history. Deleted con
 | Area | What you can do | Limits |
 | --- | --- | --- |
 | [Applications](docs/applications.en.md) | Track owners, teams, versions, dependencies, services, and configuration | The graph shows only direct dependencies you declare. It doesn’t measure actual calls |
-| [Service discovery](docs/api.en.md) | Register ephemeral or persistent instances, run health checks, set weights, and filter by zone | Orbit derives services from their instances, so you can’t create an empty one. The SDK and gateways can choose instances by weight |
-| [Configuration releases](docs/releases.en.md) | Check revisions, review diffs, approve canaries, roll back changes, and restore deleted keys | Canary assignment uses the client ID. You can’t target an IP address or label. Each key can have one active candidate |
+| [Service discovery](docs/api.en.md) | Register ephemeral or persistent instances, run health checks, set weights, filter by zone, set a [protection threshold](docs/api.en.md#protection-threshold), and change instances in bulk | A subscription names one service. You can’t subscribe by name pattern |
+| [Configuration releases](docs/releases.en.md) | Check revisions, review diffs, approve changes, run canaries by percentage, IP, or label, roll back, and restore deleted keys | Each key can have one active canary candidate |
 | [Subscriptions](docs/streams.en.md) | Stream service and configuration updates over SSE, long-poll for configuration, and inspect active subscriptions | Reconnecting restores the current state. Intermediate events may be skipped |
 | [Configuration transfers](docs/capacity.en.md) | Clone across namespaces, set quotas, and import or export in bulk | Large imports can be split into files. Each file commits independently |
 | [Access control](docs/identity.en.md) | Manage user and service accounts, rotate credentials, grant resource access, and audit changes | Grants apply directly to accounts. There are no reusable roles |
 
-Orbit has its own [HTTP API](docs/api.en.md) and [C# SDK](docs/client.en.md). It isn’t compatible with clients for Nacos or similar products. Before you plan a migration, read [before choosing a platform](docs/comparison.en.md#before-choosing-a-platform) and the [feature comparison with open-source Nacos](docs/comparison.en.md). Load tests cover up to 5,000 instances on one node. See the [performance measurements](docs/performance.en.md#benchmark-with-thousands-of-instances) for the data and known limits.
+Orbit has its own [HTTP API](docs/api.en.md), [C# SDK](docs/client.en.md), and [SDKs for other languages](docs/sdks.en.md). It isn’t compatible with clients for Nacos or similar products. Before you plan a migration, read [before choosing a platform](docs/comparison.en.md#before-choosing-a-platform) and the [feature comparison with open-source Nacos](docs/comparison.en.md). Load tests cover up to 5,000 instances on one node. See the [performance measurements](docs/performance.en.md#benchmark-with-thousands-of-instances) for the data and known limits.
 
 ## Deployment architecture
 
@@ -328,7 +329,7 @@ Until 0.0.1 is published to nuget.org, [build the packages and add the local sou
 <summary>I published a change, but the application still uses the old value</summary>
 
 - Read the value through `IOptionsMonitor<T>` or `IOptionsSnapshot<T>`. `IOptions<T>` never changes after the first read.
-- Check that the release isn’t a canary. During a canary, applications without a `ClientId` always read the original value.
+- Check that the release isn’t a canary. During a canary, applications without a `ClientId` or `Labels` always read the original value.
 - Check the application log. If the content can’t be read or has the wrong type, such as text where a number belongs, the application keeps its current values and logs an error.
 
 </details>
@@ -380,6 +381,7 @@ For more troubleshooting, see the [operations guide](docs/operations.en.md). For
 | [Hosting](docs/hosting.en.md) | Orbit.Extensions: configuration sources, automatic registration, and calls by service name |
 | [C# client](docs/client.en.md) | Orbit.Client: leases, subscriptions, configuration, and offline snapshots |
 | [Gateways](docs/gateways.en.md) | Orbit.Yarp and Orbit.Ocelot: routes, weights, and local verification |
+| [SDKs for other languages](docs/sdks.en.md) | Installation, examples, and behavior for Java, Go, Python, and Node.js |
 | [HTTP API](docs/api.en.md) · [OpenAPI](docs/openapi.en.yaml) · [Error codes](docs/errors.en.md) | API definitions, sample requests, and error handling |
 | [Live subscriptions](docs/streams.en.md) | SSE events, incremental updates, long polling, and the subscription directory |
 
@@ -420,6 +422,7 @@ For more troubleshooting, see the [operations guide](docs/operations.en.md). For
 | `src/Orbit.Infrastructure` | Implements storage, cluster coordination, and recovery with Dapper |
 | `src/Orbit` | HTTP API, authentication, and the console |
 | `src/Orbit.Client`, `src/Orbit.Extensions`, `src/Orbit.Yarp`, `src/Orbit.Ocelot` | The four packages published to NuGet |
+| `sdk` | SDKs for Java, Go, Python, and Node.js, verified by the same acceptance tests |
 | `examples` | A runnable example for each package |
 
 Run the full test suite before you submit a change. It requires Python 3.10+, Node.js 22+, and the .NET 10 SDK.

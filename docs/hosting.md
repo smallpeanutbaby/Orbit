@@ -49,7 +49,8 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | `Token` | 空 | Bearer 令牌原值，从环境变量或机密存储注入 |
 | `ClusterId` | 空 | 期望的集群标识，生产环境应填写 |
 | `NamespaceId`、`Group` | `public`、`DEFAULT_GROUP` | 配置和注册共用的默认范围，通常用命名空间区分环境 |
-| `ClientId` | 空 | [灰度分桶](releases.md)的稳定标识，省略时只读取正式版 |
+| `ClientId` | 空 | [灰度分桶](releases.md)的稳定标识，未设置它和 `Labels` 时只读取正式版 |
+| `Labels` | 空 | [灰度标签](releases.md#指定-ip-或标签)，例如 `"Labels": { "region": "hz" }`，环境变量写作 `OrbitClient__Labels__region=hz` |
 | `AppId` | 空 | 应用中心编码，用于订阅目录 |
 | `Timeout` | 5 秒 | 一次 HTTP 往返的时限 |
 

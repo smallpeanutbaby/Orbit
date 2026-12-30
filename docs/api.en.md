@@ -4,7 +4,7 @@
 
 [Home](../README.en.md) · [OpenAPI 3.0](openapi.en.yaml) · [Accounts & access](identity.en.md) · [Configuration releases](releases.en.md) · [C# client](client.en.md) · [Upgrade guide](upgrade.en.md)
 
-Each request selects a server cluster first, then identifies resources by namespace and group. Use `service` for services and `key` for configuration. The paths below omit the `/api/v1` prefix. Only `/health` and `/metrics` are relative to the site root.
+Each request selects a server cluster first, then identifies resources by namespace and group. Use `service` for services and `key` for configuration. The paths below omit the `/api/v1` prefix. Only `/health`, `/health/live`, `/health/read`, and `/metrics` are relative to the site root.
 
 | Task | Start here |
 | --- | --- |
@@ -63,15 +63,51 @@ curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
 | GET `/instances` | Instance key | 200 with the instance. Expired or missing instances return 404 |
 | PATCH `/instances` | Instance key, fields to change, and optional `expectedState` | 200 with the new settings. Supplying `metadata` replaces all user metadata |
 | DELETE `/instances` | Instance key and optional `expectedState` | 204 with no body |
+| POST `/instances/batch` | `action` set to `register`, `update`, or `remove`, and 1–100 instance keys with settings in `items` | 200 with `count` and the resulting `items`. If any entry fails, nothing changes |
 | POST `/instances/heartbeat` | Instance key and optional `expectedState` | 200 with `intervalMs`. Expired instances return 404 and mismatched settings return 409 |
-| GET `/services/instances` | Service name, namespace, group, and optional `zones` and `availableOnly` | 200 with an `items` array, empty if nothing matches |
+| GET `/services/instances` | Service name, namespace, group, and optional `zones` and `availableOnly` | 200 with an `items` array, empty if nothing matches, and `protected`, which shows whether protection is in effect |
 | GET `/services` | Namespace, group, `page`, and `pageSize` | 200 with the visible service count in `total` and service names in `items`. Defaults to page 1 with 20 entries per page, maximum 1,000 |
+| GET, PUT, DELETE `/services/settings` | Namespace, group, and `service`. When saving, also `protectThreshold` and `description` | Read, save, or reset the service settings. DELETE returns 204 |
 
 **Availability.** `weight` ranges from 0 to 10000 and defaults to 1. `enabled`, `healthy`, and `ephemeral` default to true. `metadata` is a string dictionary limited to 16 KiB of normalized JSON. Use `availableOnly=true` to select enabled, healthy instances with a positive weight. By default, discovery excludes expired instances but includes unhealthy instances until they expire. Separate multiple zones with commas.
 
 **Lease renewal.** Schedule the next heartbeat for an ephemeral instance using the returned `intervalMs`. By default, renew every 5 seconds. After 15 seconds without a heartbeat, the instance becomes unhealthy. After 30 seconds, it expires. If you receive 404, check the entry cluster and instance key before deciding whether to register again. Set `ephemeral:false` for a persistent instance. Administrators can configure [active health checks](settings.en.md). Heartbeat timestamps and temporary health changes leave `stateTag` unchanged. Deleting and manually recreating an instance with identical settings may produce the same tag.
 
 **Managed instances** use the reserved `orbit.registration` key in `metadata`. Starting in 0.0.1, the server assigns a new registration ID when an ephemeral registration request contains this key. The server chooses its final value. The 16 KiB limit includes both business fields and the reserved key. PATCH preserves the ID of the same ephemeral instance when you omit, clear, or replace user metadata. Attempting to change the ID returns 409. Converting an instance to persistent removes it. Use [MaintainAsync](client.en.md) and keep this key out of custom metadata.
+
+### Manage instances in bulk
+
+One request can handle 1–100 instances in the same namespace. Either all changes take effect or none do. The error message starts with the position of the entry that failed. A batch cannot contain the same instance twice.
+
+```bash
+curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"register\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"ephemeral\":false},
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080,\"ephemeral\":false}]}"
+curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"update\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"weight\":5},
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080,\"healthy\":false}]}"
+```
+
+`update` changes only the fields you supply for each entry. `remove` skips instances that no longer exist, and `count` is the number actually removed. Every entry accepts `expectedState`, which prevents overwriting a change someone else has just made.
+
+### Protection threshold
+
+When many instances turn unhealthy at once, the cause is often the network or the registry, and the applications still work. Returning only the few healthy instances would send them all the traffic and overload them. Set a protection threshold for the service to avoid this. When the share of healthy instances falls below the threshold, queries and subscriptions with `availableOnly=true` also return unhealthy instances and set `protected: true`.
+
+```bash
+curl -fsS -X PUT "$base/services/settings" -H "$json" \
+  -d "{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"protectThreshold\":0.6,\"description\":\"Order service\"}"
+curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&availableOnly=true"
+curl -fsS -X DELETE "$base/services/settings?namespaceId=$ns&service=orders"
+curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"remove\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080},
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080}]}"
+```
+
+- `protectThreshold` ranges from 0 to 1. The default of 0 turns protection off. In the example, one of two instances is healthy. That is 50%, which is below 60%, so both are returned.
+- The share is calculated within the zones that the request selects. It counts instances that are enabled and have a positive weight.
+- Disabled, zero-weight, and expired instances are never returned. Ephemeral instances are still removed once they have been silent for longer than the expiry time, so protection helps only until then.
+- You can save settings for a service that has no instances yet. It then appears in the service list.
 
 ## Configuration and revisions
 
@@ -80,11 +116,11 @@ A configuration key consists of `namespaceId`, `group`, and `key`. A snapshot co
 | Method and path | Input | Result |
 | --- | --- | --- |
 | PUT `/configs` | Configuration key, `content`, optional `format` and `expectedRevision` | 200 with the snapshot committed by this request |
-| GET `/configs` | Configuration key and optional `clientId` | 200 with the effective snapshot. Deleted or missing keys return 404 |
+| GET `/configs` | Configuration key and optional `clientId` and `labels` | 200 with the effective snapshot. Deleted or missing keys return 404 |
 | DELETE `/configs` | Configuration key and optional `expectedRevision` | 204 with no body |
 | GET `/configs/history` | Configuration key | 200 with `items` in descending revision order, excluding deletion records |
 | POST `/configs/restore` | Configuration key, source `revision`, and current `expectedRevision` | 200 with the effective snapshot after copying the historical content and format |
-| POST `/configs/watch` | Each entry in `items` contains a configuration key and its last observed `revision`. Optional `timeoutMs` and `clientId` | 200 with a `changes` array |
+| POST `/configs/watch` | Each entry in `items` contains a configuration key and its last observed `revision`. Optional `timeoutMs`, `clientId`, and `labels` | 200 with a `changes` array |
 
 `expectedRevision=0` requires the key to be absent. A positive value must match the current stable revision exactly. Direct publication and deletion skip this check if you omit the field. Publishing identical content and format keeps the existing revision. A format change alone creates a revision. The database allocates stable revision numbers globally, so a single key can have gaps. Orbit retains the latest 30 changes per key, counting deletions.
 
@@ -103,6 +139,10 @@ curl -fsS "$base/configs/restore" -H "$json" \
 ```
 
 Watch 1–256 entries per request. The wait time is 0–30000 milliseconds, defaulting to 30000. With no changes, the response is `{"changes":[]}`. A deleted key has `revision: 0, deleted: true`. Update your local revision only after successfully fetching and applying the new snapshot. Long polling reports current differences and cannot replay every intermediate change.
+
+`labels` is used by [canaries that target labels](releases.en.md#target-ips-or-labels). In a query string, write `labels=region=hz,env=test`. In the watch body, use an object such as `{"region":"hz","env":"test"}`. Send at most 16 labels. Names and values are 1–64 characters each and cannot contain commas or equals signs.
+
+The `X-Orbit-Captured-At` response header appears only while the database is unavailable. It means that the content comes from a copy in the node's memory, and its value is the time when that copy was last checked against the database. See [Keep reading configuration during a database outage](operations.en.md#keep-reading-configuration-during-a-database-outage).
 
 ## Listing and bulk transfers
 
@@ -128,7 +168,7 @@ curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
 
 | Method and path | Input and constraints |
 | --- | --- |
-| POST `/configs/releases` | Supply the content to publish and the required `expectedRevision`. To delete, set `delete:true` and omit `content`. `percentage` defaults to 100. Values from 1 to 99 are valid only for updates to existing keys |
+| POST `/configs/releases` | Supply the content to publish and the required `expectedRevision`. To delete, set `delete:true` and omit `content`. `percentage` defaults to 100. Values from 1 to 99 are valid only for updates to existing keys. `targets` names [IPs and labels that get the candidate first](releases.en.md#target-ips-or-labels). `percentage` can then be 0 to 99 and defaults to 0 |
 | GET `/configs/releases` | Supply `namespaceId`. Returns readable request summaries in `items`, newest ID first. For the next page of up to 50 entries, pass `before=<last ID on the previous page>` |
 | GET `/configs/releases/{id}` | Supply `namespaceId` to get request details and candidate content |
 | POST `/configs/releases/{id}/approve` | An administrator approves a pending request. A full release takes effect immediately. A gradual release enters `canary` |
@@ -136,7 +176,7 @@ curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
 | POST `/configs/releases/{id}/promote` | An administrator makes the canary version stable |
 | POST `/configs/releases/{id}/cancel` | The original author or reviewer with write access can cancel a pending request or active canary. The stable value remains unchanged during the canary |
 
-For all four state transitions, pass `namespaceId` in the query string and omit the body. Approval and promotion recheck the stable version. If the baseline is stale, review the changes and submit a new request. Only one canary can be active per key. Use the same `clientId` for reads and watches to get the same canary assignment. Omitting it selects the stable version. Compare canary revision numbers only for equality. The value can decrease after cancellation or promotion.
+For all four state transitions, pass `namespaceId` in the query string and omit the body. Approval and promotion recheck the stable version. If the baseline is stale, review the changes and submit a new request. Only one canary can be active per key. Use the same `clientId` and `labels` for reads and watches to get the same canary assignment. Omitting both selects the stable version. Compare canary revision numbers only for equality. The value can decrease after cancellation or promotion.
 
 This standalone example uses a test node with authentication enabled. Set `ORBIT_WRITER` to a non-administrator token that can write to the default group in `public` and `ORBIT_ADMIN` to an administrator token. The example approves a new key, approves and cancels a 10% canary, then approves deletion of the example key.
 
@@ -181,6 +221,8 @@ Grants combine namespace, group, resource type, and name. Service accounts use B
 | Method and path | Visibility and result |
 | --- | --- |
 | GET `/health` (site root) | Public readiness check covering node renewal, database session ownership, and lease validity. Returns 200 when ready and 503 otherwise |
+| GET `/health/live` (site root) | Public liveness check that never uses the database. Returns 200 as long as the process responds |
+| GET `/health/read` (site root) | Public read check. Returns 200 when the node is ready or can serve configuration from its in-memory copy, and 503 otherwise. `status` is `UP` or `DEGRADED` |
 | GET `/metrics` (site root) | Administrators read Prometheus text metrics from the entry process |
 | GET `/identity` | Entry node's `clusterId`, `nodeId`, `version`, and `requireApproval`, independent of the cluster selection header |
 | GET `/overview` | Returns authorized instances and configuration metadata for `namespaceId`, the namespace list, identity, and grants. Only administrators receive node details and the 100 latest audit entries. Read configuration content by key |

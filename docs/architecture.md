@@ -135,9 +135,15 @@ sequenceDiagram
 
 **写入条件。** [Change](../src/Orbit.Domain/Configuration/Change.cs) 先核对期望版本，再检查大小、格式和实际变化。内容与格式都未变化时沿用原修订。删除记录占一个历史名额，当前不存在时对客户端表示为 0。批量导入在同一空间、同一事务执行，任一条失败即回滚。
 
-**审批与灰度。** 强制审批时，直接变更入口拒绝写入。申请固定目标键和基线，审批或放量时重新校验。申请人不能审核或放量自己的申请。部分放量只在已有配置上生效。读取和监听共用[分桶规则](../src/Orbit.Domain/Configuration/Canary.cs)，用配置键与 `clientId` 选择同一候选版本。灰度游标只用于判断是否变化。撤销灰度无需回写稳定版，游标数值可以减小。完整流程见[配置发布](releases.md)。
+**审批与灰度。** 强制审批时，直接变更入口拒绝写入。申请固定目标键和基线，审批或放量时重新校验。申请人不能审核或放量自己的申请。部分放量只在已有配置上生效。读取和监听共用[分桶规则](../src/Orbit.Domain/Configuration/Canary.cs)，先看客户端是否在[指定的 IP 或标签](../src/Orbit.Domain/Configuration/CanaryTargets.cs)之列，再用配置键与 `clientId` 分桶，选择同一候选版本。灰度游标只用于判断是否变化。撤销灰度无需回写稳定版，游标数值可以减小。完整流程见[配置发布](releases.md)。
 
 **等待与通知。** 监听请求与 SSE 共用[变更读取循环](../src/Orbit.Application/Streaming/ClusterFeed.cs)，等待期间不单独查库。循环最多每 400 毫秒用一次查询比较各命名空间的最大审计编号，只重新读取有新提交的空间内被订阅的键。单次最多 256 个键、最长 30 秒。多次变更可以合并为一次通知。消费者成功应用后，应拿实际读取到的修订号继续监听。
+
+**数据库中断时的读取。** 使用外部数据库的节点每 3 秒用[副本](../src/Orbit.Application/Outage/OutageMirror.cs)与数据库核对一次，只重新读取有提交的命名空间。读取单个配置时仍先访问数据库，失败或 3 秒没有响应才使用副本。副本中查不到的配置和令牌一律按数据库不可用处理。副本只在内存中，密文到使用时才解密。
+
+**保护阈值。** 查询和订阅共用[同一个筛选器](../src/Orbit.Application/Streaming/InstanceFilter.cs)，由它计算健康占比并决定是否返回不健康的实例，两种入口的结果始终一致。
+
+**数据库中断后的租约。** 中断期间应用无法续约，恢复后若照常判断，仍在运行的实例会一起过期。因此，当集群中所有节点连续三个心跳间隔都没有续约成功时，[会话](../src/Orbit.Infrastructure/Persistence/SqlSession.cs)不把这段时间计入租约，恢复后的第一次节点续约会让中断前健康的临时实例重新开始计时。只要还有一个节点能续约，租约就照常计时，因为应用可以改用那个节点。
 
 ## 事务、锁与健康状态
 
@@ -150,7 +156,7 @@ sequenceDiagram
 | 实例心跳 | 直接锁定已有实例行 | 避免频繁续约与整个空间的业务写入争用同一把锁 |
 | 清理过期实例和过期订阅 | 先不加锁查出候选，再按主键锁定或删除 | 与续约的加锁顺序一致。直接按时间条件删除会先锁索引，还会锁住相邻的正常记录，在 MySQL 上与心跳死锁 |
 | 写入审计 | 先取得审计所属空间的互斥行，再分配编号。账号变更和节点退役写入 `public`，按先集群、后空间的顺序加锁 | 同一空间的编号按提交顺序递增，订阅可以用最大编号判断有无新提交 |
-| 普通读取、总数和当前页 | PostgreSQL 和 MySQL 采用可重复读，SQL Server 使用可串行化，SQLite 使用延迟读事务 | 同一次操作内的多条查询看到一致快照 |
+| 普通读取、总数和当前页 | PostgreSQL 和 MySQL 采用可重复读，SQL Server 使用快照隔离，数据库没有开启时改用可串行化，SQLite 使用延迟读事务 | 同一次操作内的多条查询看到一致快照 |
 
 PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式行锁在事务结束时释放。SQLite 写事务在开始时取得写权限，同一进程的写入按到达顺序排队。热点空间内不同键的写入仍会排队。概览虽然不加载配置正文，仍会读取空间中的实例和配置元数据。大规模查询优先选择分页接口，实测范围见[性能记录](performance.md)。
 
@@ -164,6 +170,7 @@ PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式�
 | --- | --- | --- |
 | `orbit_applications` | 应用资料、关联、依赖与编辑标记 | 包含 |
 | `orbit_quotas` | 启用限额的空间和已用量 | 包含 |
+| `orbit_services` | 服务的保护阈值和说明 | 包含 |
 | `orbit_streams` | SSE 与批量监听连接租约 | 客户端重连后重建 |
 | `orbit_fences` | 共识组、主库身份、已提交的确认号 | 包含 |
 | `orbit_candidate` | 当前独立备库的交接标识 | 只由备库生成 |
@@ -176,7 +183,7 @@ PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式�
 | `orbit_spaces` | 显式空间和描述 | 包含 |
 | `orbit_hosts` | 服务、端点、可用区、权重、元数据和最后心跳 | 仅持久实例 |
 | `orbit_versions` | 当前配置、历史和删除记录 | 包含 |
-| `orbit_releases` | 申请正文、基线、比例、作者、审批人和状态 | 包含 |
+| `orbit_releases` | 申请正文、基线、比例、指定的 IP 和标签、作者、审批人和状态 | 包含 |
 | `orbit_accounts` | 账号、凭据摘要、会话版本和授权 | 包含 |
 | `orbit_events` | 操作者、动作、目标、时间和入口节点 | 包含 |
 
@@ -196,4 +203,4 @@ PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式�
 
 [OrbitTransport](../src/Orbit.Client/Http/OrbitTransport.cs) 可在发出业务请求前核对入口集群。普通 GET 和实例续约遇到暂时故障时可切换入口，已发出的普通写入不会自动重放。[托管注册](../src/Orbit.Client/Services/ServiceRegistration.cs) 按返回间隔续约，确认租约丢失后重新注册。服务订阅有两条路径。`SubscribeAsync` 定期查询发现结果，`StreamAsync` 通过 SSE 接收最新快照并在断线后重连。启用[本地快照](../src/Orbit.Client/Snapshots)时，降级读取返回 `IsStale` 和 `CapturedAt`，由调用者判断能否使用。
 
-`/health` 同时检查本进程最近一次成功续约的时效、数据库中的节点会话归属和租约有效期。[RuntimeMetrics](../src/Orbit.Application/Operations/RuntimeMetrics.cs) 提供进程内计数、耗时分布和名为 `Orbit` 的 ActivitySource。[Prometheus 输出](../src/Orbit/Http/Management/Prometheus.cs)及当前告警只面向管理员。采集和排障步骤见[运行维护](operations.md)。
+`/health/live` 只确认进程能响应，`/health/read` 确认能读取配置。`/health` 同时检查本进程最近一次成功续约的时效、数据库中的节点会话归属和租约有效期。[RuntimeMetrics](../src/Orbit.Application/Operations/RuntimeMetrics.cs) 提供进程内计数、耗时分布和名为 `Orbit` 的 ActivitySource。[Prometheus 输出](../src/Orbit/Http/Management/Prometheus.cs)及当前告警只面向管理员。采集和排障步骤见[运行维护](operations.md)。

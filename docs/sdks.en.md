@@ -221,7 +221,7 @@ Errors carry the HTTP status and an [error code](errors.en.md). Status 0 means t
 
 Java, Python and Node.js watch in the background and call `onError` (`on_error` in Python) when something fails, or write to the log if you did not pass it. In Go, `WatchConfig` and `WatchService` block until you cancel the context or an error ends them, so run them in their own goroutine.
 
-Notifications run one at a time and in order, so do not wait for long in a callback. Each watch uses one connection. To watch many configuration keys, use the [batch long-polling API](streams.en.md#configuration-long-polling).
+Notifications run one at a time and in order, so do not wait for long in a callback. Each watch uses one connection. To watch many configuration keys, use the [batch long-polling API](api.en.md#configuration-and-revisions).
 
 ## Differences from the C# client
 

@@ -4,13 +4,23 @@
 
 **Rehearse the upgrade on a database copy first.** Older nodes cannot interpret approvals, accounts, and encrypted configuration content. Schedule a maintenance window to keep old and new nodes from writing to the same database at once. Replacing the executable alone cannot undo a data migration.
 
-> Version numbers have been reset. Versions 0.1 through 0.5.1 were development builds and are older than 0.0.1. Version 0.0.1 includes everything in 0.5.1 and uses the same database schema.
+> Version numbers have been reset. Versions 0.1 through 0.5.1 were development builds and are older than 0.0.1. Version 0.0.1 includes everything in 0.5.1.
 
 ## Update from development build 0.5
 
-This update adds no database tables. Upgrade all entry nodes in a cluster first, then update the clients and reestablish managed sessions. Before deploying, check that application metadata has not used the reserved key `orbit.registration`. Older servers may reuse an identifier on re-registration. During a mixed-version rollout, do not rely on renewal recovery after a weight change. With an older client, editing its managed instance can still interrupt renewals.
+At startup, this update adds the `orbit_services` table for service settings and a `targets` column to the release request table. Older nodes can no longer use the upgraded database, so stop all entry nodes in a cluster, update them, and start them again. Then update the clients and reestablish managed sessions. Before deploying, check that application metadata has not used the reserved key `orbit.registration`. Older servers may reuse an identifier on re-registration. During a mixed-version rollout, do not rely on renewal recovery after a weight change. With an older client, editing its managed instance can still interrupt renewals.
 
 The server includes the console. After restarting, expand the desktop sidebar and check for `v0.0.1` and the **Quick jump** control. If using a reverse proxy, update static files as well and verify that `i18n.js`, `messages.en.js`, `errors.en.js`, `navigation.js`, `navigation.css`, and `theme.css` are reachable. Look for **English** on the sign-in page or toolbar. When deploying the bilingual console, update `messages.en.js`, `errors.en.js`, and `i18n.js` together and test language switching in the toolbar. The console can recalculate request sizes and split older configuration exports before importing them.
+
+Backup snapshots now use [format 3](recovery.en.md#snapshot-format-and-consensus). If you run a remote standby, upgrade it before the primary.
+
+With PostgreSQL, MySQL, or SQL Server, nodes now keep a copy of the configuration in memory and use it to [keep serving configuration reads](operations.en.md#keep-reading-configuration-during-a-database-outage) during a database outage. Previously, every request returned 503. If applications must not read older content, or revoked access must stop immediately, set `Orbit__OutageReadMinutes=0`. Each node uses up to about 64 MB of additional memory.
+
+Time during a database outage no longer counts towards instance leases. After recovery, ephemeral instances that were healthy before the outage get a full new lease instead of expiring together.
+
+With SQL Server, we recommend that you [turn on snapshot isolation](sqlserver.en.md#prepare-the-database) in the database before you start the new version. It greatly reduces deadlocks and delays during concurrent writes. Orbit also runs without it and says so in the startup log.
+
+Discovery responses and subscription events now include a `protected` field. If a client rejects unknown JSON fields, relax that check first. Until you set a [protection threshold](api.en.md#protection-threshold), discovery behaves as before.
 
 Deleting a namespace now permanently removes its configuration history, recycle bin, and finished release requests, and keeps only audit entries. Export or back up anything you need first. Namespaces deleted before this update may still have old history, which the update does not clean up. To clear it, recreate the namespace with the same ID, confirm that nothing in it needs to be kept, and delete it again.
 
@@ -30,7 +40,7 @@ Deployments where a reverse proxy provides HTTPS must also set `Orbit__TrustedPr
 
 | Current development build | Changes to plan for |
 | --- | --- |
-| 0.4 | Stop the service for the upgrade. New tables store applications, quotas, connection leases, and consensus state. Quotas and etcd are off by default. Existing services receive no automatic application assignments. Backups use format 2 and restores still accept format 1. Upgrade receivers first because older receivers cannot read the new format |
+| 0.4 | Stop the service for the upgrade. New tables store applications, quotas, connection leases, and consensus state. Quotas and etcd are off by default. Existing services receive no automatic application assignments. Backups use format 3 and restores still accept formats 1 and 2. Upgrade receivers first because older receivers cannot read the new format |
 | 0.3 | Application endpoints still use Orbit’s `/api/v1`. The overview returns only configuration metadata. Use `GET /api/v1/configs` to read the content. Only administrators see nodes and audit events in the overview. Orbit validates configuration format on publication |
 | 0.2 | Update clients, HTTP scripts, and the console together. Use Orbit’s JSON requests, `namespaceId`, `group`, `zone`, `key`, and revision-based watches. See the [HTTP guide](api.en.md) |
 | 0.1 standalone SQLite | Import `instances` and `revisions` on a copy of the same file. Both legacy tables must exist. Verify the target cluster ID before first startup. The import marker applies to the entire SQLite file |
@@ -55,6 +65,7 @@ Stop incoming writes and the existing processes. Verify that the backup is compl
 | 3 · Release requests | Creates approval records. When a configuration keyring is set, rewrites history and request content by cluster while preserving original revisions |
 | 4 · Accounts and runtime policy | Creates accounts, database roles, and cluster release policies. Checks required columns and types and rejects databases from later releases |
 | 5 · Applications and governance | Creates application, quota, subscription directory, writer identity, and standby candidate records. Upgrade every component in the replication path before using the new snapshot format |
+| 6 · Service settings and targeted canaries | Creates the service settings table and adds targeted IPs and labels to release requests |
 
 Use these read-only queries to record the migration results. Each step ID identifies a completed capability. External databases skip SQLite-specific step 1.
 

@@ -99,7 +99,7 @@ dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 | YARP 网关 | [Orbit.Yarp](docs/gateways.md)，建议同时安装 Orbit.Extensions | 用 Orbit 中的实例作为集群的目标地址，支持按权重分流 | Orbit.Client、YARP 2.3 |
 | Ocelot 网关 | [Orbit.Ocelot](docs/gateways.md)，建议同时安装 Orbit.Extensions | 用 Orbit 中的实例作为路由的下游地址，支持按权重分流 | Orbit.Client、Ocelot 25 |
 
-另外三个包都以 `Orbit.Client` 为基础并自动带入它，不用重复安装。网关项目同时安装 `Orbit.Extensions`，一行 `builder.AddOrbit()` 就能完成连接，路由也可以放进 Orbit 发布。其他语言的应用直接使用 [HTTP API](docs/api.md)。
+另外三个包都以 `Orbit.Client` 为基础并自动带入它，不用重复安装。网关项目同时安装 `Orbit.Extensions`，一行 `builder.AddOrbit()` 就能完成连接，路由也可以放进 Orbit 发布。Java、Go、Python 和 Node.js 应用使用[对应的 SDK](docs/sdks.md)。
 
 四个包使用同一个版本号，与服务端分开升级。0.0.1 发布到 nuget.org 之前，先在仓库根目录打包，并把输出目录添加为 NuGet 源。这一步只需做一次，请保留 nuget.org 源，用来还原第三方依赖。
 
@@ -209,6 +209,7 @@ app.MapGet("/stock", (IHttpClientFactory clients, CancellationToken ct) =>
 
 | 情况 | 应用的表现 |
 | --- | --- |
+| Orbit 使用的数据库中断 | 可以继续读取配置，应用重启也能取到，默认最长 30 分钟。其他操作须等数据库恢复，见[数据库中断时继续读取配置](docs/operations.md#数据库中断时继续读取配置) |
 | 运行中与 Orbit 断线 | 配置保留当前值，服务间调用沿用最后收到的地址，后台自动重连 |
 | 启动时 Orbit 不可用 | 必需配置读不到会终止启动。设置 `optional: true` 后先用其他来源的值，恢复后自动生效。也可以启用[加密快照](docs/hosting.md#断网时仍能启动) |
 | 发布了应用无法读取的内容，例如根节点是数组的 JSON，或把数字写成了文字 | 保留当前值，并记录错误日志。有语法错误的内容在发布时就会被服务端拒绝 |
@@ -240,9 +241,9 @@ await app.RunAsync();
 
 `AddOrbitCluster` 的第一个参数是路由引用的 YARP 集群标识，`OrbitServiceTarget` 指定 Orbit 中的服务名。完整的路由配置、按权重分流和 Ocelot 的写法见[网关接入指南](docs/gateways.md)。
 
-### 使用 HTTP API
+### 接入其他语言的应用
 
-其他语言可以直接调用 HTTP 接口，例如查询 `orders` 的可用实例：
+Java、Go、Python 和 Node.js 有[功能相同的 SDK](docs/sdks.md)，可以注册实例、发现服务、读取和监听配置。没有 SDK 的语言直接调用 HTTP 接口，例如查询 `orders` 的可用实例：
 
 ```bash
 curl -fsS "http://127.0.0.1:8848/api/v1/services/instances?service=orders&availableOnly=true"
@@ -256,7 +257,7 @@ curl -fsS "http://127.0.0.1:8848/api/v1/services/instances?service=orders&availa
 
 1. **提交。** 在 **配置中心** 编辑并核对差异。单人开发可以直接发布，立即生效。
 2. **审批。** 服务端设置 `Orbit__RequireApproval=true` 后，修改须先提交申请，由另一位管理员核对差异后批准。
-3. **灰度。** 申请可以指定比例，例如 20%。命中的客户端读到新值，其余客户端继续读原来的值。是否命中由客户端标识决定，应用要参与灰度，须设置 `OrbitClient:ClientId`。
+3. **灰度。** 申请可以指定比例，例如 20%。命中的客户端读到新值，其余客户端继续读原来的值。是否命中由客户端标识决定，应用要参与灰度，须设置 `OrbitClient:ClientId`。也可以[指定 IP 网段或标签](docs/releases.md#指定-ip-或标签)，让某几台机器先用。
 4. **全量或撤销。** 没有问题就全量发布。有问题就撤销，命中的客户端会回到原来的版本。
 
 已经全量发布的配置可以从历史中选择旧版本重新发布。删除的配置可以在 **配置回收站** 找回，每个键保留最近 30 次变更。操作步骤和状态规则见[配置发布与恢复](docs/releases.md)。
@@ -266,13 +267,13 @@ curl -fsS "http://127.0.0.1:8848/api/v1/services/instances?service=orders&availa
 | 模块 | 可用能力 | 需要注意 |
 | --- | --- | --- |
 | [应用中心](docs/applications.md) | 负责人、团队、版本、上下游、关联服务与配置 | 拓扑只展示已声明的直接依赖，不统计实际调用 |
-| [服务发现](docs/api.md) | 临时租约、持久实例、主动探活、权重与可用区筛选 | 服务由实例汇总得出，不能预建空服务。SDK 和网关可按权重选择实例 |
-| [配置发布](docs/releases.md) | 修订号并发控制、差异对比、审批、灰度、回滚与恢复 | 灰度按客户端标识分桶，不能指定 IP 或标签。每个键同时只有一个候选 |
+| [服务发现](docs/api.md) | 临时租约、持久实例、主动探活、权重与可用区筛选、[保护阈值](docs/api.md#保护阈值)、批量管理 | 每次订阅指定一个服务，不能按名称模式订阅 |
+| [配置发布](docs/releases.md) | 修订号并发控制、差异对比、审批、按比例或按 IP、标签灰度、回滚与恢复 | 每个键同时只有一个灰度候选 |
 | [订阅与监听](docs/streams.md) | 服务和配置 SSE、配置长轮询、重连、活跃订阅目录 | 重连恢复当前状态，事件流不保证逐条回放 |
 | [配置迁移](docs/capacity.md) | 跨空间克隆、配额、批量导入与导出 | 大文件可拆分，每份独立提交 |
 | [访问控制](docs/identity.md) | 个人及服务账号、凭据轮换、按资源授权和审计 | 授权直接关联账号，没有可复用的角色 |
 
-Orbit 使用独立的 [HTTP API](docs/api.md) 和 [C# SDK](docs/client.md)，不兼容 Nacos 等产品的客户端。评估迁移前请先看[选型前先确认](docs/comparison.md#选型前先确认)和[与 Nacos 开源版的逐项对照](docs/comparison.md)。单节点压测覆盖到 5000 个实例，数据和已知限制见[性能记录](docs/performance.md#千级实例压测)。
+Orbit 使用独立的 [HTTP API](docs/api.md) 、[C# SDK](docs/client.md) 和[其他语言的 SDK](docs/sdks.md)，不兼容 Nacos 等产品的客户端。评估迁移前请先看[选型前先确认](docs/comparison.md#选型前先确认)和[与 Nacos 开源版的逐项对照](docs/comparison.md)。单节点压测覆盖到 5000 个实例，数据和已知限制见[性能记录](docs/performance.md#千级实例压测)。
 
 ## 部署架构
 
@@ -328,7 +329,7 @@ flowchart TB
 <summary>配置已经发布，应用里还是旧值</summary>
 
 - 用 `IOptionsMonitor<T>` 或 `IOptionsSnapshot<T>` 读取。`IOptions<T>` 首次读取后不再变化。
-- 确认发布的是全量版本。灰度期间，没有设置 `ClientId` 的应用始终读到原来的值。
+- 确认发布的是全量版本。灰度期间，没有设置 `ClientId` 和 `Labels` 的应用始终读到原来的值。
 - 查看应用日志。内容无法读取或类型不对时，例如把数字写成了文字，应用会保留当前值并记录错误。
 
 </details>
@@ -380,6 +381,7 @@ Orbit 需要知道哪个反向代理可信。设置 `Orbit__TrustedProxies` 为�
 | [宿主接入](docs/hosting.md) | Orbit.Extensions：配置源、自动注册、按服务名调用 |
 | [C# 客户端](docs/client.md) | Orbit.Client：租约、订阅、配置读写、离线快照 |
 | [网关接入](docs/gateways.md) | Orbit.Yarp 和 Orbit.Ocelot：路由、权重、本地验证 |
+| [其他语言的 SDK](docs/sdks.md) | Java、Go、Python 和 Node.js 的安装、示例和行为说明 |
 | [HTTP API](docs/api.md) · [OpenAPI](docs/openapi.yaml) · [错误码](docs/errors.md) | 接口定义、请求示例和错误处理 |
 | [实时订阅](docs/streams.md) | SSE 事件、增量推送、长轮询和订阅目录 |
 
@@ -420,9 +422,10 @@ Orbit 需要知道哪个反向代理可信。设置 `Orbit__TrustedProxies` 为�
 | `src/Orbit.Infrastructure` | 用 Dapper 实现存储、集群协作和恢复 |
 | `src/Orbit` | HTTP 接口、认证和控制台 |
 | `src/Orbit.Client`、`src/Orbit.Extensions`、`src/Orbit.Yarp`、`src/Orbit.Ocelot` | 发布到 NuGet 的四个包 |
+| `sdk` | Java、Go、Python 和 Node.js SDK，与服务端使用同一套验收测试 |
 | `examples` | 四个包各自的可运行示例 |
 
-提交前运行全部测试，需要 Python 3.10+、Node.js 22+ 和 .NET 10 SDK。
+提交前运行全部测试，需要 Python 3.10+、Node.js 22+ 和 .NET 10 SDK。修改 `sdk` 目录时，另外运行[各语言的验收测试](docs/testing.md#其他语言的-sdk)。
 
 ```bash
 python3 tests/verify.py

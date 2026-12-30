@@ -10,7 +10,13 @@ Orbit connects to SQL Server through Dapper and `Microsoft.Data.SqlClient`. Set 
 
 1. Create a dedicated database such as `orbit` in advance. At startup, the node creates application tables and indexes and records the schema version. Grant the connection account the necessary permissions for these operations and for reading and writing the tables. Use the same default schema on all nodes, usually `dbo`.
 2. Use SQL Server 2016 or later with [DATEDIFF_BIG](https://learn.microsoft.com/sql/t-sql/functions/datediff-big-transact-sql) support. Before deployment, run the checks below with the engine version, compatibility level, identity, and network you intend to use.
-3. Verify that nodes can reach the database and validate its certificate. For Windows integrated authentication, replace the hostname, port, and database name in this example. For SQL logins, have your deployment platform inject the full connection string with credentials. Keep it out of source control.
+3. Turn on snapshot isolation in the target database. Orbit uses it for reads, so reads and writes do not wait for each other. Orbit also runs without it, but frequent concurrent writes then cause deadlocks and noticeable delays, and the startup log says so. Restart nodes that are already running. Azure SQL has it on by default.
+
+   ```sql
+   ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON;
+   ```
+
+4. Verify that nodes can reach the database and validate its certificate. For Windows integrated authentication, replace the hostname, port, and database name in this example. For SQL logins, have your deployment platform inject the full connection string with credentials. Keep it out of source control.
 
 ```text
 Server=tcp:db.example.internal,1433;Database=orbit;Integrated Security=true;Encrypt=true;TrustServerCertificate=false
@@ -57,6 +63,8 @@ For a second node on the same host, reuse the connection string and cluster ID. 
 | Concurrent startup | The [migrator](../src/Orbit.Infrastructure/Schema/Migrator.cs) uses `sp_getapplock` inside a transaction to serialize table and index creation. If the migration lock times out, check for other processes starting up and for lock waits in the database |
 | Identifiers and encoding | The [SQL dialect](../src/Orbit.Infrastructure/Database/SqlDialect.cs) uses Unicode text columns with the `Latin1_General_100_BIN2` collation. Group names, service names, and configuration keys are case-sensitive |
 | Cross-node writes | `UPDLOCK` and `HOLDLOCK` protect critical rows. Business changes and audit records share a transaction. Monitor wait times for busy namespaces under load |
+| Reads | Use [snapshot isolation](https://learn.microsoft.com/sql/connect/ado-net/sql/snapshot-isolation-sql-server), which needs some tempdb space. Without it, Orbit uses serializable transactions and retries after a deadlock |
+| Database restarts and outages | By default, Orbit turns off the wait that the connection pool applies after a failure, so nodes reconnect as soon as the database is back. To keep the driver default, add `Pool Blocking Period=AlwaysBlock` to the connection string |
 | Standby restore | The [standby importer](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs) uses `IDENTITY_INSERT` to preserve revision, approval, and audit IDs. The restore identity must own the tables or hold [ALTER permission](https://learn.microsoft.com/sql/t-sql/statements/set-identity-insert-transact-sql) |
 | Migrating existing data | Changing the connection string only redirects connections. Follow the [recovery guide](recovery.en.md) to import an encrypted snapshot into a new, dedicated target database. Verify its state and isolate the old primary before promotion |
 

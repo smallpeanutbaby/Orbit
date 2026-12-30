@@ -71,7 +71,8 @@ public sealed class OrderSettings
 | `Token` | 空 | 访问令牌，从环境变量或机密存储注入 |
 | `ClusterId` | 空 | 期望的集群标识，与服务端不一致的节点会被跳过。生产环境应填写 |
 | `NamespaceId`、`Group` | `public`、`DEFAULT_GROUP` | 配置和注册的默认范围，通常用命名空间区分环境 |
-| `ClientId` | 空 | 灰度使用的稳定标识。没有设置时只读取正式版 |
+| `ClientId` | 空 | 灰度使用的稳定标识。没有设置它和 `Labels` 时只读取正式版 |
+| `Labels` | 空 | 按标签灰度时使用，例如 `"Labels": { "region": "hz" }` |
 | `AppId` | 空 | 应用中心里的应用编码，用于在订阅目录中找到这个应用 |
 | `Timeout` | `00:00:05` | 一次 HTTP 往返的时限 |
 
@@ -241,7 +242,8 @@ Settings come from the `OrbitClient` configuration section. `AddOrbit(options =>
 | `Token` | Empty | Access token. Supply it through an environment variable or a secret store |
 | `ClusterId` | Empty | Expected cluster ID. Nodes that report another ID are skipped. Set it in production |
 | `NamespaceId`, `Group` | `public`, `DEFAULT_GROUP` | Default scope for configuration and registration. Namespaces usually separate environments |
-| `ClientId` | Empty | Stable ID for canary releases. Without it, the app reads only stable releases |
+| `ClientId` | Empty | Stable ID for canary releases. Without it and `Labels`, the app reads only stable releases |
+| `Labels` | Empty | Used by canaries that target labels, for example `"Labels": { "region": "hz" }` |
 | `AppId` | Empty | Application code shown in the subscription directory |
 | `Timeout` | `00:00:05` | Limit for one HTTP round trip |
 

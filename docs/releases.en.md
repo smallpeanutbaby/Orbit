@@ -41,7 +41,7 @@ admin -X POST "$api/releases/$first/approve" | jq .status
 revision=$(writer "$api?key=checkout" | jq -er .revision)
 ```
 
-Next, raise the limit to 20 and try it on 20% of clients. Use a stable application-assigned identifier for `clientId`. Each client should use the same value for reads and watches. Requests without an identifier always read the stable version.
+Next, raise the limit to 20 and try it on 20% of clients. Use a stable application-assigned identifier for `clientId`. Each client should use the same value for reads and watches. Requests without an identifier or labels always read the stable version.
 
 ```bash
 edit=$(jq -nc --argjson rev "$revision" \
@@ -67,20 +67,47 @@ writer "$api/history?key=checkout" | jq '.items[] | {revision, content}'
 
 The temporary host stops when Bash exits. Keep the original keys if you need to reopen that database. Use the randomly generated values only for this exercise.
 
+## Target IPs or labels
+
+To let certain machines or a region use the new version first, name them in `targets`. This continues the previous example. The `10.0.3.0/24` range and test clients in region `hz` read 30 first.
+
+```bash
+revision=$(writer "$api?key=checkout" | jq -er .revision)
+edit=$(jq -nc --argjson rev "$revision" '{key:"checkout",format:"json",content:"{\"limit\":30}",expectedRevision:$rev,
+  targets:{ips:["10.0.3.0/24"],labels:{region:["hz"],env:["test"]}}}')
+id=$(writer "$api/releases" --json "$edit" | jq -er .id)
+admin -X POST "$api/releases/$id/approve" | jq .status
+writer "$api?key=checkout&labels=region=hz,env=test" | jq .content
+writer "$api?key=checkout&labels=region=sh,env=test" | jq .content
+writer -X POST "$api/releases/$id/cancel" | jq .status
+```
+
+| Rule | Details |
+| --- | --- |
+| IPs | `ips` accepts up to 100 IP addresses or CIDR ranges, including IPv6. A range must use its first address, for example `10.0.3.0/24` |
+| Labels | In `labels`, each name maps to a list of accepted values. If you list several names, a client must match all of them |
+| IPs and labels together | A client that matches either one gets the candidate |
+| Together with a percentage | Targeted clients always get the candidate. `percentage` then selects from the remaining clients that send a `clientId`. With `targets`, it defaults to 0 and can be 0 to 99 |
+| Who takes part | The request must send a `clientId` or `labels`. Without either, it always reads the stable version, even if its IP matches |
+
+Clients declare their own labels. Set them for an application in `appsettings.json` or an environment variable, for example `OrbitClient__Labels__region=hz`. See [host integration](hosting.en.md#connection-settings). Labels and `clientId` do not restrict access. Use [grants](identity.en.md) for sensitive configuration.
+
+**Before you match by IP, confirm that the server sees the client's real address.** If requests pass through a reverse proxy or load balancer, [register its address](operations.en.md#access-through-an-https-reverse-proxy). Otherwise the server sees the proxy's IP. For clients behind NAT, the server sees the NAT's public address, so use labels instead.
+
 ## Revision and approval rules
 
 - A configuration key consists of `namespaceId`, `group`, and `key`. The first two default to `public` and `DEFAULT_GROUP`. Each server cluster isolates its data.
 - The database assigns stable revisions. On writes, a positive value must match the current revision. Zero requires the absence of an active version. Direct publication can omit the precondition. Requests and recovery must supply it explicitly. Direct publication of identical content and format creates no new revision.
-- `percentage` accepts integers from 1 to 100 and defaults to 100. Values from 1 to 99 apply only to updates to existing configurations. Orbit checks the baseline at submission and rechecks under the namespace write lock at review and promotion. A stale baseline returns 409. Cancel or reject the old request and resubmit against the latest version.
+- `percentage` accepts integers from 1 to 100 and defaults to 100. Values from 1 to 99 and `targets` apply only to updates to existing configurations. Orbit checks the baseline at submission and rechecks under the namespace write lock at review and promotion. A stale baseline returns 409. Cancel or reject the old request and resubmit against the latest version.
 - A key with an active canary cannot start another canary, publish directly, restore, or delete. An approved candidate enters stable history only after promotion. Cancelling the canary returns affected clients to the previous revision.
-- Every node computes the bucket from the same namespace, group, key, and client identifier. Identifiers must be 1–200 characters after trimming and cannot contain control characters. Client identifiers provide no authorization.
+- Every node computes the bucket from the same namespace, group, key, and client identifier. Identifiers must be 1–200 characters after trimming and cannot contain control characters. Client identifiers and labels provide no authorization.
 - Compare watch cursors for equality only. A canary cursor is `2^52 + request ID` and may decrease after cancellation or promotion. Fetch the value again after a notification and store the revision returned by the read. A watch revision of `0` means the key has been deleted or never existed.
 - Approval is optional by default. With mandatory approval, direct writes, deletions, imports, and restorations return 409. Even administrators must submit requests. Enable the setting consistently across all entry nodes using the same business database. Anonymous standalone mode has only one local identity, so it cannot support independent review.
 
 | Initial state | Action | Actor | Result |
 | --- | --- | --- | --- |
 | None | Submit | Writer for the target key | `pending` |
-| `pending` | `approve` | Administrator other than the author | `canary` below 100%, otherwise `published` |
+| `pending` | `approve` | Administrator other than the author | `canary` below 100% or with `targets`, otherwise `published` |
 | `pending` | `reject` | Administrator other than the author | `rejected` |
 | `pending` | `cancel` | Author | `cancelled` |
 | `canary` | `promote` | Administrator other than the author | `published` |
@@ -137,13 +164,13 @@ All paths are relative to `/api/v1/configs`. Reading an individual value, readin
 | Method and path | Input | Success |
 | --- | --- | --- |
 | `GET /list` | `namespaceId`, `group`, `key`, `deleted`, `page`, `pageSize` | `{total,items}` with exact group matching and key substring search. Defaults to active keys only and 50 entries per page, maximum 100 |
-| `GET` at the root | Configuration key and optional `clientId` | `{namespaceId,group,key,format,content,revision,modifiedAt}` |
+| `GET` at the root | Configuration key and optional `clientId` and `labels` | `{namespaceId,group,key,format,content,revision,modifiedAt}` |
 | `PUT` at the root | Configuration key, `content`, optional `format` and `expectedRevision` | Published stable version |
 | `DELETE` at the root | Configuration key in the query and optional `expectedRevision` | 204 |
-| `POST /watch` | `{items:[{key,namespaceId,group,revision}],timeoutMs,clientId}` | `{changes}` for 1–256 entries. Waits up to 30 seconds |
+| `POST /watch` | `{items:[{key,namespaceId,group,revision}],timeoutMs,clientId,labels}` | `{changes}` for 1–256 entries. Waits up to 30 seconds |
 | `GET /history` | Configuration key | `{items}` with content in descending revision order, excluding deletion markers |
 | `POST /restore` | Configuration key, `revision`, `expectedRevision` | Restored stable version |
-| `POST /releases` | Configuration key, `expectedRevision`, content and format or `delete:true`, optional `percentage` | Request details including ID and content |
+| `POST /releases` | Configuration key, `expectedRevision`, content and format or `delete:true`, optional `percentage` and `targets` | Request details including ID and content |
 | `GET /releases` | `namespaceId`, optional `before` set to the last ID on the previous page | `{items}` in descending ID order, up to 50 summaries without content |
 | `GET /releases/{id}` | `namespaceId` | Request details including content |
 | `POST /releases/{id}/{action}` | Query parameter `namespaceId` and no body. See the approval table for actions | Updated request details |
@@ -172,4 +199,4 @@ dotnet test tests/Orbit.UnitTests --no-build -c Release --filter FullyQualifiedN
 python3 -B tests/releases.py
 ```
 
-[Process tests](../tests/releases.py) cover simultaneous approvals on two nodes, canary assignment, cancellation and promotion, revision conflicts, permission filtering, batch rollback, deleted-key recovery, encryption of existing data, key rotation, and ciphertext integrity. They use temporary SQLite by default. Selecting an external test database skips tests that inspect the SQLite file directly.
+[Process tests](../tests/releases.py) cover simultaneous approvals on two nodes, canary assignment by percentage, IP, and label, cancellation and promotion, revision conflicts, permission filtering, batch rollback, deleted-key recovery, encryption of existing data, key rotation, and ciphertext integrity. They use temporary SQLite by default. Selecting an external test database skips tests that inspect the SQLite file directly.
