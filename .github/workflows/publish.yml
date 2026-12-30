@@ -1,0 +1,65 @@
+name: Publish NuGet packages
+# 只能手动触发。发布的是主分支验证通过后保存的原包，这里不重新编译。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version, must match OrbitPackageVersion (for example 0.6.0)'
+        required: true
+        type: string
+      user:
+        description: 'nuget.org profile name of the account that owns the trusted publishing policy, not an email address'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-nuget
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # 读取验证流程保存的包
+      id-token: write # 向 nuget.org 证明仓库和流程的身份
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Download the packages verified for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow verify.yml --commit "$GITHUB_SHA" \
+            --branch main --event push --status success --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "::error::Orbit verification has not passed for $GITHUB_SHA on main"
+            exit 1
+          fi
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name orbit-nuget --dir packages
+          printf '%s\n' Orbit.{Client,Extensions,Ocelot,Yarp}."$VERSION".nupkg > expected.txt
+          (cd packages && printf '%s\n' *) | diff expected.txt - || {
+            echo "::error::The verified packages do not match version $VERSION"
+            exit 1
+          }
+      # 临时密钥一小时内有效且只签发给本次运行，仓库不保存长期密钥。
+      - name: Exchange the workflow identity for a temporary API key
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ inputs.user }}
+      # 其他包依赖 Orbit.Client，因此最先上传。中途失败可以重新运行，已上传的包会跳过。
+      - name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          for name in Client Extensions Ocelot Yarp; do
+            dotnet nuget push "packages/Orbit.$name.$VERSION.nupkg" --skip-duplicate \
+              --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+          done

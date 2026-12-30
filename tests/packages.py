@@ -31,6 +31,9 @@ def check_package(package, path, expected):
             if not archive.read(name):
                 raise ValueError(f"{package} 缺少内容 {name}")
         manifest = ElementTree.fromstring(archive.read(f"{package}.nuspec"))
+        # 发布到公共源后不能修改，缺少许可证时调用方无权使用。
+        if manifest.findtext(".//{*}license") != "MIT":
+            raise ValueError(f"{package} 没有声明许可证")
         dependencies = {item.get("id"): item.get("version") for item in manifest.findall(".//{*}dependency")}
         if set(dependencies) != expected or dependencies.get("Orbit.Client", VERSION) != VERSION:
             raise ValueError(f"{package} 的依赖与预期不符 {dependencies}")

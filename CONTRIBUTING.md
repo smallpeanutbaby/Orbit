@@ -36,6 +36,16 @@
 3. 使用 `git diff --check` 与 `git diff --cached --check` 检查改动。确保文档链接、版本和命令在干净目录中可用。
 4. 提交说明包含用户能观察到的变化、验证范围、升级与回退影响。注明未运行的外部依赖测试。
 
+## 发布 NuGet 包
+
+四个类库以 MIT 许可证发布，版本号取自 [Directory.Build.props](Directory.Build.props) 的 `OrbitPackageVersion`。nuget.org 上的版本不能覆盖或删除，内容有变化时先提高版本号。
+
+1. 首次发布前，登录 nuget.org，在用户菜单的 Trusted Publishing 中添加策略。仓库所有者填 `smallpeanutbaby`，仓库填 `Orbit`，流程文件填 `publish.yml`，环境留空。私有仓库的策略先生效 7 天，期间成功发布一次后长期有效。
+2. 等待主分支最新提交的验证流程通过。
+3. 在 GitHub Actions 中选择 [Publish NuGet packages](.github/workflows/publish.yml)，从 `main` 运行，填写版本号和 nuget.org 用户名。
+
+流程只上传该提交通过验证的原包，不重新编译，也不需要在仓库中保存 API Key。中途失败可以重新运行，已上传的包会跳过。
+
 ## 修改发布与恢复流程
 
 - 只读路径使用 `IReleaseQueries`。追加和更新申请只能经写会话的 `ReleaseCommands`。配置基线、审批状态与审计需要同一笔事务。

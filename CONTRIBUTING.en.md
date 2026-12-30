@@ -36,6 +36,16 @@ Review the [API contract](docs/openapi.en.yaml), [HTTP guide](docs/api.en.md), [
 3. Run `git diff --check` and `git diff --cached --check`. Check documentation links, versions, and commands from a clean directory.
 4. Describe user-visible changes, test coverage, and upgrade and rollback implications in the commit message. Mention any external dependency tests you skipped.
 
+## Publishing NuGet packages
+
+The four libraries are published under the MIT license. Their version comes from `OrbitPackageVersion` in [Directory.Build.props](Directory.Build.props). A version on nuget.org cannot be replaced or deleted, so raise the version whenever the contents change.
+
+1. Before the first release, sign in to nuget.org and add a policy under Trusted Publishing in the user menu. Use `smallpeanutbaby` as the repository owner, `Orbit` as the repository, and `publish.yml` as the workflow file. Leave the environment empty. For a private repository the policy is active for 7 days at first and becomes permanent after a successful release.
+2. Wait for verification to pass on the latest commit to `main`.
+3. In GitHub Actions, run [Publish NuGet packages](.github/workflows/publish.yml) from `main` with the version and your nuget.org username.
+
+The workflow uploads the exact packages verified for that commit. It does not rebuild them, and the repository stores no API key. If a run fails partway, run it again. Packages that are already uploaded are skipped.
+
 ## Changing release and recovery workflows
 
 - Use `IReleaseQueries` on read-only paths. Create and update requests only through the write session’s `ReleaseCommands`. Keep the configuration baseline, approval state, and audit event in one transaction.
