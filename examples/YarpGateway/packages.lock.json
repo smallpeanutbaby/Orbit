@@ -13,7 +13,7 @@
       "orbit.yarp": {
         "type": "Project",
         "dependencies": {
-          "Orbit.Client": "[0.6.0, )",
+          "Orbit.Client": "[0.0.1, )",
           "Yarp.ReverseProxy": "[2.3.0, )"
         }
       },

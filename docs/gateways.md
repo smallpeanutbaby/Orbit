@@ -8,7 +8,7 @@
 
 ## 选择一个包
 
-以下组合通过 .NET 10 和 Orbit 服务端 0.5.1 验证。所有包使用同一客户端版本 0.6.0，可与服务端独立升级。
+以下组合通过 .NET 10 和 Orbit 服务端 0.5.1 验证。所有包使用同一客户端版本 0.0.1，可与服务端独立升级。
 
 | 项目 | 直接引用 | 由 NuGet 带入 | 示例 |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ dotnet pack Orbit.slnx -c Release --no-restore -o ./artifacts/packages
 
 ```bash
 dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
-dotnet add package Orbit.Yarp --version 0.6.0
+dotnet add package Orbit.Yarp --version 0.0.1
 ```
 
 ## 连接注册中心

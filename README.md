@@ -19,7 +19,7 @@ Orbit 把一个应用的负责人、服务实例、配置和发布记录放在�
 
 **0.5.1**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.6.0**　应用用 [Orbit.Extensions](docs/hosting.md) 接入 `IConfiguration`、自动注册和按服务名调用，只需 SDK 时用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。
+**NuGet 0.0.1**　应用用 [Orbit.Extensions](docs/hosting.md) 接入 `IConfiguration`、自动注册和按服务名调用，只需 SDK 时用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。
 
 ![Orbit 控制台，按服务和可用区显示实例可用数、服务端节点和近期操作](docs/images/overview.png)
 

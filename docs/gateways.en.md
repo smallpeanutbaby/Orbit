@@ -8,7 +8,7 @@ The gateway owns routes, authentication, protocols and load balancing. Orbit sup
 
 ## Choose one package
 
-These packages were tested with .NET 10 and Orbit server 0.5.1. All packages use client version 0.6.0. The server has its own release cycle.
+These packages were tested with .NET 10 and Orbit server 0.5.1. All packages use client version 0.0.1. The server has its own release cycle.
 
 | Application | Direct reference | Dependencies installed by NuGet | Example |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ In your ASP.NET Core project, add the local package directory as a NuGet source.
 
 ```bash
 dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
-dotnet add package Orbit.Yarp --version 0.6.0
+dotnet add package Orbit.Yarp --version 0.0.1
 ```
 
 ## Connect to the registry
