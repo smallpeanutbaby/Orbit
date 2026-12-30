@@ -1,5 +1,7 @@
 # 本地快速入门
 
+**简体中文** · [English](quickstart.en.md)
+
 [项目首页](../README.md) · [控制台](console.md) · [C# 客户端](client.md) · [HTTP API](api.md)
 
 本例在默认命名空间 `public` 注册一个订单服务、监听配置变更，并将两项资源关联到同一个应用。请使用空的本地数据库。

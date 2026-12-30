@@ -2,7 +2,7 @@
 
 // Orbit 控制台只在此处定义 HTTP 资源和传输规则。调用方传入当前集群与会话过期处理，
 // 模块不读取页面元素。请求函数也可由测试注入，以检查发出的请求。
-function createOrbitApi({ getCluster, onUnauthorized, send = globalThis.fetch.bind(globalThis) }) {
+function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, problemText = value => value, send = globalThis.fetch.bind(globalThis) }) {
   const root = '/api/v1';
 
   // 读取、删除通过查询参数定位资源。其他写入使用 JSON，保留数字、布尔值和元数据对象。
@@ -24,8 +24,8 @@ function createOrbitApi({ getCluster, onUnauthorized, send = globalThis.fetch.bi
     if (!response.ok) {
       if (response.status === 401 && path !== '/session') onUnauthorized();
       const problem = await response.json().catch(() => null);
-      const fallback = response.status === 429 ? '请求过于频繁，请稍后再试。' : '请求失败 · HTTP ' + response.status;
-      const error = new Error(problem?.detail || problem?.title || fallback);
+      const fallback = response.status === 429 ? tr('请求过于频繁，请稍后再试。') : tr('请求失败 · HTTP ') + response.status;
+      const error = new Error(problemText(problem?.detail || problem?.title, response.status) || fallback);
       error.status = response.status;
       throw error;
     }

@@ -11,10 +11,10 @@ function resetRemotePage() {
 }
 
 function retireDialog(node) {
-  dialog('退役离线节点',[el('strong','',node.nodeId),hint('确认此节点已停止运行。退役后将从当前集群的成员列表移除。')],
-    '确认退役',async () => {
+  dialog(tr('退役离线节点'),[el('strong','',node.nodeId),hint(tr('确认此节点已停止运行。退役后将从当前集群的成员列表移除。'))],
+    tr('确认退役'),async () => {
       await api.retire(node.nodeId);
-      return '离线节点已退役';
+      return tr('离线节点已退役');
     },{destructive:true});
 }
 
@@ -27,28 +27,28 @@ async function renderAlerts(board) {
     if (!container.isConnected) return;
     const list = el('div','alert-list');
     for (const item of result.items) list.append(el('div','alert-line',
-      el('strong','',item.key),el('span','',item.message)));
-    if (!result.items.length) list.append(hint('当前没有活动告警。'));
-    container.append(panel('入口告警 · ' + data.entryCluster + ' / ' + result.nodeId,
-      el('span','status ' + (result.ready ? 'ok' : 'bad'),result.ready ? '已就绪' : '未就绪'), list));
+      el('strong','',item.key),el('span','',problemText(item.message))));
+    if (!result.items.length) list.append(hint(tr('当前没有活动告警。')));
+    container.append(panel(tr('入口告警 · ') + data.entryCluster + ' / ' + result.nodeId,
+      el('span','status ' + (result.ready ? 'ok' : 'bad'),result.ready ? tr('已就绪') : tr('未就绪')), list));
   } catch (error) {
-    if (container.isConnected) container.append(hint('告警读取失败 · ' + error.message));
+    if (container.isConnected) container.append(hint(tr('告警读取失败 · ') + error.message));
   }
 }
 
 // 审计的关键词仅作用于当前服务端分页，不改变游标的边界。
 function auditList(items) {
   const input = el('input');
-  Object.assign(input,{type:'search',value:auditKeyword,placeholder:'在本页搜索操作、目标或操作人'});
+  Object.assign(input,{type:'search',value:auditKeyword,placeholder:tr('在本页搜索操作、目标或操作人')});
   input.setAttribute('aria-label',input.placeholder);
   const list = el('div','timeline');
   input.oninput = () => {
     auditKeyword = input.value;
     const keyword = auditKeyword.trim().toLowerCase();
-    const filtered = items.filter(e => [e.action,eventTitles.get(e.action),e.actor,e.target]
+    const filtered = items.filter(e => [e.action,eventTitles().get(e.action),e.actor,e.target]
       .some(value => String(value || '').toLowerCase().includes(keyword)));
     list.replaceChildren(...filtered.map(e => eventRow(e)));
-    if (!filtered.length) list.append(hint('本页没有匹配记录。'));
+    if (!filtered.length) list.append(hint(tr('本页没有匹配记录。')));
   };
   input.oninput();
   return el('div','audit-list',el('div','filters',el('div','search',icon('search-icon'),input)),list);
@@ -65,13 +65,13 @@ async function renderRemotePage(board) {
     archive: () => api.archive(ns.value,current),
     releases: () => api.releases(ns.value,cursor)
   };
-  if (!board.childElementCount) board.append(hint('正在读取…'));
+  if (!board.childElementCount) board.append(hint(tr('正在读取…')));
   try {
     const result = await requests[page]();
     if (seq !== remoteRequest || !data || board.contains(document.activeElement) && document.activeElement.matches('input,select')) return;
     const rows = result.items;
     const row = {accounts:accountRow,archive:archiveRow,releases:releaseRow}[page];
-    const content = !rows.length ? smallEmpty('暂无记录','当前范围内没有可显示的数据。') :
+    const content = !rows.length ? smallEmpty(tr('暂无记录'),tr('当前范围内没有可显示的数据。')) :
       page === 'events' ? auditList(rows) : el('div','resource-list',...rows.map(row));
     const next = page === 'events' ? result.nextBefore : page === 'archive' ?
       (current * 50 < result.total ? current + 1 : null) :
@@ -83,14 +83,14 @@ async function renderRemotePage(board) {
       renderRemotePage(board);
     };
     const controls = el('div','actions');
-    if (current > 1) controls.append(button('上一页',() => move(false),''));
-    if (next != null) controls.append(button('下一页',() => move(true),''));
-    const footer = el('footer','between',el('span','','第 ' + current + ' 页 · 本页 ' + rows.length + ' 条'),controls);
+    if (current > 1) controls.append(button(tr('上一页'),() => move(false),''));
+    if (next != null) controls.append(button(tr('下一页'),() => move(true),''));
+    const footer = el('footer','between',el('span','',tr('第 {0} 页 · 本页 {1} 条',current,rows.length)),controls);
     board.replaceChildren(el('section','panel',content,footer));
   } catch (error) {
     if (seq === remoteRequest && data)
-      board.replaceChildren(el('div','error','读取失败 · ' + error.message,
-        button('重试',() => { board.replaceChildren(); renderRemotePage(board); })));
+      board.replaceChildren(el('div','error',tr('读取失败 · ') + error.message,
+        button(tr('重试'),() => { board.replaceChildren(); renderRemotePage(board); })));
   }
 }
 
@@ -101,22 +101,22 @@ async function renderConsensus(board) {
   try {
     const state = await api.consensus();
     if (!target.isConnected) return;
-    const title = '写入共识 · ' + state.clusterId;
-    const origin = '请求入口 · ' + data.entryCluster + ' / ' + state.nodeId;
+    const title = tr('写入共识 · ') + state.clusterId;
+    const origin = tr('请求入口 · ') + data.entryCluster + ' / ' + state.nodeId;
     if (!state.enabled) {
-      target.append(panel(title,el('span','tag','未启用'),el('div','alert-list',hint(origin + '　目标集群未启用 etcd 多数派写入。'))));
+      target.append(panel(title,el('span','tag',tr('未启用')),el('div','alert-list',hint(origin + tr('　目标集群未启用 etcd 多数派写入。')))));
       return;
     }
-    const leader = state.leaderId && state.leaderId !== '0' ? state.leaderId : '暂未确认';
-    const summary = el('div','alert-list',hint(origin + '　数据库确认修订 · ' + state.confirmed),
-      hint('etcd 领导节点 · ' + leader + '　任期 · ' + state.term + '　法定票数 · ' + state.quorum));
+    const leader = state.leaderId && state.leaderId !== '0' ? state.leaderId : tr('暂未确认');
+    const summary = el('div','alert-list',hint(origin + tr('　数据库确认修订 · ') + state.confirmed),
+      hint(tr('etcd 领导节点 · ') + leader + tr('　任期 · ') + state.term + tr('　法定票数 · ') + state.quorum));
     const members = el('div','voter-list');
     for (const member of state.members) members.append(el('span','status ' + (member.online ? 'ok' : 'bad'),
-      member.nodeId + (member.online ? ' · 在线' : ' · 未探测到')));
+      member.nodeId + (member.online ? tr(' · 在线') : tr(' · 未探测到'))));
     summary.append(members);
     target.append(panel(title,el('span','status ' + (state.writable ? 'ok' : 'bad'),
-      state.writable ? '可写' : '暂停写入'),summary));
+      state.writable ? tr('可写') : tr('暂停写入')),summary));
   } catch (error) {
-    if (target.isConnected) target.append(hint('共识状态读取失败 · ' + error.message));
+    if (target.isConnected) target.append(hint(tr('共识状态读取失败 · ') + error.message));
   }
 }

@@ -1,5 +1,7 @@
 # Orbit 0.5.1 架构与代码导航
 
+**简体中文** · [English](architecture.en.md)
+
 [首页](../README.md) · [HTTP 契约](api.md) · [部署参数](settings.md) · [测试](testing.md) · [代码审查](review.md)
 
 Orbit 将服务注册、配置发布、账号管理和集群运维放在同一个 ASP.NET Core 进程里。一个进程就是一个节点。节点之间通过共享关系数据库读取已提交的状态，调用方通过 Orbit 的 HTTP API 使用这些能力。浏览器控制台与 .NET 客户端走同一组业务接口。
@@ -182,7 +184,7 @@ PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式�
 
 [概览](../src/Orbit/wwwroot/overview.js) 只展示当前身份可见的数据。空空间提供操作入口。
 
-[navigation.js](../src/Orbit/wwwroot/navigation.js) 读取当前可见导航，负责快速跳转与主题切换。浏览器只持久化布局和主题偏好。账号、发布和运维操作分别放在 `accounts.js`、`releases.js`、`operations.js` 中。自动刷新开启时每 5 秒检查一次，后台标签、弹窗和未完成的请求会暂停刷新。前端权限用于控制可见操作，服务端仍独立校验。
+[navigation.js](../src/Orbit/wwwroot/navigation.js) 读取当前可见导航，负责快速跳转与主题切换。`i18n.js` 和 `messages.en.js` 提供中英文切换。`errors.en.js` 只翻译控制台收到的错误与告警，保留原有 HTTP 契约。浏览器保存布局、主题和语言偏好，语言选择存入 `orbit.ui.language`。账号、发布和运维操作分别放在 `accounts.js`、`releases.js`、`operations.js` 中。自动刷新开启时每 5 秒检查一次，后台标签、弹窗和未完成的请求会暂停刷新。前端权限用于控制可见操作，服务端仍独立校验。
 
 [OrbitTransport](../src/Orbit.Client/Http/OrbitTransport.cs) 可在发出业务请求前核对入口集群。普通 GET 和实例续约遇到暂时故障时可切换入口，已发出的普通写入不会自动重放。[托管注册](../src/Orbit.Client/Services/ServiceRegistration.cs) 按返回间隔续约，确认租约丢失后重新注册。服务订阅有两条路径。`SubscribeAsync` 定期查询发现结果，`StreamAsync` 通过 SSE 接收最新快照并在断线后重连。启用[本地快照](../src/Orbit.Client/Snapshots)时，降级读取返回 `IsStale` 和 `CapturedAt`，由调用者判断能否使用。
 

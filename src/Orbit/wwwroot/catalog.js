@@ -33,7 +33,7 @@ async function loadCatalog() {
   results.setAttribute('aria-busy','true');
   if (!results.childElementCount) {
     byId('empty').hidden = true;
-    byId('total').textContent = '正在读取…';
+    byId('total').textContent = tr('正在读取…');
     byId('pager').replaceChildren();
   }
   try {
@@ -43,10 +43,10 @@ async function loadCatalog() {
     showRows(result.items, result.total, result.totalPages);
   } catch (error) {
     if (!current()) return;
-    results.replaceChildren(el('div','error','读取配置列表失败 · ' + error.message,button('重试',loadCatalog)));
+    results.replaceChildren(el('div','error',tr('读取配置列表失败 · ') + error.message,button(tr('重试'),loadCatalog)));
     byId('empty').hidden = true;
     byId('pager').replaceChildren();
-    byId('total').textContent = '读取失败';
+    byId('total').textContent = tr('读取失败');
   } finally {
     if (current()) results.removeAttribute('aria-busy');
   }

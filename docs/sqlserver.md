@@ -1,5 +1,7 @@
 # 用 SQL Server 运行 Orbit
 
+**简体中文** · [English](sqlserver.en.md)
+
 [服务端参数](settings.md) · [应用中心](applications.md) · [备份与恢复](recovery.md) · [测试手册](testing.md)
 
 Orbit 通过 Dapper 和 `Microsoft.Data.SqlClient` 连接 SQL Server。选择 `Orbit__Provider=SqlServer`，也可使用别名 `mssql`。单个 Orbit 进程只连接一个数据库，多个节点可共享同一可写库。

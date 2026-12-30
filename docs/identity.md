@@ -1,5 +1,7 @@
 # 给人和服务分配权限
 
+**简体中文** · [English](identity.en.md)
+
 [首页](../README.md) · [HTTP API](api.md) · [部署参数](settings.md) · [接口定义](openapi.yaml)
 
 假设订单服务需要在 `shop` 空间续约自己的实例，同时读取 `limits` 配置。给它两条规则即可。它不能改配置，也看不到同组其他服务。需要追踪到具体操作人时，为每个人创建独立的 `person` 账号。

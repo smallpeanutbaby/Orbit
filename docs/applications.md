@@ -1,5 +1,7 @@
 # 应用中心
 
+**简体中文** · [English](applications.en.md)
+
 [返回首页](../README.md) · [控制台](console.md) · [接入 .NET](client.md) · [账号与权限](identity.md) · [OpenAPI](openapi.yaml)
 
 值班时接到“下单失败”的报告，进入 **应用中心**，搜索应用编码、服务名或配置键。点开应用卡片后，先确认负责人、团队和业务版本，再检查实例、配置和近期发布。依赖图上的应用可以直接打开。

@@ -1,5 +1,7 @@
 # 配置发布与恢复
 
+**简体中文** · [English](releases.en.md)
+
 [跨环境克隆与容量限制](capacity.md) · [在线监听者](streams.md)
 
 ![控制台中的灰度申请和正文差异](images/canary.png)

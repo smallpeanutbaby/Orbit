@@ -1,0 +1,114 @@
+# Grant access to users and services
+
+[简体中文](identity.md) · **English**
+
+[Home](../README.en.md) · [HTTP API](api.en.md) · [Deployment settings](settings.en.md) · [OpenAPI](openapi.en.yaml)
+
+Suppose the orders service needs to renew its own instances in the `shop` namespace and read the `limits` configuration. Two rules give it precisely those permissions. The service cannot change configuration or see other services in the group. To attribute each action to a person, create a separate `person` account for each user.
+
+## Verify grants and revocation in one terminal
+
+Run this example from the repository root with Bash, Python 3, curl, and the .NET 10 SDK. The test node listens only on local port 18848 and uses a temporary SQLite directory. Start in a terminal with no other `Orbit__*` variables set and complete a Release build first. Orbit returns the service token only once, when creation or rotation succeeds. The demo holds it in process memory and removes test data on exit.
+
+```bash
+dotnet build src/Orbit/Orbit.csproj -c Release
+(
+  set -eu
+  work=$(mktemp -d)
+  export Orbit__AdminToken=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+  export Orbit__DataDirectory="$work/data"
+  export ASPNETCORE_URLS=http://127.0.0.1:18848
+  dotnet src/Orbit/bin/Release/net10.0/Orbit.dll >"$work/server.log" 2>&1 &
+  server=$!
+  trap 'kill "$server" 2>/dev/null || true; wait "$server" || true; rm -rf "$work"' EXIT
+  curl -fs --retry 30 --retry-connrefused --retry-delay 1 "$ASPNETCORE_URLS/health"
+  python3 - <<'PY'
+import json, os
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+admin = os.environ["Orbit__AdminToken"]
+base = os.environ["ASPNETCORE_URLS"] + "/api/v1"
+
+def call(method, path, body=None, token=admin, expected=200):
+    payload = None if body is None else json.dumps(body).encode()
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    try:
+        response = urlopen(Request(base + path, payload, headers, method=method), timeout=5)
+    except HTTPError as error:
+        response = error
+    with response:
+        assert response.status == expected, (path, response.status)
+        print(method, path, response.status)
+        return json.load(response)
+
+scope = {"namespaceId": "shop", "group": "production"}
+limits = dict(scope, key="limits", content="50", expectedRevision=0)
+call("PUT", "/configs", limits)
+issued = call("POST", "/accounts", {
+    "username": "order-worker",
+    "kind": "service",
+    "grants": [
+        dict(scope, resource="service", name="orders", access="write"),
+        dict(scope, resource="config", name="limits", access="read")
+    ]
+}, expected=201)
+token = issued["token"]
+host = dict(scope, service="orders", ip="127.0.0.1", port=9000)
+call("POST", "/instances", host, token, 201)
+call("POST", "/instances/heartbeat", host, token)
+value = call("GET", "/configs?namespaceId=shop&group=production&key=limits", token=token)
+assert value["content"] == "50"
+call("PUT", "/configs", limits, token, 403)
+call("POST", "/instances", dict(host, service="billing"), token, 403)
+call("POST", "/accounts/order-worker/revoke", {"version": issued["account"]["version"]})
+call("GET", "/overview", token=token, expected=401)
+PY
+)
+```
+
+The first 403 shows that the account has only read access to configuration. The second 403 indicates that the service name does not match. After revocation, the next call returns 401. If you change the account to `kind: person`, you can log in to the console with the username and issued token. Service accounts accept only Bearer requests.
+
+## Define grants
+
+Every condition within a rule must match. Multiple rules grant the union of their permissions. An exact rule cannot narrow the scope of a broader wildcard rule. Assign 1–64 rules per account. Duplicate targets are forbidden. Names are case-sensitive.
+
+| Field | Accepted values | Example |
+| --- | --- | --- |
+| `namespaceId` | A specific namespace. The wildcard `*` is invalid | `shop` covers only that namespace |
+| `group` | An exact group or a standalone `*` | `DEFAULT_GROUP` covers only the default group |
+| `resource` | `config` or `service` | A service and a configuration with the same name require separate grants |
+| `name` | An exact key name, a service name, or a standalone `*` | `orders` covers every zone and endpoint of that service. `orders-*` matches only the literal name |
+| `access` | `metadata`, `read`, or `write` | See the next table |
+
+| Access | Configuration | Services |
+| --- | --- | --- |
+| `metadata` | View key name, format, revision, and modification time in lists or the overview | Unsupported |
+| `read` | Includes metadata, content, history, watches, exports, and release requests | List services by page, read endpoints, and discover instances |
+| `write` | Includes read access, publication, deletion, restoration, import, and request submission. Direct changes still follow the approval policy | Includes read access, registration, editing, renewal, and deregistration |
+
+`overview.role` reflects the highest permission granted. If any rule allows writes, the console displays `writer`. Orbit still checks each operation against the specific resource. Imports and batch watches check every key and reject the entire request if any key falls outside the caller's grants. The overview and lists filter by permission. The service catalog applies filters before counting. For dynamic accounts, omitting `namespaceId` on the overview selects the first granted namespace. Other business APIs still default to `public`. Grants refer to namespace names, so recreating a deleted namespace with the same name also restores a match for old rules. Remove associated grants when retiring a namespace.
+
+## Manage tokens and sessions
+
+To manage accounts, configure `Orbit__AdminToken` and sign in as `admin`. Account management is unavailable in unauthenticated local mode. Dynamic accounts belong to the target cluster. Authentication looks them up only in the entry cluster that receives the request. An authenticated administrator can use `X-Orbit-Cluster` to manage another cluster in the same database. A dynamic token works only in its own cluster.
+
+| Path (prefix `/api/v1`) | Input | Result |
+| --- | --- | --- |
+| GET `/accounts` | None | `items` lists accounts and their current `version` without tokens or digests |
+| POST `/accounts` | `username`, `kind`, `grants` | 201 with `account` and `token` |
+| PUT `/accounts/{username}` | `version`, `enabled`, the complete `grants` list | Replaces grants and returns the updated account. Existing browser tickets expire immediately |
+| POST `/accounts/{username}/rotate` | `version` | Returns `account` and a new `token`. Invalidates old tokens and tickets |
+| POST `/accounts/{username}/revoke` | `version` | Returns the account profile and invalidates all tokens and tickets. Grants remain intact |
+
+Usernames must contain 1–64 lowercase ASCII letters, digits, periods, underscores, or hyphens, starting with a letter or digit. The deployment reserves `admin`, `writer`, and `reader`. Account names and types are immutable. Keeping disabled accounts prevents name reuse from making audit history ambiguous. Account changes check the version. On 409, read the account again and compare grants.
+
+- **Grant changes only.** The current Bearer token remains valid. Orbit applies the new permissions to the next request. In-flight requests that already passed authorization may complete.
+- **Disabling an account** clears its token digest. After reactivation, `hasCredential` remains false. Call `rotate` before using the account again.
+- **Browser sessions** have a fixed four-hour lifetime. Signing out clears the current browser's cookie only. To share sessions across nodes, use the same cluster name and deployment tokens, and share `Orbit__KeyDirectory`. Every request rechecks the account version. When changing a deployment token, update and restart all nodes together. Updated nodes reject older tickets.
+- **Audit records** identify business operations by username. Orbit records account management actions in the target cluster's `public` namespace. Query them with `GET /api/v1/audit?namespaceId=public`. A deployment role token provides attribution only to that role. The optional `Orbit__WriterToken` and `Orbit__ReaderToken` cover the entire entry cluster. Remove those shared tokens when isolating teams.
+- **Credential delivery.** Send the token shown once over a protected channel. Dynamic tokens contain 32 random bytes. The database stores only a SHA-256 digest. Account profiles and audit records contain no tokens. Restoring an older database backup also restores the grants and digests from that point in time. Review account deactivations and rotate affected credentials before reopening traffic.
+
+## Implementation and regression tests
+
+[Resource matching](../src/Orbit.Domain/Identity/Permissions.cs) defines permission semantics. The [identity service](../src/Orbit.Application/Identity/IdentityService.cs) handles issuance and session versions. The [Dapper store](../src/Orbit.Infrastructure/Identity/IdentityStore.cs) updates accounts and records audit entries in one transaction. [Request middleware](../src/Orbit/Security/ScopeMiddleware.cs) resolves identity and cluster selection. After a Release build, run `python3 tests/identity.py`. Three test processes verify permission changes across nodes, cluster isolation, concurrent version conflicts, and pagination totals after authorization.

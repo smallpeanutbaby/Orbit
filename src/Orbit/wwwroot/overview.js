@@ -16,9 +16,11 @@ function availability(hosts) {
   return totals;
 }
 
-const availabilityStates = [
-  ['ready','可用'],['paused','禁用或零权重'],['failed','不健康']
-];
+function availabilityStates() {
+  return [
+    ['ready',tr('可用')],['paused',tr('禁用或零权重')],['failed',tr('不健康')]
+  ];
+}
 
 function readinessChart(summary) {
   const legend = el('div','readiness-legend');
@@ -26,7 +28,7 @@ function readinessChart(summary) {
   const circle = {cx:66,cy:66,r:54,'stroke-width':13,fill:'none',pathLength:100,'stroke-linecap':'butt'};
   if (!summary.total) svg.append(svgNode('circle',{...circle,stroke:'#edf0f6'}));
   let start = 0;
-  for (const [key,label] of availabilityStates) {
+  for (const [key,label] of availabilityStates()) {
     const count = summary[key];
     legend.append(el('div',key,el('i',''),el('span','',label),el('strong','',String(count))));
     if (!count) continue;
@@ -36,8 +38,8 @@ function readinessChart(summary) {
     start += arc;
   }
   const rate = summary.total ? Number((100 * summary.ready / summary.total).toFixed(1)) + '%' : '—';
-  const dial = el('div','readiness-dial',svg,el('div','',el('strong','',rate),el('span','muted','可用率')));
-  return panel('实例状态',hint(summary.total + ' 个实例'),el('div','readiness',dial,legend));
+  const dial = el('div','readiness-dial',svg,el('div','',el('strong','',rate),el('span','muted',tr('可用率'))));
+  return panel(tr('实例状态'),hint(tr('{0} 个实例',summary.total)),el('div','readiness',dial,legend));
 }
 
 // 同一区域可能部署多个实例。每格直接显示可用实例数与总数，
@@ -46,14 +48,14 @@ function zoneCell(service, zone, hosts) {
   if (!hosts?.length) return el('td','zone-none','—');
   const totals = availability(hosts);
   const title = service.group + ' / ' + service.name + ' · ' + zone;
-  const description = availabilityStates.map(([key,label]) => label + ' ' + totals[key]).join('，');
+  const description = availabilityStates().map(([key,label]) => label + ' ' + totals[key]).join(tr('，'));
   const open = () => {
     if (hosts.length === 1) return hostDetails(hosts[0]);
     const rows = hosts.map(host => {
-      const state = available(host) ? '可用' : !host.healthy ? '不健康' : host.enabled ? '零权重' : '禁用';
+      const state = available(host) ? tr('可用') : !host.healthy ? tr('不健康') : host.enabled ? tr('零权重') : tr('禁用');
       return el('div','between',button(address(host),() => hostDetails(host)),hint(state));
     });
-    dialog('可用区实例',[el('strong','',title),...rows]);
+    dialog(tr('可用区实例'),[el('strong','',title),...rows]);
   };
   const cell = button('',open,'zone-cell');
   cell.title = title + ' · ' + description;
@@ -92,14 +94,14 @@ function serviceDistribution(items) {
 // 优先展示有不可用实例的服务。行列都按页渲染。定时刷新保持翻页位置，切换范围后重置。
 let matrixScope, firstService = 0, firstZone = 0;
 function serviceMatrix(items) {
-  const target = pageVisible(data,'services') ? link('服务列表','services') : null;
+  const target = pageVisible(data,'services') ? link(tr('服务列表'),'services') : null;
   const scope = JSON.stringify([data.clusterId,data.namespaceId,data.username]);
   if (scope !== matrixScope || !items.length) {
     firstService = firstZone = 0;
     matrixScope = scope;
   }
-  if (!items.length) return panel('服务分布',target,
-    smallEmpty('暂无可见服务','注册实例后可按可用区查看实例状态。'));
+  if (!items.length) return panel(tr('服务分布'),target,
+    smallEmpty(tr('暂无可见服务'),tr('注册实例后可按可用区查看实例状态。')));
   const {rows,zones,occurrences} = serviceDistribution(items);
   const matrix = el('div','service-matrix');
   const serviceSize = 8, zoneSize = 3;
@@ -108,14 +110,14 @@ function serviceMatrix(items) {
   function draw() {
     const slice = zones.slice(firstZone,firstZone + zoneSize);
     const table = el('table','');
-    table.setAttribute('aria-label','各服务在可用区内的实例状态');
-    const labels = el('tr','',el('th','','服务名称'));
+    table.setAttribute('aria-label',tr('各服务在可用区内的实例状态'));
+    const labels = el('tr','',el('th','',tr('服务名称')));
     for (const zone of slice) {
       const name = el('span','',zone.name);
       name.title = zone.name;
-      labels.append(el('th','',name,el('small','',zone.ready + ' / ' + zone.total + ' 可用')));
+      labels.append(el('th','',name,el('small','',zone.ready + ' / ' + zone.total + tr(' 可用'))));
     }
-    labels.append(el('th','','可用',el('span','ratio-label',' / 总数')));
+    labels.append(el('th','',tr('可用'),el('span','ratio-label',tr(' / 总数'))));
     const body = el('tbody','');
     for (const item of rows.slice(firstService,firstService + serviceSize)) {
       const {service,hosts,ready,total} = item;
@@ -137,16 +139,16 @@ function serviceMatrix(items) {
       const next = button('›',() => { set(start + size); draw(); },'');
       prev.disabled = start === 0;
       next.disabled = start + size >= total;
-      prev.setAttribute('aria-label','上一页' + label);
-      next.setAttribute('aria-label','下一页' + label);
+      prev.setAttribute('aria-label',tr('上一页') + ' · ' + label);
+      next.setAttribute('aria-label',tr('下一页') + ' · ' + label);
       foot.append(el('div','',label,prev,(1 + start / size) + ' / ' + Math.ceil(total / size),next));
     }
-    steps('服务',firstService,serviceSize,rows.length,n => firstService = n);
-    steps('可用区',firstZone,zoneSize,zones.length,n => firstZone = n);
+    steps(tr('服务'),firstService,serviceSize,rows.length,n => firstService = n);
+    steps(tr('可用区'),firstZone,zoneSize,zones.length,n => firstZone = n);
     matrix.replaceChildren(el('div','matrix-scroll',table),foot);
   }
   draw();
-  return panel('服务分布',target,matrix);
+  return panel(tr('服务分布'),target,matrix);
 }
 
 // 初始空间没有服务和配置，展示可用入口，不把演示数据混入实际快照。
@@ -154,17 +156,17 @@ function serviceMatrix(items) {
 function startPanel() {
   const links = el('div','start-links');
   for (const [key,symbol,description] of [
-    ['applications','apps','维护负责人、关联服务与依赖'],
-    ['services','network','注册实例，查看可用区与端点'],
-    ['configs','config','发布配置，跟踪版本与变更']
+    ['applications','apps',tr('维护负责人、关联服务与依赖')],
+    ['services','network',tr('注册实例，查看可用区与端点')],
+    ['configs','config',tr('发布配置，跟踪版本与变更')]
   ]) {
     if (!pageVisible(data,key)) continue;
     const row = el('a','start-link',el('i','',icon(symbol)),
-      el('div','',el('strong','',pages[key][0]),hint(description)),icon('chevron'));
+      el('div','',el('strong','',pages()[key][0]),hint(description)),icon('chevron'));
     row.href = '#' + key;
     links.append(row);
   }
-  return panel('工作区入口',null,links);
+  return panel(tr('工作区入口'),null,links);
 }
 
 function dashboard(board) {
@@ -173,11 +175,11 @@ function dashboard(board) {
   const left = el('div','overview-column',matrix);
   const right = el('div','overview-column',health);
   if (isAdmin()) {
-    left.append(panel('服务端节点',link('节点详情','nodes'),nodeTable(data.nodes.slice(0,5),true)));
+    left.append(panel(tr('服务端节点'),link(tr('节点详情'),'nodes'),nodeTable(data.nodes.slice(0,5),true)));
     const activity = data.events.length ?
       el('div','timeline compact',...data.events.slice(0,5).map(e => eventRow(e,true))) :
-      smallEmpty('暂无操作','当前命名空间的变更会显示在这里。');
-    right.append(panel('最近操作',link('全部记录','events'),activity));
+      smallEmpty(tr('暂无操作'),tr('当前命名空间的变更会显示在这里。'));
+    right.append(panel(tr('最近操作'),link(tr('全部记录'),'events'),activity));
   }
   board.append(el('div','overview-board',left,right));
 }

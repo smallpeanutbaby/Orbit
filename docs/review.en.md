@@ -1,0 +1,68 @@
+# Orbit 0.5 engineering review
+
+[简体中文](review.md) · **English**
+
+[0.4 baseline](https://github.com/smallpeanutbaby/Orbit/commit/8be8a2113518023bc518ed1c4e676caa8ed3a0b2) · [Build and test](testing.en.md) · [CI results for this repository](https://github.com/smallpeanutbaby/Orbit/actions)
+
+This review covers application ownership, configuration management, long-lived connections, write consensus, and SQL Server. Integrations use Orbit's own HTTP and .NET interfaces.
+
+| Feature and review criteria | How to verify |
+| --- | --- |
+| Application profiles are isolated by cluster and namespace. Edits check a state tag. Only one of two applications competing for the same service can claim it. The graph displays declared direct relationships and removes unauthorized nodes and edges | [Applications guide](applications.en.md) · [Process tests](../tests/applications.py) |
+| Services and configurations support SSE. Orbit rechecks permissions before pushing updates and releases directory leases on disconnect. A client-reported application ID is a filter and grants no additional access | [Subscriptions guide](streams.en.md) · [Live directory tests](../tests/streams.py) · [SDK reconnect tests](../tests/sdk.py) |
+| Cloning checks the source version and target baseline and saves a proposal when approval is mandatory. Quotas cover creation, updates, imports, recovery, and rollout. When two nodes compete for the final slot, only one commits | [Accounting rules](capacity.en.md) · [Process tests](../tests/quota.py) |
+| Consensus is optional. Stop the leader of a three-member group and verify the new term. Stop a second member and check for rollback. Restore a majority, hand off writer identity to an independent standby, and confirm rejection of the former holder | [Limits and procedure](consensus.en.md) · [Live failure drill](../tests/consensus.py) |
+| SQL Server has dedicated handling for table creation, locking, updates, pagination, and identity column restoration. Changes to other database providers also require verifying that applications and quotas migrate with the snapshot | [SQL Server](sqlserver.en.md) · [Local Windows tests](../tests/sqlserver.ps1) · [Cross-database round trip](../tests/portable.py) |
+
+The review also checked concurrent inserts while SQL Server paged through connections. Serializable transactions keep page results and counts consistent. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
+
+## 0.5.1 regression tests
+
+See the [feature comparison](comparison.en.md) for the complete gap assessment. The following issues were reproduced on the 0.5.0 baseline.
+
+| Scenario | Fix and verification |
+| --- | --- |
+| An operator changes the weight, invalidating the state tag. A managed instance expires after a renewal conflict | The server assigns an identifier at registration. After a conflict the client verifies ownership and uses a conditional update. The old process cannot renew or deregister a new instance at the same address. [Domain rules](../src/Orbit.Domain/Naming/InstancePatch.cs) · [Two-node scenario](../tests/sdk.py) |
+| The page fits the item limit but the serialized import exceeds 1 MiB | The console recalculates size for the target namespace and request encoding and offers split downloads. Each file commits independently. [Boundary tests](../tests/config-transfer.test.cjs) |
+| The overview showed only color bars, obscuring availability counts for multiple instances in one zone | Each cell shows available and total counts with details for individual addresses. Empty namespaces display available actions. [Matrix](../src/Orbit/wwwroot/overview.js) · [Tests](../tests/frontend-overview.test.cjs) |
+
+## Fixes in the 0.4 baseline
+
+[0.3 baseline](https://github.com/smallpeanutbaby/Orbit/commit/e72c97ec941aeabe7db82f185d1fa1c43800626a) · [Original gaps](https://github.com/smallpeanutbaby/Orbit/blob/e72c97ec941aeabe7db82f185d1fa1c43800626a/docs/review.md) · [Verification commands](testing.en.md)
+
+This review followed real request paths through the four server layers, C# client, console, demo, database scripts, tests, deployment, and documentation. Each finding links to its implementation or a reproduction path. The tests cover specific states and failure sequences. They cannot establish correctness under every load, network condition, or deployment configuration.
+
+### Changes from 0.3 to 0.4
+
+| Earlier issue | Changes | How to verify |
+| --- | --- | --- |
+| Shared team roles prevented fine-grained permissions and attribution | Personal and service accounts, grant versions, and permissions scoped by namespace, group, resource, and action. Administrators can rotate credentials, disable accounts, and revoke access to invalidate old tickets. Audit events record usernames | [Permission rules](../src/Orbit.Domain/Identity/Permissions.cs) · [Three-node permission tests](../tests/identity.py) |
+| Configuration content appeared in the overview and history table by default | The overview reads metadata only. Content, history, exports, approval details, and watches require item-level authorization. An optional AES-GCM key ring supports legacy data migration and rotation | [Content protection](../src/Orbit.Infrastructure/Persistence/ConfigProtection.cs) · [Rotation and recycle bin](../tests/releases.py) |
+| Clients could switch nodes but lacked a recovery path for primary failure | Readiness validates the real database session. Orbit exports consistent, encrypted snapshots per cluster. The standby continuously applies snapshots, rejects older versions, and refuses further overwrites after promotion. Operators must isolate the former primary | [Recovery into a separate database](../tests/recovery.py) · [Continuous replication](../tests/replication.py) · [Cross-database migration](../tests/portable.py) |
+| The SDK lacked managed renewal and offline fallback and could mix clusters | The SDK can verify cluster identity before connecting. Managed registrations renew automatically, register again after expiration, and deregister. Service subscriptions return updated lists. Explicit fallback reads include a capture time and stale flag | [SDK](client.en.md) · [Node pauses and reconnection](../tests/sdk.py) · [Client unit tests](../tests/Orbit.UnitTests/Client) |
+| Persistent instances lacked probes. Directory queries and periodic refresh were costly | Operators define probe targets and consecutive result thresholds. Service and configuration directories authorize, count, and paginate in SQL. Configuration pages read content on demand. Management pages use a smaller overview. Auto-refresh defaults to off | [Probe process](../src/Orbit/Hosting/ProbeWorker.cs) · [Configuration pagination](../src/Orbit/wwwroot/catalog.js) · [Load sample](performance.en.md) |
+| Runtime metrics, tracing, and retirement of offline nodes were missing | Renewals look up members by composite primary key. Retirement and joining are mutually exclusive. Prometheus metrics, active alerts, alert rules, and request trace IDs are available | [Operations tests](../tests/operations.py) · [Collection settings](operations.en.md) |
+| Legacy imports loaded everything at once. Schema checks and lease changes lacked a procedure | Batched import, migration steps, required column type checks, and offline lease changes. Cross-engine migration imports snapshots into a separate target database | [Upgrade checklist](upgrade.en.md) · [Historical data migration](../tests/migration.py) |
+| Releases lacked review, canaries, and recovery. Audit exposed only the last 100 events | Approval and canary state transitions, format validation, bulk import and export, deletion recovery, and audit cursors. A change and its audit event commit together | [Release process](releases.en.md) · [Audit queries](../src/Orbit.Infrastructure/Persistence/AuditRepository.cs) |
+
+### Fixes during the 0.4 review
+
+| Reproduction | Expected behavior and changes |
+| --- | --- |
+| One database hosts a direct-publish cluster and a mandatory-approval cluster. An administrator switches from the former to the latter and writes directly | The write session checks [release policy and key fingerprint](../src/Orbit.Infrastructure/Schema/ClusterProfile.cs) while holding the target lock. A mismatch returns 409. Stop an active cluster before changing its policy |
+| Another process replaces a registration and the original process sends an old heartbeat | Renewal checks `expectedState` under lock. Managed clients also use a registration ID to distinguish recreated instances with identical settings. Ordinary requests without a precondition retain their original behavior |
+| A probe returns slowly while the instance is edited or recreated | Before saving a result, Orbit checks persistence, registration time, and the settings tag. Only health transitions generate audit events |
+| Someone publishes configuration after page one of the audit log is read | The previous page's final event ID becomes an exclusive cursor. New events cannot cause duplicates on the next page. A cursor cannot restore data already removed by retention cleanup |
+| A bulk import omits a revision for an existing configuration | A missing `expectedRevision` defaults to 0. An existing object causes 409 and rolls back the whole batch. Explicit overwrites require the target revision |
+| The cache disk disappears while the client is running | Live reads still return data and fallback is disabled for that client. Write invalidation and cache file replacement are mutually exclusive so an older request cannot restore an invalidated file |
+| The backup key is correct but a configuration content key is missing | Orbit checks keys and rotates them as needed inside the restore transaction and before promotion. Failure preserves the previous replication position. Promotion also checks cluster, leases, mode, and freshness |
+| PostgreSQL receives writes after importing explicit primary keys | Sequence adjustment now runs at promotion so interrupted replication cannot change sequence state for the previous snapshot. Verification creates new configuration, request, and audit IDs |
+| Read-only sessions could append release requests, and a query loading all content had no callers | Split [IReleaseQueries](../src/Orbit.Application/Configuration/IReleaseQueries.cs) from [IReleaseStore](../src/Orbit.Application/Configuration/IReleaseStore.cs). Exports paginate by permissions. Removed the original endpoint for loading all content |
+
+## Production readiness criteria
+
+- **Data isolation.** Explicitly enable authentication and content encryption in production. Use separate key management, TLS, and access isolation. The fixed administrator has high privileges across the database. Content encryption excludes metadata, audit targets, legacy source tables, and export files.
+- **Availability.** Cross-region recovery needs transport or shared storage that supports atomic file replacement. Elections and writer confirmation require an independent etcd voting group. Database promotion remains manual. Asynchronous replication can lose data. Before switching, isolate the previous primary, check replication lag, and reconcile missing revocations.
+- **Load.** The overview and service details still aggregate instances by namespace. Batch configuration watches query the database at intervals of up to about 400 milliseconds while waiting. SSE clients on the same topic share a reader. A namespace lock serializes writes in busy namespaces. Small local samples are available. Production-scale database pool saturation, cross-region partitions, and long-running workloads remain unverified.
+- **Migration.** Column existence and type checks cannot validate every index, constraint, or collation. Measure upgrade duration, peak memory, backup bandwidth, and rollback time separately for large databases. Interrupted legacy batch imports repeat uncommitted transactions.
+- **Operations.** The repository provides metrics, collection rules, and tracing extension points. Operators supply alert routing, external trace collectors, and production database high availability. CI validates the image build and Compose configuration. Verify a running Compose deployment and cross-region traffic in the target environment.

@@ -1,0 +1,115 @@
+# Orbit operations guide
+
+[简体中文](operations.md) · **English**
+
+**Start by checking the scope of the incident.** The console header shows which server cluster and namespace you are managing. Node details and audit events belong to the selected cluster. Entry node alerts, `/health`, `/metrics`, and `/api/v1/identity` describe the process that handled the request. When troubleshooting a single node, connect directly to its address so a load balancer cannot distribute consecutive requests across processes.
+
+## First deployment
+
+For a local trial, use the [three-node Compose example](../deploy/README.en.md). For your own deployment, provision a dedicated PostgreSQL, MySQL, or [SQL Server](sqlserver.en.md) database. Table creation and migrations require DDL permissions. Routine reads and writes require appropriate table and sequence permissions. Keep database credentials out of shell history and source control.
+
+This PostgreSQL example listens on the local machine. The runtime environment supplies the connection string, administrator token, and configuration keys. For MySQL, use `Orbit__Provider=MySQL` and a MySqlConnector connection string. See [deployment settings](settings.en.md) for details.
+
+```bash
+export Orbit__Provider=PostgreSQL Orbit__Mode=Cluster
+export Orbit__ClusterId=orders Orbit__NodeId=orders-01
+export Orbit__ConnectionString="${ORBIT_DATABASE:?missing database connection}"
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin token}"
+export Orbit__ConfigKeys="${ORBIT_CONFIG_KEYS:?missing config keyring}"
+export Orbit__AdvertisedAddress=http://127.0.0.1:8848
+dotnet run --project src/Orbit -c Release --no-restore
+```
+
+1. Start one node and wait for `/health` to return 200. Check the identity, database, version, and expected application data. If table creation fails, inspect the startup logs before restarting.
+2. Additional nodes must share the database, cluster ID, lease settings, tokens, approval policy, and configuration encryption keys. Give each node its own `NodeId`, listening address, and advertised address. To reuse browser sessions across nodes, persist and share the cluster’s `KeyDirectory`.
+3. For remote connections, explicitly set `Orbit__AllowRemote=true` and use a management network with TLS. The browser’s origin, host, and scheme must match the request as received by Orbit. This release does not automatically trust headers forwarded by proxies.
+4. Register a test instance on one node and read it from another. Stop a node and verify that clients can still discover the instance through the remaining nodes. A database outage may cause every node sharing that database to fail readiness checks at once. Follow the [recovery guide](recovery.en.md).
+
+## Inspect nodes and alerts
+
+```bash
+base=http://127.0.0.1:8848
+orbit_admin() { curl -fsS --max-time 5 -H "Authorization: Bearer $ORBIT_ADMIN_TOKEN" "$@"; }
+curl -fsS --max-time 5 "$base/health"
+orbit_admin "$base/api/v1/identity"
+orbit_admin "$base/api/v1/alerts"
+orbit_admin "$base/metrics"
+```
+
+The public `/health` endpoint checks the most recent renewal, whether this process still owns its session, and whether its lease is valid according to the database clock. Storage checks have a two-second cancellation budget. The driver determines when connection or lock waits actually stop. The `orbit_ready` metric reports the freshness of the process’s last renewal without issuing another query. If the two results briefly disagree, rely on the readiness endpoint.
+
+### Active health checks for persistent instances
+
+Assume the registration is `public / DEFAULT_GROUP / orders`, the zone is `east`, and the endpoint is `127.0.0.1:9080`. Set the following variables only on the node responsible for this endpoint, before starting it. Verify that the application serves the specified health path first.
+
+```bash
+export Orbit__HealthChecks__0__Service=orders
+export Orbit__HealthChecks__0__Zone=east
+export Orbit__HealthChecks__0__Ip=127.0.0.1
+export Orbit__HealthChecks__0__Port=9080
+export Orbit__HealthChecks__0__Path=/ready
+export Orbit__HealthChecks__0__IntervalMs=5000
+export Orbit__HealthChecks__0__TimeoutMs=1500
+export Orbit__HealthChecks__0__Failures=3
+export Orbit__HealthChecks__0__Successes=2
+```
+
+Only registered, enabled, persistent instances participate. HTTP 2xx counts as success. Orbit does not follow redirects. After three consecutive failures the health flag changes to false, and queries with `availableOnly=true` exclude the instance. Two consecutive successes restore it. The audit log records `instance.unhealthy` and `instance.recovered` with actor `system:health`. Client heartbeats maintain ephemeral instances. If the probing node stops, enable the corresponding check on another node.
+
+### Prometheus and request tracing
+
+Copy [orbit.rules.yml](../deploy/prometheus/orbit.rules.yml) into the Prometheus rules directory. Merge these sections into your existing configuration. This example runs the scraper on the same host as Orbit and supplies the administrator token through a restricted file. For remote scraping, use the actual HTTPS address. Restrict access to the token because it can also modify application data.
+
+```yaml
+rule_files:
+  - /etc/prometheus/rules/orbit.rules.yml
+scrape_configs:
+  - job_name: orbit
+    scrape_interval: 15s
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/orbit
+    static_configs:
+      - targets: ["127.0.0.1:8848", "127.0.0.1:8849"]
+```
+
+| Question | How to investigate |
+| --- | --- |
+| Is the database connection slow, or is the whole transaction slow? | Compare the `orbit_connection_seconds` and `orbit_database_seconds` histograms. Connection time includes opening the connection and waiting for the pool |
+| Are releases conflicting or requests failing? | Apply `rate` to `orbit_conflicts_total`, `orbit_server_errors_total`, and `orbit_requests_total` |
+| Are node renewals, probes, or snapshots failing? | Check `orbit_renewal_failures_total`, `orbit_probe_failure_total`, `orbit_backup_failure_total`, and `orbit_alerts` |
+| Are watchers seeing delays? | `orbit_watch_seconds` includes normal long-poll wait time. Measure publication-to-notification latency separately with the [load test](performance.en.md) |
+
+The sample rules cover scrape failures, renewal problems, persistent alerts, and database latency. Adjust thresholds to your environment and configure receivers and routes in Alertmanager. Alerts and counters live in process memory and reset on restart. Use the monitoring system to retain long-term trends.
+
+Requests support W3C `traceparent`. Responses include `X-Trace-Id`. Set `Logging__LogLevel__Orbit.Http.RequestBoundary` to `Debug` to log trace IDs, route templates, status codes, and duration. For database child spans, subscribe your .NET tracing collector to the `Orbit` ActivitySource. Provide your own trace storage.
+
+## Retire nodes and adjust leases
+
+Before retiring a node, remove it from the load balancer, drain requests, and shut it down gracefully. After an unexpected stop, wait for the node’s own `NodeTimeoutMs` to elapse. As an administrator, retire the offline member in **Cluster nodes** or run the following command. A 204 response means the record was removed. A 409 means the node is still online. Retirement preserves audit history and allows a future process with the same name to rejoin.
+
+```bash
+orbit_admin -X DELETE "$base/api/v1/nodes?nodeId=orders-02"
+```
+
+Changing service instance leases requires a maintenance window. Stop all server nodes in the target cluster and prevent the old processes from restarting automatically. Confirm that ephemeral instances can register again. Run the maintenance command once against the same database and cluster.
+
+```bash
+export Orbit__UnhealthyAfterMs=20000 Orbit__ExpireAfterMs=45000
+Orbit__Recovery__Action=lease dotnet Orbit.dll
+```
+
+The command refuses to proceed while any node in the cluster remains online. When the policy changes, it clears old node sessions and ephemeral instances, preserves persistent instances, and records `cluster.lease`. Apply identical settings to every node before starting them again.
+
+## Troubleshoot by symptom
+
+| Symptom | Check first | Action |
+| --- | --- | --- |
+| Node exits during startup | Duplicate node name, runtime mode, column types, migration version, standby role | Locate the conflicting node or verify the schema version. Avoid dropping tables manually. Promote a standby using the documented procedure |
+| 401 or 403 | Account validity, target cluster, namespace, resource grants, request origin | Verify the signed-in identity and grant version. Service accounts use Bearer tokens |
+| 409 | `expectedRevision`, `expectedState`, approval or canary state, target cluster release policy | Read and compare the current state before resubmitting. Bulk imports without a revision can only create keys |
+| Readiness returns 503 | Primary database reads and writes, connection pool, node clock, session replacement | Stop routing traffic to the affected node. After recovery, check its identity and verify reads and writes |
+| A healthy instance cannot be discovered | Namespace, group, zone, grants, enabled flag, weight | Compare results with and without `availableOnly`. A healthy instance with weight 0 cannot receive traffic |
+| A new deployment cannot read history | Missing old keys in the keyring, changed cluster ID | Restore the old keys and retry. Test rotation on an isolated copy using the [release guide](releases.en.md) first |
+
+Each configuration key retains its 30 most recent changes. A deletion marker counts as one change. Orbit removes audit records older than 30 days for the target cluster. Release requests have no automatic archival policy, so monitor that table’s size separately. Arrange long-term archives for history and audit events beyond the retention limits.

@@ -1,0 +1,203 @@
+# Orbit HTTP API
+
+[简体中文](api.md) · **English**
+
+[Home](../README.en.md) · [OpenAPI 3.0](openapi.en.yaml) · [Accounts & access](identity.en.md) · [Configuration releases](releases.en.md) · [C# client](client.en.md) · [Upgrade guide](upgrade.en.md)
+
+Each request selects a server cluster first, then identifies resources by namespace and group. Use `service` for services and `key` for configuration. The paths below omit the `/api/v1` prefix. Only `/health` and `/metrics` are relative to the site root.
+
+| Task | Start here |
+| --- | --- |
+| Create applications, link resources, and query dependencies | [Applications API and SDK](applications.en.md) |
+| Identify subscribers and stream service and configuration changes over SSE | [Live subscriptions](streams.en.md) |
+| Clone configuration and inspect or adjust namespace capacity | [Cloning and quotas](capacity.en.md) |
+| Check database write ownership, the Raft term, and voting members | [Write consensus](consensus.en.md) |
+| Register an instance, send heartbeats, and track endpoint changes | [Registration and discovery](#registration-and-discovery) |
+| Save, read, or restore a configuration | [Configuration and revisions](#configuration-and-revisions) |
+| Copy a batch of configurations between namespaces | [Listing and bulk transfers](#listing-and-bulk-transfers) |
+| Review a change before rolling it out gradually | [Approvals and canaries](#approvals-and-canaries) |
+| Grant or revoke team access | [Sessions and accounts](#sessions-and-accounts) |
+| Check readiness, retire old nodes, or inspect activity | [Operations and administration](#operations-and-administration) |
+
+## Request conventions
+
+- GET and DELETE accept query parameters. For requests with a body, send a UTF-8 `application/json` object with native JSON numbers and booleans. The server rejects unknown fields. Send only the fields the command accepts.
+- Request bodies are limited to 1 MiB. Timestamps are Unix milliseconds. Resource identifiers must be 1–200 characters after trimming and cannot contain control characters. Encode each query value separately, including spaces and plus signs. For example, use `curl -G --data-urlencode`.
+- With authentication enabled, programs send `Authorization: Bearer <token>`. An explicit authorization header takes precedence over a browser session even if the header is invalid. Browsers use an HttpOnly cookie and must also send `X-Orbit: console` on protected requests other than GET.
+- Server clusters and availability zones are independent. Changing the target cluster leaves the request on the same entry node.
+
+| Field | Default | Purpose |
+| --- | --- | --- |
+| `X-Orbit-Cluster` header | Entry node's cluster | Authenticated administrators can target another cluster in the same database |
+| `namespaceId` | `public` | Namespaces can be created explicitly or appear when resources are written. The overview defaults to the first authorized namespace for restricted accounts |
+| `group` | `DEFAULT_GROUP` | Omitting this parameter when listing or exporting configurations selects all authorized groups |
+| `zone` | `DEFAULT` | Instance availability zone. Names cannot contain commas |
+
+Run the following Bash examples in order with curl, Python 3, and a local node using its default settings. They use a unique namespace to avoid overwriting existing keys. The approvals example requires a separate setup with authentication enabled.
+
+```bash
+set -e
+base=http://127.0.0.1:8848/api/v1
+ns="api-$(date +%s)-$$"
+json='Content-Type: application/json'
+curl -fsS "$base/identity"
+```
+
+## Registration and discovery
+
+The instance key consists of `namespaceId`, `group`, `service`, `zone`, `ip`, and `port`. Supply the IPv4 or IPv6 address and port separately. Service names cannot contain `@@`. The example registers an instance, renews its lease, discovers instances by zone, and conditionally deregisters the instance. The `stateTag` in the registration response represents the instance settings and lets administrators detect stale edits.
+
+```bash
+body="{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"zone\":\"east\",\"ip\":\"127.0.0.1\",\"port\":18081}"
+target="namespaceId=$ns&service=orders&zone=east&ip=127.0.0.1&port=18081"
+created=$(curl -fsS "$base/instances" -H "$json" -d "$body")
+tag=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["stateTag"])')
+curl -fsS "$base/instances/heartbeat" -H "$json" -d "$body"
+curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&zones=east,west&availableOnly=true"
+curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
+```
+
+| Method and path | Input | Result |
+| --- | --- | --- |
+| POST `/instances` | Instance key and settings | 201 with the full instance. Duplicate keys return 409 |
+| GET `/instances` | Instance key | 200 with the instance. Expired or missing instances return 404 |
+| PATCH `/instances` | Instance key, fields to change, and optional `expectedState` | 200 with the new settings. Supplying `metadata` replaces all user metadata |
+| DELETE `/instances` | Instance key and optional `expectedState` | 204 with no body |
+| POST `/instances/heartbeat` | Instance key and optional `expectedState` | 200 with `intervalMs`. Expired instances return 404 and mismatched settings return 409 |
+| GET `/services/instances` | Service name, namespace, group, and optional `zones` and `availableOnly` | 200 with an `items` array, empty if nothing matches |
+| GET `/services` | Namespace, group, `page`, and `pageSize` | 200 with the visible service count in `total` and service names in `items`. Defaults to page 1 with 20 entries per page, maximum 1,000 |
+
+**Availability.** `weight` ranges from 0 to 10000 and defaults to 1. `enabled`, `healthy`, and `ephemeral` default to true. `metadata` is a string dictionary limited to 16 KiB of normalized JSON. Use `availableOnly=true` to select enabled, healthy instances with a positive weight. By default, discovery excludes expired instances but includes unhealthy instances until they expire. Separate multiple zones with commas.
+
+**Lease renewal.** Schedule the next heartbeat for an ephemeral instance using the returned `intervalMs`. By default, renew every 5 seconds. After 15 seconds without a heartbeat, the instance becomes unhealthy. After 30 seconds, it expires. If you receive 404, check the entry cluster and instance key before deciding whether to register again. Set `ephemeral:false` for a persistent instance. Administrators can configure [active health checks](settings.en.md). Heartbeat timestamps and temporary health changes leave `stateTag` unchanged. Deleting and manually recreating an instance with identical settings may produce the same tag.
+
+**Managed instances** use the reserved `orbit.registration` key in `metadata`. Starting in 0.5.1, the server assigns a new registration ID when an ephemeral registration request contains this key. The server chooses its final value. The 16 KiB limit includes both business fields and the reserved key. PATCH preserves the ID of the same ephemeral instance when you omit, clear, or replace user metadata. Attempting to change the ID returns 409. Converting an instance to persistent removes it. Use [MaintainAsync](client.en.md) and keep this key out of custom metadata.
+
+## Configuration and revisions
+
+A configuration key consists of `namespaceId`, `group`, and `key`. A snapshot contains the key, `format`, `content`, `revision`, and `modifiedAt`. Content can be an empty string and must fit in 256 KiB of UTF-8 without any null characters. Publication validates JSON, YAML, XML, and properties files. Orbit stores text and HTML as plain strings. JSON rejects duplicate properties, XML forbids DTDs, YAML allows at most 64 nested collections, and properties validation checks Unicode escapes.
+
+| Method and path | Input | Result |
+| --- | --- | --- |
+| PUT `/configs` | Configuration key, `content`, optional `format` and `expectedRevision` | 200 with the snapshot committed by this request |
+| GET `/configs` | Configuration key and optional `clientId` | 200 with the effective snapshot. Deleted or missing keys return 404 |
+| DELETE `/configs` | Configuration key and optional `expectedRevision` | 204 with no body |
+| GET `/configs/history` | Configuration key | 200 with `items` in descending revision order, excluding deletion records |
+| POST `/configs/restore` | Configuration key, source `revision`, and current `expectedRevision` | 200 with the effective snapshot after copying the historical content and format |
+| POST `/configs/watch` | Each entry in `items` contains a configuration key and its last observed `revision`. Optional `timeoutMs` and `clientId` | 200 with a `changes` array |
+
+`expectedRevision=0` requires the key to be absent. A positive value must match the current stable revision exactly. Direct publication and deletion skip this check if you omit the field. Publishing identical content and format keeps the existing revision. A format change alone creates a revision. The database allocates stable revision numbers globally, so a single key can have gaps. Orbit retains the latest 30 changes per key, counting deletions.
+
+The example watches a newly created key from revision 0. It supplies the returned revision when deleting the key and uses that same historical revision as the restore source. Setting `expectedRevision` to 0 on restore prevents overwriting a key that someone has already recreated.
+
+```bash
+created=$(curl -fsS -X PUT "$base/configs" -H "$json" \
+  -d "{\"namespaceId\":\"$ns\",\"key\":\"color\",\"content\":\"blue\",\"expectedRevision\":0}")
+rev=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
+curl -fsS "$base/configs/watch" -H "$json" \
+  -d "{\"items\":[{\"namespaceId\":\"$ns\",\"key\":\"color\",\"revision\":0}],\"timeoutMs\":0}"
+curl -fsS -X DELETE "$base/configs?namespaceId=$ns&key=color&expectedRevision=$rev"
+curl -fsS "$base/configs/list?namespaceId=$ns&deleted=true"
+curl -fsS "$base/configs/restore" -H "$json" \
+  -d "{\"namespaceId\":\"$ns\",\"key\":\"color\",\"revision\":$rev,\"expectedRevision\":0}"
+```
+
+Watch 1–256 entries per request. The wait time is 0–30000 milliseconds, defaulting to 30000. With no changes, the response is `{"changes":[]}`. A deleted key has `revision: 0, deleted: true`. Update your local revision only after successfully fetching and applying the new snapshot. Long polling reports current differences and cannot replay every intermediate change.
+
+## Listing and bulk transfers
+
+| Method and path | Parameters | Result |
+| --- | --- | --- |
+| GET `/configs/list` | `namespaceId`, exact `group`, key substring `key`, `page`, `pageSize`, and `deleted` | Defaults to 50 entries per page. Returns `total` and metadata in `items`. `deleted=true` selects only keys that remain deleted |
+| GET `/configs/export` | Same as listing, except deleted entries cannot be queried | Defaults to 100 entries per page. Returns `namespaceId` and `items` with content. Headers `X-Orbit-Total` and `X-Orbit-Page` identify the total readable count and current page |
+| POST `/configs/import` | One `namespaceId` and 1–100 entries in `items` | Returns `imported`. A duplicate key, missing write access, or invalid entry rolls back the entire batch |
+
+Listing and export start at page 1 and accept at most 100 entries per page. Export skips keys for which you can read only metadata. It uses stable versions and sets `expectedRevision` to 0 on every entry. Omitting this field on import also allows only new keys. To overwrite a key, explicitly supply its current revision in the target database. If writes occur during a multi-page transfer, compare the source and target inventories. Large values can make a single export page exceed 1 MiB. Split it before importing. The example copies the restored configuration to a new namespace and passes the content through a pipeline.
+
+```bash
+set -o pipefail
+curl -fsS "$base/configs/export?namespaceId=$ns&pageSize=10" |
+  python3 -c 'import json,sys; d=json.load(sys.stdin); d["namespaceId"]+="-copy"; print(json.dumps(d))' |
+  curl -fsS "$base/configs/import" -H "$json" --data-binary @-
+curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
+```
+
+## Approvals and canaries
+
+`GET /identity` reports the entry cluster's `requireApproval` setting. When approvals are mandatory, direct publication, deletion, import, and restoration return 409. A user with write access to the target key submits a request. A different administrator identity must review it. Administrators cannot approve their own requests, so a personal or service account should normally submit them.
+
+| Method and path | Input and constraints |
+| --- | --- |
+| POST `/configs/releases` | Supply the content to publish and the required `expectedRevision`. To delete, set `delete:true` and omit `content`. `percentage` defaults to 100. Values from 1 to 99 are valid only for updates to existing keys |
+| GET `/configs/releases` | Supply `namespaceId`. Returns readable request summaries in `items`, newest ID first. For the next page of up to 50 entries, pass `before=<last ID on the previous page>` |
+| GET `/configs/releases/{id}` | Supply `namespaceId` to get request details and candidate content |
+| POST `/configs/releases/{id}/approve` | An administrator approves a pending request. A full release takes effect immediately. A gradual release enters `canary` |
+| POST `/configs/releases/{id}/reject` | An administrator rejects a pending request |
+| POST `/configs/releases/{id}/promote` | An administrator makes the canary version stable |
+| POST `/configs/releases/{id}/cancel` | The original author or reviewer with write access can cancel a pending request or active canary. The stable value remains unchanged during the canary |
+
+For all four state transitions, pass `namespaceId` in the query string and omit the body. Approval and promotion recheck the stable version. If the baseline is stale, review the changes and submit a new request. Only one canary can be active per key. Use the same `clientId` for reads and watches to get the same canary assignment. Omitting it selects the stable version. Compare canary revision numbers only for equality. The value can decrease after cancellation or promotion.
+
+This standalone example uses a test node with authentication enabled. Set `ORBIT_WRITER` to a non-administrator token that can write to the default group in `public` and `ORBIT_ADMIN` to an administrator token. The example approves a new key, approves and cancels a 10% canary, then approves deletion of the example key.
+
+```bash
+set -e
+base=http://127.0.0.1:8848/api/v1
+key="sample-$(date +%s)-$$"
+writer="Authorization: Bearer ${ORBIT_WRITER:?Set the writer token}"
+admin="Authorization: Bearer ${ORBIT_ADMIN:?Set the administrator token}"
+submit_release() {
+  curl -fsS "$base/configs/releases" -H "$writer" -H 'Content-Type: application/json' \
+    -d "{\"key\":\"$key\",$1}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])'
+}
+first=$(submit_release '"expectedRevision":0,"content":"blue"')
+curl -fsS -X POST "$base/configs/releases/$first/approve" -H "$admin"
+rev=$(curl -fsS "$base/configs?key=$key" -H "$writer" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
+trial=$(submit_release "\"expectedRevision\":$rev,\"content\":\"green\",\"percentage\":10")
+curl -fsS -X POST "$base/configs/releases/$trial/approve" -H "$admin"
+curl -fsS "$base/configs?key=$key&clientId=worker-7" -H "$writer"
+curl -fsS -X POST "$base/configs/releases/$trial/cancel" -H "$writer"
+cleanup=$(submit_release "\"expectedRevision\":$rev,\"delete\":true")
+curl -fsS -X POST "$base/configs/releases/$cleanup/approve" -H "$admin"
+```
+
+## Sessions and accounts
+
+| Method and path | Behavior |
+| --- | --- |
+| POST `/session` | Personal and deployment accounts submit `username` and `password`. Returns the username and role and sets a four-hour cookie. Limited to 12 attempts per source IP per minute |
+| DELETE `/session` | Clears the current browser cookie and returns 204 |
+| GET, POST `/accounts` | Authenticated administrators list accounts or create personal and service accounts. Creation returns 201 with the new token |
+| PUT `/accounts/{username}` | Replace all grants and the enabled state using the account `version` |
+| POST `/accounts/{username}/rotate` | Rotate the token and revoke old sessions using `version` |
+| POST `/accounts/{username}/revoke` | Revoke all credentials and sessions using `version` |
+
+Grants combine namespace, group, resource type, and name. Service accounts use Bearer authentication exclusively. See [Accounts & access](identity.en.md) for complete request examples and instructions for reactivating a disabled account.
+
+## Operations and administration
+
+| Method and path | Visibility and result |
+| --- | --- |
+| GET `/health` (site root) | Public readiness check covering node renewal, database session ownership, and lease validity. Returns 200 when ready and 503 otherwise |
+| GET `/metrics` (site root) | Administrators read Prometheus text metrics from the entry process |
+| GET `/identity` | Entry node's `clusterId`, `nodeId`, `version`, and `requireApproval`, independent of the cluster selection header |
+| GET `/overview` | Returns authorized instances and configuration metadata for `namespaceId`, the namespace list, identity, and grants. Only administrators receive node details and the 100 latest audit entries. Read configuration content by key |
+| GET `/clusters` | Returns an array containing `clusterId`, `onlineNodes`, and `totalNodes`. Authenticated administrators can list clusters with node records in the same database |
+| PUT, DELETE `/namespaces` | Administrators create a namespace or update its description, or delete an empty namespace by `namespaceId`. Success returns 204. The default namespace cannot be deleted |
+| GET `/audit` | Administrators page through audit entries for a namespace, newest first. Defaults to 50 entries per page, with a maximum `pageSize` of 200. Pass the previous `nextBefore` as `before` and stop when it is null |
+| GET `/alerts` | Administrators read the local `nodeId`, renewal status `ready`, and current alerts in `items` |
+| DELETE `/nodes` | Administrators retire an offline node by `nodeId`. Returns 204 on success or 409 if the node is still online |
+
+## Error handling
+
+Use the `X-Trace-Id` response header to correlate requests with server logs. Application errors use `application/problem+json`. Branch on the HTTP status code in client code. The `detail` field is for operators. Successful 204 responses have no JSON body. After a write timeout, check server state before retrying to avoid duplicate submissions.
+
+| Status | Next step |
+| --- | --- |
+| 400, 413, 415 | Check parameters and syntax, byte limits, and Content-Type |
+| 401, 403 | For 401, authenticate again. For 403, check resource grants, the target cluster, request origin, and console header |
+| 404, 405 | Confirm that the resource exists, the ephemeral instance has not expired, and the method is correct |
+| 409 | Read the latest revision, instance settings, account version, or request state again. Check the approval policy and whether a namespace must be empty |
+| 429, 503 | Wait for the next login window after rate limiting. Check readiness and alerts for an unavailable node or storage failure |

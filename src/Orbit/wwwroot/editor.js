@@ -7,7 +7,7 @@ function dialog(title, nodes, label, action, options = {}) {
   byId('form-error').hidden = true;
   byId('submit').hidden = !action;
   byId('submit').textContent = label;
-  byId('cancel').textContent = action ? '取消' : '关闭';
+  byId('cancel').textContent = action ? tr('取消') : tr('关闭');
   byId('submit').classList.toggle('destructive', !!options.destructive);
   modal.classList.toggle('wide', !!options.wide);
   dialogAction = action;
@@ -46,14 +46,14 @@ function check(label, name, checked) {
 }
 // 新建和修改共用接口。编辑时锁定 ID，只允许更新描述。
 function namespaceDialog(item) {
-  dialog(item ? '编辑命名空间' : '新建命名空间', [
-    hint('服务端集群 · ' + cluster.value),
-    field('命名空间 ID','namespaceId',item?.namespaceId || '',{attrs:{readOnly:!!item,maxLength:200,placeholder:'例如 staging'}}),
-    field('描述','description',item?.description || '', {tag:'textarea',attrs:{rows:3,required:false,maxLength:400,placeholder:'环境或项目用途（选填）'}})
-  ], item ? '保存' : '创建并切换', async values => {
+  dialog(item ? tr('编辑命名空间') : tr('新建命名空间'), [
+    hint(tr('服务端集群 · ') + cluster.value),
+    field(tr('命名空间 ID'),'namespaceId',item?.namespaceId || '',{attrs:{readOnly:!!item,maxLength:200,placeholder:tr('例如 staging')}}),
+    field(tr('描述'),'description',item?.description || '', {tag:'textarea',attrs:{rows:3,required:false,maxLength:400,placeholder:tr('环境或项目用途（选填）')}})
+  ], item ? tr('保存') : tr('创建并切换'), async values => {
     const namespaceId = values.namespaceId.trim();
-    if (!namespaceId) throw new Error('请输入命名空间 ID。');
-    if (!item && Array.from(ns.options).some(o => o.value === namespaceId)) throw new Error('命名空间已存在。');
+    if (!namespaceId) throw new Error(tr('请输入命名空间 ID。'));
+    if (!item && Array.from(ns.options).some(o => o.value === namespaceId)) throw new Error(tr('命名空间已存在。'));
     await api.saveNamespace(namespaceId, values.description.trim());
     // 新建成功后自动切换范围，复用表单提交完成后的统一刷新。
     if (!item) {
@@ -61,48 +61,48 @@ function namespaceDialog(item) {
       ns.value = namespaceId;
       resetData();
     }
-    return item ? '命名空间已更新' : '已切换到 ' + namespaceId;
+    return item ? tr('命名空间已更新') : tr('已切换到 ') + namespaceId;
   });
 }
 // 服务端负责判断空间是否为空。删除选中的空间时将控制台切回 public。
 function removeNamespace(item) {
   const {namespaceId} = item;
-  dialog('确认删除命名空间？', [el('strong','',namespaceId),
-    hint('只能删除空命名空间。请先确认其中没有需要保留的实例、配置或历史记录。')],
-    '删除', async () => {
+  dialog(tr('确认删除命名空间？'), [el('strong','',namespaceId),
+    hint(tr('只能删除空命名空间。请先确认其中没有需要保留的实例、配置或历史记录。'))],
+    tr('删除'), async () => {
       await api.deleteNamespace(namespaceId);
       if (namespaceId === ns.value) {
         ns.value = 'public';
         resetData();
       }
-      return '命名空间已删除';
+      return tr('命名空间已删除');
     }, {destructive:true});
 }
 // 服务端要求元数据是字符串字典，拒绝数组、嵌套对象和非字符串值，避免静默改变类型。
 function parseMetadata(text) {
   let value;
-  try { value = JSON.parse(text); } catch { throw new Error('元数据的 JSON 格式有误。'); }
+  try { value = JSON.parse(text); } catch { throw new Error(tr('元数据的 JSON 格式有误。')); }
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.values(value).some(v => typeof v !== 'string')) {
-    throw new Error('元数据必须是 JSON 对象，所有值都要使用双引号包围的字符串。');
+    throw new Error(tr('元数据必须是 JSON 对象，所有值都要使用双引号包围的字符串。'));
   }
-  if (Object.hasOwn(value,'orbit.registration')) throw new Error('orbit.registration 由托管客户端与服务端维护，请移除该字段。');
+  if (Object.hasOwn(value,'orbit.registration')) throw new Error(tr('orbit.registration 由托管客户端与服务端维护，请移除该字段。'));
   return value;
 }
 
 // 从服务行添加时沿用并锁定服务名和分组。控制台默认创建持久实例，不代发心跳。
 function register(s) {
   const namespaceId = ns.value;
-  dialog('注册实例', [
-    hint('命名空间 · ' + namespaceId),
-    pair(field('服务名称','service',s?.name || '',{attrs:{readOnly:!!s,placeholder:'order-service'}}),
-      field('分组','group',s?.group || group.value || 'DEFAULT_GROUP',{attrs:{readOnly:!!s}})),
-    pair(field('IP 地址','ip','127.0.0.1'),field('端口','port','8080',{attrs:{type:'number',min:1,max:65535}})),
-    pair(field('可用区','zone',zone.value || 'DEFAULT'),field('权重','weight','1',{attrs:{type:'number',min:0,max:10000,step:'any'}})),
-    field('元数据 · JSON 字符串字典','metadata','{}',{tag:'textarea',attrs:{rows:2}}),
-    pair(check('启用实例','enabled',true),check('临时实例','ephemeral',false)),
-    hint('默认注册持久实例。临时实例需由客户端持续发送心跳，超时后会被自动移除。')
-  ], '注册', async values => {
+  dialog(tr('注册实例'), [
+    hint(tr('命名空间 · ') + namespaceId),
+    pair(field(tr('服务名称'),'service',s?.name || '',{attrs:{readOnly:!!s,placeholder:'order-service'}}),
+      field(tr('分组'),'group',s?.group || group.value || 'DEFAULT_GROUP',{attrs:{readOnly:!!s}})),
+    pair(field(tr('IP 地址'),'ip','127.0.0.1'),field(tr('端口'),'port','8080',{attrs:{type:'number',min:1,max:65535}})),
+    pair(field(tr('可用区'),'zone',zone.value || 'DEFAULT'),field(tr('权重'),'weight','1',{attrs:{type:'number',min:0,max:10000,step:'any'}})),
+    field(tr('元数据 · JSON 字符串字典'),'metadata','{}',{tag:'textarea',attrs:{rows:2}}),
+    pair(check(tr('启用实例'),'enabled',true),check(tr('临时实例'),'ephemeral',false)),
+    hint(tr('默认注册持久实例。临时实例需由客户端持续发送心跳，超时后会被自动移除。'))
+  ], tr('注册'), async values => {
     // 表单控件返回字符串。构建 JSON 时按接口要求显式转换端口、权重和复选框。
     await api.registerInstance({
       namespaceId, service:values.service.trim(), group:values.group.trim(), zone:values.zone.trim(),
@@ -111,7 +111,7 @@ function register(s) {
     });
     expanded.add(JSON.stringify([values.group.trim(),values.service.trim()]));
     resetFilters();
-    return '实例已注册';
+    return tr('实例已注册');
   });
 }
 // 实例由命名空间、分组、服务、可用区和地址定位，编辑时只变更可写属性。
@@ -120,16 +120,16 @@ function editHost(h) {
   const namespaceId = ns.value;
   // 保留字段在实例详情中可见。编辑器只提交业务键，避免直接改动托管状态。
   const {'orbit.registration':registration,...business} = h.metadata;
-  dialog('编辑实例', [
+  dialog(tr('编辑实例'), [
     el('strong','',service + ' · ' + address(h)),
     hint([namespaceId,group,zone].join(' / ')),
-    pair(field('权重','weight',h.weight,{attrs:{type:'number',min:0,max:10000,step:'any'}}),
-         check('启用实例','enabled',h.enabled)),
-    field('业务元数据 · JSON 字符串字典','metadata',JSON.stringify(business,null,2),
+    pair(field(tr('权重'),'weight',h.weight,{attrs:{type:'number',min:0,max:10000,step:'any'}}),
+         check(tr('启用实例'),'enabled',h.enabled)),
+    field(tr('业务元数据 · JSON 字符串字典'),'metadata',JSON.stringify(business,null,2),
           {tag:'textarea',attrs:{rows:5}}),
-    ...(registration ? [hint('托管标识由服务端保留，清空业务元数据不会影响标识。')] : []),
-    h.ephemeral ? hint('临时实例的健康状态由心跳决定。') : check('标记为健康','healthy',h.healthy)
-  ], '保存修改', async values => {
+    ...(registration ? [hint(tr('托管标识由服务端保留，清空业务元数据不会影响标识。'))] : []),
+    h.ephemeral ? hint(tr('临时实例的健康状态由心跳决定。')) : check(tr('标记为健康'),'healthy',h.healthy)
+  ], tr('保存修改'), async values => {
     const patch = {
       enabled:!!values.enabled, weight:Number(values.weight), metadata:parseMetadata(values.metadata)
     };
@@ -137,82 +137,82 @@ function editHost(h) {
     if (!h.ephemeral) patch.healthy = !!values.healthy;
     // 请求模块从原始快照提取实例键和 expectedState，避免覆盖刚被改动的设置。
     await api.updateInstance(h, patch);
-    return '实例已更新';
+    return tr('实例已更新');
   });
 }
 // 以只读方式显示实例属性和格式化元数据，临时实例额外展示最近心跳。
 function hostDetails(h) {
-  dialog('实例详情', [
+  dialog(tr('实例详情'), [
     el('strong','',h.service + ' · ' + address(h)),
-    hint('分组 ' + h.group + ' · 可用区 ' + h.zone + ' · 权重 ' + h.weight),
-    hint((h.enabled ? '已启用' : '已禁用') + ' · ' + (h.healthy ? '健康' : '不健康') + ' · ' +
-      (h.ephemeral ? '最近心跳 ' + time(h.lastBeat) : '持久实例')),
-    field('元数据','metadata',JSON.stringify(h.metadata,null,2),{tag:'textarea',attrs:{readOnly:true,rows:6}})
+    hint(tr('分组 ') + h.group + tr(' · 可用区 ') + h.zone + tr(' · 权重 ') + h.weight),
+    hint((h.enabled ? tr('已启用') : tr('已禁用')) + ' · ' + (h.healthy ? tr('健康') : tr('不健康')) + ' · ' +
+      (h.ephemeral ? tr('最近心跳 ') + time(h.lastBeat) : tr('持久实例'))),
+    field(tr('元数据'),'metadata',JSON.stringify(h.metadata,null,2),{tag:'textarea',attrs:{readOnly:true,rows:6}})
   ]);
 }
 // 注销只针对当前选中的地址与可用区。保留完整定位信息，防止同名服务混淆。
 function removeHost(h) {
   const {service,group,zone} = h;
   const namespaceId = ns.value;
-  dialog('确认注销实例？', [el('strong','',service + ' · ' + address(h)),
-    hint([namespaceId,group,zone].join(' / ') + ' 下的此实例将从服务列表移除。')], '注销', async () => {
+  dialog(tr('确认注销实例？'), [el('strong','',service + ' · ' + address(h)),
+    hint([namespaceId,group,zone].join(' / ') + tr(' 下的此实例将从服务列表移除。'))], tr('注销'), async () => {
       // 与编辑共用实例键和 expectedState 校验，防止在确认期间误删已被修改的实例。
       await api.deleteInstance(h);
-      return '实例已注销';
+      return tr('实例已注销');
     }, {destructive:true});
 }
 // 只读成员可查看原文。写入时固定现有配置的键和分组，防止编辑时意外创建另一条配置。
 function configDialog(c) {
   if (!maySubmitConfig(data,c)) {
-    dialog('查看配置', [
-      el('strong','',c.key),hint([ns.value,c.group,c.format,'版本 ' + c.revision].join(' / ')),
-      field('配置内容','content',c.content,{tag:'textarea',css:'content',attrs:{readOnly:true}})
+    dialog(tr('查看配置'), [
+      el('strong','',c.key),hint([ns.value,c.group,c.format,tr('版本 ') + c.revision].join(' / ')),
+      field(tr('配置内容'),'content',c.content,{tag:'textarea',css:'content',attrs:{readOnly:true}})
     ], '', null, {wide:true});
     return;
   }
   const namespaceId = ns.value;
   const formats = [...new Set(['text','json','yaml','properties','xml','html',c?.format || 'text'])];
-  dialog(c ? '编辑配置' : '新建配置', [
-    hint('命名空间 · ' + namespaceId + (c ? '　版本 ' + c.revision : '')),
-    pair(field('配置键','key', c?.key || '', {attrs:{readOnly:!!c,placeholder:'application.yaml'}}),
-      field('分组','group',c?.group || configGroup.value.trim() || 'DEFAULT_GROUP',{attrs:{readOnly:!!c}})),
-    field('配置格式','format', c?.format || 'text',{tag:'select',choices:formats}),
-    field('配置内容','content', c?.content || '',{tag:'textarea',css:'content',attrs:{required:false}}),
+  dialog(c ? tr('编辑配置') : tr('新建配置'), [
+    hint(tr('命名空间 · ') + namespaceId + (c ? tr('　版本 ') + c.revision : '')),
+    pair(field(tr('配置键'),'key', c?.key || '', {attrs:{readOnly:!!c,placeholder:'application.yaml'}}),
+      field(tr('分组'),'group',c?.group || configGroup.value.trim() || 'DEFAULT_GROUP',{attrs:{readOnly:!!c}})),
+    field(tr('配置格式'),'format', c?.format || 'text',{tag:'select',choices:formats}),
+    field(tr('配置内容'),'content', c?.content || '',{tag:'textarea',css:'content',attrs:{required:false}}),
     releaseFields(!!c)
-  ], '提交配置', async values => {
+  ], tr('提交配置'), async values => {
     // 新建传 0 以要求该键尚不存在，编辑传打开表单时的版本号，避免覆盖其他人的新提交。
     const content = configTextForPublish(c?.content, values.content);
     if (values.method && values.method !== 'direct') {
       await api.propose({...values,content,namespaceId}, c?.revision ?? 0,
         values.method === 'canary' ? Number(values.percentage) : 100);
-      return '申请已提交，请在发布审批中查看';
+      return tr('申请已提交，请在发布审批中查看');
     }
     await api.publishConfig({...values,content,namespaceId}, c?.revision ?? 0);
     resetFilters();
-    return '配置已发布';
+    return tr('配置已发布');
   }, {wide:true});
 }
 // 删除使用与编辑相同的版本检查，服务端按历史保留策略处理旧版本。
 function removeConfig(c) {
   const {key,group} = c;
   const namespaceId = ns.value;
-  dialog('确认删除配置？', [el('strong','',key),hint('将删除 ' + namespaceId + ' / ' + group + ' 下的当前配置。历史版本仍会保留。'),releaseFields(false,true)],
-    '确认提交', async values => {
+  dialog(tr('确认删除配置？'), [el('strong','',key),hint(tr('将删除 {0} / {1} 下的当前配置。历史版本仍会保留。',namespaceId,group)),releaseFields(false,true)],
+    tr('确认提交'), async values => {
       if (values.method && values.method !== 'direct') {
         await api.propose(c, c.revision, 100, true);
-        return '删除申请已提交';
+        return tr('删除申请已提交');
       }
       await api.deleteConfig(c);
-      return '配置已删除';
+      return tr('配置已删除');
     }, {destructive:true});
 }
 
 // 差异算法只返回行和方向。这里负责本地化、行号与可视化，原文一律通过文本节点插入。
 function lineDiff(before, after) {
   const {lines,blockStart} = compareConfigLines(before, after);
-  if (!lines.length) return hint('所选版本与当前配置内容相同。');
+  if (!lines.length) return hint(tr('所选版本与当前配置内容相同。'));
   const changes = el('div','diff');
-  if (blockStart) changes.append(hint('变更范围较大，从第 ' + blockStart + ' 行开始。以下对比完整变更段。'));
+  if (blockStart) changes.append(hint(tr('变更范围较大，从第 {0} 行开始。以下对比完整变更段。',blockStart)));
   for (const line of lines) {
     const prefix = line.kind === 'removed' ? '− ' : '+ ';
     const visible = line.text.replace(/\r$/gm, '␍');
@@ -226,47 +226,47 @@ function lineDiff(before, after) {
 async function historyDialog(c, deleted = false) {
   const {key,group} = c;
   const namespaceId = ns.value;
-  const loader = hint('加载历史版本…');
-  dialog('配置历史',[loader]);
+  const loader = hint(tr('加载历史版本…'));
+  dialog(tr('配置历史'),[loader]);
   try {
     const [history,active] = await Promise.all([api.configHistory(c),deleted ? null : api.config(c)]);
     const revision = active?.revision ?? 0;
     const canRestore = maySubmitConfig(data,c);
     // 历史请求结束时用户可能已关闭窗口或开始其他编辑，不能覆盖新表单。
     if (!loader.isConnected || !modal.open) return;
-    if (!history.length) { loader.textContent = '暂无历史版本。'; return; }
+    if (!history.length) { loader.textContent = tr('暂无历史版本。'); return; }
     const selector = el('select');
     const preview = el('textarea','content');
     preview.readOnly = true;
     preview.spellcheck = false;
     const diff = el('div','field');
     const selected = () => history[selector.selectedIndex];
-    history.forEach(h => selector.add(new Option('版本 ' + h.revision + ' · ' + time(h.modifiedAt) +
-      ' · ' + h.format + (h.revision === revision ? '（当前）' : ''), String(h.revision))));
+    history.forEach(h => selector.add(new Option(tr('版本 ') + h.revision + ' · ' + time(h.modifiedAt) +
+      ' · ' + h.format + (h.revision === revision ? tr('（当前）') : ''), String(h.revision))));
     // 选择当前版本时隐藏差异和恢复操作。只读角色也可以切换历史查看差异。
     selector.onchange = () => {
       preview.value = selected().content;
       const current = selected().revision === revision;
       byId('submit').hidden = current || !canRestore;
       diff.hidden = current;
-      if (!current) diff.replaceChildren(el('span','','内容差异 · 当前版本 → 所选版本'), lineDiff(active?.content || '', selected().content));
+      if (!current) diff.replaceChildren(el('span','',tr('内容差异 · 当前版本 → 所选版本')), lineDiff(active?.content || '', selected().content));
     };
-    dialog('配置历史', [el('strong','',key),hint(namespaceId + ' / ' + group),
-      el('label','field',el('span','','历史版本'),selector), el('label','field',el('span','','版本内容'),preview),
-      diff, hint(canRestore ? '恢复时将所选内容与格式重新发布为新版本。' : '只读成员可以查看差异。')],
-      data.requireApproval ? '申请恢复' : '恢复此版本', async () => {
+    dialog(tr('配置历史'), [el('strong','',key),hint(namespaceId + ' / ' + group),
+      el('label','field',el('span','',tr('历史版本')),selector), el('label','field',el('span','',tr('版本内容')),preview),
+      diff, hint(canRestore ? tr('恢复时将所选内容与格式重新发布为新版本。') : tr('只读成员可以查看差异。'))],
+      data.requireApproval ? tr('申请恢复') : tr('恢复此版本'), async () => {
       // 恢复直接重新发布历史格式和原始内容，保留现有历史顺序，不回写旧版本号。
       const {format,content} = selected();
       if (data.requireApproval) {
         await api.propose({...c,format,content}, revision, 100);
-        return '恢复申请已提交';
+        return tr('恢复申请已提交');
       }
       await api.restore(c,selected().revision,revision);
-      return '所选配置已重新发布';
+      return tr('所选配置已重新发布');
     }, {wide:true});
     selector.onchange();
   } catch (error) {
-    if (loader.isConnected && modal.open) { loader.textContent = '获取配置历史失败。'; showError(error); }
+    if (loader.isConnected && modal.open) { loader.textContent = tr('获取配置历史失败。'); showError(error); }
   }
 }
 

@@ -1,5 +1,7 @@
 # 配置克隆与容量
 
+**简体中文** · [English](capacity.en.md)
+
 [控制台](console.md) · [发布审批](releases.md) · [C# 调用](client.md) · [请求结构](openapi.yaml)
 
 ## 从测试环境复制到预发布环境

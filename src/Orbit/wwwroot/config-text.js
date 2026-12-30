@@ -58,9 +58,9 @@ function compareConfigLines(before, after) {
 // 包括目标命名空间、缺省修订号和转义符，与源文件大小和正文配额分别计算。
 const configImportLimit = 1024 * 1024;
 
-function planConfigTransfer(namespaceId, rows) {
+function planConfigTransfer(namespaceId, rows, tr = value => value) {
   if (!Array.isArray(rows) || !rows.length || rows.length > 100)
-    throw new Error('每次请选择 1 到 100 条配置。');
+    throw new Error(tr('每次请选择 1 到 100 条配置。'));
   const encoder = new TextEncoder();
   const size = value => encoder.encode(JSON.stringify(value)).byteLength;
   const envelope = size({namespaceId,items:[]});
@@ -72,9 +72,9 @@ function planConfigTransfer(namespaceId, rows) {
     const {group,key,format,content,expectedRevision = 0} = row ?? {};
     if (![group,key,format,content].every(value => typeof value === 'string') ||
         !Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
-      throw new Error('请检查配置键、分组、格式、正文和修订号。');
+      throw new Error(tr('请检查配置键、分组、格式、正文和修订号。'));
     const id = JSON.stringify([group,key]);
-    if (keys.has(id)) throw new Error('同一批次内不能重复配置分组和键的组合。');
+    if (keys.has(id)) throw new Error(tr('同一批次内不能重复配置分组和键的组合。'));
     keys.add(id);
     // 每项只序列化一次。数组内相邻项之间的英文逗号占 1 字节，空数组的括号已计入外层。
     const item = {group,key,format,content,expectedRevision};

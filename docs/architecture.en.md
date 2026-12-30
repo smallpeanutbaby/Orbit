@@ -1,0 +1,191 @@
+# Orbit 0.5.1 architecture and code guide
+
+[简体中文](architecture.md) · **English**
+
+[Home](../README.en.md) · [HTTP contract](api.en.md) · [Deployment settings](settings.en.md) · [Testing](testing.en.md) · [Engineering review](review.en.md)
+
+Orbit runs service registration, configuration releases, account management, and cluster operations in a single ASP.NET Core process. Each process is one node. Nodes read committed state from a shared relational database. Callers use Orbit's HTTP API, with the browser console and .NET client using the same endpoints.
+
+To change the code, start with the [request flow index](#request-flow-index) to find the entry point, use case, and repository. To assess the impact of a failure, see [cluster and data boundaries](#cluster-and-data-boundaries) and [tables and recovery scope](#tables-and-recovery-scope).
+
+## Four request paths in 0.5
+
+| Operation | Entry point and use case | Persistence and constraints |
+| --- | --- | --- |
+| Application profiles, topology, and details | [ApplicationEndpoints](../src/Orbit/Http/Applications/ApplicationEndpoints.cs) · [ApplicationCatalog](../src/Orbit.Application/Applications/ApplicationCatalog.cs) | [ApplicationRepository](../src/Orbit.Infrastructure/Applications/ApplicationRepository.cs) queries source tables in batches based on declared links. Application profiles do not copy configuration content |
+| Cloning and quotas | [CatalogEndpoints](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) · [ConfigManagement](../src/Orbit.Application/Configuration/ConfigManagement.cs) | [QuotaRepository](../src/Orbit.Infrastructure/Persistence/QuotaRepository.cs) updates usage in the transaction that writes the stable version. A clone reads its source version from a separate read-only snapshot |
+| SSE and live subscriptions | [StreamEndpoints](../src/Orbit/Http/Streaming/StreamEndpoints.cs) · [Subscriptions](../src/Orbit.Application/Streaming/Subscriptions.cs) | [StreamStore](../src/Orbit.Infrastructure/Streaming/StreamStore.cs) holds short-lived connection records. Commits wake shared topics on the local node. Slow consumers retain only the latest state |
+| Writer verification | [IWriteConsensus](../src/Orbit.Application/Clusters/IWriteConsensus.cs) · [EtcdConsensus](../src/Orbit.Infrastructure/Consensus/EtcdConsensus.cs) | [ConsensusRepository](../src/Orbit.Infrastructure/Consensus/ConsensusRepository.cs) checks the target cluster binding, verifies the primary database identity before commit, and records an increasing confirmation number |
+
+## Cluster and data boundaries
+
+In this example the orders client can switch between two endpoints in the alpha cluster. The beta cluster shares the same database, with each cluster's data scoped by cluster ID. Snapshots export only the selected cluster.
+
+```mermaid
+flowchart TD
+    A["Orders client"] --> A1["alpha-1"]
+    A --> A2["alpha-2"]
+    B["Inventory client"] --> B1["beta-1"]
+    A1 --> DB[("Shared writable database")]
+    A2 --> DB
+    B1 --> DB
+    DB --> W["Alpha snapshot writer"]
+    W --> F["Encrypted snapshot file"]
+    F --> S[("Dedicated alpha standby")]
+```
+
+| Scope | Lifetime and constraints |
+| --- | --- |
+| Server cluster `clusterId` | Determines data ownership. Nodes in a cluster use the same writable database and instance lease policy. An authenticated administrator can select other clusters in that database |
+| Ingress node `nodeId` | Each process generates a session ID at startup. Endpoint identity, process metrics, and alerts always come from the node that received the request |
+| Namespace `namespaceId` | Scopes services, configurations, release requests, and audit events. Most resource writes take a lock at this level |
+| Group and resource name | `group + service` identifies a service, and `group + key` identifies a configuration. Services and configurations with identical names have separate grants |
+| Instance endpoint | `zone + ip + port` identifies an instance within a service. Availability zones affect only endpoint selection |
+
+Clusters sharing a database share its failure domain and trust the same administrators. For independent administration or failure isolation, separate databases, credentials, and keys. If a server node fails, clients can switch to another node in the same cluster. If the primary database goes down, all regular nodes lose access to operations that require it. The SDK can use timestamped stale snapshots within configured limits. To switch to a standby, isolate the old writer and explicitly promote the standby. See the [recovery guide](recovery.en.md).
+
+## Project dependencies
+
+Solid arrows show .NET project references. Dashed arrows show HTTP calls. The domain layer holds business rules. The application layer defines interfaces for the storage operations it needs. At startup the web host binds these interfaces to Dapper implementations.
+
+```mermaid
+flowchart TD
+    Demo["DemoClient"] --> SDK["Orbit.Client"]
+    SDK -.-> Host["Orbit"]
+    UI["Web console"] -.-> Host
+    Host --> Infra["Orbit.Infrastructure"]
+    Host --> App["Orbit.Application"]
+    Host --> Domain["Orbit.Domain"]
+    Infra --> App
+    Infra --> Domain
+    App --> Domain
+    Tests["Orbit.UnitTests"] --> SDK
+    Tests --> App
+    Tests --> Domain
+```
+
+| Directory | Responsibilities | Where to start |
+| --- | --- | --- |
+| [src/Orbit.Domain](../src/Orbit.Domain) | Instance identity and health, configuration syntax and revision checks, release states, and authorization rules | How the rules handle boundary values, repeated inputs, and missing resources |
+| [src/Orbit.Application](../src/Orbit.Application) | Coordinates a use case, determines read and write scopes, orders operations within a transaction, and selects audit actions | Session and repository interfaces in [Abstractions](../src/Orbit.Application/Abstractions) |
+| [src/Orbit.Infrastructure](../src/Orbit.Infrastructure) | Connections, Dapper SQL, database time and locking, content encryption, upgrades, and recovery | [Database](../src/Orbit.Infrastructure/Database), [Persistence](../src/Orbit.Infrastructure/Persistence), [Schema](../src/Orbit.Infrastructure/Schema), [Recovery](../src/Orbit.Infrastructure/Recovery) |
+| [src/Orbit](../src/Orbit) | Web entry point, middleware, parameter binding, routing, hosted tasks, and static files | [Program.cs](../src/Orbit/Program.cs) and [ServiceRegistration.cs](../src/Orbit/Hosting/ServiceRegistration.cs) |
+| [src/Orbit.Client](../src/Orbit.Client) | Standalone .NET SDK for node selection, managed lease renewal, subscriptions, and optional offline reads | [OrbitClient.cs](../src/Orbit.Client/OrbitClient.cs) and the [client guide](client.en.md) |
+| [examples/DemoClient](../examples/DemoClient) | Runnable example of registration, reading configuration, and cleanup on exit | [Program.cs](../examples/DemoClient/Program.cs) |
+| [tests](../tests) | xUnit tests, tests using real processes and databases, frontend tests, and contract checks | [Verification entry point](../tests/verify.py) and [test matrix](testing.en.md) |
+
+[Directory.Build.props](../Directory.Build.props) sets the target framework, version, and build constraints. [Directory.Packages.props](../Directory.Packages.props) manages package versions. Each handwritten C# file declares one top-level type that matches the file name. Namespaces follow the directory layout. Public APIs generate XML documentation. [Architecture tests](../tests/architecture.py) check the solution, dependency direction, and source layout. [Contract tests](../tests/openapi_contract.py) compare registered routes with [OpenAPI](openapi.en.yaml). Transaction and concurrency behavior still requires testing against real databases.
+
+## Request flow index
+
+Read each row from left to right. Each module separates HTTP parameters, application use cases, and SQL into different files. Domain objects enforce the rules. Operations spanning modules share a database session.
+
+| Scenario | HTTP or background entry point | Application and domain | Storage |
+| --- | --- | --- | --- |
+| Accounts and permissions | [Login](../src/Orbit/Security/AccountEndpoints.cs) · [Management](../src/Orbit/Security/AccountManagementEndpoints.cs) | [IdentityService](../src/Orbit.Application/Identity/IdentityService.cs) · [Permissions](../src/Orbit.Domain/Identity/Permissions.cs) | [IdentityStore](../src/Orbit.Infrastructure/Identity/IdentityStore.cs) |
+| Registration, renewal, and discovery | [Instances](../src/Orbit/Http/Naming/InstanceEndpoints.cs) · [Services](../src/Orbit/Http/Naming/ServiceEndpoints.cs) | [Registry](../src/Orbit.Application/Naming/Registry.cs) · [Instance](../src/Orbit.Domain/Naming/Instance.cs) | [InstanceRepository](../src/Orbit.Infrastructure/Persistence/InstanceRepository.cs) |
+| Persistent instance health checks | [ProbeWorker](../src/Orbit/Hosting/ProbeWorker.cs) | [HealthWindow](../src/Orbit.Domain/Naming/HealthWindow.cs) · [Registry](../src/Orbit.Application/Naming/Registry.cs) | [InstanceRepository](../src/Orbit.Infrastructure/Persistence/InstanceRepository.cs) |
+| Publishing, restoring, and bulk changes | [Configuration](../src/Orbit/Http/Configuration/ConfigEndpoints.cs) · [Catalog](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) | [ConfigurationCenter](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [Change](../src/Orbit.Domain/Configuration/Change.cs) | [ConfigRepository](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |
+| Approval and canary rollout | [Release requests](../src/Orbit/Http/Configuration/ReleaseEndpoints.cs) | [ReleaseService](../src/Orbit.Application/Configuration/ReleaseService.cs) · [ConfigRelease](../src/Orbit.Domain/Configuration/ConfigRelease.cs) | [ReleaseRepository](../src/Orbit.Infrastructure/Persistence/ReleaseRepository.cs) |
+| Namespaces and overview | [Management](../src/Orbit/Http/Management/ManagementEndpoints.cs) | [NamespaceService](../src/Orbit.Application/Namespaces/NamespaceService.cs) · [ConsoleService](../src/Orbit.Application/Operations/ConsoleService.cs) | [NamespaceRepository](../src/Orbit.Infrastructure/Persistence/NamespaceRepository.cs) |
+| Node renewal and retirement | [NodeWorker](../src/Orbit/Hosting/NodeWorker.cs) · [Operations](../src/Orbit/Http/Management/OperationsEndpoints.cs) | [ClusterManager](../src/Orbit.Application/Clusters/ClusterManager.cs) · [Member](../src/Orbit.Domain/Clusters/Member.cs) | [NodeRepository](../src/Orbit.Infrastructure/Persistence/NodeRepository.cs) |
+| Audit pagination | [Operations](../src/Orbit/Http/Management/OperationsEndpoints.cs) | [AuditEntry](../src/Orbit.Domain/Auditing/AuditEntry.cs) · [IOperationsQueries](../src/Orbit.Application/Abstractions/IOperationsQueries.cs) | [AuditRepository](../src/Orbit.Infrastructure/Persistence/AuditRepository.cs) |
+
+### How a request gets its identity
+
+1. [RequestBoundary](../src/Orbit/Http/RequestBoundary.cs) checks the connection source and same-origin requirements, then sets response headers and `X-Trace-Id`. If the response has not started, it converts business errors to Problem Details.
+2. Once routing selects an endpoint, [ScopeMiddleware](../src/Orbit/Security/ScopeMiddleware.cs) checks route metadata. An explicit Bearer header takes precedence. Cookie-authenticated writes to protected resources require a console marker. For dynamic accounts, Orbit reloads grants from the ingress cluster on every request and checks that the login ticket matches the current account version.
+3. After checking whether an administrator may switch clusters, the ingress node creates a `UserScope` for the target cluster and actual actor, with a separate `Permissions` object. Endpoints parse the resource key once and use it for authorization and execution. An account's highest role alone cannot authorize access to individual resources.
+4. Bulk writes and watch requests check each item separately. The database filters service listings and paged configuration queries by visibility before counting results. The overview reads only configuration metadata, filters instances, configurations, and namespaces by permission, and loads nodes and audit events only for administrators.
+
+A dedicated identity repository handles dynamic account creation, permission changes, and token updates. It looks up credentials by digest. Account profiles can be returned directly in management responses. Changes compare the current version and append audit records in the same transaction. Disabling an account or revoking a credential clears old credentials. Already authorized requests in flight may finish. See [identity and session lifecycle](identity.en.md).
+
+## How configuration changes reach other nodes
+
+Consider a cluster that allows direct publishing. A consumer holding revision 7 watches node B. The writer asks node A to update only if the current revision is 7. Both nodes see the same committed result through the database.
+
+```mermaid
+sequenceDiagram
+    participant W as Writer
+    participant A as Node A
+    participant DB as Shared database
+    participant B as Node B
+    participant C as Consumer
+    C->>B: Watch from revision 7
+    B->>DB: Read current revision in a short transaction
+    W->>A: Submit change expecting revision 7
+    A->>DB: Lock namespace and read current revision
+    alt Baseline has changed
+        A-->>W: Return 409
+    else Valid change
+        A->>DB: Write revision and audit event in one transaction
+        DB-->>A: Commit succeeds
+        A-->>W: Return snapshot of this commit
+        B->>DB: Read revision in a new transaction
+        B-->>C: Return changed key and revision
+        C->>B: Fetch content and apply it
+    end
+```
+
+**Write conditions.** [Change](../src/Orbit.Domain/Configuration/Change.cs) checks the expected revision before validating size, format, and whether anything changed. Identical content and format preserve the revision. A deletion consumes one history slot. Clients see revision 0 for a missing key. A bulk import runs in one namespace and one transaction. Any failed item rolls back the entire import.
+
+**Approval and canaries.** With mandatory approval enabled, direct changes are rejected. A request fixes the target key and baseline, which Orbit rechecks at approval and rollout. Authors cannot approve or roll out their own requests. Partial rollout requires an existing configuration. Reads and watches use the same [bucketing rule](../src/Orbit.Domain/Configuration/Canary.cs) to select a candidate by configuration key and `clientId`. The canary cursor only indicates whether the value changed. Canceling a canary leaves the stable version untouched and may decrease the cursor. See [configuration releases](releases.en.md).
+
+**Waiting and notification.** Each watch cycle reads revisions in a batch in a short transaction. It releases the connection while waiting up to 400 milliseconds between cycles. A request covers at most 256 keys and lasts up to 30 seconds. Several changes may produce a single notification. After successfully applying the content, consumers should resume watching from the revision they actually read.
+
+## Transactions, locks, and health
+
+[OrbitStore](../src/Orbit.Infrastructure/Database/OrbitStore.cs) implements [IOrbitStore](../src/Orbit.Application/Abstractions/IOrbitStore.cs). Each read or write callback owns its connection and transaction. [SqlSessionContext](../src/Orbit.Infrastructure/Persistence/SqlSessionContext.cs) handles parameterized commands, timeouts, and cancellation. [SqlSession](../src/Orbit.Infrastructure/Persistence/SqlSession.cs) gives repositories a common database time and lease policy. After the callback finishes, the store commits before returning the result to its caller.
+
+| Operation | Concurrency control | Reason |
+| --- | --- | --- |
+| Create or delete namespaces, modify configurations or release requests, register or deregister instances | Lock an `orbit_guards` row by cluster and namespace | Serializes creation even when the target is absent and prevents writes from interleaving with namespace emptiness checks |
+| Join, renew, or retire a node and change accounts | Use the empty string as the scope of the cluster administration lock | Serializes changes from different nodes to the same cluster's administration records |
+| Instance heartbeats | Lock the existing instance row directly | Frequent renewals avoid competing for the namespace lock with all other writes |
+| Regular reads, total counts, and current pages | Repeatable read on PostgreSQL and MySQL, serializable on SQL Server, deferred read transactions on SQLite | Queries in one operation see a consistent snapshot |
+
+PostgreSQL, MySQL, and SQL Server use read committed for resource writes and release explicit row locks at transaction end. SQLite acquires write access when the transaction starts. Writes to different keys in a busy namespace still queue. The overview skips configuration bodies but reads instances and configuration metadata for the namespace. Use paged endpoints for large queries. See [performance measurements](performance.en.md) for tested volumes.
+
+- **Node leases.** Orbit reads the startup session by node key. It rejects an attempt to join under the name of a live node in the same cluster. A process stops serving if another session replaces its own. On normal shutdown it tries to release the lease. After an abnormal exit the lease expires on database time. Administrators can explicitly retire offline records.
+- **Ephemeral instances.** Reads calculate health and expiration immediately, without waiting for cleanup. Renewal, editing, and deregistration can verify the original settings with `expectedState`. The tag ignores timestamps and temporary health changes. Deleting and recreating an instance with the same settings can produce the same tag.
+- **Persistent instances.** Operators can configure fixed HTTP(S) probe targets. Network requests hold no database transaction. Once consecutive successes or failures reach the threshold, Orbit rechecks the instance state before writing to avoid overwriting newer settings.
+
+## Tables and recovery scope
+
+| Table | Data | Single-cluster snapshot |
+| --- | --- | --- |
+| `orbit_applications` | Application profiles, links, dependencies, and edit tags | Included |
+| `orbit_quotas` | Namespaces with limits and current usage | Included |
+| `orbit_streams` | SSE and batch watch connection leases | Rebuilt when clients reconnect |
+| `orbit_fences` | Consensus group, primary identity, and committed confirmation number | Included |
+| `orbit_candidate` | Handoff identifier of the independent standby | Generated only by the standby |
+| `orbit_profiles` | Approval mode and fingerprint of the current content key | Registered at cluster startup and checked on writes |
+| `orbit_schema` | Completed migration steps | Created during target database initialization |
+| `orbit_replica` | Database role, standby source, and last applied snapshot time | Managed by the target database |
+| `orbit_clusters` | Cluster mode and ephemeral instance lease policy | Snapshot header used to check source and leases |
+| `orbit_guards` | Lock rows by scope | Rebuilt on demand |
+| `orbit_nodes` | Ingress address, startup session, last renewal, and timeout | New processes rejoin the cluster |
+| `orbit_spaces` | Explicit namespaces and descriptions | Included |
+| `orbit_hosts` | Services, endpoints, zones, weights, metadata, and last heartbeat | Persistent instances only |
+| `orbit_versions` | Current configurations, history, and deletions | Included |
+| `orbit_releases` | Requested content, baseline, percentage, author, reviewer, and status | Included |
+| `orbit_accounts` | Accounts, credential digests, session versions, and grants | Included |
+| `orbit_events` | Actor, action, target, time, and ingress node | Included |
+
+**Startup and upgrades.** [Migrator](../src/Orbit.Infrastructure/Schema/Migrator.cs) prepares the schema and checks the database role before accepting requests. SQLite serializes migrations using a write transaction. PostgreSQL uses a transaction-scoped advisory lock, MySQL a connection-scoped named lock, and SQL Server a transaction-scoped application lock. MySQL DDL commits implicitly, so table creation is repeatable. [SchemaCheck](../src/Orbit.Infrastructure/Schema/SchemaCheck.cs) checks required columns and types. Existing indexes, constraints, and data quality still need review.
+
+**Legacy data and keys.** [LegacyImporter](../src/Orbit.Infrastructure/Schema/LegacyImporter.cs) reads legacy SQLite data in batches of 64 instances or 32 configuration revisions. Revisions import newest first. A recent deletion prevents older revisions from becoming current again. Legacy tables remain available for verification. Batches limit memory use within a single migration transaction. An interruption requires repeating uncommitted work. [ReleaseSchema](../src/Orbit.Infrastructure/Schema/ReleaseSchema.cs) migrates rows needing content key rotation in batches for the current cluster, preserving revision numbers.
+
+**Snapshots and switchover.** [SnapshotWriter](../src/Orbit.Infrastructure/Recovery/SnapshotWriter.cs) streams one cluster from a consistent read snapshot and replaces the destination file after writing it to disk. [StandbyDatabase](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs) applies the entire snapshot to a separate standby, records the timestamp, and rejects older snapshots. The standby stays outside the live node list. Commits after the last snapshot may be lost. Check snapshot freshness before switching. Rebuild ephemeral registrations and review account revocations afterward.
+
+## Console, SDK, and runtime signals
+
+The host ships the [console directory](../src/Orbit/wwwroot). `api.js` handles HTTP calls, `app.js` manages sessions and refreshes, and `views.js` and `editor.js` handle lists and editing. [overview.js](../src/Orbit/wwwroot/overview.js) computes service distribution and availability from one instance snapshot. The service list uses the same availability criteria. [applications.js](../src/Orbit/wwwroot/applications.js) manages the catalog, topology, and resource tabs. [relations.js](../src/Orbit/wwwroot/relations.js) edits associations.
+
+The [overview](../src/Orbit/wwwroot/overview.js) shows only data visible to the current identity. Empty namespaces offer shortcuts to common actions.
+
+[navigation.js](../src/Orbit/wwwroot/navigation.js) uses the visible navigation for quick jumps and handles theme switching. `i18n.js` and `messages.en.js` support switching between Chinese and English. The browser saves layout, theme, and language preferences, storing the selected language under `orbit.ui.language`. `accounts.js`, `releases.js`, and `operations.js` handle accounts, releases, and operations respectively. Auto-refresh checks every 5 seconds and pauses when the tab is in the background, a dialog is open, or a request is pending. Frontend permissions control visible actions. The server independently authorizes requests. The console uses `errors.en.js` to translate server errors and alerts without changing the HTTP contract.
+
+[OrbitTransport](../src/Orbit.Client/Http/OrbitTransport.cs) can check the ingress cluster before sending a request. Ordinary GET requests and instance renewals can switch endpoints on transient failures. The SDK does not automatically replay ordinary writes it has already sent. [Managed registration](../src/Orbit.Client/Services/ServiceRegistration.cs) renews at the returned interval and registers again after confirming lease loss. For service subscriptions, `SubscribeAsync` polls discovery results, while `StreamAsync` receives the latest snapshot over SSE and reconnects after disconnection. With [local snapshots](../src/Orbit.Client/Snapshots) enabled, fallback reads return `IsStale` and `CapturedAt` so the caller can decide whether to use the data.
+
+`/health` checks the age of the process's last successful renewal, database ownership of the node session, and lease validity. [RuntimeMetrics](../src/Orbit.Application/Operations/RuntimeMetrics.cs) provides in-process counters, latency distributions, and an ActivitySource named `Orbit`. Only administrators can access [Prometheus metrics](../src/Orbit/Http/Management/Prometheus.cs) and current alerts. See [operations](operations.en.md) for collection and troubleshooting.

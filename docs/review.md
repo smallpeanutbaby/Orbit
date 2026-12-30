@@ -1,5 +1,7 @@
 # Orbit 0.5 工程复查
 
+**简体中文** · [English](review.en.md)
+
 [0.4 基线](https://github.com/smallpeanutbaby/Orbit/commit/8be8a2113518023bc518ed1c4e676caa8ed3a0b2) · [构建与测试](testing.md) · [本仓库的 CI 结果](https://github.com/smallpeanutbaby/Orbit/actions)
 
 本轮按应用归属、配置治理、长连接、写入共识和 SQL Server 五个方向验收。对接使用 Orbit 自己的 HTTP 和 .NET 接口。

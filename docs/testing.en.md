@@ -1,0 +1,87 @@
+# Testing Orbit
+
+[简体中文](testing.md) · **English**
+
+Run these commands from the repository root. Install the .NET 10 SDK, Python 3.10+, and Node.js 22+. Optionally install PyYAML to check the parsed OpenAPI document. Never run tests with a production connection string.
+
+## Routine regression tests
+
+```bash
+python3 tests/verify.py
+node --test tests/*.test.cjs
+```
+
+The first command clears external application and test database environment variables, builds in Release mode with locked dependencies, runs xUnit and architecture and protocol checks, then starts real processes. Each suite uses its own temporary directory and loopback ports. The run stops at the first failure. The second command checks console requests, text diffs, permission-based visibility, quick navigation, application sorting, configuration pagination, and [transfer sizes](../tests/config-transfer.test.cjs).
+
+| Change | Start with | What to check |
+| --- | --- | --- |
+| Project boundaries, types, and comments | [architecture.py](../tests/architecture.py) | Project reference direction, direct dependencies, files, and namespaces |
+| Request or response contracts | [openapi_contract.py](../tests/openapi_contract.py) · [integration.py](../tests/integration.py) | Paths, methods, component references, actual responses, and version conflicts |
+| Domain rules and client behavior | [Orbit.UnitTests](../tests/Orbit.UnitTests) | Expiration boundaries, optimistic concurrency, approvals, grants, caching, and failover |
+| Applications, dependencies, and configuration capacity | [applications.py](../tests/applications.py) · [quota.py](../tests/quota.py) | Conflicting associations, permission filtering, source and target revision checks, batch rollback, and quota accounting with encryption |
+| SSE subscriptions and watches | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | Cross-node events, access revocation, disconnect cleanup, and SDK reconnection |
+| Write consensus | [consensus.py](../tests/consensus.py) | Supply etcd separately. Test actual elections, loss of quorum, recovery, and rejection of writes by the former primary after handoff |
+| Migration and recovery | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | Incomplete legacy databases, deletions across batches, type drift, key mismatches, rollback on snapshot corruption, and writes after promotion |
+| Multi-process service registry | [cluster.py](../tests/cluster.py) | Cross-node renewal, concurrent writes against the same revision, cluster isolation, shutdown, and restart |
+| Identity and configuration controls | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | Session ticket revocation, grant-aware pagination, approval races, key rotation, and import rollback |
+| Operations | [operations.py](../tests/operations.py) | Compact overview, audit cursors, health transitions, alerts, node retirement, cross-cluster policies, and tracing |
+| C# integration | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | Cold start, reconnection, instance recreation, and preservation of user edits. Tests that pause processes require POSIX signals |
+
+Before running a suite on its own, build with `dotnet build Orbit.slnx -c Release`. Then run, for example, `python3 tests/operations.py` or `dotnet test tests/Orbit.UnitTests -c Release --no-build --filter FullyQualifiedName~Configuration`. Process tests use real clocks. On a busy machine, first check whether nodes started within the timeout budget. Relaxing assertions can hide functional failures.
+
+## Additional environments
+
+- [SQL Server](sqlserver.en.md). On Windows, run `pwsh -File tests/sqlserver.ps1`. It uses temporary LocalDB to verify a restore from SQLite and promotion before running the multi-process suites.
+- [etcd](consensus.en.md). Set `ORBIT_ETCD` to the local etcd server executable and run `python3 tests/consensus.py`. The default SQLite checks run without etcd.
+
+## PostgreSQL and MySQL
+
+The following example reads connection strings for dedicated test databases from the local environment. Regular multi-node tests leave their namespaces, accounts, and audit records in place. Checks for plaintext in the SQLite file run only in the default tests.
+
+```bash
+set -e
+for provider in PostgreSQL MySQL
+do
+  export ORBIT_TEST_PROVIDER="$provider"
+  if [ "$provider" = PostgreSQL ]; then
+    export ORBIT_TEST_CONNECTION_STRING="${PG_TEST_DSN:?set a dedicated PostgreSQL database}"
+  else
+    export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
+  fi
+  for suite in cluster identity releases operations applications quota streams
+  do
+    python3 "tests/$suite.py"
+  done
+done
+unset ORBIT_TEST_PROVIDER ORBIT_TEST_CONNECTION_STRING
+```
+
+The [cross-database migration test](../tests/portable.py) requires **new, empty, dedicated** target databases. This example supplies two targets. You can also provide `ORBIT_TEST_FRESH_SQLSERVER`. The test applies a snapshot, promotes the target, and continues writing. Never reuse an existing application database. The test skips targets without explicit environment variables.
+
+```bash
+ORBIT_TEST_FRESH_POSTGRES="${PG_EMPTY_DSN:?set a fresh database}" \
+ORBIT_TEST_FRESH_MYSQL="${MYSQL_EMPTY_DSN:?set a fresh database}" \
+python3 tests/portable.py
+```
+
+The test moves configuration with Chinese characters and different line endings, deletion markers, pending requests, applications, capacity settings, and persistent instances from SQLite to PostgreSQL and then to MySQL. It applies the same snapshot repeatedly to each target and verifies that promotion succeeds, ephemeral instances stay behind, and new audit IDs and revisions continue to increase.
+
+## Console and operations acceptance checks
+
+1. Follow the [quick start](quickstart.en.md). Disable an instance and verify that discovery returns an empty result. Change configuration and check that the watcher returns the new revision. Test refresh, namespace changes, and error messages.
+2. Open two browser tabs with the same instance or configuration form. Submit a change in one tab, then submit the stale form in the other. The second request should return 409. Refresh to confirm that the first change remains.
+3. Verify that a restricted account cannot access unrelated keys or namespaces. After approving a canary, compare ordinary reads with reads that include a client ID. Cancel the canary and verify that the stable version returns.
+4. Pause one node. Observe its timeout, recovery, and client re-registration. Use a separate [recovery drill](recovery.en.md) to test database failure. Record the snapshot timestamp and the time when reads and writes resume separately.
+5. Prepare healthy, disabled, zero-weight, and unhealthy instances in Overview. Check service distribution, the legend, and instance details. Register services with the same name in two groups and verify that selecting different service rows in the same zone shows the correct instances for each group.
+6. In Applications, filter by team and switch to list view. Confirm that the results stay the same. Collapse the sidebar and refresh to verify that the layout persists. Switch to a mobile viewport and use the navigation drawer to open Configuration.
+7. In Overview, switch between light and dark themes and refresh to check persistence. As a read-only user, press Ctrl+K and search for “Accounts & access”. Confirm the restricted page is absent. Disable browser storage and retry. Theme and view switching should still work.
+8. Switch to English on the sign-in page. After signing in, check that the toolbar and navigation use English. Refresh to verify the language preference persists, then switch back to Chinese from the toolbar. With local storage disabled, language switching should still work on the current page.
+9. Run a [local load test](performance.en.md) and compare latency and memory under the same workload. Small samples cannot establish production capacity.
+
+[GitHub Actions](../.github/workflows/verify.yml) also exercises three-node consensus, validates Compose, builds the container image, and runs PostgreSQL, MySQL, and SQL Server tests. Check the status of each commit for its individual results.
+
+## Standalone checks
+
+- `python3 tests/documentation.py` checks relative links, code blocks, README versions, and screenshots without sending requests to external websites.
+- `python3 tests/migration_load.py` creates 20,000 legacy configuration revisions locally. It uses only temporary directories. Duration depends on disk performance and concurrent workload.
+- `promtool check rules deploy/prometheus/orbit.rules.yml` parses the four alerting rules. After checking syntax, tune thresholds and notifications in the actual monitoring environment.

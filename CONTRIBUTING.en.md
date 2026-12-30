@@ -1,0 +1,44 @@
+# Contributing to Orbit
+
+[简体中文](CONTRIBUTING.md) · **English**
+
+Keep each change traceable from the HTTP request through the use case and transaction to its tests and documentation. Start with the [architecture guide](docs/architecture.en.md). From the repository root, run `python3 tests/verify.py`. For frontend changes, also run `node --test tests/*.test.cjs`.
+
+## Where to make a change
+
+| Question | Start here | Boundary to preserve |
+| --- | --- | --- |
+| Which instances are eligible? | [Domain rules](src/Orbit.Domain/Naming/Instance.cs) | Use only inputs and domain models. The caller supplies the current time |
+| Who checks revisions and records audit events? | [Configuration use case](src/Orbit.Application/Configuration/ConfigurationCenter.cs) | Use one write callback for the change and its audit event. Return the revision produced by that transaction |
+| How do we support different databases? | [Storage implementation](src/Orbit.Infrastructure) | Pass business values as Dapper parameters. Keep SQL dialect differences in the infrastructure layer |
+| How do we accept HTTP inputs? | [Endpoints and request models](src/Orbit/Http) | Group files by feature. Keep public responses independent of database row models |
+| How does the client choose an endpoint and handle failures? | [SDK transport](src/Orbit.Client/Http) | Construct paths and parameters through typed methods. Never replay writes automatically |
+| How does the console call the server? | [Console API module](src/Orbit/wwwroot/api.js) | Test request construction separately from the DOM, dialogs, and text diffs |
+
+## Files and comments
+
+- Use one top-level type per handwritten C# file. Match the file name to the type, start declarations at the left margin, and align file-scoped namespaces with directories. Keep business types out of `Program.cs` and `GlobalUsings.cs`.
+- Organize types by feature. Reserve the domain layer’s `Common` directory for basic error models shared across modules. Deployment parameters belong in the application layer. Authentication and protocol handling belong in the host. Mirror the modules under test in the test tree and put test doubles in `Support`.
+- Write XML documentation in Chinese to explain each type’s responsibility, public member semantics, and preconditions. Use inline comments to explain constraints, concurrency, units, or recovery behavior. Avoid restating the code. Production projects generate XML documentation and treat compiler warnings as errors.
+- Manage dependency versions centrally in [Directory.Packages.props](Directory.Packages.props). After changing a version, run `dotnet restore Orbit.slnx --force-evaluate`, review the affected `packages.lock.json` files, and commit them with the change. Use locked mode for normal builds.
+- Keep local databases, keys, connection strings, logs, and build output out of version control. Use separate directories, temporary credentials, and isolated databases for demos and automated tests.
+
+## Example change
+
+When adding an editable instance field, define its default value and what happens when a PATCH request omits it. In the domain layer, decide whether the field affects availability and `stateTag`. Check how registration, updates, discovery, and heartbeats project the field. For persistent fields, update the schema and read/write mappings for all four databases. Provide an upgrade path for existing installations. Changes to table creation statements only affect new tables.
+
+Review the [API contract](docs/openapi.en.yaml), [HTTP guide](docs/api.en.md), [SDK](src/Orbit.Client), [console](src/Orbit/wwwroot), and examples together. For each new endpoint, document the minimum role, target cluster, failure responses, and whether a retry is safe. Record behavior changes in the [upgrade guide](docs/upgrade.en.md).
+
+## Before committing
+
+1. Add xUnit tests for business rules and boundary conditions. Add black-box tests for behavior involving database locks, real time, protocols, or processes.
+2. Run the relevant commands from the [testing guide](docs/testing.en.md). For persistence changes, run the PostgreSQL, MySQL, and SQL Server cluster suites. For UI changes, cover desktop and narrow screens.
+3. Run `git diff --check` and `git diff --cached --check`. Check documentation links, versions, and commands from a clean directory.
+4. Describe user-visible changes, test coverage, and upgrade and rollback implications in the commit message. Mention any external dependency tests you skipped.
+
+## Changing release and recovery workflows
+
+- Use `IReleaseQueries` on read-only paths. Create and update requests only through the write session’s `ReleaseCommands`. Keep the configuration baseline, approval state, and audit event in one transaction.
+- When changing persisted columns, review both [startup schema checks](src/Orbit.Infrastructure/Schema/SchemaCheck.cs) and the [snapshot format](src/Orbit.Infrastructure/Recovery/SnapshotTable.cs). Cross-database snapshots preserve table and field order. Include version detection and a rollback plan for format changes.
+- Update OpenAPI and frontend request tests when changing console routes, fields, or pagination. Take README screenshots from the live UI using an isolated demo database. Keep tokens, actual users, and business configuration out of screenshots.
+- When adding console text, update the [English catalog](src/Orbit/wwwroot/messages.en.js) and run the [language tests](tests/frontend-language.test.cjs). Change both versions of a guide or API reference together. Keep language links reciprocal and match the field definitions in both OpenAPI files.

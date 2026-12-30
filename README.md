@@ -46,7 +46,7 @@ dotnet restore Orbit.slnx --locked-mode
 dotnet run --project src/Orbit -c Release --no-restore
 ```
 
-打开 [控制台](http://127.0.0.1:8848) 或检查 [服务就绪状态](http://127.0.0.1:8848/health)。默认使用本机 SQLite，初始空间为 `public`。截图使用独立的演示数据。
+打开 [控制台](http://127.0.0.1:8848) 或检查 [服务就绪状态](http://127.0.0.1:8848/health)。默认使用本机 SQLite，初始空间为 `public`。截图使用独立的演示数据。点击登录页或顶栏的 **English** 切换语言，点击 **简体中文** 切回。
 
 在第二个终端进入仓库目录，运行托管注册示例。SDK 会注册 `demo-orders` 并自动续约。示例只登记地址 `127.0.0.1:18080`，不会在该端口启动订单服务。
 

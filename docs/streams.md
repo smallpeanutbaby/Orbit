@@ -1,5 +1,7 @@
 # 实时订阅与监听
 
+**简体中文** · [English](streams.en.md)
+
 [控制台](console.md) · [应用中心](applications.md) · [C# 客户端](client.md) · [HTTP 契约](openapi.yaml)
 
 需要观察某个服务的可用地址或单个配置的当前版本时，使用 Server-Sent Events（SSE）。连接建立后，服务端立即发送当前视图，之后仅在视图变化时发送新的完整状态。多个配置键也可共用现有的批量长轮询接口。

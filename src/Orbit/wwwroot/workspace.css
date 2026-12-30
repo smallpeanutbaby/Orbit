@@ -187,3 +187,9 @@
   .app-browser .filters>.muted{order:2;margin:0 auto 0 0}
   .catalog-layout{order:4}
 }
+
+/* 宽屏下为英文操作列留足一行，避免数据表中只有最后一个按钮换行。 */
+@media(min-width:1301px){
+  html:lang(en) .row.configs{grid-template-columns:1.55fr 1.1fr .6fr .54fr 1.35fr 292px}
+  html:lang(en) .row.services{grid-template-columns:1.8fr 1.35fr 1.1fr .68fr .85fr 195px}
+}

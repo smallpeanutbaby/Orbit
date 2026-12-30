@@ -224,6 +224,7 @@ main{max-width:1550px;margin:0 auto;padding:26px var(--gutter) 40px}
 .event-header strong{font-size:14px;font-weight:600}
 .event-header time,.actor{color:var(--muted);font-size:12px}
 .actor::before{content:"操作人 · "}
+:lang(en).actor::before{content:"Actor · "}
 #results.timeline{border-top:1px solid var(--edge)}
 
 /* 共用列表、筛选、分页及编辑器布局。 */

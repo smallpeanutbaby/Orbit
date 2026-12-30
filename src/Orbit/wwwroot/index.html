@@ -11,6 +11,9 @@
   <link rel="stylesheet" href="navigation.css">
   <link rel="stylesheet" href="theme.css">
   <!-- 按依赖顺序加载接口模块、共享状态、配置文本处理、编辑表单和视图。全部就绪后再读取首次快照。 -->
+  <script defer src="messages.en.js"></script>
+  <script defer src="errors.en.js"></script>
+  <script defer src="i18n.js"></script>
   <script defer src="api.js"></script>
   <script defer src="access.js"></script>
   <script defer src="app.js"></script>
@@ -90,7 +93,7 @@
         <p>服务发现与配置管理</p>
       </div>
       <form id="login-form" method="post">
-        <h1>登录 Orbit</h1>
+        <div class="between login-heading"><h1>登录 Orbit</h1><button type="button" class="language" data-language>English</button></div>
         <label class="field"><span>用户名</span><input name="username" autocomplete="username" placeholder="输入个人账号或部署角色" required></label>
         <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" placeholder="输入账号令牌" required></label>
         <p class="error" id="login-error" role="alert" hidden></p>
@@ -99,7 +102,7 @@
     </div>
   </div>
   <!-- 首次请求结束前显示启动占位，避免未确认权限时提前展示操作项。 -->
-  <div id="startup"><img src="mark.svg" alt="" width="50" height="50"><noscript>请启用 JavaScript 以使用 Orbit 控制台。</noscript></div>
+  <div id="startup"><img src="mark.svg" alt="" width="50" height="50"><noscript>请启用 JavaScript 以使用 Orbit 控制台。 Enable JavaScript to use the Orbit console.</noscript></div>
   <div id="shell" hidden>
     <!-- 小屏导航展开时显示遮罩，遮罩和侧栏关闭按钮都可收起菜单。 -->
     <button id="shade" aria-label="关闭导航" hidden></button>
@@ -154,6 +157,7 @@
         <div class="sync">
           <span id="synced">连接中</span>
           <label class="check" title="开启后每 5 秒更新当前页面"><input type="checkbox" id="auto" aria-label="自动刷新"><span>自动刷新</span></label>
+          <button id="language" class="language" type="button" data-language>English</button>
           <button id="theme" class="square" title="切换至深色主题" aria-label="切换至深色主题"><svg aria-hidden="true"><use href="#moon-icon"/></svg></button>
           <button id="refresh-list" title="立即刷新" aria-label="立即刷新" class="square"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
         </div>

@@ -1,5 +1,7 @@
 # Orbit 0.5.1 功能差距审查
 
+**简体中文** · [English](comparison.en.md)
+
 [项目首页](../README.md) · [工程复查与上线条件](review.md) · [测试矩阵](testing.md) · [接口清单](openapi.yaml)
 
 本次对比以 [Nacos 3.3.1 开源发行版](https://github.com/alibaba/nacos/releases/tag/3.3.1)和 3.3 系列官方手册为准。Orbit 从 [0.5.0 代码基线](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8)复查，表内包含本轮修正。官网 `latest` 链接会随版本变化。

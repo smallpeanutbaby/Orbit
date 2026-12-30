@@ -1,0 +1,1938 @@
+openapi: 3.0.3
+info:
+  title: "Orbit service registry and configuration center"
+  version: 0.5.1
+  description: "This specification assumes authentication is enabled. Local mode without configured tokens requires no authentication. Deployment roles are reader, writer, and admin. For dynamic accounts, Orbit checks grants by namespace, group, resource type, and resource name. The approval policy governs direct configuration writes. Use the X-Trace-Id response header to correlate requests with server logs. Request bodies are limited to 1 MiB. JSON rejects unknown fields and requires native numbers and booleans."
+servers:
+  - {url: 'http://127.0.0.1:8848', description: "Default local node"}
+security:
+  - {Bearer: []}
+  - {Cookie: []}
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: ["Operations"]
+      summary: "Check node readiness"
+      description: "Checks the last node renewal, ownership of the session in the database, and lease expiration. Returns 503 if the node is not ready."
+      security: []
+      responses:
+        '200':
+          description: "The node is ready."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Health'}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/session:
+    post:
+      operationId: login
+      tags: ["Sessions"]
+      summary: "Sign in to the console"
+      description: "Available only when authentication is enabled. Deployment roles and personal accounts can sign in. Service accounts require Bearer authentication. Issues an HttpOnly session cookie for the current cluster with a fixed lifetime of four hours."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Login'}}
+      responses:
+        '200':
+          description: "Signed in to the console."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Session'}}
+          headers:
+            Set-Cookie:
+              description: "Sets or clears the sign-in cookie for the current cluster."
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: logout
+      tags: ["Sessions"]
+      summary: "Sign out of the console"
+      security: []
+      responses:
+        '204':
+          description: "The current browser session was cleared. The account token remains valid."
+          headers:
+            Set-Cookie:
+              description: "Sets or clears the sign-in cookie for the current cluster."
+              schema: {type: string}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+  /api/v1/instances:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: getInstance
+      tags: ["Instances"]
+      summary: "Get an instance"
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - {$ref: '#/components/parameters/Zone'}
+        - {$ref: '#/components/parameters/Ip'}
+        - {$ref: '#/components/parameters/Port'}
+      responses:
+        '200':
+          description: "The requested instance."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Instance'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: registerInstance
+      tags: ["Instances"]
+      summary: "Register an instance"
+      description: "Create only. Returns 409 if an instance with the same identity still exists."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/Registration'}}
+      responses:
+        '201':
+          description: "The newly registered instance."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Instance'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    patch:
+      operationId: updateInstance
+      tags: ["Instances"]
+      summary: "Update selected instance fields"
+      description: "Supply expectedState to avoid overwriting changes committed by another user."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/InstancePatch'}}
+      responses:
+        '200':
+          description: "The updated instance."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Instance'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: unregisterInstance
+      tags: ["Instances"]
+      summary: "Deregister an instance"
+      description: "With no state precondition, repeated deregistration also returns 204."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - {$ref: '#/components/parameters/Zone'}
+        - {$ref: '#/components/parameters/Ip'}
+        - {$ref: '#/components/parameters/Port'}
+        - name: expectedState
+          in: query
+          required: false
+          schema: {type: string, description: "Instance settings tag. Supply this value as expectedState when updating or deregistering the instance."}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/instances/heartbeat:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    post:
+      operationId: renewInstance
+      tags: ["Instances"]
+      summary: "Renew an instance lease"
+      description: "Renewing an ephemeral instance restores its healthy status. For a persistent instance, this operation only confirms that it exists. Expired instances return 404 and must register again."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/InstanceKey'}}
+      responses:
+        '200':
+          description: "The instance renewal result."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Heartbeat'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/services:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: listServices
+      tags: ["Service discovery"]
+      summary: "List services by page"
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - name: page
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}
+        - name: pageSize
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 1000, default: 20}
+      responses:
+        '200':
+          description: "One page of services."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ServicePage'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/services/instances:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: discoverInstances
+      tags: ["Service discovery"]
+      summary: "Discover service instances"
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - name: zones
+          in: query
+          required: false
+          description: "Comma-separated zones. Omit to include all zones."
+          schema: {type: string, example: 'east,west'}
+        - name: availableOnly
+          in: query
+          required: false
+          description: "When true, returns only healthy, enabled instances with a positive weight."
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: "The discovered service instances."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Instances'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: getConfig
+      tags: ["Configuration"]
+      summary: "Get the current configuration"
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - name: clientId
+          in: query
+          description: "Client identifier for canary assignment. Omit to read the stable revision."
+          schema: {type: string, minLength: 1, maxLength: 200}
+      responses:
+        '200':
+          description: "The current configuration."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Config'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: publishConfig
+      tags: ["Configuration"]
+      summary: "Publish configuration"
+      description: "Returns a snapshot of the result. The revision stays the same if both the content and format are unchanged."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ConfigWrite'}}
+      responses:
+        '200':
+          description: "Configuration published."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Config'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteConfig
+      tags: ["Configuration"]
+      summary: "Delete configuration"
+      description: "Without a revision precondition, deleting a missing key also returns 204."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - name: expectedRevision
+          in: query
+          required: false
+          schema: {type: integer, format: int64, minimum: 0, description: "Omit to skip the revision check. Set to 0 to require that the key is absent."}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/history:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: getConfigHistory
+      tags: ["Configuration"]
+      summary: "Get configuration history"
+      description: "Returns revisions with content in descending revision order. Each key retains up to 30 revisions. Deletion markers count toward this limit but do not appear in the response."
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+      responses:
+        '200':
+          description: "Retained configuration history."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigHistory'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/watch:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    post:
+      operationId: watchConfigs
+      tags: ["Configuration"]
+      summary: "Watch for configuration changes"
+      description: "Readers can use this operation. Orbit compares the current revision of each key. The `changes` array is empty if the request times out without any updates. After a notification, read the latest content by key."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/WatchRequest'}}
+      responses:
+        '200':
+          description: "Configuration watch results."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/WatchResult'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/overview:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: getOverview
+      tags: ["Operations"]
+      summary: "Get a namespace overview"
+      description: "Shows only visible resources and configuration metadata. Administrators also see nodes and recent audit events. clusterId identifies the target cluster. nodeId identifies the node that received the request."
+      parameters:
+        - name: namespaceId
+          in: query
+          description: "Defaults to the namespace in the account's first grant. Deployment roles default to public."
+          schema: {type: string, minLength: 1, maxLength: 200}
+        - name: compact
+          in: query
+          description: "When true, loads only identity, grants, namespaces, and visible nodes. The instances, configs, and events arrays are always empty in this mode. Their lengths do not indicate resource counts."
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: "The namespace overview."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Overview'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/clusters:
+    get:
+      operationId: listClusters
+      tags: ["Operations"]
+      summary: "List visible clusters"
+      description: "Authenticated administrators see all clusters with node records in the same database. Other callers see only the entry cluster."
+      responses:
+        '200':
+          description: "Clusters visible to the caller."
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Cluster'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/namespaces:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    put:
+      operationId: saveNamespace
+      tags: ["Namespaces"]
+      summary: "Create or update a namespace"
+      description: "Administrators only."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/NamespaceWrite'}}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteNamespace
+      tags: ["Namespaces"]
+      summary: "Delete an empty namespace"
+      description: "Administrators only. The default namespace `public` cannot be deleted. Namespaces with live configurations, pending or active canary requests, or unexpired instances cannot be deleted either."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+        - name: namespaceId
+          in: query
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 200}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/identity:
+    get:
+      operationId: getIdentity
+      tags: ["Operations"]
+      summary: "Get the entry cluster identity and approval policy"
+      description: "Returns the actual entry identity regardless of the selected target cluster."
+      responses:
+        '200':
+          description: "Entry cluster identity and approval policy."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Identity'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /metrics:
+    get:
+      operationId: getMetrics
+      tags: ["Operations"]
+      summary: "Get metrics in Prometheus text format"
+      description: "Administrators only. Metrics describe the process that received the request."
+      responses:
+        '200':
+          description: "Metrics in Prometheus text format."
+          content:
+            text/plain: {schema: {type: string}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/alerts:
+    get:
+      operationId: getAlerts
+      tags: ["Operations"]
+      summary: "Get current alerts for the entry node"
+      description: "Available to administrators only."
+      responses:
+        '200':
+          description: "Current alerts on the entry node."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Alerts'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/nodes:
+    delete:
+      operationId: retireNode
+      tags: ["Operations"]
+      summary: "Retire an offline node"
+      description: "Administrators only. Online nodes cannot be retired."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/NodeId'}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/audit:
+    get:
+      operationId: listAudit
+      tags: ["Operations"]
+      summary: "Page through namespace audit events"
+      description: "Administrators only. Results are ordered by descending event ID. Pass the previous response's nextBefore value to request the next page."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Before'}
+        - {$ref: '#/components/parameters/AuditPageSize'}
+      responses:
+        '200':
+          description: "One page of namespace audit events."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/AuditPage'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/accounts:
+    get:
+      operationId: listAccounts
+      tags: ["Accounts"]
+      summary: "List user and service accounts"
+      description: "Authenticated administrators only. Returns account grants and versions. Tokens and their digests are omitted."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+      responses:
+        '200':
+          description: "User and service accounts."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Accounts'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: createAccount
+      tags: ["Accounts"]
+      summary: "Create an account and issue a token"
+      description: "Authenticated administrators only. The token is shown once."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/CreateAccount'}}
+      responses:
+        '201':
+          description: "The new account and token. Save the token now because it is shown only once."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/IssuedCredential'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/accounts/{username}:
+    put:
+      operationId: editAccount
+      tags: ["Accounts"]
+      summary: "Replace all account grants and the enabled state"
+      description: "Authenticated administrators only. An update invalidates earlier sessions. Disabling an account revokes its credentials."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/Username'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/EditAccount'}}
+      responses:
+        '200':
+          description: "Updated account grants and enabled state."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Account'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/accounts/{username}/rotate:
+    post:
+      operationId: rotateAccount
+      tags: ["Accounts"]
+      summary: "Rotate the token and invalidate existing sessions"
+      description: "Authenticated administrators only. Supply the current version as a precondition for the change."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/Username'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/AccountVersion'}}
+      responses:
+        '200':
+          description: "The new token. Previous sessions have been revoked."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/IssuedCredential'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/accounts/{username}/revoke:
+    post:
+      operationId: revokeAccount
+      tags: ["Accounts"]
+      summary: "Revoke all tokens and sessions"
+      description: "Authenticated administrators only. Supply the current version as a precondition for the change."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/Username'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/AccountVersion'}}
+      responses:
+        '200':
+          description: "All tokens and sessions have been revoked."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Account'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/list:
+    get:
+      operationId: listConfigs
+      tags: ["Configuration"]
+      summary: "List configuration metadata by page"
+      description: "Omit group to include all authorized groups. Set deleted to true to list keys that remain deleted."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/FilterGroup'}
+        - {$ref: '#/components/parameters/FilterKey'}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/ConfigPageSize'}
+        - {$ref: '#/components/parameters/Deleted'}
+      responses:
+        '200':
+          description: "One page of configuration metadata."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigPage'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/export:
+    get:
+      operationId: exportConfigs
+      tags: ["Configuration"]
+      summary: "Export readable stable configurations by page"
+      description: "Keys with metadata-only access are excluded. Each item's expectedRevision defaults to 0."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/FilterGroup'}
+        - {$ref: '#/components/parameters/FilterKey'}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/ExportPageSize'}
+      responses:
+        '200':
+          description: "One page of readable stable configurations."
+          headers:
+            X-Orbit-Total: {schema: {type: integer, format: int64}}
+            X-Orbit-Page: {schema: {type: integer}}
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigExport'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/import:
+    post:
+      operationId: importConfigs
+      tags: ["Configuration"]
+      summary: "Import configurations into one namespace in a single transaction"
+      description: "Requires write access to every key in the batch. Any failure rolls back the entire batch. Missing expectedRevision values default to 0. To overwrite a key, specify its current target revision."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ConfigImport'}}
+      responses:
+        '200':
+          description: "The configuration batch was committed."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ImportResult'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/restore:
+    post:
+      operationId: restoreConfig
+      tags: ["Configuration"]
+      summary: "Restore configuration from a historical revision"
+      description: "Requires write access. Set expectedRevision to 0 for deleted keys."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/RestoreConfig'}}
+      responses:
+        '200':
+          description: "Configuration restored."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Config'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/releases:
+    get:
+      operationId: listReleases
+      tags: ["Releases"]
+      summary: "Page through release request summaries for readable configurations"
+      description: "Returns up to 50 requests in descending request ID order. For the next page, pass the last `id` as `before`."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Before'}
+      responses:
+        '200':
+          description: "One page of release request summaries."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Releases'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: submitRelease
+      tags: ["Releases"]
+      summary: "Submit a configuration change request"
+      description: "Requires write access and an explicit expectedRevision. Initial creation and deletion support full releases only."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/SubmitRelease'}}
+      responses:
+        '200':
+          description: "The submitted configuration change request."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ReleaseDetail'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/releases/{id}:
+    get:
+      operationId: getRelease
+      tags: ["Releases"]
+      summary: "Get a request and its candidate content"
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/ReleaseId'}
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: "The request and candidate content."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ReleaseDetail'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/releases/{id}/approve:
+    post:
+      operationId: approveRelease
+      tags: ["Releases"]
+      summary: "Approve a request"
+      description: "An administrator reviews the request. A percentage below 100 starts a canary. Otherwise, the change goes live immediately."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/ReleaseId'}
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: "Request approved."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ReleaseDetail'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/releases/{id}/reject:
+    post:
+      operationId: rejectRelease
+      tags: ["Releases"]
+      summary: "Reject a request"
+      description: "An administrator rejects a pending request."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/ReleaseId'}
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: "Request rejected."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ReleaseDetail'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/releases/{id}/promote:
+    post:
+      operationId: promoteRelease
+      tags: ["Releases"]
+      summary: "Promote a canary to all clients"
+      description: "An administrator confirms and publishes the canary revision."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/ReleaseId'}
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: "The canary is now live for all clients."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ReleaseDetail'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/releases/{id}/cancel:
+    post:
+      operationId: cancelRelease
+      tags: ["Releases"]
+      summary: "Cancel a request or stop a canary"
+      description: "Only the original author or reviewer with write access can perform this action."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/ReleaseId'}
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: "The request was cancelled or the canary stopped."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ReleaseDetail'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/applications:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: listApplications
+      tags: ["Applications"]
+      summary: "List visible application profiles and dependency edges in the current namespace"
+      description: "Dynamic accounts see only applications linked to authorized resources and dependencies between visible applications. Only administrators can see service account links."
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: "Catalog sorted by application code. Dependencies point from source to target."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ApplicationGraph'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: saveApplication
+      tags: ["Applications"]
+      summary: "Create or fully replace an application profile as an administrator"
+      description: "Omit expectedState when creating an application. On update, supply the last stateTag you read. Omitted optional arrays are saved as empty lists."
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ApplicationWrite'}}
+      responses:
+        '200':
+          description: "The complete saved application profile and its new concurrency tag."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ManagedApplication'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/applications/{code}:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+      - {$ref: '#/components/parameters/Namespace'}
+      - name: code
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/ApplicationCode'}
+    get:
+      operationId: getApplication
+      tags: ["Applications"]
+      summary: "Get an application and its currently linked resources"
+      description: "Filters instances by lease and returns only metadata for configurations. Includes up to 50 authorized linked release requests in descending ID order. Both hidden and missing applications return 404."
+      responses:
+        '200':
+          description: "Application, running instances, configurations, releases, callers, and service account status visible in the current transaction."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ApplicationDetail'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteApplication
+      tags: ["Applications"]
+      summary: "Delete an application with no incoming dependencies as an administrator, retaining its resources"
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+        - name: expectedState
+          in: query
+          required: true
+          schema: {type: string, pattern: '^[a-f0-9]{32}$'}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/services/stream:
+    get:
+      operationId: streamInstances
+      tags: ["Service discovery"]
+      summary: "Subscribe to a service's current instance list and subsequent changes"
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - {name: zones, in: query, description: "Comma-separated zones.", schema: {type: string}}
+        - {name: availableOnly, in: query, schema: {type: boolean, default: false}}
+        - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
+        - {name: clientId, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
+      responses:
+        '200':
+          description: "Each service event contains the full Instances list. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid."
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: "event: service\ndata: {\"items\":[]}\n\n"
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/stream:
+    get:
+      operationId: streamConfig
+      tags: ["Configuration"]
+      summary: "Watch the initial revision of one configuration key and subsequent changes"
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
+        - {name: clientId, in: query, description: "Use the same canary identifier as for configuration reads.", schema: {type: string, minLength: 1, maxLength: 200}}
+      responses:
+        '200':
+          description: "Each config event contains a Change object without the configuration content. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid."
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: "event: config\ndata: {\"namespaceId\":\"public\",\"group\":\"DEFAULT_GROUP\",\"key\":\"orders\",\"revision\":12,\"deleted\":false}\n\n"
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/subscriptions:
+    get:
+      operationId: listSubscriptions
+      tags: ["Operations"]
+      summary: "List active service subscribers and configuration watchers by page as an administrator"
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {name: kind, in: query, schema: {type: string, enum: [service, config]}}
+        - {name: group, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: name, in: query, description: "Service name or configuration key.", schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
+        - {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}}
+        - {name: pageSize, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 50}}
+      responses:
+        '200':
+          description: "Active subscriptions across nodes. Each unique target on each connection occupies one row, ordered by connection time, newest first."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/SubscriptionPage'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/clone:
+    post:
+      operationId: cloneConfig
+      summary: "Clone a confirmed stable revision and return a request ID when approval is mandatory"
+      tags: ["Configuration"]
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/CloneRequest'}}
+      responses:
+        '200':
+          description: "Clone a confirmed stable revision and return a request ID when approval is mandatory"
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/CloneResult'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/quota:
+    get:
+      operationId: getQuota
+      summary: "Get namespace configuration usage and limits as an administrator"
+      tags: ["Configuration"]
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: "Get namespace configuration usage and limits as an administrator"
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigQuota'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: setQuota
+      summary: "Set key count and UTF-8 plaintext byte limits as an administrator"
+      tags: ["Configuration"]
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/QuotaRequest'}}
+      responses:
+        '200':
+          description: "Set key count and UTF-8 plaintext byte limits as an administrator"
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigQuota'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/consensus:
+    get:
+      operationId: getConsensus
+      summary: "Inspect voting members, term, and write ownership of the current database as an administrator"
+      tags: ["Operations"]
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+      responses:
+        '200':
+          description: "Inspect voting members, term, and write ownership of the current database as an administrator"
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConsensusStatus'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    Bearer: {type: http, scheme: bearer, description: "Deployment token or dynamic account token. An explicit Authorization header takes precedence over the browser session."}
+    Cookie:
+      type: apiKey
+      in: cookie
+      name: orbit.default
+      description: "The default cookie name is `orbit.default`. Other clusters use the prefix `orbit.` followed by the entry node's `ClusterId`."
+  parameters:
+    Cluster:
+      name: X-Orbit-Cluster
+      in: header
+      required: false
+      description: "Defaults to the entry cluster. Only authenticated administrators may switch between clusters in the same database."
+      schema: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+    Console:
+      name: X-Orbit
+      in: header
+      required: false
+      description: "Required for protected non-GET operations using a cookie. Optional when using Bearer authentication."
+      schema: {type: string, enum: [console]}
+    Namespace:
+      name: namespaceId
+      in: query
+      required: false
+      schema: {type: string, minLength: 1, maxLength: 200, default: public}
+    Group:
+      name: group
+      in: query
+      required: false
+      schema: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+    Service:
+      name: service
+      in: query
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 200, description: "Supply just the service name. Use the separate group field for the group."}
+    Zone:
+      name: zone
+      in: query
+      required: false
+      schema: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+    Ip:
+      name: ip
+      in: query
+      required: true
+      schema: {type: string, description: "IPv4 or IPv6 address.", example: 127.0.0.1}
+    Port:
+      name: port
+      in: query
+      required: true
+      schema: {type: integer, minimum: 1, maximum: 65535}
+    Key:
+      name: key
+      in: query
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 200}
+    Username:
+      name: username
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Username'}
+    NodeId:
+      name: nodeId
+      in: query
+      required: true
+      schema: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+    Before:
+      name: before
+      in: query
+      description: "Return only records with IDs below the supplied value."
+      schema: {type: integer, format: int64, minimum: 1}
+    ReleaseId:
+      name: id
+      in: path
+      required: true
+      schema: {type: integer, format: int64, minimum: 1}
+    Page:
+      name: page
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}
+    AuditPageSize:
+      name: pageSize
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    ConfigPageSize:
+      name: pageSize
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    ExportPageSize:
+      name: pageSize
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 100}
+    Deleted:
+      name: deleted
+      in: query
+      schema: {type: boolean, default: false}
+    FilterGroup:
+      name: group
+      in: query
+      description: "Exact group name. Omit to include all visible groups."
+      schema: {type: string, minLength: 1, maxLength: 200}
+    FilterKey:
+      name: key
+      in: query
+      description: "Filter by a substring of the configuration key."
+      schema: {type: string, minLength: 1, maxLength: 200}
+  responses:
+    Invalid:
+      description: "Invalid parameters or JSON, or an operation unsupported in the current mode."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Unauthorized:
+      description: "No valid sign-in credentials were provided."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Forbidden:
+      description: "The origin, role, cluster scope, or console request marker does not meet the requirements."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Missing:
+      description: "The record or cluster does not exist, or the ephemeral instance has expired."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Conflict:
+      description: "The resource already exists, the state or revision is stale, or the namespace cannot be deleted."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    TooLarge:
+      description: "The request body, instance metadata, or configuration content exceeds the size limit."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Unsupported:
+      description: "Write operations require a JSON request body."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    RateLimited:
+      description: "Too many sign-in attempts. Each source IP is limited to 12 attempts per minute."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Internal:
+      description: "Internal server error."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    Unavailable:
+      description: "The node is not ready or the database is temporarily unavailable."
+      content:
+        application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}
+    NoContent: {description: "The operation succeeded with no response body."}
+  schemas:
+    Problem:
+      type: object
+      required: [status, detail]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string}
+    Health:
+      type: object
+      required: [status, application]
+      properties:
+        status: {type: string, enum: [UP]}
+        application: {type: string, enum: [Orbit]}
+    Login:
+      type: object
+      required: [username, password]
+      additionalProperties: false
+      properties:
+        username: {type: string, minLength: 1, maxLength: 64}
+        password: {type: string, format: password, minLength: 24, maxLength: 512, writeOnly: true}
+    Session:
+      type: object
+      required: [username, role]
+      properties:
+        username: {type: string, minLength: 1, maxLength: 64}
+        role: {type: string, enum: [admin, writer, reader]}
+    InstanceKey:
+      type: object
+      required: [service, ip, port]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        service: {type: string, minLength: 1, maxLength: 200, description: "Supply just the service name. Use the separate group field for the group."}
+        zone: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+        ip: {type: string, description: "IPv4 or IPv6 address.", example: 127.0.0.1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        expectedState: {type: string, description: "Supply the stateTag returned at registration to make renewal conditional."}
+    Registration:
+      type: object
+      required: [service, ip, port]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        service: {type: string, minLength: 1, maxLength: 200, description: "Supply just the service name. Use the separate group field for the group."}
+        zone: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+        ip: {type: string, description: "IPv4 or IPv6 address.", example: 127.0.0.1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        weight: {type: number, format: double, minimum: 0, maximum: 10000}
+        enabled: {type: boolean}
+        healthy: {type: boolean}
+        ephemeral: {type: boolean}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+          description: "Metadata, limited to 16 KiB after normalized JSON encoding. Managed clients use the reserved orbit.registration key to request a new registration ID."
+      description: "Defaults to weight 1, enabled, healthy, and ephemeral, with an empty metadata dictionary."
+    InstancePatch:
+      type: object
+      required: [service, ip, port]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        service: {type: string, minLength: 1, maxLength: 200, description: "Supply just the service name. Use the separate group field for the group."}
+        zone: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+        ip: {type: string, description: "IPv4 or IPv6 address.", example: 127.0.0.1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        weight: {type: number, format: double, minimum: 0, maximum: 10000}
+        enabled: {type: boolean}
+        healthy: {type: boolean}
+        ephemeral: {type: boolean}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+          description: "Metadata, limited to 16 KiB after normalized JSON encoding. Supplying this field replaces all application metadata. The server preserves orbit.registration on ephemeral instances."
+        expectedState: {type: string, description: "Instance settings tag. Supply this value as expectedState when updating or deregistering the instance."}
+      description: "Identifying fields must match the original instance. Omitted mutable properties keep their values. Supplying metadata replaces the application metadata fields."
+    Instance:
+      type: object
+      required: [namespaceId, group, service, zone, ip, port, weight, enabled, healthy, ephemeral, metadata, lastBeat, stateTag]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        service: {type: string, minLength: 1, maxLength: 200, description: "Supply just the service name. Use the separate group field for the group."}
+        zone: {type: string, minLength: 1, maxLength: 200, default: DEFAULT, pattern: '^[^,]+$'}
+        ip: {type: string, description: "IPv4 or IPv6 address.", example: 127.0.0.1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        weight: {type: number, format: double, minimum: 0, maximum: 10000}
+        enabled: {type: boolean}
+        healthy: {type: boolean}
+        ephemeral: {type: boolean}
+        metadata:
+          type: object
+          additionalProperties: {type: string}
+          description: "Metadata, limited to 16 KiB after normalized JSON encoding. orbit.registration identifies this managed registration and grants no access."
+        lastBeat: {type: integer, format: int64, minimum: 0, description: "Unix timestamp in milliseconds."}
+        stateTag: {type: string, description: "Instance settings tag. Supply this value as expectedState when updating or deregistering the instance."}
+    Heartbeat:
+      type: object
+      required: [intervalMs]
+      properties:
+        intervalMs: {type: integer, minimum: 1, description: "Recommended interval before the next renewal, in milliseconds."}
+    ServicePage:
+      type: object
+      required: [total, items]
+      properties:
+        total: {type: integer, minimum: 0}
+        items:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200, description: "Supply just the service name. Use the separate group field for the group."}
+    Instances:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Instance'}}
+    ConfigWrite:
+      type: object
+      required: [key, content]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        format: {type: string, enum: [text, json, properties, yaml, xml, html], default: text}
+        content: {type: string, description: "Up to 256 KiB of UTF-8 content. Empty strings are allowed. NUL characters are forbidden."}
+        expectedRevision: {type: integer, format: int64, minimum: 0, description: "Omit to skip the revision check. Set to 0 to require that the key is absent."}
+    Config:
+      type: object
+      required: [namespaceId, group, key, format, content, revision, modifiedAt]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        format: {type: string, enum: [text, json, properties, yaml, xml, html], default: text}
+        content: {type: string, description: "Up to 256 KiB of UTF-8 content. Empty strings are allowed. NUL characters are forbidden."}
+        revision: {type: integer, format: int64, minimum: 1}
+        modifiedAt: {type: integer, format: int64, minimum: 0, description: "Unix timestamp in milliseconds."}
+    ConfigHistory:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Config'}}
+    WatchItem:
+      type: object
+      required: [key]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        revision: {type: integer, format: int64, minimum: 0, default: 0, description: "The client's current revision. Use 0 when the client has no local copy."}
+    WatchRequest:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/WatchItem'}, minItems: 1, maxItems: 256}
+        clientId: {type: string, minLength: 1, maxLength: 200, description: "Use the same canary identifier as for configuration reads."}
+        appId: {$ref: '#/components/schemas/StreamAppId'}
+        timeoutMs: {type: integer, minimum: 0, maximum: 30000, default: 30000}
+    Change:
+      type: object
+      required: [namespaceId, group, key, revision, deleted]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        revision: {type: integer, format: int64, minimum: 0}
+        deleted: {type: boolean}
+      description: "When the value no longer exists, deleted is true and revision is 0."
+    WatchResult:
+      type: object
+      required: [changes]
+      properties:
+        changes: {type: array, items: {$ref: '#/components/schemas/Change'}}
+    NamespaceWrite:
+      type: object
+      required: [namespaceId]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 400}
+      description: "Omitting the description clears the previous description."
+    Namespace:
+      type: object
+      required: [namespaceId, description]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 400}
+    Cluster:
+      type: object
+      required: [clusterId, onlineNodes, totalNodes]
+      properties:
+        clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        onlineNodes: {type: integer, minimum: 0}
+        totalNodes: {type: integer, minimum: 0, description: "Includes offline nodes."}
+    Node:
+      type: object
+      required: [clusterId, nodeId, address, version, lastSeen, online]
+      properties:
+        clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        address: {type: string, format: uri}
+        version: {type: string}
+        lastSeen: {type: integer, format: int64, minimum: 0, description: "Unix timestamp in milliseconds."}
+        online: {type: boolean}
+    AuditEvent:
+      type: object
+      required: [id, namespaceId, action, target, actor, createdAt, nodeId]
+      properties:
+        id: {type: integer, format: int64}
+        namespaceId: {type: string, minLength: 1, maxLength: 200}
+        action: {type: string}
+        target: {type: string}
+        actor: {type: string}
+        createdAt: {type: integer, format: int64, minimum: 0, description: "Unix timestamp in milliseconds."}
+        nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+    Overview:
+      type: object
+      required: [clusterId, nodeId, provider, version, nodes, namespaceId, namespaces, namespaceDetails, instances, configs, events, role, username, grants,
+        authEnabled]
+      properties:
+        clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        provider: {type: string, enum: [SQLite, PostgreSQL, MySQL, SqlServer]}
+        version: {type: string}
+        nodes: {type: array, items: {$ref: '#/components/schemas/Node'}}
+        namespaceId: {type: string, minLength: 1, maxLength: 200}
+        namespaces:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 200}
+        namespaceDetails: {type: array, items: {$ref: '#/components/schemas/Namespace'}}
+        instances: {type: array, items: {$ref: '#/components/schemas/Instance'}}
+        configs: {type: array, items: {$ref: '#/components/schemas/ConfigMetadata'}}
+        events: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}, maxItems: 100}
+        role: {type: string, enum: [admin, writer, reader]}
+        username: {type: string, minLength: 1, maxLength: 64}
+        grants: {type: array, items: {$ref: '#/components/schemas/ResourceGrant'}, description: "Deployment roles return an empty array."}
+        authEnabled: {type: boolean}
+    Identity:
+      type: object
+      required: [clusterId, nodeId, version, requireApproval]
+      properties:
+        clusterId: {type: string}
+        nodeId: {type: string}
+        version: {type: string}
+        requireApproval: {type: boolean}
+    Alerts:
+      type: object
+      required: [nodeId, ready, items]
+      properties:
+        nodeId: {type: string}
+        ready: {type: boolean}
+        items:
+          type: array
+          items:
+            type: object
+            required: [key, message]
+            properties:
+              key: {type: string}
+              message: {type: string}
+    AuditPage:
+      type: object
+      required: [items, nextBefore]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}, maxItems: 200}
+        nextBefore: {type: integer, format: int64, nullable: true, description: "Null when there are no more records."}
+    Username:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9_.-]{0,63}$'
+      description: "The names admin, reader, and writer are reserved."
+    ResourceGrant:
+      type: object
+      required: [namespaceId, group, resource, name, access]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, description: "Supply a specific namespace. Wildcards are not allowed."}
+        group: {type: string, minLength: 1, maxLength: 200, description: "An exact group name or a single asterisk."}
+        resource: {type: string, enum: [config, service]}
+        name: {type: string, minLength: 1, maxLength: 200, description: "An exact configuration key, a service name, or a single asterisk."}
+        access: {type: string, enum: [metadata, read, write], description: "Only config resources accept metadata access."}
+    Grants:
+      type: array
+      items: {$ref: '#/components/schemas/ResourceGrant'}
+      minItems: 1
+      maxItems: 64
+      description: "Grants are cumulative. Do not repeat a namespace, group, resource type, and name combination."
+    Version:
+      type: string
+      pattern: '^[a-f0-9]{32}$'
+      description: "Use the current version returned by the query when updating an account. Stale versions return 409."
+    CreateAccount:
+      type: object
+      required: [username, kind, grants]
+      additionalProperties: false
+      properties:
+        username: {$ref: '#/components/schemas/Username'}
+        kind: {type: string, enum: [person, service]}
+        grants: {$ref: '#/components/schemas/Grants'}
+    EditAccount:
+      type: object
+      required: [version, enabled, grants]
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean}
+        version: {$ref: '#/components/schemas/Version'}
+        grants: {$ref: '#/components/schemas/Grants'}
+    AccountVersion:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+    Account:
+      type: object
+      required: [username, kind, enabled, grants, version, hasCredential]
+      properties:
+        username: {$ref: '#/components/schemas/Username'}
+        kind: {type: string, enum: [person, service]}
+        enabled: {type: boolean}
+        hasCredential: {type: boolean}
+        version: {$ref: '#/components/schemas/Version'}
+        grants: {$ref: '#/components/schemas/Grants'}
+    Accounts:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Account'}}
+    IssuedCredential:
+      type: object
+      required: [account, token]
+      properties:
+        account: {$ref: '#/components/schemas/Account'}
+        token: {type: string, format: password, description: "Returned only in this response. Do not log this value."}
+    ConfigMetadata:
+      type: object
+      required: [namespaceId, group, key, format, revision, modifiedAt]
+      properties:
+        namespaceId: {type: string}
+        group: {type: string}
+        key: {type: string}
+        format: {type: string, enum: [text, json, properties, yaml, xml, html]}
+        revision: {type: integer, format: int64, minimum: 1}
+        modifiedAt: {type: integer, format: int64}
+    ConfigPage:
+      type: object
+      required: [total, items]
+      properties:
+        total: {type: integer, format: int64, minimum: 0}
+        items: {type: array, items: {$ref: '#/components/schemas/ConfigMetadata'}, maxItems: 100}
+    ConfigExport:
+      type: object
+      required: [namespaceId, items]
+      properties:
+        namespaceId: {type: string}
+        items: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/ConfigWrite'}}
+    ConfigImport:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: "Each item inherits the batch namespace when namespaceId is omitted. Explicit values must match the batch namespace."
+          items: {$ref: '#/components/schemas/ConfigWrite'}
+    ImportResult:
+      type: object
+      required: [imported]
+      properties:
+        imported: {type: integer, minimum: 1, maximum: 100}
+    RestoreConfig:
+      type: object
+      required: [key, revision, expectedRevision]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        revision: {type: integer, format: int64, minimum: 1, description: "Historical revision to restore. It must contain configuration content."}
+        expectedRevision: {type: integer, format: int64, minimum: 0, description: "The current live revision, or 0 if deleted."}
+    SubmitRelease:
+      type: object
+      required: [key, expectedRevision]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        format: {type: string, enum: [text, json, properties, yaml, xml, html], default: text}
+        content: {type: string, description: "Required for operations other than deletion."}
+        delete: {type: boolean, default: false, description: "Omit content for deletion."}
+        percentage: {type: integer, minimum: 1, maximum: 100, default: 100}
+        expectedRevision: {type: integer, format: int64, minimum: 0}
+    ReleaseSummary:
+      type: object
+      required: [id, namespaceId, group, key, format, delete, expectedRevision, percentage, status, author, reviewer, createdAt, updatedAt]
+      properties:
+        id: {type: integer, format: int64, minimum: 1}
+        namespaceId: {type: string}
+        group: {type: string}
+        key: {type: string}
+        format: {type: string}
+        delete: {type: boolean}
+        expectedRevision: {type: integer, format: int64, minimum: 0}
+        percentage: {type: integer, minimum: 1, maximum: 100}
+        status: {type: string, enum: [pending, canary, published, rejected, cancelled]}
+        author: {type: string}
+        reviewer: {type: string, nullable: true}
+        createdAt: {type: integer, format: int64}
+        updatedAt: {type: integer, format: int64}
+    ReleaseDetail:
+      allOf:
+        - {$ref: '#/components/schemas/ReleaseSummary'}
+        - type: object
+          required: [content]
+          properties:
+            content: {type: string, nullable: true, description: "Deletion requests have no content."}
+    Releases:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/ReleaseSummary'}}
+    ApplicationCode:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9_.-]{0,63}$'
+      example: order-center
+    ApplicationServiceLink:
+      type: object
+      additionalProperties: false
+      required: [group, service]
+      properties:
+        group: {type: string, minLength: 1, maxLength: 200}
+        service: {type: string, minLength: 1, maxLength: 200}
+    ApplicationConfigLink:
+      type: object
+      additionalProperties: false
+      required: [group, key]
+      properties:
+        group: {type: string, minLength: 1, maxLength: 200}
+        key: {type: string, minLength: 1, maxLength: 200}
+    ApplicationWrite:
+      type: object
+      additionalProperties: false
+      required: [code, name, owner]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        code: {$ref: '#/components/schemas/ApplicationCode'}
+        name: {type: string, minLength: 1, maxLength: 120}
+        owner: {type: string, minLength: 1, maxLength: 120}
+        team: {type: string, maxLength: 120}
+        version: {type: string, maxLength: 120}
+        description: {type: string, maxLength: 500}
+        services: {type: array, items: {$ref: '#/components/schemas/ApplicationServiceLink'}, maxItems: 64, uniqueItems: true}
+        configs: {type: array, items: {$ref: '#/components/schemas/ApplicationConfigLink'}, maxItems: 64, uniqueItems: true}
+        dependsOn: {type: array, items: {$ref: '#/components/schemas/ApplicationCode'}, maxItems: 64, uniqueItems: true}
+        accounts: {type: array, items: {$ref: '#/components/schemas/Username'}, maxItems: 64, uniqueItems: true}
+        expectedState: {type: string, pattern: '^[a-f0-9]{32}$', description: "Omit on creation. For replacement, supply the last stateTag you read."}
+    ManagedApplication:
+      type: object
+      required: [namespaceId, code, name, owner, team, version, description, services, configs, dependsOn, accounts, stateTag, updatedAt]
+      properties:
+        namespaceId: {type: string}
+        code: {$ref: '#/components/schemas/ApplicationCode'}
+        name: {type: string}
+        owner: {type: string}
+        team: {type: string}
+        version: {type: string}
+        description: {type: string}
+        services: {type: array, items: {$ref: '#/components/schemas/ApplicationServiceLink'}}
+        configs: {type: array, items: {$ref: '#/components/schemas/ApplicationConfigLink'}}
+        dependsOn: {type: array, items: {$ref: '#/components/schemas/ApplicationCode'}}
+        accounts: {type: array, items: {$ref: '#/components/schemas/Username'}}
+        stateTag: {type: string, pattern: '^[a-f0-9]{32}$'}
+        updatedAt: {type: integer, format: int64, description: "Submission time in Unix milliseconds."}
+    ApplicationEdge:
+      type: object
+      required: [source, target]
+      properties:
+        source: {$ref: '#/components/schemas/ApplicationCode'}
+        target: {$ref: '#/components/schemas/ApplicationCode'}
+    ApplicationGraph:
+      type: object
+      required: [items, edges]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ManagedApplication'}}
+        edges: {type: array, items: {$ref: '#/components/schemas/ApplicationEdge'}}
+    ApplicationAccount:
+      type: object
+      required: [username, enabled, hasCredential]
+      properties:
+        username: {$ref: '#/components/schemas/Username'}
+        enabled: {type: boolean}
+        hasCredential: {type: boolean}
+    ApplicationDetail:
+      type: object
+      required: [application, instances, configs, releases, dependents, accounts]
+      properties:
+        application: {$ref: '#/components/schemas/ManagedApplication'}
+        instances: {type: array, items: {$ref: '#/components/schemas/Instance'}}
+        configs: {type: array, items: {$ref: '#/components/schemas/ConfigMetadata'}}
+        releases: {type: array, items: {$ref: '#/components/schemas/ReleaseSummary'}, maxItems: 50}
+        dependents: {type: array, items: {$ref: '#/components/schemas/ApplicationCode'}}
+        accounts: {type: array, items: {$ref: '#/components/schemas/ApplicationAccount'}}
+    StreamAppId:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9_.-]{0,63}$'
+      description: "Application code reported by the client. It has no effect on authorization."
+    SubscriptionPage:
+      type: object
+      required: [total, page, pageSize, items]
+      properties:
+        total: {type: integer, format: int64}
+        page: {type: integer}
+        pageSize: {type: integer}
+        items: {type: array, items: {$ref: '#/components/schemas/Subscription'}}
+    Subscription:
+      type: object
+      required: [id, namespaceId, kind, group, name, actor, nodeId, protocol, connectedAt, lastSeen]
+      properties:
+        id: {type: string}
+        namespaceId: {type: string}
+        kind: {type: string, enum: [service, config]}
+        group: {type: string}
+        name: {type: string}
+        appId: {type: string, nullable: true}
+        clientId: {type: string, nullable: true}
+        actor: {type: string}
+        nodeId: {type: string}
+        protocol: {type: string, enum: [sse, watch]}
+        connectedAt: {type: integer, format: int64, description: "Connection time in Unix milliseconds."}
+        lastSeen: {type: integer, format: int64, description: "Last renewal time in Unix milliseconds."}
+    CloneRequest:
+      type: object
+      additionalProperties: false
+      required: [key, sourceRevision, targetNamespaceId]
+      properties:
+        namespaceId: {type: string, default: public}
+        group: {type: string, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        sourceRevision: {type: integer, format: int64, minimum: 1}
+        targetNamespaceId: {type: string, minLength: 1, maxLength: 200}
+        targetGroup: {type: string, description: "Defaults to the source group."}
+        targetKey: {type: string, description: "Defaults to the source key."}
+        expectedRevision: {type: integer, format: int64, minimum: 0, default: 0}
+    CloneResult:
+      type: object
+      required: [revision, approvalId]
+      properties:
+        revision: {type: integer, format: int64, description: "Saved revision of the target. Zero while approval is pending."}
+        approvalId: {type: integer, format: int64, description: "Pending request ID. Zero for direct publication."}
+    QuotaRequest:
+      type: object
+      additionalProperties: false
+      required: [maxKeys, maxBytes]
+      properties:
+        namespaceId: {type: string, default: public}
+        maxKeys: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: "Zero removes the key count limit."}
+        maxBytes: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: "Zero removes the byte limit."}
+    ConfigQuota:
+      type: object
+      required: [namespaceId, maxKeys, maxBytes, usedKeys, usedBytes]
+      properties:
+        namespaceId: {type: string}
+        maxKeys: {type: integer, format: int64}
+        maxBytes: {type: integer, format: int64}
+        usedKeys: {type: integer, format: int64}
+        usedBytes: {type: integer, format: int64}
+    ConsensusStatus:
+      type: object
+      required: [enabled, clusterId, nodeId, term, quorum, members, writable, confirmed]
+      properties:
+        enabled: {type: boolean}
+        clusterId: {type: string}
+        nodeId: {type: string}
+        leaderId: {type: string, nullable: true}
+        term: {type: integer, format: int64}
+        quorum: {type: integer}
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              nodeId: {type: string}
+              online: {type: boolean}
+        writable: {type: boolean}
+        confirmed: {type: integer, format: int64}

@@ -1,5 +1,7 @@
 # 本地性能基线
 
+**简体中文** · [English](performance.en.md)
+
 [运行脚本](../tests/load.py) · [测试说明](testing.md) · [监控与运维](operations.md)
 
 ## 复测命令

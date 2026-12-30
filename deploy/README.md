@@ -1,5 +1,7 @@
 # 在本机运行两个 Orbit 集群
 
+**简体中文** · [English](README.en.md)
+
 本例用 Docker Compose 启动三个 Orbit 节点和一个 PostgreSQL 17 实例。两个集群共用数据库，按集群 ID 隔离注册信息和配置。数据库只有一个实例，停止它会同时影响两个集群。
 
 | 集群 | 节点 | 宿主机上的控制台 |

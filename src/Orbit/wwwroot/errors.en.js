@@ -1,0 +1,186 @@
+'use strict';
+
+// 只处理服务端 ProblemDetails 和节点告警。用户配置、描述和业务标识不经过此词表。
+const orbitEnglishProblems = Object.freeze({
+  // 请求边界、通用状态与输入
+  "请求的资源不存在。": "The requested resource does not exist.",
+  "该资源不支持此请求方法。": "This resource does not support that HTTP method.",
+  "登录请求过于频繁，请稍后重试。": "Too many sign-in attempts. Try again later.",
+  "节点尚未就绪。": "This node is not ready yet.",
+  "请求未完成。": "The request could not be completed.",
+  "集群与节点 ID 只能包含字母、数字、点、下划线和连字符，最长 100 字符。": "Cluster and node IDs allow up to 100 letters, digits, periods, underscores, or hyphens.",
+  "仅允许本机访问。": "This server accepts local requests only.",
+  "不接受跨站请求。": "Cross-site requests are not allowed.",
+  "请直接打开控制台。": "Open the console directly.",
+  "请求格式或大小不符合要求。": "Check the request format and size.",
+  "JSON 格式不正确。": "Invalid JSON.",
+  "数据存储暂不可用，请稍后重试。": "Storage is temporarily unavailable. Try again later.",
+  "内部错误，请检查服务端日志。": "Internal error. Check the server logs.",
+  "请使用 application/json 请求体。": "Send an application/json request body.",
+  "缺少 JSON 请求体。": "A JSON request body is required.",
+  "before 须为正整数。": "before must be a positive integer.",
+  "compact 只能为 true 或 false。": "compact must be true or false.",
+  "before 必须为正整数。": "before must be a positive integer.",
+
+  // 会话、账号与授权
+  "本地模式无需登录。": "Local mode does not require sign-in.",
+  "账号或口令不正确。": "Incorrect username or password.",
+  "请先登录。": "Sign in to continue.",
+  "当前操作需要管理员角色。": "This action requires administrator access.",
+  "只读用户不能执行此操作。": "Read-only users cannot perform this action.",
+  "跨集群管理需要管理员登录。": "Sign in as an administrator to manage another cluster.",
+  "控制台请求缺少必要的标识。": "The required console request header is missing.",
+  "账号管理需要启用管理员认证。": "Enable administrator authentication to manage accounts.",
+  "须明确指定 enabled。": "Specify enabled explicitly.",
+  "没有该资源的访问权限。": "You do not have access to this resource.",
+  "该账号已存在。": "This account already exists.",
+  "账号已更新，请刷新后再操作。": "This account has changed. Refresh before continuing.",
+  "账号须以小写字母或数字开头，限 1 到 64 个小写字母、数字、点、下划线或连字符，不能使用部署角色名。": "Use 1–64 lowercase letters, digits, periods, underscores, or hyphens. Start with a letter or digit and avoid reserved deployment role names.",
+  "kind 须为 person 或 service。": "kind must be person or service.",
+  "请先启用账号，再轮换凭据。": "Enable the account before rotating its credentials.",
+  "未知的部署角色。": "Unknown deployment role.",
+  "grants 必须含有 1 到 64 条授权。": "grants must contain 1–64 entries.",
+  "授权条目不能为 null。": "Grant entries cannot be null.",
+  "不能重复指定同一空间、分组、类型和资源名的授权。": "Each namespace, group, resource type, and name combination can appear only once.",
+  "须指定具体命名空间。分组和资源名可填 *。名称长度为 1 到 200，不能含控制字符或首尾空白。": "Specify a namespace. Use * for any group or resource name. Names must contain 1–200 characters with no control characters or surrounding whitespace.",
+  "resource 须为 config 或 service。": "resource must be config or service.",
+  "access 须为 read 或 write，配置另支持 metadata。": "access must be read or write. Configuration also supports metadata.",
+  "须提交账号当前的 version。": "Supply the current account version.",
+  "账号不存在。": "Account not found.",
+
+  // 应用与服务
+  "请使用独立的 group 与 service 字段。": "Supply group and service separately.",
+  "可用区名称不能含逗号。": "Zone names cannot contain commas.",
+  "请填写有效的 IPv4 或 IPv6 地址。": "Enter a valid IPv4 or IPv6 address.",
+  "port 必须在 1 到 65535 之间。": "port must be between 1 and 65535.",
+  "缺少有效端口。": "Enter a valid port.",
+  "实例已过期或不存在，请重新注册。": "The instance has expired or does not exist. Register it again.",
+  "应用编码须以小写字母或数字开头，限 1 到 64 个小写字母、数字、点、下划线或连字符。": "Application codes must contain 1–64 lowercase letters, digits, periods, underscores, or hyphens and start with a letter or digit.",
+  "应用说明最长 500 个字符，不能包含空字符。": "Application descriptions allow up to 500 characters and cannot contain null characters.",
+  "应用不能依赖自身。": "An application cannot depend on itself.",
+  "依赖的应用不在当前命名空间，请先创建或刷新。": "A dependency is missing from this namespace. Create it or refresh the list.",
+  "权重必须在 0 到 10000 之间。": "Weight must be between 0 and 10000.",
+  "metadata 的值必须为字符串。": "Values in metadata must be strings.",
+  "持久实例不使用托管租约。": "Persistent instances do not use managed leases.",
+  "不能修改实例的托管租约代次。": "The managed lease ID cannot be changed.",
+  "元数据不能超过 16 KiB。": "Metadata cannot exceed 16 KiB.",
+  "未找到可见应用。": "No matching application is visible.",
+  "应用已存在、已更新或已删除，请刷新后再保存。": "The application already exists, has changed, or was deleted. Refresh before saving.",
+  "只允许绑定当前集群已有的服务账号。": "Link only existing service accounts in the current cluster.",
+  "应用不存在。": "Application not found.",
+  "应用已变更，请刷新后再删除。": "This application has changed. Refresh before deleting it.",
+  "请先解除其他应用对此应用的依赖。": "Remove references to this application from other applications first.",
+  "实例不存在。": "Instance not found.",
+  "该实例已存在，请直接编辑。": "This instance already exists. Edit it instead.",
+  "实例不存在或已过期。": "This instance is missing or has expired.",
+  "实例设置已变化，请刷新后再提交。": "The instance settings have changed. Refresh before submitting again.",
+
+  // 配置、容量与发布
+  "deleted 仅可在列表中指定 true 或 false。": "Only list requests accept deleted. Set it to true or false.",
+  "必须同时指定 maxKeys 和 maxBytes。": "Supply both maxKeys and maxBytes.",
+  "每批需包含 1 至 100 项。": "A batch must contain 1–100 entries.",
+  "导入项不能为 null。": "Import entries cannot be null.",
+  "导入项的命名空间与批次不一致。": "The imported entry belongs to a different namespace than the batch.",
+  "删除申请不能带正文。": "A deletion request cannot include content.",
+  "缺少 content。": "The content field is required.",
+  "expectedRevision 须为非负整数。": "expectedRevision must be a non-negative integer.",
+  "恢复时需要 expectedRevision。": "Restoring a configuration requires expectedRevision.",
+  "配额须为非负安全整数，0 表示不限。": "Quota limits must be non-negative safe integers. Use 0 for unlimited.",
+  "配置数量超过命名空间配额。": "The number of keys exceeds the namespace quota.",
+  "配置正文总字节数超过命名空间配额。": "The total configuration size exceeds the namespace byte quota.",
+  "提交申请需要 expectedRevision。": "Submitting a release request requires expectedRevision.",
+  "percentage 范围为 1 至 100。": "percentage must be between 1 and 100.",
+  "配置没有变化。": "The configuration has not changed.",
+  "仅可对已存在的配置灰度更新。": "A canary can only update an existing configuration.",
+  "该申请已结束。": "This release request is already closed.",
+  "仅提交者或原审核者可以撤销。": "Only the author or original reviewer can cancel this request.",
+  "提交人不能审核或放量自己的申请。": "You cannot review or promote your own request.",
+  "当前申请状态不支持此操作。": "This action is unavailable in the current request state.",
+  "不支持此配置类型。": "Unsupported configuration format.",
+  "YAML 嵌套超过 64 层。": "YAML nesting exceeds 64 levels.",
+  "配置已变化，请刷新后再提交。": "The configuration has changed. Refresh before submitting again.",
+  "配置不能含空字符。": "Configuration content cannot contain null characters.",
+  "配置不能超过 256 KiB。": "Configuration content cannot exceed 256 KiB.",
+  "克隆目标不能与来源相同。": "Choose a clone target different from the source.",
+  "请核对源和目标修订号。": "Check the source and target revisions.",
+  "源配置不存在。": "Source configuration not found.",
+  "源配置已变化，请刷新后再克隆。": "The source configuration has changed. Refresh before cloning.",
+  "申请不存在。": "Release request not found.",
+  "配置不存在。": "Configuration not found.",
+  "请选择正整数历史修订号。": "Choose a positive integer for the historical revision.",
+  "历史版本不存在或已清理。": "The historical revision is missing or has been removed.",
+  "批量导入不能跨命名空间或删除配置。": "Imports cannot span namespaces or delete configurations.",
+  "本批配置键重复。": "This batch contains duplicate configuration keys.",
+  "请先结束灰度发布。": "End the active canary first.",
+  "已开启强制审批，请提交发布申请。": "Approval is required. Submit a release request.",
+
+  // 订阅与监听
+  "items 须有 1 至 256 项。": "items must contain 1–256 entries.",
+  "监听项不能为 null。": "Watch entries cannot be null.",
+  "timeoutMs 须在 0 到 30000 之间，revision 不能为负。": "timeoutMs must be between 0 and 30000. revision cannot be negative.",
+  "监听授权已失效。": "Access to this watch has expired.",
+  "订阅授权已失效。": "Access to this subscription has expired.",
+  "availableOnly 只能为 true 或 false。": "availableOnly must be true or false.",
+  "kind 须为 service 或 config。": "kind must be service or config.",
+  "clientId 须为 1 到 200 个非控制字符。": "clientId must contain 1–200 characters without control characters.",
+  "一次可监听 1 到 256 条配置。": "Watch 1–256 configuration keys per request.",
+  "revision 不能为负。": "revision cannot be negative.",
+  "timeoutMs 必须在 0 到 30000 之间。": "timeoutMs must be between 0 and 30000.",
+
+  // 命名空间、集群与节点告警
+  "节点续约失败，请检查数据库连接": "Node lease renewal failed. Check the database connection.",
+  "备份失败，保留上次完整快照": "Backup failed. The last complete snapshot is still available.",
+  "无法读取或写回探活状态": "Failed to read or update health check status.",
+  "服务端集群不存在。": "Server cluster not found.",
+  "目标集群尚未登记发布策略。": "The target cluster has no registered release policy.",
+  "目标集群的发布策略或活动密钥不同，请通过匹配的节点操作。": "The target cluster has a different release policy or active key. Use a matching node.",
+  "写入权已变化，请刷新后再操作。": "Database write ownership has changed. Refresh before continuing.",
+  "请通过连接目标共识组的入口查询。": "Use an entry node connected to the target consensus group.",
+  "未取得多数派写入确认，请检查投票成员及主库身份。": "No write quorum. Check the voting members and primary database identity.",
+  "写入确认已过期或来自其他共识组。": "Write confirmation expired or came from a different consensus group.",
+  "命名空间描述最长 400 个字符，不能包含空字符。": "Namespace descriptions allow up to 400 characters and cannot contain null characters.",
+  "不能删除默认命名空间。": "The default namespace cannot be deleted.",
+  "命名空间不存在。": "Namespace not found.",
+  "请先清空该命名空间中的应用、服务、配置与活动申请。": "Remove applications, services, configurations, and active requests from this namespace first.",
+  "节点不存在。": "Node not found.",
+  "请先停止节点，等待其离线。": "Stop the node and wait until it is offline."
+});
+
+// 参数化校验保留原字段、限制、行号和端点。未识别的服务端中文提示按 HTTP 状态降级。
+function englishProblem(message, status) {
+  if (typeof message !== 'string' || !/[\u3400-\u9fff]/u.test(message)) return message;
+  if (Object.hasOwn(orbitEnglishProblems, message)) return orbitEnglishProblems[message];
+
+  const patterns = [
+    [/^请只提供一个 (.+)。$/, 'Supply $1 only once.'],
+    [/^(.+) 长度应为 1 到 200，不能含控制字符。$/, '$1 must contain 1–200 characters without control characters.'],
+    [/^(.+) 必须在 1 到 (\d+) 之间。$/, '$1 must be between 1 and $2.'],
+    [/^(.+) 长度应为 (\d+) 到 (\d+)，不能包含首尾空白或控制字符。$/,
+      '$1 must contain $2–$3 characters with no surrounding whitespace or control characters.'],
+    [/^(.+) 最多允许 64 项，不能包含 null 或重复项。$/, '$1 allows up to 64 entries, with no nulls or duplicates.'],
+    [/^服务已归属应用 (.+)，请先解除原有关联。$/, 'This service belongs to application $1. Unlink it there first.'],
+    [/^(JSON|XML|YAML) 格式错误，行 (\d+)。$/, 'Invalid $1 at line $2.'],
+    [/^Properties Unicode 转义错误，行 (\d+)。$/, 'Invalid Unicode escape in properties at line $1.'],
+    [/^持久实例探活失败 · (.+)$/, 'Persistent instance health check failed · $1']
+  ];
+  for (const [pattern, translation] of patterns) {
+    if (pattern.test(message)) return message.replace(pattern, translation);
+  }
+
+  switch (Number(status)) {
+    case 400: return 'Check your input and try again.';
+    case 401: return 'Sign in to continue.';
+    case 403: return 'You do not have permission to perform this action.';
+    case 404: return 'The requested resource was not found.';
+    case 405: return 'This request method is not allowed.';
+    case 409: return 'The request conflicts with the current state. Refresh and review your changes.';
+    case 413: return 'The request exceeds the size limit.';
+    case 415: return 'Unsupported request content type.';
+    case 429: return 'Too many requests. Try again later.';
+    case 500: return 'Internal error. Check the server logs.';
+    case 503: return 'The service is temporarily unavailable. Try again later.';
+    default: return status ? 'Request failed · HTTP ' + status : 'Check the server logs for details.';
+  }
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {englishProblem};

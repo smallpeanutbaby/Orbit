@@ -53,6 +53,23 @@ def registered_operations():
 class OpenApiTests(unittest.TestCase):
     """编译前即可发现漏写端点、文档残留、重复标识和失效引用。"""
 
+    def test_translated_contract(self):
+        """可翻译文案和标签，不能改变路径、字段名、状态码或请求模型。"""
+        english = (ROOT / "docs" / "openapi.en.yaml").read_text(encoding="utf-8")
+        for pattern in (r"^  (/\S+):$", r"^      operationId: (\w+)$", r"#/components/([\w/]+)"):
+            self.assertCountEqual(re.findall(pattern, SPEC, re.M), re.findall(pattern, english, re.M))
+        if yaml:
+            def contract(value):
+                if isinstance(value, list):
+                    return [contract(item) for item in value]
+                if isinstance(value, dict):
+                    # description 也可能是业务字段。只有文案字符串和标签数组可不同。
+                    return {key: None if (key in ("title", "description", "summary") and isinstance(item, str))
+                            or (key == "tags" and isinstance(item, list)) else contract(item)
+                            for key, item in value.items()}
+                return value
+            self.assertEqual(contract(yaml.safe_load(SPEC)), contract(yaml.safe_load(english)))
+
     def test_every_method_and_path_is_documented_once(self):
         expected = list(registered_operations())
         documented = []

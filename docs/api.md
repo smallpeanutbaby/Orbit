@@ -1,5 +1,7 @@
 # Orbit HTTP API
 
+**简体中文** · [English](api.en.md)
+
 [首页](../README.md) · [OpenAPI 3.0](openapi.yaml) · [账号与授权](identity.md) · [配置发布](releases.md) · [C# 客户端](client.md) · [升级说明](upgrade.md)
 
 每次请求先选服务端集群，再用命名空间和分组定位业务资源。服务通过 `service` 识别，配置通过 `key` 识别。下文业务路径都省略 `/api/v1`，只有 `/health` 和 `/metrics` 直接挂在站点根路径。

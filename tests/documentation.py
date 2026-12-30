@@ -9,12 +9,12 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 READMES = (ROOT / "README.md", ROOT / "README.en.md")
+GUIDES = [*ROOT.glob("CONTRIBUTING*.md"), *ROOT.glob("docs/**/*.md"), *ROOT.glob("deploy/**/*.md")]
 
 
 class Documentation(unittest.TestCase):
     def test_local_links_and_fences(self):
-        docs = [*READMES, ROOT / "CONTRIBUTING.md", *ROOT.glob("docs/**/*.md"), *ROOT.glob("deploy/**/*.md")]
-        for path in docs:
+        for path in [*READMES, *GUIDES]:
             source = path.read_text(encoding="utf-8")
             with self.subTest(document=path.name):
                 self.assertEqual(len(re.findall(r"^```", source, re.MULTILINE)) % 2, 0)
@@ -24,6 +24,21 @@ class Documentation(unittest.TestCase):
                         continue
                     local = (path.parent / link).resolve()
                     self.assertTrue(local.is_relative_to(ROOT) and local.exists(), link)
+
+    def test_bilingual_guides(self):
+        """两份文档互相可达，正文中的站内导航、契约与截图保持当前语言。"""
+        for path in [*READMES, *GUIDES]:
+            with self.subTest(document=path.relative_to(ROOT)):
+                english = path.name.endswith(".en.md")
+                other = path.with_suffix("").with_suffix(".md") if english else path.with_suffix(".en.md")
+                source = path.read_text(encoding="utf-8")
+                links = re.findall(r'(?:\]\(|href=")([^)"#]+)', source)
+                self.assertIn(other.name, links)
+                for link in links:
+                    if "://" in link or link == other.name:
+                        continue
+                    if link.endswith((".md", ".png", "openapi.yaml", "openapi.en.yaml")):
+                        self.assertEqual(".en." in Path(link).name, english, link)
 
     def test_feature_review_totals(self):
         """复核表中的每一项只能归入一种状态，避免扩充清单后仍引用旧统计。"""

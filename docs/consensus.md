@@ -1,5 +1,7 @@
 # 写入共识与主库交接
 
+**简体中文** · [English](consensus.en.md)
+
 [部署设置](settings.md) · [集群架构](architecture.md) · [备库操作](recovery.md) · [故障演练代码](../tests/consensus.py)
 
 默认部署依赖共享关系库的事务和行锁。需要第三方仲裁数据库写入身份时，给同一集群的 Orbit 节点配置一个独立的 etcd v3 投票组。所有 Orbit 入口仍可接收请求。etcd 负责 Raft 选举和写入身份确认，Dapper 负责关系库里的业务数据。

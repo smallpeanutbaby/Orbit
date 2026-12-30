@@ -60,18 +60,18 @@ function appBadge(app) {
 function appCard(app) {
   const info = el('div','app-identity',el('strong','',app.name),el('span','mono',app.code));
   const stat = (symbol,label,items) => el('span','',icon(symbol),label,el('b','',String(items.length)));
-  const stats = el('div','app-stats',stat('network','服务',app.services),
-    stat('config','配置',app.configs),stat('arrow','依赖',app.dependsOn));
+  const stats = el('div','app-stats',stat('network',tr('服务'),app.services),
+    stat('config',tr('配置'),app.configs),stat('arrow',tr('依赖'),app.dependsOn));
   const owner = el('span','app-owner',icon('users-icon'),[app.team,app.owner].filter(Boolean).join(' · '));
   return appLink(app,'panel app-card',el('div','app-heading',appBadge(app),info,icon('chevron')),
-    el('div','between',owner,el('span','tag',app.version || '未标版本')),stats);
+    el('div','between',owner,el('span','tag',app.version || tr('未标版本'))),stats);
 }
 
 // 两种密度共用同一组应用链接，切换时保留搜索、筛选与键盘焦点，无需重新取数。
 function layoutControl(grid) {
   const control = el('div','catalog-layout');
   control.setAttribute('role','group');
-  control.setAttribute('aria-label','应用视图');
+  control.setAttribute('aria-label',tr('应用视图'));
   function select(list) {
     grid.classList.toggle('as-list',list);
     cards.setAttribute('aria-pressed',String(!list));
@@ -87,8 +87,8 @@ function layoutControl(grid) {
     item.append(icon(symbol));
     return item;
   }
-  const cards = option('cards','卡片视图','grid');
-  const rows = option('list','列表视图','rows-icon');
+  const cards = option('cards',tr('卡片视图'),'grid');
+  const rows = option('list',tr('列表视图'),'rows-icon');
   control.append(cards,rows);
   select(viewPreference('catalog') === 'list');
   return control;
@@ -103,15 +103,15 @@ function orderedApplications(items, order) {
 
 function appCatalog(items) {
   const input = el('input');
-  Object.assign(input,{type:'search',value:applicationSearch,placeholder:'搜索应用、负责人、服务或配置键'});
+  Object.assign(input,{type:'search',value:applicationSearch,placeholder:tr('搜索应用、负责人、服务或配置键')});
   input.setAttribute('aria-label',input.placeholder);
   const teams = el('select');
-  teams.setAttribute('aria-label','按团队筛选');
-  fillFilter(teams,'所有团队',items.map(app => app.team).filter(Boolean));
+  teams.setAttribute('aria-label',tr('按团队筛选'));
+  fillFilter(teams,tr('所有团队'),items.map(app => app.team).filter(Boolean));
   if ([...teams.options].some(option => option.value === applicationTeam)) teams.value = applicationTeam;
   const order = el('select');
-  order.setAttribute('aria-label','应用排序');
-  choose(order,[['按编码排序',''],['最近更新','recent'],['服务数从多到少','services']],applicationOrder);
+  order.setAttribute('aria-label',tr('应用排序'));
+  choose(order,[[tr('按编码排序'),''],[tr('最近更新'),'recent'],[tr('服务数从多到少'),'services']],applicationOrder);
   const total = el('span','muted');
   total.setAttribute('aria-live','polite');
   const grid = el('div','app-catalog');
@@ -120,16 +120,16 @@ function appCatalog(items) {
     applicationTeam = teams.value;
     applicationOrder = order.value;
     const filtered = orderedApplications(matchingApplications(items,applicationSearch,applicationTeam),applicationOrder);
-    total.textContent = '共 ' + filtered.length + ' 个应用';
+    total.textContent = tr('共 {0} 个应用',filtered.length);
     grid.replaceChildren(...filtered.map(appCard));
     if (!filtered.length)
-      grid.append(el('div','panel',items.length ? smallEmpty('没有匹配的应用','请更换团队或搜索词。') :
-        smallEmpty('暂无可见应用',isAdmin() ? '点击“新建应用”，选择本空间内的服务和配置。' : '请联系管理员确认应用关联和资源授权。')));
+      grid.append(el('div','panel',items.length ? smallEmpty(tr('没有匹配的应用'),tr('请更换团队或搜索词。')) :
+        smallEmpty(tr('暂无可见应用'),isAdmin() ? tr('点击“新建应用”，选择本空间内的服务和配置。') : tr('请联系管理员确认应用关联和资源授权。'))));
   }
   input.oninput = teams.onchange = order.onchange = filter;
   filter();
   return el('div','app-browser',el('div','filters panel',el('div','search',icon('search-icon'),input),teams,order,
-    button('重置',() => { input.value = teams.value = order.value = ''; filter(); }),total,layoutControl(grid)),grid);
+    button(tr('重置'),() => { input.value = teams.value = order.value = ''; filter(); }),total,layoutControl(grid)),grid);
 }
 
 // 左右列使用相同的行高并垂直居中。坐标按行数归一，容器改变宽度时无需重新测量 DOM。
@@ -159,12 +159,12 @@ function applicationFlow(app, {upstream,downstream}) {
     return column;
   };
   const graph = el('div','flow-canvas',
-    el('div','flow-axis',el('span','','上游应用 · ' + upstream.length),el('span','','当前应用'),
-      el('span','','下游依赖 · ' + downstream.length)),
-    el('div','flow-map',side(upstream,'暂无上游',true),
+    el('div','flow-axis',el('span','',tr('上游应用 · ') + upstream.length),el('span','',tr('当前应用')),
+      el('span','',tr('下游依赖 · ') + downstream.length)),
+    el('div','flow-map',side(upstream,tr('暂无上游'),true),
       el('div','flow-point current',...point(app)),
-      side(downstream,'暂无依赖',false)));
-  return panel('依赖拓扑',hint('按应用声明绘制 · 箭头指向被依赖方'),el('div','flow-scroll',graph));
+      side(downstream,tr('暂无依赖'),false)));
+  return panel(tr('依赖拓扑'),hint(tr('按应用声明绘制 · 箭头指向被依赖方')),el('div','flow-scroll',graph));
 }
 
 // 关联允许先于实际部署。未找到服务或配置时仍显示声明，避免空部署被误解为关联丢失。
@@ -172,12 +172,12 @@ function applicationService(s, instances) {
   const hosts = instances.filter(h => h.group === s.group && h.service === s.service);
   const healthy = hosts.filter(h => h.healthy).length;
   const actions = el('div','actions');
-  if (isAdmin()) actions.append(subscriptionLink('订阅者',{kind:'service',group:s.group,name:s.service}));
-  if (writable('service',s)) actions.append(button('添加实例',() => register({group:s.group,name:s.service})));
+  if (isAdmin()) actions.append(subscriptionLink(tr('订阅者'),{kind:'service',group:s.group,name:s.service}));
+  if (writable('service',s)) actions.append(button(tr('添加实例'),() => register({group:s.group,name:s.service})));
   const head = el('div','resource-row',
     el('div','resource-title',el('strong','',s.service),hint(s.group)),
     el('span','status ' + (!hosts.length ? '' : healthy === hosts.length ? 'ok' : 'bad'),
-      hosts.length ? '健康 ' + healthy + ' / ' + hosts.length : '暂无实例'),actions);
+      hosts.length ? tr('健康 ') + healthy + ' / ' + hosts.length : tr('暂无实例')),actions);
   const section = el('article','app-service',head);
   if (hosts.length) section.append(el('div','hosts',...hosts.map(hostRow)));
   return section;
@@ -186,23 +186,23 @@ function applicationService(s, instances) {
 function applicationConfig(ref, configs) {
   const current = configs.find(c => c.group === ref.group && c.key === ref.key);
   if (current) return configRow(current);
-  return el('article','resource-row',el('div','resource-title',el('strong','',ref.key),hint(ref.group)),hint('暂无正式版本'));
+  return el('article','resource-row',el('div','resource-title',el('strong','',ref.key),hint(ref.group)),hint(tr('暂无正式版本')));
 }
 
 function applicationCredential(account) {
-  const status = !account.enabled ? '已禁用' : account.hasCredential ? '已启用' : '待轮换';
+  const status = !account.enabled ? tr('已禁用') : account.hasCredential ? tr('已启用') : tr('待轮换');
   return el('article','resource-row',el('strong','',account.username),
-    el('span','status ' + (status === '已启用' ? 'ok' : ''),status),link('账号与授权','accounts'));
+    el('span','status ' + (account.enabled && account.hasCredential ? 'ok' : ''),status),link(tr('账号与授权'),'accounts'));
 }
 
 function applicationResources(detail) {
   const {application:app,instances,configs,releases,accounts} = detail;
   const tabs = [
-    ['services','服务与实例',app.services,s => applicationService(s,instances)],
-    ['configs','关联配置',app.configs,c => applicationConfig(c,configs)],
-    ['releases','近期发布',releases,releaseRow]
+    ['services',tr('服务与实例'),app.services,s => applicationService(s,instances)],
+    ['configs',tr('关联配置'),app.configs,c => applicationConfig(c,configs)],
+    ['releases',tr('近期发布'),releases,releaseRow]
   ];
-  if (pageVisible(data,'accounts')) tabs.push(['accounts','服务账号',accounts,applicationCredential]);
+  if (pageVisible(data,'accounts')) tabs.push(['accounts',tr('服务账号'),accounts,applicationCredential]);
   const choices = el('div','app-tabs');
   const content = el('div','app-resources');
   function activate(tab) {
@@ -210,8 +210,8 @@ function applicationResources(detail) {
     applicationTab = key;
     for (const b of choices.children) b.setAttribute('aria-pressed',String(b.dataset.tab === key));
     content.replaceChildren(...items.map(renderer));
-    if (!items.length) content.append(smallEmpty('暂无' + label,key === 'releases' ?
-      '此处只展示关联配置的审批记录。' : '当前应用下没有相关的可见资源。'));
+    if (!items.length) content.append(smallEmpty(tr('暂无') + label,key === 'releases' ?
+      tr('此处只展示关联配置的审批记录。') : tr('当前应用下没有相关的可见资源。')));
   }
   for (const tab of tabs) {
     const b = button(tab[1],() => activate(tab),'');
@@ -226,15 +226,15 @@ function applicationResources(detail) {
 function applicationProfile(detail, items) {
   const app = detail.application;
   const actions = el('div','actions');
-  if (isAdmin()) actions.append(subscriptionLink('订阅与监听',{appId:app.code}),
-    button('编辑应用',() => applicationDialog(app),''),button('删除',() => deleteApplication(app),'link danger'));
-  const back = link('应用列表','applications');
+  if (isAdmin()) actions.append(subscriptionLink(tr('订阅与监听'),{appId:app.code}),
+    button(tr('编辑应用'),() => applicationDialog(app),''),button(tr('删除'),() => deleteApplication(app),'link danger'));
+  const back = link(tr('应用列表'),'applications');
   back.prepend(icon('chevron'));
   const info = el('div','app-summary',back,
     el('div','between',el('div','app-heading',appBadge(app),el('div','app-identity',
       el('h2','',app.name),el('span','mono',app.code)),...(app.version ? [el('span','tag',app.version)] : [])),actions),
-    el('div','app-details',hint('负责人 · ' + app.owner),hint('团队 · ' + (app.team || '未设置')),
-      hint('更新于 ' + time(app.updatedAt))));
+    el('div','app-details',hint(tr('负责人 · ') + app.owner),hint(tr('团队 · ') + (app.team || tr('未设置'))),
+      hint(tr('更新于 ') + time(app.updatedAt))));
   if (app.description) info.append(el('p','app-description',app.description));
   return el('div','app-profile',el('section','panel',info),applicationFlow(app,applicationNeighbors(detail,items)),
     applicationResources(detail));
@@ -243,16 +243,16 @@ function applicationProfile(detail, items) {
 async function renderApplications(board) {
   const seq = ++remoteRequest;
   const code = routeQuery().get('code');
-  if (!board.childElementCount) board.append(hint('正在加载应用…'));
+  if (!board.childElementCount) board.append(hint(tr('正在加载应用…')));
   try {
-    if (code !== null && !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(code)) throw new Error('应用编码无效。');
+    if (code !== null && !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(code)) throw new Error(tr('应用编码无效。'));
     const [catalog,detail] = await Promise.all([api.applications(ns.value),code && api.application(ns.value,code)]);
     if (seq !== remoteRequest || !data || board.contains(document.activeElement) &&
         document.activeElement.matches('input,select')) return;
     board.replaceChildren(detail ? applicationProfile(detail,catalog.items) : appCatalog(catalog.items));
   } catch (error) {
-    if (seq === remoteRequest && data) board.replaceChildren(el('div','error','加载应用失败 · ' + error.message,
-      code ? link('返回应用列表','applications') : button('重试',() => refresh(true))));
+    if (seq === remoteRequest && data) board.replaceChildren(el('div','error',tr('加载应用失败 · ') + error.message,
+      code ? link(tr('返回应用列表'),'applications') : button(tr('重试'),() => refresh(true))));
   }
 }
 

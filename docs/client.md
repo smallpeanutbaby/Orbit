@@ -1,8 +1,26 @@
 # 用 .NET 10 接入 Orbit
 
+**简体中文** · [English](client.en.md)
+
 [返回首页](../README.md) · [HTTP 契约](api.md) · [部署示例](../deploy/README.md) · [客户端源码](../src/Orbit.Client)
 
 [Orbit.Client](../src/Orbit.Client/OrbitClient.cs) 仅依赖 .NET 10 自带的 HTTP、JSON 和文件接口。它负责续约和订阅，应用负责选择流量目标、处理断网策略和管理凭据。
+
+## 独立使用 SDK
+
+`Orbit.Client` 是仓库内的独立类库。业务应用只需引用这个包，服务端单独部署。在仓库根目录生成本地 NuGet 包。
+
+```sh
+dotnet pack src/Orbit.Client -c Release -o ./artifacts/packages
+```
+
+在仓库外的 .NET 10 应用目录中执行以下命令，将示例路径替换为刚才的输出目录。这里使用的是本地包源。
+
+```sh
+dotnet add package Orbit.Client --version 0.5.1 --source /path/to/Orbit/artifacts/packages
+```
+
+同一解决方案内也可直接添加项目引用，见 [DemoClient](../examples/DemoClient/DemoClient.csproj)。两种引用方式选一种即可。
 
 ## 跑通一次注册与发现
 

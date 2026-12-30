@@ -7,15 +7,15 @@ function matchingRoutes(routes, query) {
     [route.hash, route.title, route.description].some(text => text.toLowerCase().includes(term))));
 }
 
-function setupAppearance() {
+function setupAppearance(dark = viewPreference('theme') === 'dark') {
   const toggle = byId('theme');
   function apply(dark) {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    toggle.title = dark ? '切换至浅色主题' : '切换至深色主题';
+    toggle.title = dark ? tr('切换至浅色主题') : tr('切换至深色主题');
     toggle.setAttribute('aria-label',toggle.title);
     toggle.replaceChildren(icon(dark ? 'sun-icon' : 'moon-icon'));
   }
-  apply(viewPreference('theme') === 'dark');
+  apply(dark);
   toggle.onclick = () => {
     apply(document.documentElement.dataset.theme !== 'dark');
     viewPreference('theme',document.documentElement.dataset.theme);
@@ -29,7 +29,7 @@ function setupNavigation() {
 
   function renderLinks() {
     const routes = Array.from(document.querySelectorAll('nav a'), a => ({
-      hash:a.hash, title:a.title, hidden:a.hidden, description:pages[a.hash.slice(1)][1],
+      hash:a.hash, title:a.title, hidden:a.hidden, description:pages()[a.hash.slice(1)][1],
       symbol:a.querySelector('svg')
     }));
     const links = matchingRoutes(routes,input.value).map(route => {
@@ -42,7 +42,7 @@ function setupNavigation() {
       return a;
     });
     results.replaceChildren(...links);
-    if (!links.length) results.append(hint('未找到可访问的页面'));
+    if (!links.length) results.append(hint(tr('未找到可访问的页面')));
   }
 
   function open() {

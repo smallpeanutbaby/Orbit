@@ -1,5 +1,7 @@
 # Orbit 开发约定
 
+**简体中文** · [English](CONTRIBUTING.en.md)
+
 目标是让一项需求能从 HTTP 请求一路追踪到用例、事务、测试和文档。先阅读[架构导航](docs/architecture.md)，然后在仓库根目录运行 `python3 tests/verify.py`。验证前端另运行 `node --test tests/*.test.cjs`。
 
 ## 改哪一层
@@ -23,7 +25,7 @@
 
 ## 变更示范
 
-给实例增加可编辑字段时，先约定缺省值及 PATCH 未提供字段时的行为。在领域层决定该字段是否影响可用性和 `stateTag`，再检查注册、更新、发现和心跳的投影。需要持久化时，为三种数据库同时更新结构和读写映射，已有库必须配套升级路径。仅改建表语句不能改变旧表。
+给实例增加可编辑字段时，先约定缺省值及 PATCH 未提供字段时的行为。在领域层决定该字段是否影响可用性和 `stateTag`，再检查注册、更新、发现和心跳的投影。需要持久化时，为四种数据库同时更新结构和读写映射，已有库必须配套升级路径。仅改建表语句不能改变旧表。
 
 同步检查 [接口约定](docs/openapi.yaml)、[调用文档](docs/api.md)、[SDK](src/Orbit.Client)、[控制台](src/Orbit/wwwroot) 和示例。新接口需确定最低角色、目标集群、失败状态以及是否能安全重试。行为变化写入[升级说明](docs/upgrade.md)。
 
@@ -39,3 +41,4 @@
 - 只读路径使用 `IReleaseQueries`。追加和更新申请只能经写会话的 `ReleaseCommands`。配置基线、审批状态与审计需要同一笔事务。
 - 调整持久列时同步核对 [启动结构检查](src/Orbit.Infrastructure/Schema/SchemaCheck.cs) 和 [快照格式](src/Orbit.Infrastructure/Recovery/SnapshotTable.cs)。跨库快照保留表和字段顺序，格式变更应提供版本判定及回退方案。
 - 修改控制台路由、字段和分页时更新 OpenAPI 及前端请求测试。更换首页截图请用独立演示库和真实页面，避免拍入令牌、真实用户和业务配置。
+- 新增控制台文案时同步维护 [英文词表](src/Orbit/wwwroot/messages.en.js)，运行 [语言测试](tests/frontend-language.test.cjs)。改动指南或接口说明时同步更新同名 `.en.md` 或 `docs/openapi.en.yaml`，保持双向语言链接和字段定义一致。
