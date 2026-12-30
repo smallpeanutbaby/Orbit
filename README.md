@@ -163,3 +163,7 @@ node --test tests/*.test.cjs
 | [注册与发布示例](docs/quickstart.md) | [参数参考](docs/settings.md) | [源码与调用链](docs/architecture.md) |
 | [IConfiguration 与依赖注入](docs/hosting.md) · [C# 客户端](docs/client.md) | [监控与告警](docs/operations.md) | [升级清单](docs/upgrade.md) |
 | [API 请求示例](docs/api.md) · [错误码](docs/errors.md) | [性能记录](docs/performance.md) | [复查记录](docs/review.md) · [贡献指南](CONTRIBUTING.md) |
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。
