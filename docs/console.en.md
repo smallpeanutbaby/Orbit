@@ -99,7 +99,7 @@ The configuration list loads 15 metadata entries per page. Key names support sub
 
 - In **Configuration**, select **History** and choose an older revision. A red minus indicates a line removed from the current version. A green plus indicates a line added in the target. Restoring republishes the selected content and format as a new revision.
 - For a deleted configuration, open **Recycle bin**, select **View history**, and choose a revision with content. Restoration requires the key to remain absent. It cannot overwrite a key that another user recreated.
-- When approval is mandatory, use **Request restore**. The recycle bin depends on retained history. An implicitly created namespace may disappear after its last resource is removed. An administrator can recreate the same namespace and check for retained history. If history has expired, follow the [backup and recovery procedures](operations.en.md).
+- When approval is mandatory, use **Request restore**. The recycle bin depends on retained history. An implicitly created namespace may disappear after its last resource is removed. An administrator can recreate the same namespace and check for retained history. Explicitly deleting a namespace also clears its history and recycle bin, so recreating it cannot bring them back. If history has expired, follow the [backup and recovery procedures](operations.en.md).
 
 ### Clone configuration and manage quotas
 

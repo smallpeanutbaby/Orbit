@@ -185,7 +185,7 @@ Grants combine namespace, group, resource type, and name. Service accounts use B
 | GET `/identity` | Entry node's `clusterId`, `nodeId`, `version`, and `requireApproval`, independent of the cluster selection header |
 | GET `/overview` | Returns authorized instances and configuration metadata for `namespaceId`, the namespace list, identity, and grants. Only administrators receive node details and the 100 latest audit entries. Read configuration content by key |
 | GET `/clusters` | Returns an array containing `clusterId`, `onlineNodes`, and `totalNodes`. Authenticated administrators can list clusters with node records in the same database |
-| PUT, DELETE `/namespaces` | Administrators create a namespace or update its description, or delete an empty namespace by `namespaceId`. Success returns 204. The default namespace cannot be deleted |
+| PUT, DELETE `/namespaces` | Administrators create a namespace or update its description, or delete an empty namespace by `namespaceId`. Success returns 204. Deletion permanently removes the namespace's quota, configuration history, and finished release requests, and keeps audit entries. The default namespace cannot be deleted |
 | GET `/audit` | Administrators page through audit entries for a namespace, newest first. Defaults to 50 entries per page, with a maximum `pageSize` of 200. Pass the previous `nextBefore` as `before` and stop when it is null |
 | GET `/alerts` | Administrators read the local `nodeId`, renewal status `ready`, and current alerts in `items` |
 | DELETE `/nodes` | Administrators retire an offline node by `nodeId`. Returns 204 on success or 409 if the node is still online |

@@ -32,9 +32,15 @@ internal sealed class NamespaceRepository(SqlSessionContext context)
             new { cluster = context.Cluster, ns = space.NamespaceId, description = space.Description });
     }
 
-    /// <summary>只删除显式的命名空间条目，保留历史和审计。调用方须先在同一作用域锁下检查是否为空。</summary>
-    public Task Drop(string ns) =>
-        context.Execute("DELETE FROM orbit_spaces WHERE cluster_id=@cluster AND ns=@ns", new { cluster = context.Cluster, ns });
+    /// <summary>删除命名空间条目，连同配置历史、删除标记和已结束的申请，只保留审计。调用方须先在同一作用域锁下检查是否为空。</summary>
+    public async Task Drop(string ns)
+    {
+        // 历史正文按空间名授权。若保留，重建同名空间后新成员能读到前一个团队的配置。
+        var args = new { cluster = context.Cluster, ns };
+        await context.Execute("DELETE FROM orbit_versions WHERE cluster_id=@cluster AND ns=@ns", args);
+        await context.Execute("DELETE FROM orbit_releases WHERE cluster_id=@cluster AND ns=@ns", args);
+        await context.Execute("DELETE FROM orbit_spaces WHERE cluster_id=@cluster AND ns=@ns", args);
+    }
 
     /// <summary>检查是否仍有应用、活动申请、生效配置、持久实例或未过期临时实例，禁用的实例也会阻止删除命名空间。</summary>
     public async Task<bool> ContainsData(string ns, long cutoff) =>

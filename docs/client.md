@@ -101,7 +101,16 @@ Console.WriteLine($"已注册 {lease.Current.Service}");
 await lease.Completion;
 ```
 
-[托管会话](../src/Orbit.Client/Services/ServiceRegistration.cs)首次只创建一次，冲突返回 409。随后按服务器建议的间隔续约。网络暂时不可用时使用带随机抖动的指数退避，最多等待 5 秒。恢复后先发条件心跳，只有收到租约不存在的 404 才重建。服务端拒绝认证、状态冲突或协议错误会通过 `Completion` 和异步释放报告。
+[托管会话](../src/Orbit.Client/Services/ServiceRegistration.cs)首次只创建一次，冲突返回 409。随后按服务器建议的间隔续约。网络暂时不可用，或收到 408、429、499 和 5xx 时，使用带随机抖动的指数退避，最多等待 5 秒。服务端返回这类状态后，下一轮改用其他节点。恢复后先发条件心跳，只有收到租约不存在的 404 才重建。服务端拒绝认证、状态冲突或协议错误会通过 `Completion` 和异步释放报告。
+
+**崩溃后快速重启**　进程异常退出后，旧租约最多保留服务端的 `ExpireAfterMs`，默认 30 秒。在此期间用相同地址注册会收到 409。固定 IP 和端口的部署可以指定等待上限：
+
+```csharp
+await using var lease = await orbit.Services.MaintainAsync(key, settings: null,
+    takeoverTimeout: TimeSpan.FromSeconds(45), ct);
+```
+
+SDK 约每秒只读查询一次，确认旧实例过期或注销后才重新注册，不会覆盖仍在续约的进程。超过上限仍被占用时抛出原始 409，持久实例不会过期，立即抛出。上限应大于 `ExpireAfterMs`，等待期间本实例尚未进入服务列表。
 
 **运维调权与注销**　0.5.1 在临时实例的元数据中使用服务端分配的 `orbit.registration` 标识本次注册。标识公开可见，不提供授权能力。应用不要自行传入此键。
 

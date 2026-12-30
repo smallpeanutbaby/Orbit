@@ -26,6 +26,14 @@ See the [feature comparison](comparison.en.md) for the complete gap assessment. 
 | The page fits the item limit but the serialized import exceeds 1 MiB | The console recalculates size for the target namespace and request encoding and offers split downloads. Each file commits independently. [Boundary tests](../tests/config-transfer.test.cjs) |
 | The overview showed only color bars, obscuring availability counts for multiple instances in one zone | Each cell shows available and total counts with details for individual addresses. Empty namespaces display available actions. [Matrix](../src/Orbit/wwwroot/overview.js) · [Tests](../tests/frontend-overview.test.cjs) |
 
+The following issues were reproduced on 0.5.1 at [d7ab0bf](https://github.com/smallpeanutbaby/Orbit/commit/d7ab0bf).
+
+| Scenario | Fix and verification |
+| --- | --- |
+| A single 500 or 429 on a heartbeat permanently stops the managed session, and the instance then expires | Rate limiting, shutdown, and server errors are retried with backoff on another node. Permission failures and conflicts still stop immediately. [Unit tests](../tests/Orbit.UnitTests/Client/ManagedServiceTests.cs) |
+| After a namespace is deleted and recreated with the same name, new members can read the old configuration content | Deletion clears history and finished requests in the same transaction and keeps audit entries. [Cluster test](../tests/cluster.py) |
+| A process that crashes and restarts at the same address gets 409 on registration until the old lease expires | `MaintainAsync` accepts a maximum wait. It registers after the old lease ends and never overwrites an active instance. [SDK guide](client.en.md) |
+
 ## Fixes in the 0.4 baseline
 
 [0.3 baseline](https://github.com/smallpeanutbaby/Orbit/commit/e72c97ec941aeabe7db82f185d1fa1c43800626a) · [Original gaps](https://github.com/smallpeanutbaby/Orbit/blob/e72c97ec941aeabe7db82f185d1fa1c43800626a/docs/review.md) · [Verification commands](testing.en.md)

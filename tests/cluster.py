@@ -157,6 +157,34 @@ class ClusterTests(unittest.TestCase):
         self.a.call("DELETE", SESSION, cookies=browser, status=204)
         self.a.call("GET", OVERVIEW, cookies=browser, status=401)
 
+    # 重建同名空间后不能读到旧正文。其他空间、其他集群的同名键与本空间的审计不受影响。
+    def test_deleted_namespace_leaves_no_history(self):
+        ns = dict(namespaceId="reused-" + RUN)
+        other = dict(namespaceId="kept-" + RUN)
+        key = dict(key="database")
+        listing, releases = CONFIGS + "/list", CONFIGS + "/releases"
+        self.a.call("PUT", NAMESPACES, ns, status=204)
+        for node, space in ((self.a, ns), (self.a, other), (self.b, ns)):
+            node.call("PUT", CONFIGS, dict(space, **key, content="old-secret"))
+            node.call("DELETE", CONFIGS, dict(space, **key), status=204)
+        proposal = self.a.call("POST", releases, dict(ns, **key, content="old-draft", expectedRevision=0,
+                                                      percentage=100), token=WRITER)
+        self.a.call("DELETE", NAMESPACES, ns, status=409)
+        self.a.call("POST", f"{releases}/{proposal['id']}/reject?namespaceId={ns['namespaceId']}")
+
+        self.peer.call("DELETE", NAMESPACES, ns, status=204)
+        self.a.call("PUT", NAMESPACES, ns, status=204)
+        for node in (self.a, self.peer):
+            self.assertEqual(node.get(listing, dict(ns, deleted="true"))["total"], 0)
+            self.assertEqual(node.get(HISTORY, dict(ns, **key))["items"], [])
+            self.assertEqual(node.get(releases, ns)["items"], [])
+        for node, space in ((self.a, other), (self.b, ns)):
+            self.assertEqual([row["content"] for row in node.get(HISTORY, dict(space, **key))["items"]], ["old-secret"])
+        self.assertTrue({"config.publish", "release.reject", "namespace.delete"} <=
+                        {event["action"] for event in self.a.get(OVERVIEW, ns)["events"]})
+        published = self.a.call("PUT", CONFIGS, dict(ns, **key, content="new", expectedRevision=0))
+        self.assertEqual(self.peer.get(CONFIGS, dict(ns, **key))["revision"], published["revision"])
+
     # 注册、发现和恢复心跳分别走不同节点。
     def test_cross_node_registry(self):
         service = dict(service="catalog-" + RUN, group="retail")
