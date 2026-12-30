@@ -99,6 +99,7 @@ jobs:
           ORBIT_TEST_PROVIDER: PostgreSQL
           ORBIT_TEST_CONNECTION_STRING: "Host=127.0.0.1;Port=${{ job.services.pg.ports[5432] }};Database=orbit;Username=orbit;Password=orbit_ci;SSL Mode=Disable"
         run: |
+          python3 tests/startup.py
           python3 tests/cluster.py
           python3 tests/identity.py
           python3 tests/releases.py
@@ -112,6 +113,7 @@ jobs:
           ORBIT_TEST_PROVIDER: MySQL
           ORBIT_TEST_CONNECTION_STRING: "Server=127.0.0.1;Port=${{ job.services.mysql.ports[3306] }};Database=orbit;User ID=orbit;Password=orbit_ci;SSL Mode=Preferred"
         run: |
+          python3 tests/startup.py
           python3 tests/cluster.py
           python3 tests/identity.py
           python3 tests/releases.py

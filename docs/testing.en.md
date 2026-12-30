@@ -22,6 +22,7 @@ The first command clears external application and test database environment vari
 | SSE subscriptions and watches | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | Cross-node events, access revocation, disconnect cleanup, and SDK reconnection |
 | Write consensus | [consensus.py](../tests/consensus.py) | Supply etcd separately. Test actual elections, loss of quorum, recovery, and rejection of writes by the former primary after handoff |
 | Migration and recovery | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | Incomplete legacy databases, deletions across batches, type drift, key mismatches, rollback on snapshot corruption, and writes after promotion |
+| Startup and database readiness | [startup.py](../tests/startup.py) | Retries while the database comes online, and an immediate exit on a wrong password. Also tests a real connection when an external database is configured |
 | Multi-process service registry | [cluster.py](../tests/cluster.py) | Cross-node renewal, concurrent writes against the same revision, cluster isolation, shutdown, and restart |
 | Reverse proxy and sign-in origin | [proxy.py](../tests/proxy.py) | Same-origin checks, Secure cookies, per-client limits, forged forwarded headers, and invalid settings |
 | Identity and configuration controls | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | Session ticket revocation, grant-aware pagination, approval races, key rotation, and import rollback |
@@ -51,7 +52,7 @@ do
   else
     export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
   fi
-  for suite in cluster identity releases operations applications quota streams
+  for suite in startup cluster identity releases operations applications quota streams
   do
     python3 "tests/$suite.py"
   done

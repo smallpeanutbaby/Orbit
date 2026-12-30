@@ -48,7 +48,8 @@ builder.Services.ConfigureHttpJsonOptions(json =>
 
 var app = builder.Build();
 // 先完成建表和升级，后台节点加入集群后才开始接受请求。
-await store.Initialize(app.Lifetime.ApplicationStopping);
+await store.Initialize((error, delay) => app.Logger.LogWarning(
+    "暂时无法连接数据库，{Seconds} 秒后重试。{Reason}", delay.TotalSeconds, error.Message), app.Lifetime.ApplicationStopping);
 
 // 先还原代理之前的来源，后续校验、限流和 Cookie 才能使用浏览器实际访问的地址。
 app.UseTrustedProxies(settings.TrustedProxies);

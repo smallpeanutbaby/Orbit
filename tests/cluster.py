@@ -59,7 +59,8 @@ class Node:
         env.update(settings)
         self.proc = subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DLL)],
                                      cwd=PROJECT, env=env, stdout=subprocess.DEVNULL)
-        deadline = time.monotonic() + 25
+        # 数据库繁忙时，首次连接可能用满驱动默认的 15 秒，之后服务会自动重试。
+        deadline = time.monotonic() + 45
         while self.proc.poll() is None and time.monotonic() < deadline:
             try:
                 self.call("GET", "/health", token=None)

@@ -52,7 +52,11 @@ The [Dockerfile](../Dockerfile) sets the listener to `http://0.0.0.0:8848`, the 
 
 The application resolves relative paths from the content root. Keep the data directory, ticket key directory, and backup files outside `wwwroot`. For deployment across machines, choose PostgreSQL, MySQL, or SQL Server. SQLite Cluster mode supports testing multiple processes on one machine. Restarting Standalone clears ephemeral instances and preserves persistent instances, configurations, and accounts.
 
-Create external databases in advance. The account needs permission to create tables and indexes and to read and write application data. PostgreSQL initialization uses a transaction-scoped advisory lock. MySQL uses a connection-scoped named lock and creates InnoDB tables with `utf8mb4_bin`. Startup checks required columns and types. **Changing the provider, connection string, or cluster ID selects a different target and leaves existing data in place.** To move data across databases, follow the [snapshot restore procedure](recovery.en.md).
+Create external databases in advance. The account needs permission to create tables and indexes and to read and write application data. PostgreSQL initialization uses a transaction-scoped advisory lock. MySQL uses a connection-scoped named lock and creates InnoDB tables with `utf8mb4_bin`. Startup checks required columns and types.
+
+If the database is unreachable at startup, the server retries for about one minute and logs the reason. This covers network failures, connection timeouts, and a database that is still starting. The server does not listen on its port during this time. If it still cannot connect, the process exits, so let your platform restart it. A wrong account, password, or certificate makes it exit immediately.
+
+**Changing the provider, connection string, or cluster ID selects a different target and leaves existing data in place.** To move data across databases, follow the [snapshot restore procedure](recovery.en.md).
 
 Choose one of the three Bash examples to start a node. Each listens only on loopback. The external database examples assume the platform has supplied a provider-specific connection string and administrator token. For a first trial, use a dedicated empty database.
 
