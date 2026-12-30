@@ -126,6 +126,43 @@ jobs:
           python3 tests/streams.py
           python3 tests/outage.py
 
+  sdks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 使用各 SDK 承诺支持的最低版本。
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the server from locked packages
+        run: |
+          dotnet restore src/Orbit/Orbit.csproj --locked-mode
+          dotnet build src/Orbit/Orbit.csproj -c Release --no-restore
+      - name: Check Go code
+        working-directory: sdk/go
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+      - name: Java, Go, Python and Node.js SDKs against two server nodes
+        run: python3 tests/sdks.py
+
   sqlserver:
     runs-on: windows-2025
     timeout-minutes: 20

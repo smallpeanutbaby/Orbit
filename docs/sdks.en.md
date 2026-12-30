@@ -1,0 +1,233 @@
+# Java, Go, Python and Node.js SDKs
+
+[简体中文](sdks.md) · **English**
+
+[Home](../README.en.md) · [HTTP API](api.en.md) · [C# client](client.en.md) · [Source](../sdk)
+
+The four SDKs have the same features: read and watch configuration, register an instance and keep it alive, discover services, fail over between nodes, and send labels for canary releases. [One shared acceptance test](../tests/sdks.py) checks all of them against a real server.
+
+| Language | Minimum version | Third-party dependencies |
+| --- | --- | --- |
+| [Java](../sdk/java) | Java 17 | Gson |
+| [Go](../sdk/go) | Go 1.21 | None |
+| [Python](../sdk/python) | Python 3.9 | None |
+| [Node.js](../sdk/node) | Node.js 18, TypeScript types included | None |
+
+## Install
+
+The SDKs are not published to Maven Central, PyPI or npm yet, so install them from source. Go and Python can fetch them straight from the repository.
+
+```bash
+go get github.com/smallpeanutbaby/Orbit/sdk/go@main
+```
+
+```bash
+pip install "git+https://github.com/smallpeanutbaby/Orbit.git#subdirectory=sdk/python"
+```
+
+For Node.js and Java, clone the repository first, then pack the SDK into your project or your local Maven repository.
+
+```bash
+git clone https://github.com/smallpeanutbaby/Orbit.git
+```
+
+```bash
+npm pack ./Orbit/sdk/node && npm install ./orbit-client-0.0.1.tgz
+```
+
+```bash
+mvn -f Orbit/sdk/java/pom.xml install
+```
+
+Then add the dependency to your Java project.
+
+```xml
+<dependency>
+  <groupId>io.github.smallpeanutbaby</groupId>
+  <artifactId>orbit-client</artifactId>
+  <version>0.0.1</version>
+</dependency>
+```
+
+## Examples
+
+Each program publishes a configuration and watches it, registers itself as `orders`, picks one instance by weight, then waits 30 seconds, unregisters and exits. [Start the server](../README.en.md#quick-start) first. If you edit `orders.json` in the console while the program waits, it prints the new content.
+
+### Java
+
+```java
+import io.github.smallpeanutbaby.orbit.Instance;
+import io.github.smallpeanutbaby.orbit.InstanceOptions;
+import io.github.smallpeanutbaby.orbit.OrbitClient;
+import java.util.Map;
+
+public class Main {
+    public static void main(String[] args) throws InterruptedException {
+        var client = OrbitClient.builder("http://127.0.0.1:8848")
+            .token(System.getenv("ORBIT_TOKEN"))
+            .clientId("orders-1")
+            .label("region", "hz")
+            .build();
+
+        client.putConfig("orders.json", "{\"maxItems\": 20}", "json", null);
+        try (var watch = client.watchConfig("orders.json", config ->
+                 System.out.println("config: " + config.map(c -> c.content()).orElse("deleted")));
+             var self = client.register(InstanceOptions.of("orders", "127.0.0.1", 8080)
+                 .withMetadata(Map.of("version", "1.0")))) {
+            Instance.pick(client.discover("orders"))
+                .ifPresent(target -> System.out.println("call http://" + target.address() + "/"));
+            Thread.sleep(30_000);
+        }
+    }
+}
+```
+
+### Go
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	orbit "github.com/smallpeanutbaby/Orbit/sdk/go"
+)
+
+func main() {
+	client, err := orbit.New(orbit.Options{
+		Nodes:    []string{"http://127.0.0.1:8848"},
+		Token:    os.Getenv("ORBIT_TOKEN"),
+		ClientID: "orders-1",
+		Labels:   map[string]string{"region": "hz"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+
+	key := orbit.ConfigKey{Key: "orders.json"}
+	if _, err := client.PutConfig(ctx, key, `{"maxItems": 20}`, orbit.PutOptions{Format: "json"}); err != nil {
+		log.Fatal(err)
+	}
+	go func() {
+		err := client.WatchConfig(ctx, key, func(config *orbit.Config) {
+			if config == nil {
+				fmt.Println("config: deleted")
+				return
+			}
+			fmt.Println("config:", config.Content)
+		})
+		if ctx.Err() == nil {
+			log.Println("watch ended:", err)
+		}
+	}()
+
+	self, err := client.Register(ctx, orbit.InstanceOptions{Service: "orders", IP: "127.0.0.1", Port: 8080,
+		Metadata: map[string]string{"version": "1.0"}})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer self.Close(context.Background())
+
+	instances, err := client.Discover(ctx, orbit.ServiceQuery{Service: "orders"})
+	if err != nil {
+		log.Println(err)
+	} else if target, ok := orbit.Pick(instances); ok {
+		fmt.Println("call http://" + target.Address() + "/")
+	}
+	<-ctx.Done()
+}
+```
+
+### Python
+
+```python
+import os
+import time
+
+from orbit_client import OrbitClient
+
+client = OrbitClient(["http://127.0.0.1:8848"], os.environ.get("ORBIT_TOKEN"),
+                     client_id="orders-1", labels={"region": "hz"})
+
+client.put_config("orders.json", '{"maxItems": 20}', format="json")
+
+with client.watch_config("orders.json", lambda config: print("config:", config.content if config else "deleted")), \
+        client.register("orders", "127.0.0.1", 8080, metadata={"version": "1.0"}):
+    target = client.pick(client.discover("orders"))
+    if target:
+        print(f"call http://{target.address}/")
+    time.sleep(30)
+```
+
+### Node.js
+
+```js
+import {setTimeout as sleep} from 'node:timers/promises';
+import {OrbitClient} from 'orbit-client';
+
+const client = new OrbitClient({
+  nodes: ['http://127.0.0.1:8848'],
+  token: process.env.ORBIT_TOKEN,
+  clientId: 'orders-1',
+  labels: {region: 'hz'}
+});
+
+await client.putConfig('orders.json', '{"maxItems": 20}', {format: 'json'});
+const watch = client.watchConfig('orders.json', config => console.log('config:', config?.content ?? 'deleted'));
+const self = await client.register({service: 'orders', ip: '127.0.0.1', port: 8080, metadata: {version: '1.0'}});
+
+const target = OrbitClient.pick(await client.discover('orders'));
+if (target) console.log(`call http://${target.address}/`);
+await sleep(30000);
+
+await self.close();
+watch.close();
+```
+
+## Connection options
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| Nodes | Required | One or more root URLs of the same cluster, without a path |
+| Token | None | A service account or administrator token. Read it from an environment variable or a secret store |
+| Namespace and group | `public`, `DEFAULT_GROUP` | Default scope of every call |
+| Client ID | None | Decides whether a percentage canary applies. Keep it the same across restarts |
+| Labels | None | Used by [canaries that target labels](releases.en.md#target-ips-or-labels), for example `region=hz`. At most 16 |
+| Application ID | None | Shown under **Subscriptions** in the console |
+| Request timeout | 5 seconds | How long to wait for one node |
+
+To use another namespace or group, call `client.in("orders", "shop")` in Java. In the other three languages, pass `namespace` and `group` with the call.
+
+## Behaviour during failures
+
+| Situation | What the SDK does |
+| --- | --- |
+| A node is unreachable or returns 502, 503 or 504 | Reads and heartbeats try the next node. Other writes change nodes only when the request certainly was not delivered, so nothing runs twice |
+| The configuration comes from a [copy kept during a database outage](operations.en.md#keep-reading-configuration-during-a-database-outage) | Asks the other nodes first. If none has the current content, returns the newest copy with its time in `capturedAt` |
+| A subscription drops | Reconnects, waiting about 6 seconds at most between attempts. The last configuration and instance list stay in place, and no empty list is reported |
+| The registry comes back after downtime | Removes a known instance only if it has not reappeared within 10 seconds. The time is adjustable |
+| The lease has expired | Registers again |
+| An administrator changed the weight or metadata | Keeps the administrator's change and continues to renew |
+| The process restarts right after a crash | Waits for the old lease to expire before registering, up to 60 seconds. The time is adjustable |
+| Another process took the address, or the token is invalid or lacks permission | Stops renewing or watching and reports the error. Fix the cause, then call again |
+
+Errors carry the HTTP status and an [error code](errors.en.md). Status 0 means that no response arrived. Decide by the code and do not parse the message. Reading a missing configuration gives status 404, while a watch delivers an empty value.
+
+Java, Python and Node.js watch in the background and call `onError` (`on_error` in Python) when something fails, or write to the log if you did not pass it. In Go, `WatchConfig` and `WatchService` block until you cancel the context or an error ends them, so run them in their own goroutine.
+
+Notifications run one at a time and in order, so do not wait for long in a callback. Each watch uses one connection. To watch many configuration keys, use the [batch long-polling API](streams.en.md#configuration-long-polling).
+
+## Differences from the C# client
+
+Only the [C# client](client.en.md) has the features below. Other languages can call the [HTTP API](api.en.md).
+
+- An encrypted local snapshot that lets an application start while Orbit is completely unavailable
+- A cluster ID check before use
+- Batch instance management and changes to a service's protection threshold
+- Framework integration such as `IConfiguration` and `HttpClient`. For Spring, Gin and similar frameworks, connect the SDK yourself

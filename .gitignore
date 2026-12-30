@@ -30,3 +30,8 @@ core.*
 # 官网构建
 node_modules/
 site/dist/
+
+# SDK 构建
+target/
+*.egg-info/
+sdk/python/build/

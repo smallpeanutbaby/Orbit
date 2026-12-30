@@ -1,0 +1,11 @@
+{
+  "name": "orbit-client",
+  "version": "0.0.1",
+  "description": "Node.js client for the Orbit service registry and configuration center",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "exports": { "types": "./index.d.ts", "default": "./src/client.js" },
+  "types": "./index.d.ts",
+  "files": ["src", "index.d.ts", "README.md"]
+}

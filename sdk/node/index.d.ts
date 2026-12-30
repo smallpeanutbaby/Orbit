@@ -1,0 +1,120 @@
+/** 一条配置。capturedAt 不为空时，内容来自服务端在数据库中断前保留的副本，值为 Unix 毫秒时间。 */
+export interface Config {
+  readonly namespace: string;
+  readonly group: string;
+  readonly key: string;
+  readonly format: string;
+  readonly content: string;
+  readonly revision: number;
+  readonly modifiedAt: number;
+  readonly capturedAt: number | null;
+}
+
+/** 一个服务实例。address 可以直接用于拼接 URL，IPv6 带方括号。 */
+export interface Instance {
+  readonly namespace: string;
+  readonly group: string;
+  readonly service: string;
+  readonly zone: string;
+  readonly ip: string;
+  readonly port: number;
+  readonly address: string;
+  readonly weight: number;
+  readonly enabled: boolean;
+  readonly healthy: boolean;
+  readonly ephemeral: boolean;
+  readonly metadata: Readonly<Record<string, string>>;
+  readonly stateTag: string;
+}
+
+/** 请求失败。status 为 HTTP 状态码，0 表示没有收到响应。程序按 code 判断原因，message 只供阅读。 */
+export class OrbitError extends Error {
+  readonly status: number;
+  readonly code: string | null;
+  readonly retryable: boolean;
+}
+
+export interface Scope {
+  namespace?: string;
+  group?: string;
+}
+
+export interface WatchOptions extends Scope {
+  /** 订阅因权限等原因结束，或回调抛出异常时调用。省略时写入 console.error。 */
+  onError?: (error: Error) => void;
+}
+
+export interface ServiceOptions extends Scope {
+  /** 允许的可用区，省略时不限。 */
+  zones?: string[];
+  /** 默认为 true，只返回可以接收流量的实例。保护阈值生效时也会包含不健康的实例。 */
+  availableOnly?: boolean;
+}
+
+/** 一个后台订阅。error 不为空表示订阅已经结束。 */
+export interface Subscription {
+  readonly error: OrbitError | null;
+  close(): void;
+}
+
+/** 已注册的实例。error 不为空表示续约已经停止。 */
+export interface Registration {
+  readonly instance: Instance;
+  readonly error: OrbitError | null;
+  /** 停止续约并注销。实例已被其他进程占用时不会误删。 */
+  close(): Promise<void>;
+}
+
+export interface OrbitOptions extends Scope {
+  /** 同一集群的一个或多个根地址。 */
+  nodes: string | string[];
+  token?: string;
+  /** 灰度标识，应在重启后保持不变。 */
+  clientId?: string;
+  /** 灰度标签，例如 {region: 'hz'}。 */
+  labels?: Record<string, string>;
+  /** 所属应用的编码，显示在控制台的订阅列表中。 */
+  appId?: string;
+  /** 单个节点的请求超时，默认 5000 毫秒。 */
+  timeoutMs?: number;
+}
+
+export class OrbitClient {
+  constructor(options: OrbitOptions);
+
+  /** 读取配置，不存在时抛出 status 为 404 的 OrbitError。所有节点都连不上数据库时返回服务端保留的副本。 */
+  getConfig(key: string, options?: Scope): Promise<Config>;
+
+  /** 发布配置。expectedRevision 为 0 时只允许新建，为正数时要求版本匹配，省略时不检查。 */
+  putConfig(key: string, content: string, options?: Scope & { format?: string; expectedRevision?: number }): Promise<Config>;
+
+  deleteConfig(key: string, options?: Scope & { expectedRevision?: number }): Promise<void>;
+
+  /** 监听配置，先通知当前内容，之后每次变化通知一次，删除或不存在时传入 null。 */
+  watchConfig(key: string, handler: (config: Config | null) => void | Promise<void>, options?: WatchOptions): Subscription;
+
+  /** 注册实例并在后台续约。进程崩溃后马上重启时，最多等待 takeoverTimeoutMs，直到旧租约过期，默认 60 秒。 */
+  register(options: Scope & {
+    service: string;
+    ip: string;
+    port: number;
+    zone?: string;
+    weight?: number;
+    metadata?: Record<string, string>;
+    takeoverTimeoutMs?: number;
+    /** 地址被其他进程占用、权限失效等原因使续约停止时调用。 */
+    onError?: (error: Error) => void;
+  }): Promise<Registration>;
+
+  discover(service: string, options?: ServiceOptions): Promise<Instance[]>;
+
+  /**
+   * 监听实例列表，每次变化都通知完整列表。断线期间保持原来的列表，
+   * 重新连接后，原有实例在 reconnectGraceMs 内没有重新出现才移除，默认 10 秒。
+   */
+  watchService(service: string, handler: (instances: Instance[]) => void | Promise<void>,
+    options?: ServiceOptions & WatchOptions & { reconnectGraceMs?: number }): Subscription;
+
+  /** 按权重随机选择一个实例，没有可选的实例时返回 null。 */
+  static pick(instances: Instance[]): Instance | null;
+}

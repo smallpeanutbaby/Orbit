@@ -1,0 +1,305 @@
+"""Python、Node.js、Go 和 Java SDK 的共用验收测试。
+
+各语言的驱动程序执行相同的命令，由这里核对结果。先构建服务端 Release，再运行：
+python3 tests/sdks.py [python] [node] [go] [java]
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+from cluster import ADMIN, READER, RUN, WRITER, Node, eventually
+from orbit_http import CONFIGS, INSTANCES
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SDK = ROOT / "sdk"
+BUILD = tempfile.TemporaryDirectory()
+DRIVERS = {
+    "python": [sys.executable, "-B", str(SDK / "python/tests/driver.py")],
+    "node": ["node", str(SDK / "node/test/driver.mjs")],
+    "go": [str(Path(BUILD.name) / "driver")],
+    "java": ["java", "-cp", os.pathsep.join(str(SDK / "java/target" / part) for part in ("classes", "test-classes", "lib/*")),
+             "io.github.smallpeanutbaby.orbit.Driver"],
+}
+BUILDS = {
+    "go": (["go", "build", "-o", str(Path(BUILD.name) / "driver"), "./internal/driver"], SDK / "go"),
+    "java": (["mvn", "-q", "-B", "test-compile", "dependency:copy-dependencies", "-DoutputDirectory=target/lib"], SDK / "java"),
+}
+
+
+class Driver:
+    """一个 SDK 进程。命令按编号对应结果，通知按订阅名称分别保存。"""
+
+    def __init__(self, language, **options):
+        self.proc = subprocess.Popen(DRIVERS[language], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self.lock = threading.Condition()
+        self.results, self.events, self.number = {}, [], 0
+        self.proc.stdin.write(json.dumps(options) + "\n")
+        self.proc.stdin.flush()
+        threading.Thread(target=self._read, daemon=True).start()
+        self.wait(lambda: any(row.get("event") == "ready" for row in self.events), "驱动程序没有启动", 20)
+
+    def _read(self):
+        for line in self.proc.stdout:
+            row = json.loads(line)
+            with self.lock:
+                if "id" in row:
+                    self.results[row["id"]] = row
+                else:
+                    self.events.append(row)
+                self.lock.notify_all()
+
+    def wait(self, check, message, timeout=15):
+        with self.lock:
+            if not self.lock.wait_for(check, timeout):
+                raise AssertionError(f"{message}，已收到 {self.events[-6:]}")
+
+    def call(self, op, name=None, **fields):
+        self.number += 1
+        number = self.number
+        self.proc.stdin.write(json.dumps(dict(fields, id=number, op=op, name=name)) + "\n")
+        self.proc.stdin.flush()
+        self.wait(lambda: number in self.results, f"{op} 没有返回", 30)
+        row = self.results.pop(number)
+        return row["error"] if row.get("error") else row.get("result")
+
+    def seen(self, name):
+        return [row.get("value", row) for row in self.events if row.get("name") == name]
+
+    def until(self, name, check, message, timeout=15):
+        """等到最近一次通知满足条件，返回该通知。"""
+        def last():
+            rows = self.seen(name)
+            return bool(rows) and check(rows[-1])
+        self.wait(last, message, timeout)
+        return self.seen(name)[-1]
+
+    def stop(self, crash=False):
+        if crash:
+            self.proc.kill()
+        self.proc.stdin.close()
+        self.proc.wait(timeout=20)
+        self.proc.stdout.close()
+
+
+class Stub:
+    """返回固定配置的节点，模拟连不上数据库时用副本响应。"""
+
+    def __init__(self, content, captured=None, status=200):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if "/stream" in self.path or status != 200:
+                    self.send_error(503)
+                    return
+                body = content and json.dumps(dict(namespaceId="n", group="g", key="k", format="text", content=content,
+                                       revision=3, modifiedAt=1)).encode()
+                self.send_response(200)
+                if body is None:
+                    body = b"<html>login</html>"
+                if captured:
+                    self.send_header("X-Orbit-Captured-At", str(captured))
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def unused_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class SdkTests(unittest.TestCase):
+    language = None
+
+    def setUp(self):
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        cluster = "sdks-" + secrets.token_hex(8)
+        self.nodes = [Node(data.name, cluster, name) for name in ("first", "second")]
+        for node in self.nodes:
+            self.addCleanup(node.stop)
+            node.start()
+        self.scope = dict(namespaceId="orders-" + RUN, group="shop")
+
+    def driver(self, nodes=None, **options):
+        fields = dict(nodes=nodes or [node.base for node in self.nodes], token=WRITER,
+                      namespace=self.scope["namespaceId"], group=self.scope["group"])
+        driver = Driver(self.language, **dict(fields, **options))
+        self.addCleanup(lambda: driver.proc.poll() is None and driver.stop(crash=True))
+        return driver
+
+    def test_configs(self):
+        """读写、错误码、变更通知、灰度标签，以及令牌无效时结束订阅。"""
+        sdk = self.driver(labels=dict(region="hz", env="test"), clientId="client-1")
+        self.assertEqual(sdk.call("get", key="missing"), dict(status=404, code="config_not_found"))
+        sdk.call("watch", "color", key="主题 & 颜色")
+        sdk.until("color", lambda value: value is None, "不存在的配置没有通知")
+        text = "颜色: 蓝\n备注: a+b=c%20 \"引号\" 😀\n"
+        first = sdk.call("put", key="主题 & 颜色", content=text, format="yaml", expected=0)
+        self.assertEqual((first["content"], first["format"], first["copied"]), (text, "yaml", False))
+        self.assertEqual(sdk.call("get", key="主题 & 颜色"), first)
+        self.assertEqual(sdk.until("color", lambda value: value, "没有收到新配置"), first)
+        self.assertEqual(sdk.call("put", key="主题 & 颜色", content="x", expected=0), dict(status=409, code="config_changed"))
+
+        # 指定 region=hz 的客户端读到候选版本，其他客户端仍读正式版本。
+        other = self.driver(labels=dict(region="sh"))
+        other.call("watch", "color", key="主题 & 颜色")
+        other.until("color", lambda value: value, "没有收到正式版本")
+        key = dict(self.scope, key="主题 & 颜色")
+        release = self.nodes[0].call("POST", CONFIGS + "/releases", dict(key, format="yaml", content="颜色: 绿",
+                                     expectedRevision=first["revision"], targets=dict(labels=dict(region=["hz"]))), token=WRITER)
+        self.nodes[0].call("POST", f"{CONFIGS}/releases/{release['id']}/approve?namespaceId={self.scope['namespaceId']}", token=ADMIN)
+        sdk.until("color", lambda value: value and value["content"] == "颜色: 绿", "指定标签的客户端没有收到灰度版本")
+        self.assertEqual(other.call("get", key="主题 & 颜色"), first)
+        self.assertEqual(other.seen("color"), [first])
+
+        sdk.call("close", "color")
+        count = len(sdk.seen("color"))
+        self.nodes[1].call("POST", f"{CONFIGS}/releases/{release['id']}/cancel?namespaceId={self.scope['namespaceId']}", token=ADMIN)
+        other.call("delete", key="主题 & 颜色")
+        other.until("color", lambda value: value is None, "删除后没有通知")
+        self.assertEqual(len(sdk.seen("color")), count)
+
+        denied = self.driver(token="wrong-" + secrets.token_hex(16))
+        self.assertEqual(denied.call("get", key="color")["status"], 401)
+        denied.call("watch", "color", key="color")
+        self.assertEqual(denied.until("color", lambda row: row, "令牌无效没有报告")["status"], 401)
+
+    def test_registration(self):
+        """续约、管理员修改设置、被移除后重新注册、崩溃后重启、地址被占用和注销。"""
+        sdk, watcher = self.driver(), self.driver(token=READER)
+        watcher.call("follow", "orders", service="orders")
+        watcher.until("orders", lambda items: items == [], "没有收到空列表")
+        host = dict(self.scope, service="orders", zone="east", ip="10.0.0.1", port=8080)
+        sdk.call("register", "main", service="orders", ip="10.0.0.1", port=8080, zone="east", weight=2, metadata={"版本": "1"})
+        items = watcher.until("orders", lambda items: items, "没有发现新实例")
+        self.assertEqual(items, [dict(address="10.0.0.1:8080", zone="east", weight=2, healthy=True)])
+        self.assertEqual(watcher.call("discover", service="orders"), items)
+        self.assertEqual(watcher.call("discover", service="orders", zones=["west"]), [])
+        # 超过租期后仍然健康，说明心跳正常。
+        time.sleep(5)
+        self.assertEqual(watcher.call("discover", service="orders"), items)
+
+        self.nodes[0].call("PATCH", INSTANCES, dict(host, weight=7), token=ADMIN)
+        watcher.until("orders", lambda items: items and items[0]["weight"] == 7, "没有收到新权重")
+        time.sleep(5)
+        self.assertEqual(watcher.call("discover", service="orders")[0]["weight"], 7)
+        self.nodes[0].call("DELETE", INSTANCES, host, token=ADMIN, status=204)
+        eventually(lambda: watcher.call("discover", service="orders"), "被移除的实例没有重新注册")
+
+        # 其他进程不能占用同一地址，也不影响原来的注册。
+        rival = self.driver()
+        self.assertEqual(rival.call("register", "main", service="orders", ip="10.0.0.1", port=8080, zone="east"),
+                         dict(status=409, code="instance_exists"))
+        self.assertEqual(rival.call("register", "ipv6", service="orders", ip="fd00::1", port=9090), None)
+        eventually(lambda: len(watcher.call("discover", service="orders")) == 2, "没有发现第二个实例")
+        rival.stop(crash=True)
+        restarted = self.driver()
+        restarted.call("register", "ipv6", service="orders", ip="fd00::1", port=9090, weight=9, takeover=20)
+        items = watcher.until("orders", lambda items: any(item["weight"] == 9 for item in items), "崩溃后没有重新注册")
+        self.assertIn("[fd00::1]:9090", [item["address"] for item in items])
+        picks = watcher.call("pick", service="orders", times=1000)
+        self.assertEqual(set(picks), {"10.0.0.1:8080", "[fd00::1]:9090"})
+        # 重新注册后权重回到 2，另一个为 9，期望占比 82%。下限留出随机抽样的波动。
+        self.assertGreater(picks["[fd00::1]:9090"], 720)
+        self.assertLess(picks["[fd00::1]:9090"], 910)
+
+        sdk.call("close", "main")
+        restarted.call("close", "ipv6")
+        watcher.until("orders", lambda items: items == [], "注销后仍在列表中")
+        self.assertEqual([row for row in sdk.events if row.get("event") == "error"], [])
+
+    def test_failover(self):
+        """节点停机时切换。全部停机时保留实例列表，恢复后继续续约和通知。"""
+        self.nodes[0].call("PUT", CONFIGS, dict(self.scope, key="color", content="blue"))
+        urls = [node.base for node in self.nodes]
+        sdk = self.driver(nodes=[f"http://127.0.0.1:{unused_port()}", *urls])
+        sdk.call("watch", "color", key="color")
+        sdk.call("follow", "orders", service="orders", grace=20)
+        sdk.call("register", "main", service="orders", ip="10.0.0.1", port=8080)
+        sdk.until("color", lambda value: value and value["content"] == "blue", "没有收到配置")
+        sdk.until("orders", lambda items: len(items) == 1, "没有发现实例")
+        self.nodes[0].stop(crash=True)
+        self.assertEqual(sdk.call("get", key="color")["content"], "blue")
+        self.nodes[1].call("PUT", CONFIGS, dict(self.scope, key="color", content="green"))
+        sdk.until("color", lambda value: value["content"] == "green", "切换节点后没有收到变化")
+        self.nodes[1].stop(crash=True)
+        self.assertEqual(sdk.call("get", key="color")["status"], 0)
+        time.sleep(5)
+        for node, url in zip(self.nodes, urls):
+            node.start(url=url)
+        self.nodes[0].call("PUT", CONFIGS, dict(self.scope, key="color", content="red"))
+        sdk.until("color", lambda value: value["content"] == "red", "恢复后没有收到变化", 25)
+        eventually(lambda: self.nodes[1].get("/api/v1/services/instances", dict(self.scope, service="orders", availableOnly="true"))["items"],
+                   "恢复后实例没有重新注册", 20)
+        # 停机期间租约已经过期，但客户端看到的列表不能变空。
+        counts = [len(items) for items in sdk.seen("orders")]
+        self.assertNotIn(0, counts[counts.index(1):])
+
+    def test_copies(self):
+        """只有部分节点连不上数据库时使用当前内容，全部连不上时使用最新的副本。"""
+        old, new, live, down, portal = Stub("old", 1000), Stub("new", 2000), Stub("live"), Stub("down", status=503), Stub(None)
+        for stub in (old, new, live, down, portal):
+            self.addCleanup(stub.stop)
+        self.assertEqual(self.driver([old.url, down.url, live.url]).call("get", key="k")["content"], "live")
+        value = self.driver([old.url, new.url, down.url]).call("get", key="k")
+        self.assertEqual((value["content"], value["copied"]), ("new", True))
+        self.assertEqual(self.driver([down.url]).call("get", key="k")["status"], 503)
+        # 代理用 200 返回网页时，不能当作配置内容。
+        self.assertEqual(self.driver([portal.url, live.url]).call("get", key="k")["content"], "live")
+        self.assertEqual(self.driver([portal.url]).call("get", key="k")["status"], 0)
+        starting = self.driver([old.url])
+        starting.call("watch", "k", key="k")
+        self.assertEqual(starting.until("k", lambda value: value, "启动时没有使用副本")["content"], "old")
+
+
+def suite(language):
+    case = type(language.capitalize() + "Tests", (SdkTests,), dict(language=language))
+    return unittest.defaultTestLoader.loadTestsFromTestCase(case)
+
+
+if __name__ == "__main__":
+    chosen = [name for name in sys.argv[1:]] or [name for name in DRIVERS if (SDK / name).is_dir()]
+    for name in chosen:
+        if name in BUILDS:
+            command, folder = BUILDS[name]
+            subprocess.run(command, cwd=folder, check=True)
+    # 每个用例独占一个集群和数据目录，可以同时运行。先运行耗时较长的注册和切换。
+    tests = sorted((test for name in chosen for test in suite(name)), key=lambda test: test._testMethodName, reverse=True)
+
+    def run(test):
+        result = unittest.TestResult()
+        started = time.monotonic()
+        test.run(result)
+        problems = result.failures + result.errors
+        print(f"{'失败' if problems else '通过'} {type(test).__name__}.{test._testMethodName} {time.monotonic() - started:.1f} 秒", flush=True)
+        return [f"{type(test).__name__}.{test._testMethodName}\n{text}" for _, text in problems]
+
+    with ThreadPoolExecutor(int(os.environ.get("ORBIT_TEST_JOBS", "4"))) as pool:
+        problems = [text for rows in pool.map(run, tests) for text in rows]
+    print("\n".join(problems) or f"OK，{len(tests)} 个用例")
+    BUILD.cleanup()
+    sys.exit(bool(problems))

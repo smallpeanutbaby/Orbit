@@ -1,0 +1,112 @@
+"""后台订阅。断线后自动重连，期间保持最后收到的内容不变。"""
+
+import logging
+import random
+import threading
+import time
+from typing import Callable, Optional
+
+from .models import OrbitError
+
+log = logging.getLogger("orbit_client")
+
+
+class Subscription:
+    """一个后台订阅。error 不为空表示订阅因权限等原因结束，不会再收到变化。"""
+
+    def __init__(self, transport, path: str, query: dict, receive: Callable[[str, dict], None],
+                 disconnected: Callable[[], None], on_error: Optional[Callable[[Exception], None]]):
+        self.error: Optional[Exception] = None
+        self._transport, self._path, self._query = transport, path, query
+        self._receive, self._disconnected, self._on_error = receive, disconnected, on_error
+        self._stop = threading.Event()
+
+    def start(self) -> "Subscription":
+        """通知中会用到订阅对象，建立完成后才能启动线程。"""
+        threading.Thread(target=self._run, name="orbit-watch", daemon=True).start()
+        return self
+
+    def close(self) -> None:
+        """停止订阅。返回后不再开始新的回调，连接在下一次收到数据时关闭。"""
+        self._stop.set()
+
+    @property
+    def closed(self) -> bool:
+        return self._stop.is_set()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def notify(self, handler: Callable, value) -> None:
+        """回调中的异常只影响这一次通知，订阅继续。"""
+        if self.closed:
+            return
+        try:
+            handler(value)
+        except Exception as error:  # noqa: BLE001 回调由应用提供
+            self.report(error)
+
+    def report(self, error: Exception) -> None:
+        if self._on_error:
+            self._on_error(error)
+        else:
+            log.error("Orbit 订阅出错：%s", error, exc_info=error)
+
+    def _run(self) -> None:
+        delay = 0.25
+        while not self.closed:
+            try:
+                for name, data in self._transport.events(self._path, self._query):
+                    if self.closed:
+                        return
+                    self._receive(name, data)
+                    delay = 0.25
+            except Exception as error:  # noqa: BLE001 后台线程不能无声退出
+                if self.closed:
+                    return
+                if not (isinstance(error, OrbitError) and error.retryable):
+                    self.error = error
+                    self._stop.set()
+                    self.report(error)
+                    return
+                self._transport.prefer_next()
+                self._disconnected()
+            self._stop.wait(delay + random.uniform(0, delay / 3))
+            delay = min(5.0, delay * 2)
+
+
+class ServiceView:
+    """把事件流转换为可以持续用于转发的实例列表。"""
+
+    def __init__(self, deliver: Callable, grace: float):
+        self._deliver, self._grace = deliver, grace
+        self._shown = None
+        self._live, self._retained = [], []
+        self._lost = False
+        self._deadline = 0.0
+
+    def lose(self) -> None:
+        self._lost = self._shown is not None
+
+    def receive(self, live: list) -> None:
+        if self._lost:
+            # 注册中心停机期间无法续约，恢复后的第一份列表会缺少仍在运行、尚未重新注册的实例。
+            self._lost = False
+            self._retained = list(self._shown)
+            self._deadline = time.monotonic() + self._grace
+        self._live = live
+        known = {(i.zone, i.ip, i.port) for i in live}
+        self._retained = [i for i in self._retained if (i.zone, i.ip, i.port) not in known]
+        self.settle()
+
+    def settle(self) -> None:
+        """宽限期内没有重新出现的实例确实已经下线。每次收到事件时检查，包括 ping。"""
+        if self._retained and time.monotonic() >= self._deadline:
+            self._retained = []
+        current = self._live + self._retained
+        if current != self._shown:
+            self._shown = current
+            self._deliver(list(current))
