@@ -111,4 +111,4 @@ Tests require Python 3.10+, Node.js 22+, and the .NET 10 SDK. The [test matrix](
 | --- | --- | --- |
 | [Registration and publishing](docs/quickstart.en.md) | [Server settings](docs/settings.en.md) | [Architecture and request flow](docs/architecture.en.md) |
 | [IConfiguration and DI](docs/hosting.en.md) · [C# client](docs/client.en.md) | [Monitoring and alerts](docs/operations.en.md) | [Upgrade checklist](docs/upgrade.en.md) |
-| [HTTP examples](docs/api.en.md) | [Performance results](docs/performance.en.md) | [Engineering review](docs/review.en.md) · [Contributing](CONTRIBUTING.en.md) |
+| [HTTP examples](docs/api.en.md) · [Error codes](docs/errors.en.md) | [Performance results](docs/performance.en.md) | [Engineering review](docs/review.en.md) · [Contributing](CONTRIBUTING.en.md) |

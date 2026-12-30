@@ -20,9 +20,9 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
             // 主机相同而只有协议降级，通常是 HTTPS 代理尚未登记。仍然拒绝，但指出需要修改的设置。
             if (origin.Scheme == Uri.UriSchemeHttps && target.Scheme == Uri.UriSchemeHttp &&
                 origin.IdnHost.Equals(target.IdnHost, StringComparison.OrdinalIgnoreCase))
-                throw new ApiError(403, "浏览器使用 HTTPS，但服务端收到的是 HTTP。请在服务端设置 Orbit__TrustedProxies，并让代理传递 X-Forwarded-Proto。");
+                throw new ApiError(ApiErrorCode.ProxyNotTrusted, "浏览器使用 HTTPS，但服务端收到的是 HTTP。请在服务端设置 Orbit__TrustedProxies，并让代理传递 X-Forwarded-Proto。");
         }
-        throw new ApiError(403, "不接受跨站请求。");
+        throw new ApiError(ApiErrorCode.CrossSiteRequest, "不接受跨站请求。");
     }
 
     /// <summary>按实际请求来源判断本机与同源约束。未发送响应头时才可改写错误结果。</summary>
@@ -45,10 +45,10 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
             if (!settings.AllowRemote && (remote is null || !IPAddress.IsLoopback(remote) ||
                 (!host.Equals("localhost", StringComparison.OrdinalIgnoreCase) &&
                  !(IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address)))))
-                throw new ApiError(403, "仅允许本机访问。");
+                throw new ApiError(ApiErrorCode.LocalAccessOnly, "仅允许本机访问。");
             if (req.Headers.TryGetValue("Origin", out var origin)) CheckOrigin(origin.ToString(), req);
             if (req.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site")
-                throw new ApiError(403, "请直接打开控制台。");
+                throw new ApiError(ApiErrorCode.CrossSiteRequest, "请直接打开控制台。");
             await next(context);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested ||
@@ -59,23 +59,23 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
         catch (Exception error) when (!res.HasStarted)
         {
             // 区分业务冲突、输入错误和存储暂时不可用，客户端据此决定是否重新读取或稍后重试。
-            var (status, message) = error switch
+            var (status, code, message) = error switch
             {
-                ApiError ex => (ex.Status, ex.Message),
+                ApiError ex => (ex.Code.Status, ex.Code.Name, ex.Message),
                 Fault f => (f.Kind switch
                 {
                     Failure.Conflict => 409, Failure.Missing => 404,
                     Failure.TooLarge => 413, Failure.Unavailable => 503, _ => 400
-                }, f.Message),
-                BadHttpRequestException ex => (ex.StatusCode, "请求格式或大小不符合要求。"),
-                JsonException => (400, "JSON 格式不正确。"),
-                DbException => (503, "数据存储暂不可用，请稍后重试。"),
-                _ => (500, "内部错误，请检查服务端日志。")
+                }, f.Code.Name, f.Message),
+                BadHttpRequestException ex => (ex.StatusCode, ApiErrorCode.ForStatus(ex.StatusCode), "请求格式或大小不符合要求。"),
+                JsonException => (400, ErrorCode.InvalidRequest.Name, "JSON 格式不正确。"),
+                DbException => (503, ApiErrorCode.StorageUnavailable.Name, "数据存储暂不可用，请稍后重试。"),
+                _ => (500, ApiErrorCode.InternalError.Name, "内部错误，请检查服务端日志。")
             };
             if (status >= 500)
                 log.LogError("请求 {RequestId} {Path} 失败，类型 {Type}，位置 {Stack}",
                     trace, req.Path, error.GetType().Name, error.StackTrace);
-            await Results.Problem(detail: message, statusCode: status).ExecuteAsync(context);
+            await ApiProblem.Write(context, status, code, message);
         }
         finally
         {

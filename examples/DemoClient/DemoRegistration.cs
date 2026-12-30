@@ -1,4 +1,3 @@
-using System.Net;
 using Orbit.Client;
 using Orbit.Client.Services;
 
@@ -59,7 +58,7 @@ internal sealed class DemoRegistration(OrbitClient client, string namespaceId)
             await client.Services.UnregisterAsync(_key, expectedState: _state);
             Console.WriteLine("已注销临时实例");
         }
-        catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+        catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.InstanceChanged)
         {
             Console.WriteLine("演示实例状态已变更，跳过注销。");
         }

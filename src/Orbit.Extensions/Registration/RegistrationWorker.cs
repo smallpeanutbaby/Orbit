@@ -57,8 +57,9 @@ internal sealed class RegistrationWorker(OrbitClient client, IReadOnlyList<Uri> 
             catch (Exception ex)
             {
                 // 权限错误或地址仍被占用时稍后重试。响应详情不写入日志。
-                logger.LogWarning("服务 {Service} 的注册中断，错误类型 {Error}，状态码 {Status}",
-                    key.Service, ex.GetType().Name, (int?)(ex as HttpRequestException)?.StatusCode);
+                logger.LogWarning("服务 {Service} 的注册中断，错误类型 {Error}，状态码 {Status}，错误码 {Code}",
+                    key.Service, ex.GetType().Name, (int?)(ex as HttpRequestException)?.StatusCode,
+                    (ex as OrbitException)?.Code);
             }
             await Task.Delay(RetryDelay, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }

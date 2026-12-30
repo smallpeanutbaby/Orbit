@@ -35,7 +35,7 @@ public sealed record Account(string Username, string Kind, bool Enabled, IReadOn
     /// <summary>轮换或撤销当前凭据，同时终止所有已有会话。</summary>
     public Account ChangeCredential(bool issue)
     {
-        if (issue && !Enabled) throw Fault.Conflict("请先启用账号，再轮换凭据。");
+        if (issue && !Enabled) throw new Fault(ErrorCode.AccountDisabled, "请先启用账号，再轮换凭据。");
         return this with { HasCredential = issue, Version = NewVersion() };
     }
 

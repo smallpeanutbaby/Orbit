@@ -14,7 +14,8 @@ public sealed class ReleaseService(IOrbitStore store)
 
     /// <summary>从目标命名空间读取单个提案的原始内容。</summary>
     public Task<ConfigRelease> Get(UserScope scope, string ns, long id, CancellationToken ct) =>
-        store.Read(scope.ClusterId, async db => await db.Releases.Find(ns, id) ?? throw Fault.Missing("申请不存在。"), ct);
+        store.Read(scope.ClusterId, async db =>
+            await db.Releases.Find(ns, id) ?? throw new Fault(ErrorCode.ReleaseNotFound, "申请不存在。"), ct);
 
     /// <summary>提交仅保存候选，不改变稳定版或通知监听方。</summary>
     public Task<ConfigRelease> Submit(UserScope scope, Change change, int percentage, CancellationToken ct) =>
@@ -35,7 +36,7 @@ public sealed class ReleaseService(IOrbitStore store)
     public Task<ConfigRelease> Decide(UserScope scope, string ns, long id, string action, CancellationToken ct) =>
         store.Write(scope.ClusterId, ns, async db =>
         {
-            var existing = await db.Releases.Find(ns, id) ?? throw Fault.Missing("申请不存在。");
+            var existing = await db.Releases.Find(ns, id) ?? throw new Fault(ErrorCode.ReleaseNotFound, "申请不存在。");
             var decided = existing.Decide(action, scope.Actor, db.Now);
             var change = decided.Change;
             if (action is "approve" or "promote")
@@ -46,7 +47,7 @@ public sealed class ReleaseService(IOrbitStore store)
                 else
                 {
                     var current = await db.Config(change.Key);
-                    if (!change.ShouldApply(current)) throw Fault.Conflict("配置没有变化。");
+                    if (!change.ShouldApply(current)) throw new Fault(ErrorCode.ConfigUnchanged, "配置没有变化。");
                     (await db.Quota(ns))?.Replace(current?.Content, change.Content);
                 }
             }

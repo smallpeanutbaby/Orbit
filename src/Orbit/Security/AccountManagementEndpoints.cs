@@ -12,7 +12,7 @@ internal static class AccountManagementEndpoints
         accounts.AddEndpointFilter(async (context, next) =>
         {
             if (!context.HttpContext.RequestServices.GetRequiredService<ServerOptions>().Access.Enabled)
-                throw new ApiError(403, "账号管理需要启用管理员认证。");
+                throw new ApiError(ApiErrorCode.AdminRequired, "账号管理需要启用管理员认证。");
             return await next(context);
         });
         accounts.MapGet("", List);

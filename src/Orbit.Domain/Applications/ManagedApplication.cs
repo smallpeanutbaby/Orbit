@@ -59,12 +59,12 @@ public sealed record ManagedApplication(string NamespaceId, string Code, string 
         var known = applications.Where(a => a.NamespaceId == NamespaceId && a.Code != Code).ToArray();
         var codes = known.Select(a => a.Code).ToHashSet(StringComparer.Ordinal);
         if (DependsOn.Any(code => !codes.Contains(code)))
-            throw Fault.Conflict("依赖的应用不在当前命名空间，请先创建或刷新。");
+            throw new Fault(ErrorCode.ApplicationDependencyMissing, "依赖的应用不在当前命名空间，请先创建或刷新。");
         var desired = Services.ToHashSet();
         if (desired.Count == 0) return;
         foreach (var other in known)
             if (other.Services.Any(desired.Contains))
-                throw Fault.Conflict($"服务已归属应用 {other.Code}，请先解除原有关联。");
+                throw new Fault(ErrorCode.ApplicationServiceTaken, $"服务已归属应用 {other.Code}，请先解除原有关联。");
     }
 
     private static void CheckText(string? value, string field, int max, bool optional = false)

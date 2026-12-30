@@ -59,7 +59,7 @@ async Task ReloadAsync()
         var current = await orbit.Configs.ReadAsync(key, ct);
         Console.WriteLine($"修订号 {current.Value.Revision}，离线数据 {current.IsStale}");
     }
-    catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+    catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
     {
         Console.WriteLine("配置不存在，应用预设的缺省策略。");
     }

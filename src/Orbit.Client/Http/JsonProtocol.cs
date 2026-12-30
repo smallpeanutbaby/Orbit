@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Orbit.Client.Http;
 
-/// <summary>统一 JSON 字段命名、必填字段检查与错误详情读取。</summary>
+/// <summary>统一 JSON 字段命名、必填字段检查与错误响应读取。</summary>
 internal static class JsonProtocol
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
@@ -21,16 +21,22 @@ internal static class JsonProtocol
         JsonSerializer.Deserialize<T>(bytes, Options) ?? throw new JsonException("服务端返回了空对象。");
 
     // 代理可能返回纯文本或 HTML。解析失败时仍应保留原始状态码，供重试策略判断。
-    internal static string? ErrorDetail(byte[] bytes)
+    internal static (string? Code, string? Detail) DecodeError(byte[] bytes)
     {
-        if (bytes.Length == 0) return null;
+        if (bytes.Length == 0) return default;
         try
         {
             using var document = JsonDocument.Parse(bytes);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("detail", out var detail) &&
-                detail.ValueKind == JsonValueKind.String ? detail.GetString() : null;
+            var problem = document.RootElement;
+            if (problem.ValueKind != JsonValueKind.Object) return default;
+            var code = Text(problem, "code");
+            // 错误码会写入异常消息和日志，只接受约定的格式，不带出其他系统返回的任意内容。
+            var valid = code is { Length: > 0 and <= 64 } && code.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_');
+            return (valid ? code : null, Text(problem, "detail"));
         }
-        catch (JsonException) { return null; }
+        catch (JsonException) { return default; }
     }
+
+    private static string? Text(JsonElement problem, string name) =>
+        problem.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }

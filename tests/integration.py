@@ -12,7 +12,7 @@ from urllib.error import URLError
 from urllib.request import build_opener, ProxyHandler
 
 from orbit_http import (
-    CONFIGS, DISCOVERY, HEARTBEAT, HISTORY, INSTANCES, OVERVIEW, SERVICES, WATCH,
+    API, CONFIGS, DISCOVERY, HEARTBEAT, HISTORY, INSTANCES, OVERVIEW, SERVICES, SESSION, WATCH,
     request,
 )
 
@@ -86,8 +86,8 @@ class ApiTests(unittest.TestCase):
     def test_registry(self):
         service = dict(namespaceId="dev", group="shop", service="orders")
         key = dict(service, ip="127.0.0.1", port=8081, zone="east")
-        self.call("POST", INSTANCES, dict(key, port=0), status=400)
-        self.call("PATCH", INSTANCES, dict(key, weight=2), status=404)
+        self.call("POST", INSTANCES, dict(key, port=0), status=400, code="invalid_request")
+        self.call("PATCH", INSTANCES, dict(key, weight=2), status=404, code="instance_not_found")
         created = self.call("POST", INSTANCES, dict(key, ephemeral=False), status=201)
         self.assertEqual({field: created[field] for field in key}, key)
         self.assertFalse(created["ephemeral"])
@@ -105,7 +105,7 @@ class ApiTests(unittest.TestCase):
         page = dict(namespaceId="dev", group="shop", page=1, pageSize=10)
         self.assertEqual(self.call("GET", SERVICES, page), {"total": 1, "items": ["orders"]})
         self.assertEqual(self.call("GET", SERVICES, dict(page, page=2)), {"total": 1, "items": []})
-        self.call("GET", SERVICES, dict(page, pageSize=1001), status=400)
+        self.call("GET", SERVICES, dict(page, pageSize=1001), status=400, code="invalid_request")
         self.call("DELETE", INSTANCES, key, status=204)
         self.call("GET", INSTANCES, key, status=404)
         self.assertEqual(self.hosts(**service), [])
@@ -113,8 +113,8 @@ class ApiTests(unittest.TestCase):
     # 验证请求类型、JSON 结构和基础字段，失败的请求不能留下业务数据。
     def test_json_validation(self):
         key = dict(service="validate", ip="127.0.0.1", port=8010)
-        self.call("POST", INSTANCES, raw=b"{", status=400)
-        self.call("POST", INSTANCES, key, headers={"Content-Type": "text/plain"}, status=415)
+        self.call("POST", INSTANCES, raw=b"{", status=400, code="invalid_request")
+        self.call("POST", INSTANCES, key, headers={"Content-Type": "text/plain"}, status=415, code="unsupported_media_type")
         for bad in (dict(service="测" * 201), dict(weight=-1), dict(weight=10001),
                     dict(metadata={"invalid": 12}), dict(metadata=["a"])):
             with self.subTest(field=next(iter(bad))):
@@ -126,15 +126,22 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.call("GET", INSTANCES, key)["metadata"], accepted)
         self.call("DELETE", INSTANCES, key, status=204)
         # 5500 个汉字本身已超过 16 KiB。拒绝请求后，实例和配置都不应存在。
-        self.call("POST", INSTANCES, dict(key, metadata={"标签": "测" * 5500}), status=413)
-        self.call("PUT", CONFIGS, dict(key="oversize", content="测" * 88000), status=413)
-        self.call("GET", CONFIGS, {"key": "oversize"}, status=404)
+        self.call("POST", INSTANCES, dict(key, metadata={"标签": "测" * 5500}), status=413, code="metadata_too_large")
+        self.call("PUT", CONFIGS, dict(key="oversize", content="测" * 88000), status=413, code="config_too_large")
+        self.call("GET", CONFIGS, {"key": "oversize"}, status=404, code="config_not_found")
+        self.call("PUT", CONFIGS, dict(key="broken", content="{", format="json"), status=400, code="config_content_invalid")
+        # 路由未匹配和框架拒绝的请求也使用同一错误格式。
+        self.call("GET", API + "/unknown", status=404, code="endpoint_not_found")
+        self.call("PATCH", CONFIGS, dict(key="oversize"), status=405, code="method_not_allowed")
+        self.call("GET", CONFIGS, {"key": "oversize"}, headers={"Origin": "https://evil.example.com"},
+                  status=403, code="cross_site_request")
+        self.call("POST", SESSION, dict(username="admin", password="x"), status=400, code="authentication_disabled")
         self.assertEqual(self.hosts(service=key["service"]), [])
 
     # 等待可观察状态变化，不依赖固定的清理任务触发时间。
     def test_heartbeat_recovery_and_expiry(self):
         key = dict(service="worker", ip="127.0.0.1", port=8082)
-        self.call("POST", HEARTBEAT, key, status=404)
+        self.call("POST", HEARTBEAT, key, status=404, code="instance_not_found")
         created = self.call("POST", INSTANCES, key, status=201)
         self.assertTrue(created["ephemeral"])
         self.assertEqual((created["namespaceId"], created["group"], created["zone"]),
@@ -176,13 +183,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.call("GET", CONFIGS, key), current)
         self.call("GET", CONFIGS, dict(key, namespaceId="prod"), status=404)
         self.call("GET", CONFIGS, dict(key, group="other"), status=404)
-        self.call("PUT", CONFIGS, publish, status=409)
+        self.call("PUT", CONFIGS, publish, status=409, code="config_changed")
         self.assertEqual(self.call("GET", OVERVIEW, {"namespaceId": "dev"})["configs"],
                          [{k: v for k, v in current.items() if k != "content"}])
         edit = dict(publish, content=second, expectedRevision=current["revision"])
         latest = self.call("PUT", CONFIGS, edit)
-        self.call("PUT", CONFIGS, dict(edit, content="stale"), status=409)
-        self.call("DELETE", CONFIGS, dict(key, expectedRevision=current["revision"]), status=409)
+        self.call("PUT", CONFIGS, dict(edit, content="stale"), status=409, code="config_changed")
+        self.call("DELETE", CONFIGS, dict(key, expectedRevision=current["revision"]), status=409, code="config_changed")
         self.assertEqual(self.call("GET", CONFIGS, key)["content"], second)
         self.assertEqual(self.history(key), [latest, current])
         self.assertGreater(latest["revision"], current["revision"])
@@ -254,7 +261,7 @@ class ApiTests(unittest.TestCase):
     def test_edit_instance_and_filters(self):
         key = dict(service="billing", ip="::1", port=8800)
         self.call("POST", INSTANCES, dict(key, ephemeral=False), status=201)
-        self.call("POST", INSTANCES, key, status=409)
+        self.call("POST", INSTANCES, key, status=409, code="instance_exists")
         self.call("PATCH", INSTANCES, dict(key, enabled=False, weight=2.5))
         self.assertEqual(self.hosts(service="billing", availableOnly="true"), [])
         self.call("PATCH", INSTANCES, dict(key, enabled=True))

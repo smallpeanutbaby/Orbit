@@ -82,7 +82,7 @@ internal static class ConfigEndpoints
             client, "watch", watches.Select(w => StreamTarget.Config(w.Key)), stop.Token);
         var updates = await center.Listen(request.Scope(), watches, body.TimeoutMs, stop.Token, client.ClientId);
         if (!await new StreamAccess(request, p => watches.All(w => p.Allows(w.Key))).Allowed(stop.Token))
-            throw new ApiError(403, "监听授权已失效。");
+            throw new ApiError(ApiErrorCode.PermissionDenied, "监听授权已失效。");
         var changes = updates.Select(w => new
         {
             w.Key.NamespaceId, w.Key.Group, key = w.Key.Name, w.Revision, deleted = w.Revision == 0

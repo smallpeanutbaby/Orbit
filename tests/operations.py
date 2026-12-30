@@ -56,7 +56,7 @@ class Operations(unittest.TestCase):
         self.addCleanup(controlled.stop)
         controlled.start(Orbit__RequireApproval="true")
         self.node.call("PUT", CONFIGS, dict(key="protected", content="draft"),
-                       headers={"X-Orbit-Cluster": controlled.cluster}, status=409)
+                       headers={"X-Orbit-Cluster": controlled.cluster}, status=409, code="cluster_mismatch")
         controlled.get(CONFIGS, dict(key="protected"), status=404)
 
     def test_probe_alert_and_recovery(self):
@@ -87,13 +87,13 @@ class Operations(unittest.TestCase):
         other.start()
         path, target = API + "/nodes", {"nodeId": other.name}
         n.call("DELETE", path, target, token=READER, status=403)
-        n.call("DELETE", path, target, status=409)
+        n.call("DELETE", path, target, status=409, code="node_online")
         other.stop()
         # 已主动离群时立即通过。若进程直接退出，先等待数据库判定租约超时，避免重复删除改变冲突计数。
         eventually(lambda: not any(row["nodeId"] == other.name and row["online"]
                                    for row in n.get(API + "/overview")["nodes"]), "等待离线节点超时")
         n.call("DELETE", path, target, status=204)
-        n.call("DELETE", path, target, status=404)
+        n.call("DELETE", path, target, status=404, code="node_not_found")
         for i in range(4):
             n.call("PUT", CONFIGS, dict(key="count", content=str(i)))
         first = n.get(API + "/audit", dict(pageSize=2))

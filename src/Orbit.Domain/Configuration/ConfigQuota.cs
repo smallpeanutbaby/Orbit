@@ -13,8 +13,8 @@ public sealed record ConfigQuota(string NamespaceId, long MaxKeys, long MaxBytes
         if (MaxKeys is < 0 or > maximum || MaxBytes is < 0 or > maximum)
             throw Fault.Invalid("配额须为非负安全整数，0 表示不限。");
         if (UsedKeys < 0 || UsedBytes < 0) throw new InvalidDataException("配置用量异常，请核对配额。");
-        if (MaxKeys > 0 && UsedKeys > MaxKeys) throw Fault.Conflict("配置数量超过命名空间配额。");
-        if (MaxBytes > 0 && UsedBytes > MaxBytes) throw Fault.Conflict("配置正文总字节数超过命名空间配额。");
+        if (MaxKeys > 0 && UsedKeys > MaxKeys) throw new Fault(ErrorCode.QuotaExceeded, "配置数量超过命名空间配额。");
+        if (MaxBytes > 0 && UsedBytes > MaxBytes) throw new Fault(ErrorCode.QuotaExceeded, "配置正文总字节数超过命名空间配额。");
         return this;
     }
 

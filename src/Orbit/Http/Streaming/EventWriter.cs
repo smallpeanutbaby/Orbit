@@ -51,7 +51,7 @@ internal static class EventWriter
             }
             if (!allowed)
             {
-                if (!response.HasStarted) throw new ApiError(403, "订阅授权已失效。");
+                if (!response.HasStarted) throw new ApiError(ApiErrorCode.PermissionDenied, "订阅授权已失效。");
                 await Send(response, "event: denied\ndata: {}\n\n", ct);
                 return;
             }

@@ -68,7 +68,7 @@ internal sealed class EtcdGateway : IDisposable
         throw Unavailable();
     }
 
-    internal static Fault Unavailable() => new(Failure.Unavailable, "未取得多数派写入确认，请检查投票成员及主库身份。");
+    internal static Fault Unavailable() => new(ErrorCode.WriteNotConfirmed, "未取得多数派写入确认，请检查投票成员及主库身份。");
 
     public void Dispose() => _client.Dispose();
 }

@@ -48,7 +48,7 @@ internal static class InstanceEndpoints
         var key = body.Identity();
         request.Demand(key.Service, true);
         var interval = await registry.Renew(request.Scope(), key, ct, body.ExpectedState)
-            ?? throw Fault.Missing("实例已过期或不存在，请重新注册。");
+            ?? throw new Fault(ErrorCode.InstanceNotFound, "实例已过期或不存在，请重新注册。");
         return Results.Ok(new { intervalMs = interval });
     }
 }

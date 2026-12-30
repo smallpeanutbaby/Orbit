@@ -59,7 +59,7 @@ async Task ReloadAsync()
         var current = await orbit.Configs.ReadAsync(key, ct);
         Console.WriteLine($"Revision {current.Value.Revision}, stale: {current.IsStale}");
     }
-    catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+    catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
     {
         Console.WriteLine("Missing configuration. Applying the default policy.");
     }

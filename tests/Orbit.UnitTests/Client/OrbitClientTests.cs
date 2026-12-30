@@ -52,7 +52,7 @@ public sealed class OrbitClientTests
     {
         var handler = new RecordingHandler(_ => HttpStatusCode.Conflict)
         {
-            JsonBody = _ => """{"status":409,"detail":"配置已变更"}"""
+            JsonBody = _ => """{"status":409,"detail":"配置已变更","code":"config_changed"}"""
         };
         using var http = new HttpClient(handler);
         var client = new OrbitClient(http, [First]);
@@ -60,6 +60,25 @@ public sealed class OrbitClientTests
         Assert.Equal(HttpStatusCode.Conflict, error.StatusCode);
         Assert.Equal("配置已变更", error.Detail);
         Assert.DoesNotContain("配置已变更", error.Message);
+        Assert.Equal(OrbitErrorCodes.ConfigChanged, error.Code);
+        Assert.Contains("config_changed", error.Message);
+    }
+
+    /// <summary>旧版服务端和代理的响应没有错误码。格式不符的内容不能进入异常消息和日志。</summary>
+    [Theory]
+    [InlineData("""{"status":409,"detail":"冲突"}""")]
+    [InlineData("""{"code":409}""")]
+    [InlineData("""{"code":""}""")]
+    [InlineData("""{"code":"token=secret\nsecond line"}""")]
+    [InlineData("""["config_changed"]""")]
+    [InlineData("<html>Conflict</html>")]
+    public async Task IgnoresMissingOrMalformedCodes(string body)
+    {
+        using var http = new HttpClient(new RecordingHandler(_ => HttpStatusCode.Conflict) { JsonBody = _ => body });
+        var error = await Assert.ThrowsAsync<OrbitException>(() => new OrbitClient(http, [First]).GetAsync("/api/v1/overview"));
+        Assert.Null(error.Code);
+        Assert.Equal("Orbit HTTP 409", error.Message);
+        Assert.Equal(HttpStatusCode.Conflict, error.StatusCode);
     }
 
     /// <summary>重复地址不能增加尝试次数。全部失败时返回最后一个节点的异常。</summary>

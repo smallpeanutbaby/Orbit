@@ -14,7 +14,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
     public Task<ConfigVersion> Get(UserScope scope, ConfigKey key, CancellationToken cancel, string? clientId = null) =>
         store.Read(scope.ClusterId, async db =>
         {
-            var stable = await db.Config(key) ?? throw Fault.Missing("配置不存在。");
+            var stable = await db.Config(key) ?? throw new Fault(ErrorCode.ConfigNotFound, "配置不存在。");
             if (clientId is null) return stable;
             var canary = (await db.Releases.Canaries([key])).SingleOrDefault();
             if (canary is null || !canary.Matches(clientId, stable.Revision)) return stable;
@@ -62,7 +62,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
         {
             await EnsureStable(db, key);
             var selected = (await db.History(key)).SingleOrDefault(v => v.Revision == revision)
-                ?? throw Fault.Missing("历史版本不存在或已清理。");
+                ?? throw new Fault(ErrorCode.ConfigRevisionNotFound, "历史版本不存在或已清理。");
             var change = new Change(key, selected.Format, selected.Content, expectedRevision);
             var result = await Apply(db, scope.Actor, change);
             await db.Audit(key.NamespaceId, "config.restore", $"{key.Group}/{key.Name}#{revision}", scope.Actor);
@@ -81,7 +81,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
         if (keys.Length != items.Length) throw Fault.Invalid("本批配置键重复。");
         return store.Write(scope.ClusterId, ns, async db =>
         {
-            if ((await db.Releases.Canaries(keys)).Count > 0) throw Fault.Conflict("请先结束灰度发布。");
+            if ((await db.Releases.Canaries(keys)).Count > 0) throw new Fault(ErrorCode.ConfigCanaryActive, "请先结束灰度发布。");
             foreach (var item in items) await Apply(db, scope.Actor, item);
             return items.Length;
         }, ct);
@@ -90,7 +90,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
     /// <summary>同一键最多有一项生效中的灰度申请，在命名空间写锁内检查。</summary>
     internal static async Task EnsureStable(IWriteSession db, ConfigKey key)
     {
-        if ((await db.Releases.Canaries([key])).Count > 0) throw Fault.Conflict("请先结束灰度发布。");
+        if ((await db.Releases.Canaries([key])).Count > 0) throw new Fault(ErrorCode.ConfigCanaryActive, "请先结束灰度发布。");
     }
 
     /// <summary>调用方持有命名空间写锁。稳定版变更、审计与审核状态必须在同一事务中完成。</summary>

@@ -85,6 +85,31 @@ class OpenApiTests(unittest.TestCase):
         self.assertEqual(len(identifiers), len(documented))
         self.assertEqual(len(set(identifiers)), len(documented))
 
+    def test_error_codes_match_everywhere(self):
+        """服务端、SDK 和两份文档中的错误码及状态码必须一致。错误码发布后不能改名，修改此处前先确认兼容性。"""
+        kinds = {"Invalid": "400", "Missing": "404", "Conflict": "409", "TooLarge": "413", "Unavailable": "503"}
+        declaration = re.compile(r'public static readonly \w+ (\w+) = new\("(\w+)", (?:Failure\.)?(\w+)\);')
+        server = [row for path in ("src/Orbit.Domain/Common/ErrorCode.cs", "src/Orbit/Http/ApiErrorCode.cs")
+                  for row in declaration.findall((ROOT / path).read_text(encoding="utf-8"))]
+        expected = {code: kinds.get(kind, kind) for _, code, kind in server}
+        self.assertEqual(len(expected), len(server), "错误码重复")
+        for field, code, _ in server:
+            self.assertRegex(code, r"^[a-z][a-z0-9_]{0,63}$")
+            self.assertEqual(field, "".join(part.capitalize() for part in code.split("_")))
+        for name in ("errors.md", "errors.en.md"):
+            rows = re.findall(r"^\| `(\w+)` \| (\d{3}) \|", (ROOT / "docs" / name).read_text(encoding="utf-8"), re.M)
+            self.assertEqual(len(rows), len(dict(rows)), name)
+            self.assertEqual(dict(rows), expected, name)
+        client = re.findall(r'HTTP (\d{3})。[^\n]*\n    public const string (\w+) = "(\w+)";',
+                            (ROOT / "src/Orbit.Client/OrbitErrorCodes.cs").read_text(encoding="utf-8"))
+        self.assertEqual({code: status for status, _, code in client}, expected)
+        self.assertEqual({(field, code) for _, field, code in client}, {(field, code) for field, code, _ in server})
+        # 未使用的错误码会误导调用方。
+        source = "\n".join(path.read_text(encoding="utf-8-sig") for path in (ROOT / "src").rglob("*.cs")
+                           if not {"bin", "obj"}.intersection(path.relative_to(ROOT).parts))
+        for field, code, _ in server:
+            self.assertRegex(source, rf"(?:ErrorCode\.|[ (>]){field}(?:\.Name|, )", code)
+
     def test_component_references_and_release_version(self):
         version = ElementTree.parse(ROOT / "Directory.Build.props").findtext(".//Version")
         self.assertIn(f"\n  version: {version}\n", SPEC)

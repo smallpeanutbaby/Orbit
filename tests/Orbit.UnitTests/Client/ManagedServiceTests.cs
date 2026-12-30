@@ -278,6 +278,21 @@ public sealed class ManagedServiceTests
         await lease.DisposeAsync();
     }
 
+    /// <summary>只有地址被占用才值得等待旧租约到期，其他冲突立即交给调用方。</summary>
+    [Fact]
+    public async Task DoesNotWaitForUnrelatedConflicts()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.Conflict)
+        {
+            JsonBody = _ => """{"status":409,"detail":"入口不匹配","code":"cluster_mismatch"}"""
+        };
+        using var http = new HttpClient(handler);
+        var error = await Assert.ThrowsAsync<OrbitException>(() => new OrbitClient(http, Nodes).Services
+            .MaintainAsync(Key, null, TimeSpan.FromSeconds(30), CancellationToken.None));
+        Assert.Equal(OrbitErrorCodes.ClusterMismatch, error.Code);
+        Assert.Single(handler.Calls);
+    }
+
     /// <summary>未设时限时保持单次创建。持久实例不会过期，活跃实例超出时限，两者都返回原始冲突且不覆盖。</summary>
     [Theory]
     [InlineData("no-wait", 0, 1, 1)]

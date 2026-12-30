@@ -55,6 +55,6 @@ internal static class ConsensusRepository
             WHERE cluster_id=@cluster AND confirmed=@previous AND owner_id=@holder
             """, new { cluster = context.Cluster, next.OwnerId, next.Confirmed,
                 previous = current.Confirmed, holder = current.OwnerId });
-        if (changed != 1) throw new Fault(Failure.Unavailable, "写入权已变化，请刷新后再操作。");
+        if (changed != 1) throw new Fault(ErrorCode.WriteNotConfirmed, "写入权已变化，请刷新后再操作。");
     }
 }

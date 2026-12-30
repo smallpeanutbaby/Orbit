@@ -1,3 +1,4 @@
+using System.IO.Pipelines;
 using System.Net;
 using System.Text;
 using Orbit.Client;
@@ -114,12 +115,30 @@ public sealed class StreamClientTests
     [InlineData(404)]
     public async Task StopsOnDefinitiveErrors(int status)
     {
-        var frames = new Frames(_ => "") { Status = _ => status };
+        var frames = new Frames(_ => """{"code":"invalid_request","detail":"参数错误"}""") { Status = _ => status };
         using var http = new HttpClient(frames);
         await using var iter = new OrbitClient(http, Nodes).Configs.StreamAsync(new("orders")).GetAsyncEnumerator();
         var error = await Assert.ThrowsAsync<OrbitException>(() => iter.MoveNextAsync().AsTask());
         Assert.Equal((HttpStatusCode)status, error.StatusCode);
+        Assert.Equal(OrbitErrorCodes.InvalidRequest, error.Code);
         Assert.Single(frames.Calls);
+    }
+
+    /// <summary>代理没有结束错误响应时，订阅仍会按状态码结束，不会一直等待错误正文。</summary>
+    [Fact]
+    public async Task ReportsStatusWhenErrorBodyNeverEnds()
+    {
+        using var http = new HttpClient(new StalledError());
+        await using var iter = new OrbitClient(http, Nodes).Configs.StreamAsync(new("orders")).GetAsyncEnumerator();
+        var error = await Assert.ThrowsAsync<OrbitException>(() => iter.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(8)));
+        Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+        Assert.Null(error.Code);
+    }
+
+    private sealed class StalledError : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StreamContent(new Pipe().Reader.AsStream()) });
     }
 
     /// <summary>撤销凭据后立即终止订阅，不把拒绝当作临时网络故障。</summary>
@@ -133,6 +152,7 @@ public sealed class StreamClientTests
         Assert.True(await iter.MoveNextAsync());
         var error = await Assert.ThrowsAsync<OrbitException>(() => iter.MoveNextAsync().AsTask());
         Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+        Assert.Equal(OrbitErrorCodes.PermissionDenied, error.Code);
         Assert.Single(frames.Calls);
     }
 
