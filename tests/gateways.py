@@ -121,7 +121,9 @@ class Gateways(unittest.TestCase):
         self.addCleanup(work.cleanup)
         registry = Node(work.name, "gateway-" + RUN, "registry")
         self.addCleanup(registry.stop)
-        settings = dict(Orbit__Provider="SQLite", Orbit__ConnectionString="", Orbit__NodeTimeoutMs="30000")
+        # 停机超过三个心跳间隔才算中断，此时租约会顺延。这里把间隔调长，使停机期间租约照常到期。
+        settings = dict(Orbit__Provider="SQLite", Orbit__ConnectionString="", Orbit__NodeTimeoutMs="30000",
+                        Orbit__NodeHeartbeatMs="9000")
         registry.start(**settings)
         first, second, excluded = self.backend(), self.backend(), self.backend()
         scope = dict(namespaceId="shop-" + RUN, group="retail", service="orders", ip="127.0.0.1")

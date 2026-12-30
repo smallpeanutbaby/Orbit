@@ -101,7 +101,7 @@ Server node renewals determine cluster membership. Application instance renewals
 
 | Environment variable | Default | Validation and effect |
 | --- | --- | --- |
-| `Orbit__NodeHeartbeatMs` | 2000 | 100 to 60000. Interval between node renewals in the shared database |
+| `Orbit__NodeHeartbeatMs` | 2000 | 100 to 60000. Interval between node renewals in the shared database. If no node renews for three intervals, Orbit treats it as a database outage and [pauses instance leases](operations.en.md#keep-reading-configuration-during-a-database-outage) |
 | `Orbit__NodeTimeoutMs` | 10000 | At least 3 times the node heartbeat interval. The member goes offline at this threshold |
 | `Orbit__UnhealthyAfterMs` | 15000 | At least 300. An ephemeral instance becomes unhealthy after this long without contact |
 | `Orbit__ExpireAfterMs` | 30000 | Must exceed the unhealthy threshold. Ephemeral instances disappear from discovery at this threshold |

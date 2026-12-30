@@ -138,6 +138,23 @@ PostgreSQL previously looked up instances, configurations, tokens, and subscript
 
 MySQL uses these indexes and is not affected. SQL Server was not benchmarked.
 
+## Long runs with injected faults
+
+On 2026-12-30, [soak.py](../tests/soak.py) ran for 20 minutes against each of the four databases, and all four runs passed. They ran at the same time on one 4-core Linux machine and shared its CPU. Use these numbers to judge stability, not to compare database throughput.
+
+- Two nodes. Each of 8 configuration keys had one writer, one reader, and two watchers. Three clients renewed 30 ephemeral instances. Instances became unhealthy after 5 seconds and expired after 8 seconds.
+- The test took turns killing one node, disconnecting the database for 10 seconds, and making the database hang for 10 seconds, with 4 seconds of normal operation after each recovery. SQLite had node failures only.
+- Throughout the run, the test checked that configuration never went back, no confirmed write was lost, watchers received the latest value, and no instance was wrongly removed.
+
+| Database | Faults | Reads | Reads from the in-memory copy | Writes | Median notification delay | Longest notification delay | Peak memory, first and last 10 minutes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SQLite | 135 | 166,423 | 0 | 75,128 | 48 ms | 1.8 s | 152, 141 MB |
+| PostgreSQL | 91 | 122,798 | 56,708 | 16,625 | 245 ms | 12.3 s | 207, 203 MB |
+| MySQL | 89 | 111,030 | 58,348 | 14,933 | 339 ms | 11.8 s | 211, 217 MB |
+| SQL Server | 88 | 112,238 | 48,278 | 11,567 | 401 ms | 12.0 s | 249, 220 MB |
+
+The longest notification delay is roughly the 10-second outage plus recovery time. Writes fail during the outage, clients retry them after recovery, and watchers are then notified. Memory is from the node that was never restarted.
+
 ## Legacy SQLite migration sample
 
 After building Release, run `python3 tests/migration_load.py`. The script populates a temporary directory with 1,000 application keys, 20 versions per key, 1,024 ASCII bytes of content per version, and a small set of legacy compatibility data. It uses a real server to import the data and query the new tables, checking total history and current active rows.

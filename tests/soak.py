@@ -184,15 +184,19 @@ def main():
             time.sleep(4)
             soak.finish()
             half = len(samples) // 2
-            before, after = (max(row[0] for row in part) for part in (samples[:half] or samples, samples[half:]))
-            if after > before * 1.3 + 30:
-                soak.fail(f"内存从 {before:.0f} MB 增长到 {after:.0f} MB")
+            # 前后两半各取峰值，客户端在节点间切换造成的波动不算增长。
+            memory, handles = ([max(row[i] for row in part) for part in (samples[:half] or samples, samples[half:])]
+                               for i in range(2))
+            if memory[1] > memory[0] * 1.3 + 30:
+                soak.fail(f"内存从 {memory[0]:.0f} MB 增长到 {memory[1]:.0f} MB")
+            if handles[1] > handles[0] * 1.3 + 30:
+                soak.fail(f"打开的句柄从 {handles[0]} 个增长到 {handles[1]} 个")
             if database and not soak.counts["copies"]:
                 soak.fail("数据库中断期间没有使用副本")
             delays = sorted(soak.delays)
             print(json.dumps(dict(provider=provider or "SQLite", minutes=minutes, faults=faults, **soak.counts,
                                   noticeMsP50=round(statistics.median(delays) * 1000), noticeSecondsMax=round(delays[-1], 1),
-                                  memoryMb=[round(before), round(after)], handles=[samples[0][1], samples[-1][1]]), ensure_ascii=False))
+                                  memoryMb=[round(size) for size in memory], handles=handles), ensure_ascii=False))
         finally:
             for node in nodes:
                 node.stop()
