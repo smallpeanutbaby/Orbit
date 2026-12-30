@@ -6,11 +6,19 @@
 
 > Version numbers have been reset. Versions 0.1 through 0.5.1 were development builds and are older than 0.0.1. Version 0.0.1 includes everything in 0.5.1 and uses the same database schema.
 
+## Update from 0.0.1 to 0.0.2
+
+Only the server changes. The database schema, settings, and API stay the same. You can update a cluster one node at a time, and roll back by switching to the 0.0.1 image. The four NuGet packages have their own version and do not need updating at the same time.
+
+If the server cannot reach the database at startup, it now [retries for about one minute](settings.en.md#storage-and-operating-mode) before exiting. It previously exited after the first failure. If your deployment relies on that exit to detect failures, check `/health` or the startup logs instead.
+
+A cluster node that restarts under its own name after a crash now waits for the old record to expire and takes over, within about 10 seconds by default. It previously exited with an error. It does not listen on its port while waiting, so allow for this in your platform's startup checks. A name used by a running node is still rejected.
+
 ## Update from development build 0.5
 
 This update adds no database tables. Upgrade all entry nodes in a cluster first, then update the clients and reestablish managed sessions. Before deploying, check that application metadata has not used the reserved key `orbit.registration`. Older servers may reuse an identifier on re-registration. During a mixed-version rollout, do not rely on renewal recovery after a weight change. With an older client, editing its managed instance can still interrupt renewals.
 
-The server includes the console. After restarting, expand the desktop sidebar and check for `v0.0.1` and the **Quick jump** control. If using a reverse proxy, update static files as well and verify that `i18n.js`, `messages.en.js`, `errors.en.js`, `navigation.js`, `navigation.css`, and `theme.css` are reachable. Look for **English** on the sign-in page or toolbar. When deploying the bilingual console, update `messages.en.js`, `errors.en.js`, and `i18n.js` together and test language switching in the toolbar. The console can recalculate request sizes and split older configuration exports before importing them.
+The server includes the console. After restarting, expand the desktop sidebar and check for `v0.0.2` and the **Quick jump** control. If using a reverse proxy, update static files as well and verify that `i18n.js`, `messages.en.js`, `errors.en.js`, `navigation.js`, `navigation.css`, and `theme.css` are reachable. Look for **English** on the sign-in page or toolbar. When deploying the bilingual console, update `messages.en.js`, `errors.en.js`, and `i18n.js` together and test language switching in the toolbar. The console can recalculate request sizes and split older configuration exports before importing them.
 
 Deleting a namespace now permanently removes its configuration history, recycle bin, and finished release requests, and keeps only audit entries. Export or back up anything you need first. Namespaces deleted before this update may still have old history, which the update does not clean up. To clear it, recreate the namespace with the same ID, confirm that nothing in it needs to be kept, and delete it again.
 
@@ -21,8 +29,6 @@ The new SDK [receives only the instances that changed](streams.en.md#receive-onl
 Error responses now include a [`code` field](errors.en.md). Existing fields and status codes stay the same. If a client rejects unknown JSON fields, relax that check before upgrading the server.
 
 When you publish YAML, the server now rejects aliases to undefined anchors, including anchors defined later in the document. You can still read configurations that are already published, but correct them before you publish them again. The new `Orbit.Extensions` rejects this content too, so check YAML configurations that use aliases before you upgrade applications.
-
-If the server cannot reach the database at startup, it now [retries for about one minute](settings.en.md#storage-and-operating-mode) before exiting. It previously exited after the first failure. If your deployment relies on that exit to detect failures, check `/health` or the startup logs instead.
 
 Deployments where a reverse proxy provides HTTPS must also set `Orbit__TrustedProxies` after the upgrade before console sign-in works. Deployments without a proxy need no change. See the [operations guide](operations.en.md#access-through-an-https-reverse-proxy).
 
@@ -46,7 +52,7 @@ Orbit 0.0.1 strictly validates JSON request fields. Register instances with POST
 
 ## Perform the upgrade
 
-Stop incoming writes and the existing processes. Verify that the backup is complete. Start one 0.0.1 node using the current cluster and lease settings. Orbit creates and migrates tables before listening for requests. Check readiness and identity, start the remaining nodes one at a time, then reload the console in your browser.
+Stop incoming writes and the existing processes. Verify that the backup is complete. Start one node on the new version using the current cluster and lease settings. Orbit creates and migrates tables before listening for requests. Check readiness and identity, start the remaining nodes one at a time, then reload the console in your browser.
 
 | Database step | Expected result |
 | --- | --- |
