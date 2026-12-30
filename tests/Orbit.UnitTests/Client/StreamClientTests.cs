@@ -13,12 +13,13 @@ public sealed class StreamClientTests
     private sealed class Frames(Func<int, string> next) : HttpMessageHandler
     {
         internal List<RecordedRequest> Calls { get; } = [];
+        internal Func<int, int> Status { get; init; } = _ => 200;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Calls.Add(new(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(), null,
                 request.Headers.Accept.Single().MediaType));
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)Status(Calls.Count))
             {
                 Content = new StringContent(next(Calls.Count), Encoding.UTF8, "text/event-stream")
             });
@@ -74,6 +75,51 @@ public sealed class StreamClientTests
             Assert.Equal(stale, iter.Current.IsStale);
         }
         Assert.All(frames.Calls, call => Assert.Contains("zones=east&availableOnly=true", call.Uri.Query));
+    }
+
+    /// <summary>限流、停机或服务端内部错误只中断一次连接。换节点重连，服务订阅期间先停止分配流量。</summary>
+    [Theory]
+    [InlineData(408)]
+    [InlineData(429)]
+    [InlineData(499)]
+    [InlineData(500)]
+    public async Task ReconnectsOnAnotherNodeAfterServerErrors(int status)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var configs = new Frames(_ => Change(7)) { Status = i => i == 1 ? status : 200 };
+        using var configHttp = new HttpClient(configs);
+        await using var changes = new OrbitClient(configHttp, Nodes).Configs
+            .StreamAsync(new("orders"), stop.Token).GetAsyncEnumerator();
+        Assert.True(await changes.MoveNextAsync());
+        Assert.Equal(7, changes.Current.Revision);
+        Assert.Equal(new[] { "one.local", "two.local" }, configs.Calls.Select(c => c.Uri.Host));
+
+        var services = new Frames(_ => "event: service\ndata: {\"items\":[]}\n\n") { Status = i => i == 1 ? status : 200 };
+        using var serviceHttp = new HttpClient(services);
+        await using var routes = new OrbitClient(serviceHttp, Nodes).Services
+            .StreamAsync("orders", ct: stop.Token).GetAsyncEnumerator();
+        foreach (var stale in new[] { true, false })
+        {
+            Assert.True(await routes.MoveNextAsync());
+            Assert.Equal(stale, routes.Current.IsStale);
+        }
+        Assert.Equal(new[] { "one.local", "two.local" }, services.Calls.Select(c => c.Uri.Host));
+    }
+
+    /// <summary>请求无效、未认证、无权限或不存在时重试没有意义，立即交给调用方处理。</summary>
+    [Theory]
+    [InlineData(400)]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(404)]
+    public async Task StopsOnDefinitiveErrors(int status)
+    {
+        var frames = new Frames(_ => "") { Status = _ => status };
+        using var http = new HttpClient(frames);
+        await using var iter = new OrbitClient(http, Nodes).Configs.StreamAsync(new("orders")).GetAsyncEnumerator();
+        var error = await Assert.ThrowsAsync<OrbitException>(() => iter.MoveNextAsync().AsTask());
+        Assert.Equal((HttpStatusCode)status, error.StatusCode);
+        Assert.Single(frames.Calls);
     }
 
     /// <summary>撤销凭据后立即终止订阅，不把拒绝当作临时网络故障。</summary>

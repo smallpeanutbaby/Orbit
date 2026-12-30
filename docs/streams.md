@@ -51,28 +51,29 @@ await foreach (var state in orbit.Services.StreamAsync("orders", zones: ["east"]
 
 ```csharp
 var key = new ConfigKey("checkout");
-await foreach (var change in orbit.Configs.StreamAsync(key, ct))
+
+async Task ReloadAsync()
 {
-    if (change.Deleted)
-    {
-        Console.WriteLine("配置不存在，应用预设的缺省策略。");
-        continue;
-    }
     try
     {
-        var current = await orbit.Configs.GetAsync(key, ct);
-        Console.WriteLine($"读取修订号 {current.Revision}");
+        var current = await orbit.Configs.ReadAsync(key, ct);
+        Console.WriteLine($"修订号 {current.Value.Revision}，离线数据 {current.IsStale}");
     }
     catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
     {
-        Console.WriteLine("收到通知后配置又被删除。");
+        Console.WriteLine("配置不存在，应用预设的缺省策略。");
     }
 }
+
+// 订阅连上之前不会有通知，所以先读取一次。启用离线快照后，服务端不可用时也能用旧版本启动。
+await ReloadAsync();
+await foreach (var change in orbit.Configs.StreamAsync(key, ct))
+    await ReloadAsync();
 ```
 
 - `Services.StreamAsync` 默认使用 `availableOnly=true`，仅推送启用、健康且权重大于零的实例。断线时交付一次 `IsStale=true` 的空列表，恢复后重新交付当前路由表。若允许断网时使用旧数据，请显式调用已启用缓存的 `ReadAsync` 并检查时间。
-- `Configs.StreamAsync` 交付修订通知，断线期间不会编造删除事件。重连后与最后一次修订号比较，灰度回退时修订号可能减小。配置内容的校验、切换、失败重试及降级由应用负责。
-- SDK 用 `ResponseHeadersRead` 读取无限响应，连接建立阶段沿用 `HttpClient.Timeout`。读取帧等待超过 18 秒、收到 EOF、遇到暂时网络或 502、503、504 错误时，会重新选择入口并带抖动退避重连。每次连接仍会校验指定的 `expectedClusterId`。授权拒绝或响应格式错误会终止枚举。
+- `Configs.StreamAsync` 交付修订通知，断线期间不会编造删除事件。重连后与最后一次修订号比较，灰度回退时修订号可能减小。通知不含正文，用 `ReadAsync` 读取才会更新[离线快照](client.md)，`GetAsync` 不会。配置内容的校验、切换、失败重试及降级由应用负责。
+- SDK 用 `ResponseHeadersRead` 读取无限响应，连接建立阶段沿用 `HttpClient.Timeout`。读取帧等待超过 18 秒、收到 EOF、遇到暂时网络错误，或收到 408、429、499 和 5xx 时，会重新选择入口并带抖动退避重连。每次连接仍会校验指定的 `expectedClusterId`。授权拒绝、其他 4xx 或响应格式错误会终止枚举。
 - 服务端只保留每条连接最新的待发视图。变更可能合并，不保证逐条送达，重连时也不会按历史编号补发。需要逐次变更记录时请使用审计与配置历史。
 
 ## 接口与权限

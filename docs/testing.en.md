@@ -23,6 +23,7 @@ The first command clears external application and test database environment vari
 | Write consensus | [consensus.py](../tests/consensus.py) | Supply etcd separately. Test actual elections, loss of quorum, recovery, and rejection of writes by the former primary after handoff |
 | Migration and recovery | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | Incomplete legacy databases, deletions across batches, type drift, key mismatches, rollback on snapshot corruption, and writes after promotion |
 | Multi-process service registry | [cluster.py](../tests/cluster.py) | Cross-node renewal, concurrent writes against the same revision, cluster isolation, shutdown, and restart |
+| Reverse proxy and sign-in origin | [proxy.py](../tests/proxy.py) | Same-origin checks, Secure cookies, per-client limits, forged forwarded headers, and invalid settings |
 | Identity and configuration controls | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | Session ticket revocation, grant-aware pagination, approval races, key rotation, and import rollback |
 | Operations | [operations.py](../tests/operations.py) | Compact overview, audit cursors, health transitions, alerts, node retirement, cross-cluster policies, and tracing |
 | C# integration | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | Cold start, reconnection, instance recreation, and preservation of user edits. Tests that pause processes require POSIX signals |

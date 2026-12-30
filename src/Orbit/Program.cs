@@ -50,6 +50,8 @@ var app = builder.Build();
 // 先完成建表和升级，后台节点加入集群后才开始接受请求。
 await store.Initialize(app.Lifetime.ApplicationStopping);
 
+// 先还原代理之前的来源，后续校验、限流和 Cookie 才能使用浏览器实际访问的地址。
+app.UseTrustedProxies(settings.TrustedProxies);
 // 来源校验覆盖静态资源，登录与业务角色判断需要先由路由提供端点元数据。
 app.UseMiddleware<RequestBoundary>();
 app.UseStatusCodePages(async page =>

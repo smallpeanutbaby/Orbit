@@ -99,7 +99,7 @@ flowchart TD
 
 ### 请求如何获得身份
 
-1. [RequestBoundary](../src/Orbit/Http/RequestBoundary.cs) 核对连接来源和同源条件，设置响应头与 `X-Trace-Id`。未写出响应时，它把业务失败转换为 Problem Details。
+1. 设置了可信代理时，[TrustedProxyExtensions](../src/Orbit/Http/TrustedProxyExtensions.cs) 先还原浏览器使用的协议和来源 IP。[RequestBoundary](../src/Orbit/Http/RequestBoundary.cs) 再核对连接来源和同源条件，设置响应头与 `X-Trace-Id`。未写出响应时，它把业务失败转换为 Problem Details。
 2. 端点匹配后，[ScopeMiddleware](../src/Orbit/Security/ScopeMiddleware.cs) 检查路由元数据。显式 Bearer 头优先。Cookie 访问受保护的写操作需要控制台标识。动态账号每次访问都重新读取入口集群内的授权，登录票据还要匹配当前账号版本。
 3. 校验管理员切换集群的资格后，入口创建 `UserScope` 保存目标集群和实际操作人，同时保存独立的 `Permissions`。业务端点先把输入解析成资源键，再对同一份键授权和调用用例。账号的最高角色不能替代逐资源授权。
 4. 批量写入和监听逐项检查。服务目录和配置分页查询先在数据库限定可见范围，再计算总数。概览只取配置元数据，按权限筛选实例、配置和空间，只有管理员会加载节点及审计。

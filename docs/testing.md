@@ -23,6 +23,7 @@ node --test tests/*.test.cjs
 | 写入共识 | [consensus.py](../tests/consensus.py) | 需单独提供 etcd，真实选举、失去多数、恢复、交接后旧主拒写 |
 | 迁移与恢复 | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | 残缺旧库、跨批删除、类型漂移、密钥不符、快照损坏回滚、提升后写入 |
 | 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、集群隔离、停机和重启 |
+| 反向代理与登录来源 | [proxy.py](../tests/proxy.py) | 同源校验、Secure Cookie、按客户端限流、伪造转发头和错误配置 |
 | 身份与配置治理 | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | 票据撤销、授权分页、审批竞态、加密轮换、导入回滚 |
 | 运行保障 | [operations.py](../tests/operations.py) | 精简概览、审计游标、探活切换、告警、退役、跨集群策略和跟踪 |
 | C# 接入 | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | 冷启动、重连、实例重建和保留用户编辑。暂停进程的测试依赖 POSIX 信号 |

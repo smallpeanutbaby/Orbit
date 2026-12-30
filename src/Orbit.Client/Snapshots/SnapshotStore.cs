@@ -43,6 +43,15 @@ internal sealed class SnapshotStore
         }
     }
 
+    /// <summary>本地副本仍符合最新通知时保留，否则作废。不接受取消，避免中断后留下已知的旧值。</summary>
+    internal async Task InvalidateUnlessAsync<T>(string path, Func<T, bool> isCurrent)
+    {
+        // 先提升代次，使通知到达前发起的慢请求不能用更旧的结果覆盖保留的副本。
+        lock (_gate) _generation++;
+        var cached = await LoadAsync<T>(Address(path), CancellationToken.None).ConfigureAwait(false);
+        if (cached is null || !isCurrent(cached.Value)) Invalidate(path);
+    }
+
     internal async Task<ReadResult<T>> ReadAsync<T>(string path, Func<Task<T>> fetch, CancellationToken ct)
     {
         var address = Address(path);

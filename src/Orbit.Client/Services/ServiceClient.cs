@@ -79,7 +79,7 @@ public sealed class ServiceClient
                 if (!(await GetAsync(key, ct).ConfigureAwait(false)).Ephemeral) return false;
             }
             catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound) { return true; }
-            catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRenewable(ex))
+            catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRetryable(ex))
             {
                 if (!OrbitTransport.IsTransient(ex)) PreferNext();
             }
@@ -161,7 +161,7 @@ public sealed class ServiceClient
     }
 
     /// <summary>首次返回全量列表，之后仅在实例、可用性或数据来源变化时返回新的全量列表。</summary>
-    /// <remarks>轮询丢失连接时持续重试。没有有效快照时推送标有 IsStale 的空列表，避免继续路由到过期实例。</remarks>
+    /// <remarks>轮询丢失连接、被限流或服务端出错时持续重试。没有有效快照时推送标有 IsStale 的空列表，避免继续路由到过期实例。</remarks>
     public async IAsyncEnumerable<ReadResult<IReadOnlyList<ServiceInstance>>> SubscribeAsync(
         string service, string namespaceId = "public", string group = "DEFAULT_GROUP",
         IEnumerable<string>? zones = null, bool availableOnly = true, TimeSpan? interval = null,
@@ -181,8 +181,9 @@ public sealed class ServiceClient
             {
                 snapshot = await _transport.ReadAsync(path, () => FetchAsync(path, ct), ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsTransient(ex))
+            catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRetryable(ex))
             {
+                if (!OrbitTransport.IsTransient(ex)) PreferNext();
                 snapshot = new([], DateTimeOffset.MinValue, true);
             }
             // 状态标记包含实例身份与可编辑属性。健康状态还会随时间变化，单独比较并忽略纯心跳。
