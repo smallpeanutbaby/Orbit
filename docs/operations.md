@@ -4,7 +4,7 @@
 
 ## 首次上线
 
-本机练习可用[三节点 Compose](../deploy/README.md)。自行部署时，先为 Orbit 准备独立的 PostgreSQL 或 MySQL 库。建表和迁移需要 DDL 权限，日常读取与写入需要相应的表和序列权限。避免将数据库凭据放入命令历史或代码仓库。
+本机练习可用[三节点 Compose](../deploy/README.md)。自行部署时，先为 Orbit 准备独立的 PostgreSQL、MySQL 或 [SQL Server](sqlserver.md) 库。建表和迁移需要 DDL 权限，日常读取与写入需要相应的表和序列权限。避免将数据库凭据放入命令历史或代码仓库。
 
 以 PostgreSQL 为例，下面的服务监听本机，数据库连接串、管理员令牌和配置密钥由运行环境注入。MySQL 使用 `Orbit__Provider=MySQL` 和对应的 MySqlConnector 连接串。参数细节见[部署设置](settings.md)。
 

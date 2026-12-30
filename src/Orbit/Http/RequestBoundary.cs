@@ -51,7 +51,7 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
                 Fault f => (f.Kind switch
                 {
                     Failure.Conflict => 409, Failure.Missing => 404,
-                    Failure.TooLarge => 413, _ => 400
+                    Failure.TooLarge => 413, Failure.Unavailable => 503, _ => 400
                 }, f.Message),
                 BadHttpRequestException ex => (ex.StatusCode, "请求格式或大小不符合要求。"),
                 JsonException => (400, "JSON 格式不正确。"),

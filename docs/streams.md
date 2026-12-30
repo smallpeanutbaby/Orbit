@@ -1,0 +1,92 @@
+# 实时订阅与监听
+
+[控制台](console.md) · [应用中心](applications.md) · [C# 客户端](client.md) · [HTTP 契约](openapi.yaml)
+
+需要观察某个服务的可用地址或单个配置的当前版本时，使用 Server-Sent Events（SSE）。连接建立后，服务端立即发送当前视图，之后仅在视图变化时发送新的完整状态。多个配置键也可共用现有的批量长轮询接口。
+
+![订阅与监听页按服务查询在线客户端](images/subscriptions.png)
+
+## 在本机观察一次变更
+
+按[首页](../README.md)启动本机模式，打开终端执行下面的命令。加上 `-N` 防止 curl 缓冲事件。若启用认证，需在业务请求中带上有相应读取或写入权限的 Bearer 令牌，目录查询另需管理员身份。
+
+```bash
+curl -fsSN 'http://127.0.0.1:8848/api/v1/configs/stream?key=checkout&appId=shop-web&clientId=web-01'
+```
+
+若配置尚不存在，第一帧中 `revision` 为 0，`deleted` 为 true。保持窗口开启，使用另一个终端查看订阅目录，然后创建配置。
+
+```bash
+api=http://127.0.0.1:8848/api/v1
+curl -fsS "$api/subscriptions?kind=config&appId=shop-web"
+curl -fsS -X PUT "$api/configs" -H 'Content-Type: application/json' \
+  -d '{"key":"checkout","expectedRevision":0,"content":"enabled"}'
+```
+
+首个窗口收到 `event: config`，数据含 `namespaceId`、`group`、`key`、`revision`、`deleted`。配置正文需再用相同的 `clientId` 查询，防止读取了不同的灰度版本。按 Ctrl+C 结束，重新查看目录，该订阅会消失。演示结束后可在控制台删除刚才创建的配置。
+
+服务订阅可另开一个窗口观察。向 Orbit 登记、启停或注销 `orders` 的实例后，对比首帧和变更帧的 `items`。
+
+```bash
+curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&appId=shop-web&availableOnly=true'
+```
+
+## 接入 C# 应用
+
+在[建立连接](client.md)的示例中，`appId` 填应用中心的编码，`clientId` 填参与灰度选择的稳定标识。两者均可省略。以下两个循环独立运行，实际应用应分别管理取消与异常，可在应用停止时取消共享令牌。
+
+```csharp
+await foreach (var state in orbit.Services.StreamAsync("orders", zones: ["east"], ct: ct))
+{
+    if (state.IsStale)
+    {
+        Console.WriteLine("连接中断，暂停分配新流量。");
+        continue;
+    }
+    Console.WriteLine($"可用地址数 {state.Value.Count}");
+}
+```
+
+```csharp
+var key = new ConfigKey("checkout");
+await foreach (var change in orbit.Configs.StreamAsync(key, ct))
+{
+    if (change.Deleted)
+    {
+        Console.WriteLine("配置不存在，应用预设的缺省策略。");
+        continue;
+    }
+    try
+    {
+        var current = await orbit.Configs.GetAsync(key, ct);
+        Console.WriteLine($"读取修订号 {current.Revision}");
+    }
+    catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+    {
+        Console.WriteLine("收到通知后配置又被删除。");
+    }
+}
+```
+
+- `Services.StreamAsync` 默认使用 `availableOnly=true`，仅推送启用、健康且权重大于零的实例。断线时交付一次 `IsStale=true` 的空列表，恢复后重新交付当前路由表。若允许断网时使用旧数据，请显式调用已启用缓存的 `ReadAsync` 并检查时间。
+- `Configs.StreamAsync` 交付修订通知，断线期间不会编造删除事件。重连后与最后一次修订号比较，灰度回退时修订号可能减小。配置内容的校验、切换、失败重试及降级由应用负责。
+- SDK 用 `ResponseHeadersRead` 读取无限响应，连接建立阶段沿用 `HttpClient.Timeout`。读取帧等待超过 18 秒、收到 EOF、遇到暂时网络或 502、503、504 错误时，会重新选择入口并带抖动退避重连。每次连接仍会校验指定的 `expectedClusterId`。授权拒绝或响应格式错误会终止枚举。
+- 服务端只保留每条连接最新的待发视图。变更可能合并，不保证逐条送达，重连时也不会按历史编号补发。需要逐次变更记录时请使用审计与配置历史。
+
+## 接口与权限
+
+| 操作 | 查询参数与返回 |
+| --- | --- |
+| `GET /api/v1/services/stream` | 必填 `service`，可传 `zones`、`availableOnly`。HTTP 默认显示全部未过期实例。事件名为 `service`，结构与普通服务发现一致 |
+| `GET /api/v1/configs/stream` | 必填 `key`。事件名为 `config`，结构与批量监听中的一项一致。需要配置读取权限 |
+| `POST /api/v1/configs/watch` | 批量监听请求体另可传 `appId`。同一请求内对重复键去重登记，`timeoutMs=0` 的立即比较不登记 |
+| `GET /api/v1/subscriptions` | 管理员按 `namespaceId` 查看当前连接。可按 `kind=service` 或 `kind=config`、`group`、`name`、`appId` 精确筛选。默认第 1 页，每页 50 行，最多 500 行 |
+
+两个 SSE 地址均可传 `namespaceId`、`group`、`appId` 和 `clientId`。应用编码和灰度标识由客户端声明，真实访问身份由认证结果中的用户名决定。目录按目标集群与空间隔离，`connectedAt` 和 `lastSeen` 使用数据库 Unix 毫秒时间。一次性读取以及旧版 `SubscribeAsync` 服务轮询不建立长期会话。
+
+## 部署与诊断
+
+- 反向代理需允许长响应并关闭缓存与缓冲。服务端每隔约 5 秒用 `ping` 事件保活，有数据时该帧可代替心跳。设置空闲超时时须考虑数据库与网络抖动。不要将访问令牌写入查询字符串。
+- 节点对同一资源共享一个读取任务。本机的命名空间写事务提交后主动唤醒，跨节点提交、普通心跳和租约到期通过约每秒一次的数据库复查发现。等待期间释放连接。压测时同时关注不同资源数、连接数与单个空间的写入频率。
+- 服务端每次推送前重新验证授权。拒绝后发送 `denied` 并关闭连接，尚未开始响应时使用 HTTP 403。订阅目录使用独立的 `orbit_streams` 表，不进入灾备快照。正常退出主动清理，进程异常退出后 45 秒过期，后续接入或续约时回收。
+- [多节点用例](../tests/streams.py)验证跨节点可见性、权限撤销、连接释放和批量长轮询。[真实 SDK 演练](../tests/sdk.py)验证入口停止后自动转移到存活节点。

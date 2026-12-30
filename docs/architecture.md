@@ -1,10 +1,19 @@
-# Orbit 0.4.0 架构与代码导航
+# Orbit 0.5.0 架构与代码导航
 
 [首页](../README.md) · [HTTP 契约](api.md) · [部署参数](settings.md) · [测试](testing.md) · [代码审查](review.md)
 
 Orbit 将服务注册、配置发布、账号管理和集群运维放在同一个 ASP.NET Core 进程里。一个进程就是一个节点。节点之间通过共享关系数据库读取已提交的状态，调用方通过 Orbit 的 HTTP API 使用这些能力。浏览器控制台与 .NET 客户端走同一组业务接口。
 
 如果准备修改代码，从[调用链索引](#调用链索引)找到入口、用例和仓储。如果要判断故障会影响谁，先看[集群与数据边界](#集群与数据边界)和[表与恢复范围](#表与恢复范围)。
+
+## 0.5 的四条调用路径
+
+| 操作 | 入口和用例 | 持久化与关键约束 |
+| --- | --- | --- |
+| 应用建档、拓扑与详情 | [ApplicationEndpoints](../src/Orbit/Http/Applications/ApplicationEndpoints.cs) · [ApplicationCatalog](../src/Orbit.Application/Applications/ApplicationCatalog.cs) | [ApplicationRepository](../src/Orbit.Infrastructure/Applications/ApplicationRepository.cs) 按声明批量查原表，应用资料不复制配置正文 |
+| 克隆与配额 | [CatalogEndpoints](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) · [ConfigManagement](../src/Orbit.Application/Configuration/ConfigManagement.cs) | [QuotaRepository](../src/Orbit.Infrastructure/Persistence/QuotaRepository.cs) 与稳定版在同一事务内更新。克隆的源版本来自独立只读快照 |
+| SSE 与在线目录 | [StreamEndpoints](../src/Orbit/Http/Streaming/StreamEndpoints.cs) · [Subscriptions](../src/Orbit.Application/Streaming/Subscriptions.cs) | [StreamStore](../src/Orbit.Infrastructure/Streaming/StreamStore.cs) 持有短期连接记录，同节点提交后唤醒共享主题。慢消费者只保留最新状态 |
+| 写入权确认 | [IWriteConsensus](../src/Orbit.Application/Clusters/IWriteConsensus.cs) · [EtcdConsensus](../src/Orbit.Infrastructure/Consensus/EtcdConsensus.cs) | [ConsensusRepository](../src/Orbit.Infrastructure/Consensus/ConsensusRepository.cs) 核对目标集群绑定，提交前检查主库身份并记录递增确认号 |
 
 ## 集群与数据边界
 
@@ -131,9 +140,9 @@ sequenceDiagram
 | 创建或删除空间，变更配置、发布申请、注册与注销实例 | 按集群和空间取得 `orbit_guards` 互斥行 | 目标还不存在也能串行创建，检查空空间与写入数据不会交错 |
 | 节点加入、续约、退役和账号变更 | 以空字符串作为集群管理锁的作用域 | 不同节点对同一集群管理记录的变更依次执行 |
 | 实例心跳 | 直接锁定已有实例行 | 避免频繁续约与整个空间的业务写入争用同一把锁 |
-| 普通读取、总数和当前页 | 外部库采用可重复读，SQLite 使用延迟读事务 | 同一次操作内的多条查询看到一致快照 |
+| 普通读取、总数和当前页 | PostgreSQL 和 MySQL 采用可重复读，SQL Server 使用可串行化，SQLite 使用延迟读事务 | 同一次操作内的多条查询看到一致快照 |
 
-PostgreSQL 与 MySQL 的业务写事务使用读已提交，显式行锁在事务结束时释放。SQLite 写事务在开始时取得写权限。热点空间内不同键的写入仍会排队。概览虽然不加载配置正文，仍会读取空间中的实例和配置元数据。大规模查询优先选择分页接口，实测范围见[性能记录](performance.md)。
+PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式行锁在事务结束时释放。SQLite 写事务在开始时取得写权限。热点空间内不同键的写入仍会排队。概览虽然不加载配置正文，仍会读取空间中的实例和配置元数据。大规模查询优先选择分页接口，实测范围见[性能记录](performance.md)。
 
 - **节点租约**按节点键读取启动会话。集群内已存在同名在线节点时拒绝加入。进程发现会话已被替换时会停止服务。正常退出尝试释放租约，异常退出后按数据库时间超时。离线记录可由管理员显式退役。
 - **临时实例**的健康和过期状态在读取时计算，不必等清理任务。续约、编辑和注销可使用 `expectedState` 校验原设置。标记忽略时间戳及临时健康波动，同样设置的删除重建可能得到相同标记。
@@ -143,6 +152,11 @@ PostgreSQL 与 MySQL 的业务写事务使用读已提交，显式行锁在事�
 
 | 表 | 负责的数据 | 单集群快照 |
 | --- | --- | --- |
+| `orbit_applications` | 应用资料、关联、依赖与编辑标记 | 包含 |
+| `orbit_quotas` | 启用限额的空间和已用量 | 包含 |
+| `orbit_streams` | SSE 与批量监听连接租约 | 客户端重连后重建 |
+| `orbit_fences` | 共识组、主库身份、已提交的确认号 | 包含 |
+| `orbit_candidate` | 当前独立备库的交接标识 | 只由备库生成 |
 | `orbit_profiles` | 审批模式与当前正文密钥指纹 | 每个集群启动时登记，写操作核对 |
 | `orbit_schema` | 已完成的升级步骤 | 目标库初始化时建立 |
 | `orbit_replica` | 数据库角色、备库来源和最近应用的快照时间 | 由目标库维护 |
@@ -156,7 +170,7 @@ PostgreSQL 与 MySQL 的业务写事务使用读已提交，显式行锁在事�
 | `orbit_accounts` | 账号、凭据摘要、会话版本和授权 | 包含 |
 | `orbit_events` | 操作者、动作、目标、时间和入口节点 | 包含 |
 
-**启动与升级。** [Migrator](../src/Orbit.Infrastructure/Schema/Migrator.cs) 在接受请求前建立结构并核对数据库角色。SQLite 通过写事务串行迁移，PostgreSQL 使用事务级 advisory lock，MySQL 使用连接级命名锁。MySQL DDL 会隐式提交，建表操作可重复执行。[SchemaCheck](../src/Orbit.Infrastructure/Schema/SchemaCheck.cs) 检查必需列及类型，无法替代对既有库的索引、约束和数据质量核查。
+**启动与升级。** [Migrator](../src/Orbit.Infrastructure/Schema/Migrator.cs) 在接受请求前建立结构并核对数据库角色。SQLite 通过写事务串行迁移，PostgreSQL 使用事务级 advisory lock，MySQL 使用连接级命名锁，SQL Server 使用事务级应用锁。MySQL DDL 会隐式提交，建表操作可重复执行。[SchemaCheck](../src/Orbit.Infrastructure/Schema/SchemaCheck.cs) 检查必需列及类型，无法替代对既有库的索引、约束和数据质量核查。
 
 **旧数据与密钥。** [LegacyImporter](../src/Orbit.Infrastructure/Schema/LegacyImporter.cs) 每批读取 64 个旧 SQLite 实例、32 条配置修订。修订倒序导入，最新删除记录会阻止更早的版本重新生效。旧表保留供核对。批次限制内存占用，导入仍在升级事务中执行。中断后未提交的工作需重做。[ReleaseSchema](../src/Orbit.Infrastructure/Schema/ReleaseSchema.cs) 对当前集群分批迁移需要更换正文密钥的行，不改变业务修订号。
 

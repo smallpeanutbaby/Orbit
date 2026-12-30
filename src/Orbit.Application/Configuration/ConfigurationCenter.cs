@@ -96,6 +96,8 @@ public sealed class ConfigurationCenter(IOrbitStore store, ReleasePolicy? policy
     {
         var current = await db.Config(change.Key);
         if (!change.ShouldApply(current)) return current;
+        if (await db.Quota(change.Key.NamespaceId) is { } quota)
+            await db.SaveQuota(quota.Replace(current?.Content, change.Content));
         // 每个键保留最近 30 次变更，删除标记也占一个名额。
         await db.Append(change, 30);
         await db.Audit(change.Key.NamespaceId, change.Content is null ? "config.delete" : "config.publish",

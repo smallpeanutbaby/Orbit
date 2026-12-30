@@ -20,6 +20,7 @@ function pageVisible(profile, page) {
   if (!profile) return false;
   switch (page) {
     case 'accounts': return profile.authEnabled === true && profile.role === 'admin';
+    case 'subscriptions':
     case 'nodes':
     case 'events': return profile.role === 'admin';
     case 'services': return hasAccess(profile, 'service', 'read');
@@ -48,4 +49,12 @@ function releaseActions(profile, release) {
   return actions;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = {hasAccess, pageVisible, releaseActions, maySubmitConfig};
+// 克隆需要源正文读权限。目标空间单独检查写权限，避免误用源空间的角色。
+function cloneTargets(profile, source, ids) {
+  if (!hasAccess(profile,'config','read',source) || (profile.requireApproval && profile.role === 'admin')) return [];
+  const allowed = ids.filter(namespaceId => hasAccess(profile,'config','write',{namespaceId}));
+  // 有其他可写空间时优先跨环境克隆。仅有当前空间时仍可复制到新的分组或键。
+  return allowed.filter(id => id !== source.namespaceId).concat(allowed.filter(id => id === source.namespaceId));
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = {hasAccess, pageVisible, releaseActions, maySubmitConfig, cloneTargets};

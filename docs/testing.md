@@ -16,6 +16,9 @@ node --test tests/*.test.cjs
 | 项目边界、类型和注释 | [architecture.py](../tests/architecture.py) | 项目引用方向、直接依赖、文件与命名空间 |
 | 请求或响应契约 | [openapi_contract.py](../tests/openapi_contract.py) · [integration.py](../tests/integration.py) | 路径、方法、组件引用、真实响应和版本冲突 |
 | 领域规则与客户端行为 | [Orbit.UnitTests](../tests/Orbit.UnitTests) | 过期边界、乐观锁、审批流、授权、缓存及故障切换 |
+| 应用中心、依赖、配置容量 | [applications.py](../tests/applications.py) · [quota.py](../tests/quota.py) | 关联冲突、权限裁剪、源与目标修订校验、批处理回滚、加密计量 |
+| SSE 订阅与监听 | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | 跨节点事件、撤销权限、断连清理、SDK 重连 |
+| 写入共识 | [consensus.py](../tests/consensus.py) | 需单独提供 etcd，真实选举、失去多数、恢复、交接后旧主拒写 |
 | 迁移与恢复 | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | 残缺旧库、跨批删除、类型漂移、密钥不符、快照损坏回滚、提升后写入 |
 | 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、集群隔离、停机和重启 |
 | 身份与配置治理 | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | 票据撤销、授权分页、审批竞态、加密轮换、导入回滚 |
@@ -23,6 +26,11 @@ node --test tests/*.test.cjs
 | C# 接入 | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | 冷启动、重连、实例重建和保留用户编辑。暂停进程的测试依赖 POSIX 信号 |
 
 单独运行时先构建 `dotnet build Orbit.slnx -c Release`。例如 `python3 tests/operations.py` 或 `dotnet test tests/Orbit.UnitTests -c Release --no-build --filter FullyQualifiedName~Configuration`。进程测试使用真实时钟，机器负载过高时先检查节点是否在超时预算内启动，避免通过放宽断言掩盖业务故障。
+
+## 额外环境验证
+
+- [SQL Server](sqlserver.md) 在 Windows 上执行 `pwsh -File tests/sqlserver.ps1`，使用临时 LocalDB，先验证 SQLite 恢复和提升，再运行多进程套件。
+- [etcd](consensus.md) 设置 `ORBIT_ETCD` 指向本地 etcd 服务端程序，运行 `python3 tests/consensus.py`。默认 SQLite 验证不依赖 etcd。
 
 ## PostgreSQL 与 MySQL
 
@@ -38,7 +46,7 @@ do
   else
     export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
   fi
-  for suite in cluster identity releases operations
+  for suite in cluster identity releases operations applications quota streams
   do
     python3 "tests/$suite.py"
   done
@@ -46,7 +54,7 @@ done
 unset ORBIT_TEST_PROVIDER ORBIT_TEST_CONNECTION_STRING
 ```
 
-[跨库迁移用例](../tests/portable.py)另需两个**全新、空白、独占**的数据库。该测试会应用快照、提升数据库并继续写入，不能复用已有业务库。缺少显式环境变量时跳过。
+[跨库迁移用例](../tests/portable.py)需要**全新、空白、独占**的目标数据库。下面的示例指定两个目标。也可提供 `ORBIT_TEST_FRESH_SQLSERVER`。该测试会应用快照、提升数据库并继续写入，不能复用已有业务库。缺少显式环境变量时跳过。
 
 ```bash
 ORBIT_TEST_FRESH_POSTGRES="${PG_EMPTY_DSN:?set a fresh database}" \
@@ -54,7 +62,7 @@ ORBIT_TEST_FRESH_MYSQL="${MYSQL_EMPTY_DSN:?set a fresh database}" \
 python3 tests/portable.py
 ```
 
-这项测试将中文配置、不同换行风格、删除标记、待审申请和持久实例从 SQLite 迁到 PostgreSQL，再迁到 MySQL。在每个目标重复应用同一快照，确认可提升、临时实例未复制、新的审计和版本号继续递增。
+这项测试将中文配置、不同换行风格、删除标记、待审申请、应用、容量与持久实例从 SQLite 迁到 PostgreSQL，再迁到 MySQL。在每个目标重复应用同一快照，确认可提升、临时实例未复制、新的审计和版本号继续递增。
 
 ## 页面与运维验收
 
@@ -64,7 +72,7 @@ python3 tests/portable.py
 4. 暂停一个节点，观测其超时、恢复和客户端重新注册。数据库故障用独立的[恢复演练](recovery.md)验证，分别记录快照时间与恢复读写的时间。
 5. 用[本地压测](performance.md)对比相同负载下的延迟和内存。小规模样本不能确定生产容量。
 
-[GitHub Actions](../.github/workflows/verify.yml) 还会尝试校验 Compose、构建镜像并启动外部数据库作业。每次提交的运行结果请查看该次提交的检查记录。
+[GitHub Actions](../.github/workflows/verify.yml) 还会运行三节点共识演练、校验 Compose、构建镜像并启动 PostgreSQL、MySQL 和 SQL Server 测试。每次提交的运行结果请查看该次提交的检查记录。
 
 ## 可单独复现的检查
 

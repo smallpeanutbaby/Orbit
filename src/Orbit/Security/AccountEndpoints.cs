@@ -16,7 +16,8 @@ public static class AccountEndpoints
     /// <summary>按服务端集群划分票据用途，配置固定会话期限和每个来源地址的登录限流。</summary>
     public static void AddOrbitLogin(this IServiceCollection services, ServerOptions settings)
     {
-        services.AddSingleton<IIdentityStore>(new IdentityStore(settings.Database, settings.Server));
+        services.AddSingleton<IIdentityStore>(sp => new IdentityStore(settings.Database, settings.Server,
+            sp.GetRequiredService<Orbit.Application.Clusters.IWriteConsensus>()));
         services.AddSingleton<IdentityService>();
         services.AddSingleton<RequestAuthenticator>();
 

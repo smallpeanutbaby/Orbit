@@ -6,6 +6,7 @@ function resetRemotePage() {
   ++remoteRequest;
   cursors = [undefined];
   auditKeyword = '';
+  resetApplications();
   byId('board').replaceChildren();
 }
 
@@ -90,5 +91,32 @@ async function renderRemotePage(board) {
     if (seq === remoteRequest && data)
       board.replaceChildren(el('div','error','读取失败 · ' + error.message,
         button('重试',() => { board.replaceChildren(); renderRemotePage(board); })));
+  }
+}
+
+// 共识状态由服务端报告。不能通过在线节点数量自行推算写入资格。
+async function renderConsensus(board) {
+  const target = el('div','alerts');
+  board.append(target);
+  try {
+    const state = await api.consensus();
+    if (!target.isConnected) return;
+    const title = '写入共识 · ' + state.clusterId;
+    const origin = '请求入口 · ' + data.entryCluster + ' / ' + state.nodeId;
+    if (!state.enabled) {
+      target.append(panel(title,el('span','tag','未启用'),el('div','alert-list',hint(origin + '　目标集群未启用 etcd 多数派写入。'))));
+      return;
+    }
+    const leader = state.leaderId && state.leaderId !== '0' ? state.leaderId : '暂未确认';
+    const summary = el('div','alert-list',hint(origin + '　数据库确认修订 · ' + state.confirmed),
+      hint('etcd 领导节点 · ' + leader + '　任期 · ' + state.term + '　法定票数 · ' + state.quorum));
+    const members = el('div','voter-list');
+    for (const member of state.members) members.append(el('span','status ' + (member.online ? 'ok' : 'bad'),
+      member.nodeId + (member.online ? ' · 在线' : ' · 未探测到')));
+    summary.append(members);
+    target.append(panel(title,el('span','status ' + (state.writable ? 'ok' : 'bad'),
+      state.writable ? '可写' : '暂停写入'),summary));
+  } catch (error) {
+    if (target.isConnected) target.append(hint('共识状态读取失败 · ' + error.message));
   }
 }

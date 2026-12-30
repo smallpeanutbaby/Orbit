@@ -1,4 +1,5 @@
 using Orbit.Domain.Clusters;
+using Orbit.Application.Applications;
 using Orbit.Application.Configuration;
 using Orbit.Domain.Configuration;
 using Orbit.Domain.Namespaces;
@@ -11,6 +12,9 @@ public interface IWriteSession : IReadSession
 {
     /// <summary>仅在写入会话公开添加和更新申请的能力。</summary>
     IReleaseStore ReleaseCommands { get; }
+
+    /// <summary>受命名空间写锁保护的应用资料变更。</summary>
+    IApplicationStore ApplicationCommands { get; }
 
     /// <summary>按完整实例键插入或覆盖，包括最近一次心跳时间。</summary>
     Task SaveInstance(Instance host);
@@ -41,4 +45,7 @@ public interface IWriteSession : IReadSession
 
     /// <summary>移除已由应用层确认离线的成员。</summary>
     Task DropNode(string nodeId);
+
+    /// <summary>限额与用量一起更新。解除全部限制后不再维护持久化计数。</summary>
+    Task SaveQuota(ConfigQuota quota);
 }

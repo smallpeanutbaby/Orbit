@@ -20,17 +20,17 @@ internal static class ClusterProfile
             "SELECT release_policy FROM orbit_profiles WHERE cluster_id=@cluster", new { cluster }, tx);
         if (server.Standalone || current is null || current == policy) return;
         var now = await db.ExecuteScalarAsync<long>(sql.Clock, transaction: tx);
-        var live = await db.ExecuteScalarAsync<int>("""
-            SELECT 1 FROM orbit_nodes WHERE cluster_id=@cluster AND last_seen>0 AND last_seen+timeout_ms>@now LIMIT 1
-            """, new { cluster, now }, tx);
+        var live = await db.ExecuteScalarAsync<int>(SqlDialect.Exists("""
+            SELECT 1 FROM orbit_nodes WHERE cluster_id=@cluster AND last_seen>0 AND last_seen+timeout_ms>@now
+            """), new { cluster, now }, tx);
         if (live == 1) throw new InvalidOperationException("变更审批策略或活动密钥前请停止目标集群全部节点。");
     }
 
     internal static async Task Record(DbConnection db, DbTransaction? tx, string cluster, string policy, SqlDialect sql)
     {
-        var update = sql.Engine == Engine.MySQL ? " ON DUPLICATE KEY UPDATE " : " ON CONFLICT(cluster_id) DO UPDATE SET ";
-        await db.ExecuteAsync("INSERT INTO orbit_profiles(cluster_id,release_policy) VALUES(@cluster,@policy)"
-            + update + "release_policy=@policy", new { cluster, policy }, tx);
+        var statement = sql.Upsert("INSERT INTO orbit_profiles(cluster_id,release_policy) VALUES(@cluster,@policy)",
+            "orbit_profiles", "cluster_id", "cluster_id=@cluster", "release_policy=@policy");
+        await db.ExecuteAsync(statement, new { cluster, policy }, tx);
     }
 
     // 取锁后再验证目标集群的策略，防止无审批的入口对开启审批的目标执行直接写入。

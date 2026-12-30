@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Orbit 服务注册与配置中心
-  version: 0.4.0
+  version: 0.5.0
   description: 默认按启用认证的部署描述。未配置令牌的本机模式无需认证。部署角色按 reader、writer、admin 区分。动态账号逐空间、分组、类型和资源名检查授权。配置直写受审批策略限制。响应头 X-Trace-Id 用于关联请求和服务日志。请求体上限 1 MiB。JSON 不接受未知字段，数字与布尔值使用原生类型。
 servers:
   - {url: 'http://127.0.0.1:8848', description: 本机默认节点}
@@ -952,6 +952,248 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/applications:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: listApplications
+      tags: [应用中心]
+      summary: 返回当前空间可见的应用资料和依赖边
+      description: 动态账号只能看到关联授权资源的应用及可见节点间的依赖。服务账号关联仅管理员可见。
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: 按应用编码排序的目录，依赖方向从 source 指向 target。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ApplicationGraph'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: saveApplication
+      tags: [应用中心]
+      summary: 管理员创建或整份替换应用资料
+      description: 创建省略 expectedState。更新传入上次读取的 stateTag。未提供的可选数组按空列表保存。
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ApplicationWrite'}}
+      responses:
+        '200':
+          description: 已提交的完整应用资料和新并发标记。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ManagedApplication'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/applications/{code}:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+      - {$ref: '#/components/parameters/Namespace'}
+      - name: code
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/ApplicationCode'}
+    get:
+      operationId: getApplication
+      tags: [应用中心]
+      summary: 查询应用详情和当前关联资源
+      description: 实例按租约过滤，配置仅返回元数据，已授权的关联发布申请按编号倒序取最近 50 条。不可见的应用与不存在的应用均返回 404。
+      responses:
+        '200':
+          description: 当前事务可见的应用、运行实例、配置、发布、上游应用和服务账号状态。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ApplicationDetail'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteApplication
+      tags: [应用中心]
+      summary: 管理员删除没有入边的应用，保留原业务资源
+      parameters:
+        - {$ref: '#/components/parameters/Console'}
+        - name: expectedState
+          in: query
+          required: true
+          schema: {type: string, pattern: '^[a-f0-9]{32}$'}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/services/stream:
+    get:
+      operationId: streamInstances
+      tags: [发现]
+      summary: 按服务订阅当前实例视图及后续变化
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - {name: zones, in: query, description: 逗号分隔的可用区, schema: {type: string}}
+        - {name: availableOnly, in: query, schema: {type: boolean, default: false}}
+        - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
+        - {name: clientId, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
+      responses:
+        '200':
+          description: service 事件包含 Instances 全量列表，ping 为心跳，denied 表示授权已失效。
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: "event: service\ndata: {\"items\":[]}\n\n"
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/stream:
+    get:
+      operationId: streamConfig
+      tags: [配置]
+      summary: 监听单键的初始修订号与后续变化
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Key'}
+        - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
+        - {name: clientId, in: query, description: 与读取配置使用相同的灰度标识, schema: {type: string, minLength: 1, maxLength: 200}}
+      responses:
+        '200':
+          description: config 事件包含 Change 对象，不含配置正文。ping 为心跳，denied 表示授权已失效。
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: "event: config\ndata: {\"namespaceId\":\"public\",\"group\":\"DEFAULT_GROUP\",\"key\":\"orders\",\"revision\":12,\"deleted\":false}\n\n"
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/subscriptions:
+    get:
+      operationId: listSubscriptions
+      tags: [运维]
+      summary: 管理员分页查询活动的服务订阅者与配置监听者
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+        - {name: kind, in: query, schema: {type: string, enum: [service, config]}}
+        - {name: group, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: name, in: query, description: 服务名称或配置键, schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
+        - {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}}
+        - {name: pageSize, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 50}}
+      responses:
+        '200':
+          description: 跨节点的活动订阅，每个连接的每个唯一目标占一行，按接入时间倒序。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/SubscriptionPage'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/clone:
+    post:
+      operationId: cloneConfig
+      summary: 按已确认的源稳定版克隆配置，强制审批时返回申请编号
+      tags: [配置]
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/CloneRequest'}}
+      responses:
+        '200':
+          description: 按已确认的源稳定版克隆配置，强制审批时返回申请编号
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/CloneResult'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/quota:
+    get:
+      operationId: getQuota
+      summary: 管理员读取空间配置用量和上限
+      tags: [配置]
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Namespace'}
+      responses:
+        '200':
+          description: 管理员读取空间配置用量和上限
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigQuota'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: setQuota
+      summary: 管理员设置键数与 UTF-8 原文字节上限
+      tags: [配置]
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/QuotaRequest'}}
+      responses:
+        '200':
+          description: 管理员设置键数与 UTF-8 原文字节上限
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigQuota'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/consensus:
+    get:
+      operationId: getConsensus
+      summary: 管理员查看投票成员、任期和当前库写入权
+      tags: [运维]
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+      responses:
+        '200':
+          description: 管理员查看投票成员、任期和当前库写入权
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConsensusStatus'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
 components:
   securitySchemes:
     Bearer: {type: http, scheme: bearer, description: 部署令牌或动态账号的令牌。显式 Authorization 头优先于浏览器会话。}
@@ -1263,6 +1505,7 @@ components:
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/WatchItem'}, minItems: 1, maxItems: 256}
         clientId: {type: string, minLength: 1, maxLength: 200, description: 与读取配置使用相同的灰度标识。}
+        appId: {$ref: '#/components/schemas/StreamAppId'}
         timeoutMs: {type: integer, minimum: 0, maximum: 30000, default: 30000}
     Change:
       type: object
@@ -1328,7 +1571,7 @@ components:
       properties:
         clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
         nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
-        provider: {type: string, enum: [SQLite, PostgreSQL, MySQL]}
+        provider: {type: string, enum: [SQLite, PostgreSQL, MySQL, SqlServer]}
         version: {type: string}
         nodes: {type: array, items: {$ref: '#/components/schemas/Node'}}
         namespaceId: {type: string, minLength: 1, maxLength: 200}
@@ -1529,3 +1772,167 @@ components:
       required: [items]
       properties:
         items: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/ReleaseSummary'}}
+    ApplicationCode:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9_.-]{0,63}$'
+      example: order-center
+    ApplicationServiceLink:
+      type: object
+      additionalProperties: false
+      required: [group, service]
+      properties:
+        group: {type: string, minLength: 1, maxLength: 200}
+        service: {type: string, minLength: 1, maxLength: 200}
+    ApplicationConfigLink:
+      type: object
+      additionalProperties: false
+      required: [group, key]
+      properties:
+        group: {type: string, minLength: 1, maxLength: 200}
+        key: {type: string, minLength: 1, maxLength: 200}
+    ApplicationWrite:
+      type: object
+      additionalProperties: false
+      required: [code, name, owner]
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        code: {$ref: '#/components/schemas/ApplicationCode'}
+        name: {type: string, minLength: 1, maxLength: 120}
+        owner: {type: string, minLength: 1, maxLength: 120}
+        team: {type: string, maxLength: 120}
+        version: {type: string, maxLength: 120}
+        description: {type: string, maxLength: 500}
+        services: {type: array, items: {$ref: '#/components/schemas/ApplicationServiceLink'}, maxItems: 64, uniqueItems: true}
+        configs: {type: array, items: {$ref: '#/components/schemas/ApplicationConfigLink'}, maxItems: 64, uniqueItems: true}
+        dependsOn: {type: array, items: {$ref: '#/components/schemas/ApplicationCode'}, maxItems: 64, uniqueItems: true}
+        accounts: {type: array, items: {$ref: '#/components/schemas/Username'}, maxItems: 64, uniqueItems: true}
+        expectedState: {type: string, pattern: '^[a-f0-9]{32}$', description: 创建时省略，替换时填写最近读取的 stateTag。}
+    ManagedApplication:
+      type: object
+      required: [namespaceId, code, name, owner, team, version, description, services, configs, dependsOn, accounts, stateTag, updatedAt]
+      properties:
+        namespaceId: {type: string}
+        code: {$ref: '#/components/schemas/ApplicationCode'}
+        name: {type: string}
+        owner: {type: string}
+        team: {type: string}
+        version: {type: string}
+        description: {type: string}
+        services: {type: array, items: {$ref: '#/components/schemas/ApplicationServiceLink'}}
+        configs: {type: array, items: {$ref: '#/components/schemas/ApplicationConfigLink'}}
+        dependsOn: {type: array, items: {$ref: '#/components/schemas/ApplicationCode'}}
+        accounts: {type: array, items: {$ref: '#/components/schemas/Username'}}
+        stateTag: {type: string, pattern: '^[a-f0-9]{32}$'}
+        updatedAt: {type: integer, format: int64, description: 提交时间，Unix 毫秒。}
+    ApplicationEdge:
+      type: object
+      required: [source, target]
+      properties:
+        source: {$ref: '#/components/schemas/ApplicationCode'}
+        target: {$ref: '#/components/schemas/ApplicationCode'}
+    ApplicationGraph:
+      type: object
+      required: [items, edges]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ManagedApplication'}}
+        edges: {type: array, items: {$ref: '#/components/schemas/ApplicationEdge'}}
+    ApplicationAccount:
+      type: object
+      required: [username, enabled, hasCredential]
+      properties:
+        username: {$ref: '#/components/schemas/Username'}
+        enabled: {type: boolean}
+        hasCredential: {type: boolean}
+    ApplicationDetail:
+      type: object
+      required: [application, instances, configs, releases, dependents, accounts]
+      properties:
+        application: {$ref: '#/components/schemas/ManagedApplication'}
+        instances: {type: array, items: {$ref: '#/components/schemas/Instance'}}
+        configs: {type: array, items: {$ref: '#/components/schemas/ConfigMetadata'}}
+        releases: {type: array, items: {$ref: '#/components/schemas/ReleaseSummary'}, maxItems: 50}
+        dependents: {type: array, items: {$ref: '#/components/schemas/ApplicationCode'}}
+        accounts: {type: array, items: {$ref: '#/components/schemas/ApplicationAccount'}}
+    StreamAppId:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9_.-]{0,63}$'
+      description: 客户端声明的应用编码，不参与授权。
+    SubscriptionPage:
+      type: object
+      required: [total, page, pageSize, items]
+      properties:
+        total: {type: integer, format: int64}
+        page: {type: integer}
+        pageSize: {type: integer}
+        items: {type: array, items: {$ref: '#/components/schemas/Subscription'}}
+    Subscription:
+      type: object
+      required: [id, namespaceId, kind, group, name, actor, nodeId, protocol, connectedAt, lastSeen]
+      properties:
+        id: {type: string}
+        namespaceId: {type: string}
+        kind: {type: string, enum: [service, config]}
+        group: {type: string}
+        name: {type: string}
+        appId: {type: string, nullable: true}
+        clientId: {type: string, nullable: true}
+        actor: {type: string}
+        nodeId: {type: string}
+        protocol: {type: string, enum: [sse, watch]}
+        connectedAt: {type: integer, format: int64, description: 接入时刻的 Unix 毫秒}
+        lastSeen: {type: integer, format: int64, description: 最近一次续约的 Unix 毫秒}
+    CloneRequest:
+      type: object
+      additionalProperties: false
+      required: [key, sourceRevision, targetNamespaceId]
+      properties:
+        namespaceId: {type: string, default: public}
+        group: {type: string, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        sourceRevision: {type: integer, format: int64, minimum: 1}
+        targetNamespaceId: {type: string, minLength: 1, maxLength: 200}
+        targetGroup: {type: string, description: 省略时沿用源分组}
+        targetKey: {type: string, description: 省略时沿用源键名}
+        expectedRevision: {type: integer, format: int64, minimum: 0, default: 0}
+    CloneResult:
+      type: object
+      required: [revision, approvalId]
+      properties:
+        revision: {type: integer, format: int64, description: 已保存的目标版本。待审批时为零。}
+        approvalId: {type: integer, format: int64, description: 待审批编号。直发时为零。}
+    QuotaRequest:
+      type: object
+      additionalProperties: false
+      required: [maxKeys, maxBytes]
+      properties:
+        namespaceId: {type: string, default: public}
+        maxKeys: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: 零表示不限制键数量}
+        maxBytes: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: 零表示不限制字节总量}
+    ConfigQuota:
+      type: object
+      required: [namespaceId, maxKeys, maxBytes, usedKeys, usedBytes]
+      properties:
+        namespaceId: {type: string}
+        maxKeys: {type: integer, format: int64}
+        maxBytes: {type: integer, format: int64}
+        usedKeys: {type: integer, format: int64}
+        usedBytes: {type: integer, format: int64}
+    ConsensusStatus:
+      type: object
+      required: [enabled, clusterId, nodeId, term, quorum, members, writable, confirmed]
+      properties:
+        enabled: {type: boolean}
+        clusterId: {type: string}
+        nodeId: {type: string}
+        leaderId: {type: string, nullable: true}
+        term: {type: integer, format: int64}
+        quorum: {type: integer}
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              nodeId: {type: string}
+              online: {type: boolean}
+        writable: {type: boolean}
+        confirmed: {type: integer, format: int64}

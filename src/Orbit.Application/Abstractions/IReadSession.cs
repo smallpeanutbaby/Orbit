@@ -1,3 +1,4 @@
+using Orbit.Application.Applications;
 using Orbit.Application.Configuration;
 using Orbit.Domain.Naming;
 
@@ -8,6 +9,9 @@ public interface IReadSession : IInstanceQueries, IConfigQueries, IOperationsQue
 {
     /// <summary>本次事务中的发布申请及灰度查询。</summary>
     IReleaseQueries Releases { get; }
+
+    /// <summary>只读应用目录及所属资源查询。</summary>
+    IApplicationQueries Applications { get; }
 
     /// <summary>当前事务初始化时取得的数据库 Unix 毫秒值，避免节点系统时钟偏差。</summary>
     long Now { get; }

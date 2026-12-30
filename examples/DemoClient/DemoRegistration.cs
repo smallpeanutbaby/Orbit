@@ -45,8 +45,7 @@ internal sealed class DemoRegistration(OrbitClient client, string namespaceId)
 
     private async Task SubscribeAsync(CancellationToken ct)
     {
-        await foreach (var result in client.Services.SubscribeAsync(_key.Service, _key.NamespaceId,
-            interval: TimeSpan.FromMilliseconds(500), ct: ct))
+        await foreach (var result in client.Services.StreamAsync(_key.Service, _key.NamespaceId, ct: ct))
         {
             Console.WriteLine(result.IsStale ? "连接中断，等待恢复。" : $"在线列表 {result.Value.Count} 个实例。");
         }

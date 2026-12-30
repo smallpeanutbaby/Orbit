@@ -1,5 +1,8 @@
 using Orbit.Application.Configuration;
 using Orbit.Domain.Configuration;
+using Orbit.Application.Streaming;
+using Orbit.Domain.Streaming;
+using Orbit.Http.Streaming;
 
 namespace Orbit.Http.Configuration;
 
@@ -65,13 +68,21 @@ internal static class ConfigEndpoints
 
     // 对监听项全部授权后再进入等待，避免部分返回泄露其他键的存在性。
     private static async Task<IResult> WatchChanges(HttpRequest request, ConfigurationCenter center,
-        IHostApplicationLifetime lifetime, CancellationToken ct)
+        Subscriptions subscriptions, IHostApplicationLifetime lifetime, CancellationToken ct)
     {
         var body = await request.Body<WatchRequest>();
         var watches = body.Probes();
         foreach (var item in watches) request.Demand(item.Key);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
-        var updates = await center.Listen(request.Scope(), watches, body.TimeoutMs, stop.Token, ClientId(body.ClientId));
+        var client = new StreamClient(body.AppId, body.ClientId);
+        if (body.TimeoutMs is < 0 or > 30_000 || watches.Any(w => w.Revision < 0))
+            throw Fault.Invalid("timeoutMs 须在 0 到 30000 之间，revision 不能为负。");
+        // 立即比较不构成持续监听。批量监听的每个键都必须获得授权，返回前再次核对。
+        await using var lease = body.TimeoutMs == 0 ? null : await ActiveConnection.Open(request, subscriptions,
+            client, "watch", watches.Select(w => StreamTarget.Config(w.Key)), stop.Token);
+        var updates = await center.Listen(request.Scope(), watches, body.TimeoutMs, stop.Token, client.ClientId);
+        if (!await StreamAccess.Allowed(request, p => watches.All(w => p.Allows(w.Key)), stop.Token))
+            throw new ApiError(403, "监听授权已失效。");
         var changes = updates.Select(w => new
         {
             w.Key.NamespaceId, w.Key.Group, key = w.Key.Name, w.Revision, deleted = w.Revision == 0

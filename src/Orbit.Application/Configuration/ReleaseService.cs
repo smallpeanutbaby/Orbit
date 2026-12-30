@@ -18,13 +18,18 @@ public sealed class ReleaseService(IOrbitStore store)
 
     /// <summary>提交仅保存候选，不改变稳定版或通知监听方。</summary>
     public Task<ConfigRelease> Submit(UserScope scope, Change change, int percentage, CancellationToken ct) =>
-        store.Write(scope.ClusterId, change.Key.NamespaceId, async db =>
-        {
-            var proposal = ConfigRelease.Submit(change, await db.Config(change.Key), percentage, scope.Actor, db.Now);
-            var stored = await db.ReleaseCommands.Add(proposal);
-            await Audit(db, stored, "submit", scope.Actor);
-            return stored;
-        }, ct);
+        store.Write(scope.ClusterId, change.Key.NamespaceId, db => Propose(db, scope.Actor, change, percentage), ct);
+
+    /// <summary>普通提交与克隆共享申请路径。提交时预检配额，不预留容量，放量时再检查。</summary>
+    internal static async Task<ConfigRelease> Propose(IWriteSession db, string actor, Change change, int percentage)
+    {
+        var current = await db.Config(change.Key);
+        var proposal = ConfigRelease.Submit(change, current, percentage, actor, db.Now);
+        (await db.Quota(change.Key.NamespaceId))?.Replace(current?.Content, change.Content);
+        var stored = await db.ReleaseCommands.Add(proposal);
+        await Audit(db, stored, "submit", actor);
+        return stored;
+    }
 
     /// <summary>在同一把写锁内重新读取状态与基线，过期的申请仍允许驳回或撤销。</summary>
     public Task<ConfigRelease> Decide(UserScope scope, string ns, long id, string action, CancellationToken ct) =>
@@ -38,8 +43,12 @@ public sealed class ReleaseService(IOrbitStore store)
                 if (action == "approve") await ConfigurationCenter.EnsureStable(db, change.Key);
                 if (decided.Status == "published")
                     await ConfigurationCenter.Apply(db, scope.Actor, change);
-                else if (!change.ShouldApply(await db.Config(change.Key)))
-                    throw Fault.Conflict("配置没有变化。");
+                else
+                {
+                    var current = await db.Config(change.Key);
+                    if (!change.ShouldApply(current)) throw Fault.Conflict("配置没有变化。");
+                    (await db.Quota(ns))?.Replace(current?.Content, change.Content);
+                }
             }
             await db.ReleaseCommands.Update(decided);
             await Audit(db, decided, action, scope.Actor);

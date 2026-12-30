@@ -1,4 +1,5 @@
 using Orbit.Application.Clusters;
+using Orbit.Infrastructure.Consensus;
 using Orbit.Infrastructure.Database;
 using Orbit.Infrastructure.Persistence;
 
@@ -8,7 +9,7 @@ namespace Orbit.Infrastructure.Recovery;
 public static class LeaseMaintenance
 {
     /// <summary>旧临时记录的存活标准已经改变，移除后由客户端重新登记。保留持久实例。</summary>
-    public static async Task Update(DatabaseOptions database, Deployment server, CancellationToken ct)
+    public static async Task Update(DatabaseOptions database, Deployment server, IWriteConsensus consensus, CancellationToken ct)
     {
         if (server.Standalone) throw new InvalidOperationException("单机租约在重启时生效。");
         await using var db = database.Create();
@@ -36,6 +37,7 @@ public static class LeaseMaintenance
         await new AuditRepository(context, server.NodeId).Append("public", "cluster.lease",
             $"{old.UnhealthyAfterMs}/{old.ExpireAfterMs} -> {server.Lease.UnhealthyAfterMs}/{server.Lease.ExpireAfterMs}",
             "system:operator", now);
+        await ConsensusRepository.Confirm(context, consensus, ct);
         await tx.CommitAsync(ct);
     }
 }

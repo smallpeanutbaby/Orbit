@@ -10,7 +10,7 @@ namespace Orbit.Infrastructure.Persistence;
 /// <summary>保存候选正文和审核状态。提案正文写入后不可更改，状态迁移只更新审批列。</summary>
 internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseStore
 {
-    private const string Projection = """
+    internal const string Projection = """
         SELECT release_id AS Id,ns AS NamespaceId,grp AS GroupName,data_id AS DataId,kind,
             baseline,percentage,state,author,reviewer,created_at AS CreatedAt,updated_at AS UpdatedAt
         """;
@@ -41,6 +41,8 @@ internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseSto
             await context.Execute(insert, args);
             id = await context.Scalar<long>("SELECT LAST_INSERT_ID()");
         }
+        else if (context.Dialect.Engine == Engine.SqlServer)
+            id = await context.Scalar<long>(insert + "; SELECT CAST(SCOPE_IDENTITY() AS bigint)", args);
         else id = await context.Scalar<long>(insert + " RETURNING release_id", args);
         return proposal with { Id = id };
     }
@@ -68,7 +70,7 @@ internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseSto
         var rows = await context.Query<ReleaseRow>(Projection + """
             ,CASE WHEN content IS NULL THEN 1 ELSE 0 END AS Deleted
             FROM orbit_releases WHERE cluster_id=@cluster AND ns=@ns
-            """ + predicate + visible + " ORDER BY release_id DESC LIMIT 50", args);
+            """ + predicate + visible + " ORDER BY release_id DESC" + context.Dialect.Page("50"), args);
         return rows.Select(r => r.Summary()).ToList();
     }
 

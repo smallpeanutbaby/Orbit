@@ -1,4 +1,5 @@
 using Orbit.Application.Naming;
+using Orbit.Application.Applications;
 using Orbit.Application.Configuration;
 using Orbit.Application.Abstractions;
 using Orbit.Domain.Auditing;
@@ -20,6 +21,11 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
 
     /// <inheritdoc />
     public IReleaseStore ReleaseCommands { get; } = new TestReleaseStore();
+
+    public TestStore() => ApplicationCommands = new TestApplicationStore(this);
+
+    public IApplicationQueries Applications => ApplicationCommands;
+    public IApplicationStore ApplicationCommands { get; }
 
     public Task<List<ConfigMetadata>> ConfigMetadata(string ns) =>
         Task.FromResult(Versions.Values.Where(v => v.NamespaceId == ns)
@@ -121,9 +127,10 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         Task.FromResult<List<ConfigVersion>>(Versions.TryGetValue(key, out var row) ? [row] : []);
 
     public Task<List<Space>> Spaces() => Task.FromResult(Namespaces.Values.ToList());
-    // 删除空间时仅当前实例、配置阻止删除，历史审计记录不计入判定。
-    public Task<bool> ContainsData(string ns) => Task.FromResult(
-        Instances.Keys.Any(k => k.Service.NamespaceId == ns) || Versions.Keys.Any(k => k.NamespaceId == ns));
+    // 当前实例、配置和应用会阻止删除，历史审计记录不计入判定。
+    public async Task<bool> ContainsData(string ns) =>
+        Instances.Keys.Any(k => k.Service.NamespaceId == ns) || Versions.Keys.Any(k => k.NamespaceId == ns)
+        || (await Applications.List(ns)).Count != 0;
 
     public Task PutSpace(Space space)
     {
@@ -182,4 +189,21 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
     public Task<List<AuditEntry>> AuditPage(string ns, long? before, int limit) => Task.FromResult(
         AuditLog.Where(e => e.NamespaceId == ns && (before is null || e.Id < before))
             .OrderByDescending(e => e.Id).Take(limit).ToList());
+
+    private readonly Dictionary<string, ConfigQuota> _quotas = [];
+
+    public Task<ConfigQuota?> Quota(string ns) => Task.FromResult(_quotas.GetValueOrDefault(ns));
+
+    public Task<ConfigQuota> MeasureQuota(string ns) => Task.FromResult(_quotas.GetValueOrDefault(ns) ??
+        Versions.Values.Where(v => v.NamespaceId == ns)
+            .Aggregate(new ConfigQuota(ns, 0, 0, 0, 0), (q, v) => q.Replace(null, v.Content)));
+
+    public Task SaveQuota(ConfigQuota quota)
+    {
+        if (quota.MaxKeys == 0 && quota.MaxBytes == 0) _quotas.Remove(quota.NamespaceId);
+        else _quotas[quota.NamespaceId] = quota;
+        return Task.CompletedTask;
+    }
+
+    public Task<WriteFence?> Fence() => Task.FromResult<WriteFence?>(null);
 }

@@ -11,6 +11,9 @@ internal static class CatalogEndpoints
         configs.MapGet("/list", Search);
         configs.MapGet("/export", Export);
         configs.MapPost("/import", Import);
+        configs.MapPost("/clone", Clone);
+        configs.MapGet("/quota", Quota).WithMetadata(new AdminOnly());
+        configs.MapPut("/quota", SetQuota).WithMetadata(new AdminOnly());
     }
 
     private static ConfigFilter Filter(HttpRequest request, bool export)
@@ -51,5 +54,27 @@ internal static class CatalogEndpoints
         var items = command.Changes(ns);
         foreach (var item in items) request.Demand(item.Key, write: true);
         return Results.Ok(new { imported = await center.Import(request.Scope(), ns, items, ct) });
+    }
+
+    private static async Task<IResult> Clone(HttpRequest request, ConfigManagement service, CancellationToken ct)
+    {
+        var body = await request.Body<CloneRequest>();
+        var source = new ConfigAddress(body.Key, body.NamespaceId, body.Group).Identity();
+        var target = new ConfigAddress(body.TargetKey ?? source.Name,
+            ApiInput.Name(body.TargetNamespaceId, "targetNamespaceId"), body.TargetGroup ?? source.Group).Identity();
+        request.Demand(source);
+        request.Demand(target, write: true);
+        return Results.Ok(await service.Clone(request.Scope(), source, body.SourceRevision, target, body.ExpectedRevision, ct));
+    }
+
+    private static async Task<IResult> Quota(HttpRequest request, ConfigManagement service, CancellationToken ct) =>
+        Results.Ok(await service.Quota(request.Scope(), ApiInput.Namespace(request.Field("namespaceId")), ct));
+
+    private static async Task<IResult> SetQuota(HttpRequest request, ConfigManagement service, CancellationToken ct)
+    {
+        var body = await request.Body<QuotaRequest>();
+        if (body.MaxKeys is null || body.MaxBytes is null) throw Fault.Invalid("必须同时指定 maxKeys 和 maxBytes。");
+        return Results.Ok(await service.SetQuota(request.Scope(), ApiInput.Namespace(body.NamespaceId),
+            body.MaxKeys.Value, body.MaxBytes.Value, ct));
     }
 }

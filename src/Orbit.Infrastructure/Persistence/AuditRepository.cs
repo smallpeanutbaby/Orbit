@@ -22,7 +22,7 @@ internal sealed class AuditRepository(SqlSessionContext context, string sourceNo
             node_id AS NodeId FROM orbit_events WHERE cluster_id=@cluster AND ns=@ns
             """;
         var filter = before.HasValue ? " AND event_id < @before" : "";
-        return context.Query<AuditEntry>(query + filter + " ORDER BY event_id DESC LIMIT @limit",
+        return context.Query<AuditEntry>(query + filter + " ORDER BY event_id DESC" + context.Dialect.Page("@limit"),
             new { cluster = context.Cluster, ns, before, limit });
     }
 

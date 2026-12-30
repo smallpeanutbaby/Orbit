@@ -1,4 +1,4 @@
-# Orbit 0.4.0 服务端参数
+# Orbit 0.5.0 服务端参数
 
 [首页](../README.md) · [部署示例](../deploy/README.md) · [账号与授权](identity.md) · [运行维护](operations.md) · [备份与恢复](recovery.md)
 
@@ -42,12 +42,12 @@
 
 | 环境变量 | 默认值 | 规则 |
 | --- | --- | --- |
-| `Orbit__Provider` | `SQLite` | 可用 `SQLite`、`PostgreSQL`、`MySQL`。忽略大小写和两端空白。PostgreSQL 也接受 `postgres`、`pgsql` |
-| `Orbit__Mode` | SQLite 为 `Standalone`，外部库为 `Cluster` | 三种库均支持 Cluster。Standalone 仅支持 SQLite。忽略大小写 |
+| `Orbit__Provider` | `SQLite` | 可用 `SQLite`、`PostgreSQL`、`MySQL`、`SqlServer`（别名 `mssql`）。忽略大小写和两端空白。PostgreSQL 也接受 `postgres`、`pgsql` |
+| `Orbit__Mode` | SQLite 为 `Standalone`，外部库为 `Cluster` | 四种库均支持 Cluster。Standalone 仅支持 SQLite。忽略大小写 |
 | `Orbit__DataDirectory` | `data` | SQLite 使用目录下的 `orbit.db`。Standalone 还持有 `server.lock` 的独占句柄 |
-| `Orbit__ConnectionString` | 未设置 | PostgreSQL 和 MySQL 必须提供非空连接字符串。SQLite 的文件位置由数据目录决定，不能另传非空连接字符串 |
+| `Orbit__ConnectionString` | 未设置 | PostgreSQL、MySQL 和 SQL Server 必须提供非空连接字符串。SQLite 的文件位置由数据目录决定，不能另传非空连接字符串 |
 
-应用以内容根目录解析相对路径。数据目录、票据密钥目录与备份文件都必须在 `wwwroot` 之外。跨机器部署请选择 PostgreSQL 或 MySQL，SQLite 的 Cluster 模式适合同机多进程测试。Standalone 重启会清空临时实例，保留持久实例、配置和账号。
+应用以内容根目录解析相对路径。数据目录、票据密钥目录与备份文件都必须在 `wwwroot` 之外。跨机器部署请选择 PostgreSQL、MySQL 或 SQL Server，SQLite 的 Cluster 模式适合同机多进程测试。Standalone 重启会清空临时实例，保留持久实例、配置和账号。
 
 外部数据库需提前创建，账号需要建表、建索引和业务读写权限。PostgreSQL 初始化使用事务级 advisory lock，MySQL 使用连接级命名锁，新表使用 InnoDB 和 `utf8mb4_bin`。启动时会检查必需列及类型。**修改驱动、连接字符串或集群 ID 只会切换目标，不会搬迁现有数据。** 跨库搬迁请使用[快照恢复流程](recovery.md)。
 
@@ -67,6 +67,17 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
   Orbit__ClusterId=beta Orbit__NodeId=beta-1 Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?未提供管理员令牌}" \
   dotnet run --project src/Orbit
 ```
+
+[SQL Server 部署与验证](sqlserver.md)使用 `Orbit__Provider=SqlServer`。同一集群使用相同默认架构。启动迁移由事务级 `sp_getapplock` 互斥，文本列使用 Unicode 和区分大小写的排序规则。
+
+### 可选写入共识
+
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `Orbit__Consensus__Endpoints` | 未设置 | 用逗号分隔的 3 至 9 个 etcd v3 网关根地址。远端使用 HTTPS，允许本机回环 HTTP。首次接入前先停同一集群其他节点 |
+| `Orbit__Consensus__Token` | 未设置 | 可选的网关 Authorization 值。由运行环境注入，过期后需替换并重启 |
+
+首次绑定后，移除地址无法解除绑定。启用前先阅读[写入共识与交接](consensus.md)，规划多数派中断时的处置与容量。
 
 ## 两种租约
 

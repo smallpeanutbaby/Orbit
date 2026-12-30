@@ -1,5 +1,6 @@
 """用真实节点和本机健康端点验证退役、审计游标、跟踪、主动检查和告警。"""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import secrets
 import tempfile
 import threading
 import unittest
@@ -25,7 +26,8 @@ class Operations(unittest.TestCase):
     def setUp(self):
         data = tempfile.TemporaryDirectory()
         self.addCleanup(data.cleanup)
-        self.node = Node(data.name, "op-" + RUN, "operations")
+        # Windows 终止进程时无法保证执行退出钩子，不能在下一用例中提前复用同一集群的活跃租约。
+        self.node = Node(data.name, "op-" + secrets.token_hex(8), "operations")
         self.addCleanup(self.node.stop)
 
     def test_compact_overview_preserves_scope_without_resource_arrays(self):
@@ -87,6 +89,9 @@ class Operations(unittest.TestCase):
         n.call("DELETE", path, target, token=READER, status=403)
         n.call("DELETE", path, target, status=409)
         other.stop()
+        # 已主动离群时立即通过。若进程直接退出，先等待数据库判定租约超时，避免重复删除改变冲突计数。
+        eventually(lambda: not any(row["nodeId"] == other.name and row["online"]
+                                   for row in n.get(API + "/overview")["nodes"]), "等待离线节点超时")
         n.call("DELETE", path, target, status=204)
         n.call("DELETE", path, target, status=404)
         for i in range(4):

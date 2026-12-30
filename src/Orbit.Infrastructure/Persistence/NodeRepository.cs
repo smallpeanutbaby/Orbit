@@ -24,12 +24,12 @@ internal sealed class NodeRepository(SqlSessionContext context)
             cluster = context.Cluster, node.NodeId, node.Address, node.Version,
             node.LastSeen, node.TimeoutMs, node.SessionId
         };
-        var clause = context.Dialect.Engine == Engine.MySQL
-            ? " ON DUPLICATE KEY UPDATE " : " ON CONFLICT(cluster_id,node_id) DO UPDATE SET ";
-        await context.Execute("""
+        var sql = context.Dialect.Upsert("""
             INSERT INTO orbit_nodes(cluster_id,node_id,address,version_text,last_seen,timeout_ms,session_id)
             VALUES(@cluster,@NodeId,@Address,@Version,@LastSeen,@TimeoutMs,@SessionId)
-            """ + clause + "address=@Address,version_text=@Version,last_seen=@LastSeen,timeout_ms=@TimeoutMs,session_id=@SessionId", args);
+            """, "orbit_nodes", "cluster_id,node_id", "cluster_id=@cluster AND node_id=@NodeId",
+            "address=@Address,version_text=@Version,last_seen=@LastSeen,timeout_ms=@TimeoutMs,session_id=@SessionId");
+        await context.Execute(sql, args);
     }
 
     /// <summary>正常退出时把本次会话标为离线，保留成员记录。会话条件防止旧进程误释放同名新进程的租约。</summary>

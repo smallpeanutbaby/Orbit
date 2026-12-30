@@ -4,6 +4,7 @@ using Orbit.Application.Operations;
 using Microsoft.Data.Sqlite;
 using Orbit.Application.Abstractions;
 using Orbit.Application.Clusters;
+using Orbit.Infrastructure.Consensus;
 using Orbit.Infrastructure.Persistence;
 using Orbit.Infrastructure.Schema;
 
@@ -13,8 +14,12 @@ namespace Orbit.Infrastructure.Database;
 /// 管理数据库初始化和事务边界。每次读写为指定集群建立独立的会话，
 /// 在回调完成且提交成功后才向应用层返回结果。
 /// </summary>
-public sealed class OrbitStore(DatabaseOptions options, Deployment server, ConfigProtection protection, RuntimeMetrics metrics) : IOrbitStore, IDisposable
+public sealed class OrbitStore(DatabaseOptions options, Deployment server, ConfigProtection protection, RuntimeMetrics metrics,
+    IWriteConsensus consensus) : IOrbitStore, IDisposable
 {
+    /// <summary>提交成功后才唤醒本进程的订阅者，跨节点由共享主题读取循环收敛。</summary>
+    public Orbit.Application.Streaming.StreamSignal Streams { get; } = new();
+
     private readonly SqlDialect _dialect = new(options.Engine);
 
     // 独占性取决于打开的文件句柄。进程退出后即使 server.lock 仍在，也可以重新取得锁。
@@ -32,7 +37,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         }
         await using var db = options.Create();
         await db.OpenAsync(cancel);
-        await new Migrator(_dialect, server, protection).Run(db, cancel);
+        await new Migrator(_dialect, server, protection).Run(db, cancel, quorum: consensus.Group);
     }
 
     /// <summary>让一次查询中的多次读取使用同一事务快照和租约判断时刻。</summary>
@@ -75,7 +80,8 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         // 让等锁结束后的业务查询可以读到前一个写入者已提交的结果。
         await using var tx = db is SqliteConnection sqlite
             ? sqlite.BeginTransaction(deferred: !write)
-            : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted : IsolationLevel.RepeatableRead, cancel);
+            : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted :
+                options.Engine == Engine.SqlServer ? IsolationLevel.Serializable : IsolationLevel.RepeatableRead, cancel);
 
         var context = new SqlSessionContext(db, tx, _dialect, cluster, write, cancel, protection);
         if (guard is not null)
@@ -86,7 +92,9 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
         var session = await SqlSession.Open(context, server);
         var result = await work(session);
+        if (write) await ConsensusRepository.Confirm(context, consensus, cancel);
         await tx.CommitAsync(cancel);
+        if (write && !string.IsNullOrEmpty(guard)) Streams.Notify(cluster, guard);
         return result;
     }
 

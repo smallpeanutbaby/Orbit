@@ -3,17 +3,19 @@
 // 按当前页面和角色显示可用操作。概览与节点使用独立面板，其余页面共用筛选和列表区域。
 function render() {
   if (!data) return;
-  const add = {overview:'注册实例', services:'注册实例', configs:'新建配置', namespaces:'新建命名空间', accounts:'新建账号'};
-  const canCreate = ['namespaces','accounts'].includes(page) ? isAdmin() :
+  const add = {applications:'新建应用', overview:'注册实例', services:'注册实例', configs:'新建配置', namespaces:'新建命名空间', accounts:'新建账号'};
+  const canCreate = ['namespaces','accounts','applications'].includes(page) ?
+    isAdmin() && !(page === 'applications' && routeQuery().has('code')) :
     page === 'configs' ? maySubmitConfig(data) : writable('service');
   byId('create').hidden = !add[page] || !canCreate;
+  byId('quota').hidden = page !== 'configs' || !isAdmin();
   byId('import-config').hidden = page !== 'configs' || !writable('config') || data.requireApproval;
   byId('export-config').hidden = page !== 'configs' || !readable();
   byId('create').querySelector('span').textContent = add[page] || '';
   byId('secondary').hidden = page !== 'overview' || !maySubmitConfig(data);
   document.querySelector('.stats').hidden = !['overview','services'].includes(page);
   const board = byId('board');
-  const remote = ['accounts','releases','archive','events'].includes(page);
+  const remote = ['applications','subscriptions','accounts','releases','archive','events'].includes(page);
   if (!remote) board.replaceChildren();
   if (page === 'overview') dashboard(board);
   if (page === 'nodes') nodeView(board);
@@ -23,6 +25,8 @@ function render() {
       '已启用强制审批。新建、编辑、恢复和删除均需管理员批准。'));
   const list = document.querySelector('.list');
   list.hidden = !['services','configs','namespaces'].includes(page);
+  if (page === 'applications') return renderApplications(board);
+  if (page === 'subscriptions') return renderSubscriptions(board);
   if (remote) return renderRemotePage(board);
   if (!list.hidden) return renderList();
 }
@@ -134,6 +138,7 @@ function nodeView(board) {
   const current = data.nodes.filter(n => n.online).length + ' / ' + data.nodes.length + ' 在线';
   const nodes = panel('节点列表',el('span','muted',current),nodeTable(data.nodes,false));
   board.append(cards, nodes);
+  renderConsensus(board);
   renderAlerts(board);
 }
 // 概览与集群详情共用节点表，紧凑视图省略节点地址。
@@ -160,6 +165,8 @@ function nodeTable(nodes, compact) {
 
 // 审计展示和关键字匹配共用同一组操作名称。未知事件保留原始动作名。
 const eventTitles = new Map(Object.entries({
+  'application.create':'新建应用','application.update':'编辑应用','application.delete':'删除应用',
+  'config.clone':'克隆配置','config.quota':'调整配置容量',
   'config.publish':'发布配置', 'config.delete':'删除配置',
   'release.submit':'提交申请', 'release.approve':'批准申请', 'release.promote':'全量发布',
   'release.reject':'驳回申请', 'release.cancel':'撤销申请',
@@ -172,7 +179,7 @@ const eventTitles = new Map(Object.entries({
 // 概览优先显示操作目标，完整审计页额外显示动作标识和处理节点。
 function eventRow(e, compact = false) {
   const kind = e.action.split('.')[0];
-  const glyph = {config:'config',instance:'network',namespace:'layers',account:'shield',release:'publish',node:'servers'}[kind] || 'clock';
+  const glyph = {application:'apps',config:'config',instance:'network',namespace:'layers',account:'shield',release:'publish',node:'servers'}[kind] || 'clock';
   const title = eventTitles.get(e.action) || e.action;
   const target = el('span','event-target',e.target);
   target.title = e.target;
@@ -316,6 +323,7 @@ function serviceRow(s) {
   const actions = el('div','actions');
   actions.append(writable('service',s) ? button('添加实例',() => register(s)) :
     button(expanded.has(s.key) ? '收起实例' : '查看实例',() => name.click()));
+  if (isAdmin()) actions.append(subscriptionLink('订阅者',{kind:'service',group:s.group,name:s.name}));
   const row = el('div','row services',el('div','',name),el('span','muted',s.group),zoneLabel,count,status,actions);
   const article = el('article','',row);
   if (expanded.has(s.key)) article.append(el('div','hosts',...s.hosts.map(hostRow)));
@@ -339,6 +347,9 @@ function configRow(c) {
   const name = readable(c) ? button(c.key,() => openConfig(c),'service-name') : el('strong','',c.key);
   if (readable(c)) {
     actions.append(button(mayEdit ? '编辑' : '查看',() => openConfig(c)),button('历史',() => historyDialog(c)));
+    if (isAdmin()) actions.append(subscriptionLink('监听者',{kind:'config',group:c.group,name:c.key}));
+    const targets = cloneTargets(data,c,Array.from(ns.options, o => o.value));
+    if (targets.length) actions.append(button('克隆',() => cloneDialog(c,targets)));
     if (mayEdit) actions.append(button('删除',() => removeConfig(c),'link danger'));
   } else actions.append(el('span','muted','仅元数据'));
   return el('article','',el('div','row configs',

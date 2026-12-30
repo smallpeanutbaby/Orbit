@@ -1,5 +1,7 @@
 using System.Text.Json.Serialization;
 using Orbit.Http.Configuration;
+using Orbit.Http.Applications;
+using Orbit.Http.Streaming;
 using Orbit.Http.Management;
 using Orbit.Http.Naming;
 using Orbit.Infrastructure.Database;
@@ -18,14 +20,19 @@ builder.WebHost.UseUrls(settings.Urls).ConfigureKestrel(server =>
 var section = builder.Configuration.GetSection("Orbit");
 var protection = new ConfigProtection(section["ConfigKeys"]);
 var plan = RecoveryOptions.Read(section.GetSection("Recovery"), builder.Environment);
+using var consensus = new Orbit.Infrastructure.Consensus.EtcdConsensus(
+    section["Consensus:Endpoints"], section["Consensus:Token"]);
+if (plan.Action is "serve" or "promote" or "lease")
+    await consensus.Initialize(CancellationToken.None);
 if (plan.Action != "serve")
 {
-    await RecoveryCommands.Run(plan, settings, protection);
+    await RecoveryCommands.Run(plan, settings, protection, consensus);
     return;
 }
 var metrics = new RuntimeMetrics();
+builder.Services.AddSingleton<Orbit.Application.Clusters.IWriteConsensus>(consensus);
 builder.Services.AddSingleton(metrics);
-using var store = new OrbitStore(settings.Database, settings.Server, protection, metrics);
+using var store = new OrbitStore(settings.Database, settings.Server, protection, metrics, consensus);
 builder.Services.AddOrbit(settings, store, section);
 if (plan.Interval > 0)
 {
@@ -70,6 +77,8 @@ app.MapGet("/health", Readiness.Check).WithMetadata(new PublicOperation());
 var api = app.MapGroup("/api/v1");
 api.MapAccounts(settings.Access);
 api.MapInstances();
+api.MapApplications();
+api.MapStreams();
 api.MapServices();
 api.MapConfigs();
 api.MapManagement();

@@ -56,6 +56,7 @@ function createOrbitApi({ getCluster, onUnauthorized, send = globalThis.fetch.bi
     login: ({username,password}) => request('POST', '/session', {username,password}),
     logout: () => request('DELETE', '/session'),
     identity: () => request('GET', '/identity'),
+    consensus: () => request('GET', '/consensus'),
     alerts: () => request('GET', '/alerts'),
     audit: (namespaceId,before) => request('GET', '/audit', {namespaceId,before,pageSize:50}),
     retire: nodeId => request('DELETE', '/nodes', {nodeId}),
@@ -63,6 +64,19 @@ function createOrbitApi({ getCluster, onUnauthorized, send = globalThis.fetch.bi
     clusters: () => request('GET', '/clusters'),
     saveNamespace: (namespaceId,description) => request('PUT', '/namespaces', {namespaceId,description}),
     deleteNamespace: namespaceId => request('DELETE', '/namespaces', {namespaceId}),
+
+    // 应用编码在命名空间内唯一。写入与删除只提交文档字段和条件版本。
+    applications: namespaceId => request('GET', '/applications', {namespaceId}),
+    application: (namespaceId,code) => request('GET', '/applications/' + encodeURIComponent(code), {namespaceId}),
+    saveApplication: ({namespaceId,code,name,owner,team,version,description,services,configs,dependsOn,accounts,stateTag}) =>
+      request('PUT', '/applications', {namespaceId,code,name,owner,team,version,description,services,configs,
+        dependsOn,accounts,expectedState:stateTag}),
+    deleteApplication: ({namespaceId,code,stateTag}) => request('DELETE', '/applications/' + encodeURIComponent(code),
+      {namespaceId,expectedState:stateTag}),
+    subscriptions: (namespaceId,page,{kind,group,name,appId}) => request('GET', '/subscriptions', {
+      namespaceId,page,pageSize:50,kind:kind || undefined,group:group || undefined,
+      name:name || undefined,appId:appId || undefined
+    }),
 
     // 账号变更以读取时的版本为条件。令牌仅在创建和轮换时返回一次。
     accounts: () => request('GET', '/accounts'),
@@ -81,6 +95,12 @@ function createOrbitApi({ getCluster, onUnauthorized, send = globalThis.fetch.bi
     config: c => request('GET', '/configs', configTarget(c)),
     catalog: (namespaceId,page,pageSize,group,key) => request('GET','/configs/list',
       {namespaceId,page,pageSize,group:group?.trim() || undefined,key:key?.trim() || undefined}),
+    quota: namespaceId => request('GET','/configs/quota',{namespaceId}),
+    saveQuota: (namespaceId,maxKeys,maxBytes) => request('PUT','/configs/quota',{namespaceId,maxKeys,maxBytes}),
+    cloneConfig: (source,target,expectedRevision = 0) => request('POST','/configs/clone',{
+      ...configTarget(source),sourceRevision:source.revision,targetNamespaceId:target.namespaceId,
+      targetGroup:target.group,targetKey:target.key,expectedRevision
+    }),
     archive: (namespaceId,page) => request('GET', '/configs/list', {namespaceId,deleted:true,page,pageSize:50}),
     restore: (c,revision,expectedRevision) => request('POST', '/configs/restore',
       {...configTarget(c),revision,expectedRevision}),

@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Dapper;
+using Orbit.Infrastructure.Consensus;
 using Orbit.Application.Clusters;
 using Orbit.Infrastructure.Database;
 using Orbit.Infrastructure.Persistence;
@@ -11,7 +12,7 @@ namespace Orbit.Infrastructure.Schema;
 internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtection protection)
 {
     /// <summary>在首次接受请求前串行执行建表、旧库检查和集群登记。失败时让启动流程退出。</summary>
-    public async Task Run(DbConnection db, CancellationToken cancel, bool standby = false)
+    public async Task Run(DbConnection db, CancellationToken cancel, bool standby = false, string? quorum = null)
     {
         var mysql = sql.Engine == Engine.MySQL;
         // SQLite 要在写事务开始前切换日志模式。MySQL 建表会隐式提交，用同一连接持有命名锁。
@@ -24,8 +25,19 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             await using var tx = mysql ? null : await db.BeginTransactionAsync(cancel);
             if (sql.Engine == Engine.PostgreSQL)
                 await db.ExecuteAsync("SELECT pg_advisory_xact_lock(70544282)", transaction: tx);
+            if (sql.Engine == Engine.SqlServer)
+                await db.ExecuteAsync("""
+                    DECLARE @result int;
+                    EXEC @result=sys.sp_getapplock @Resource=N'orbit.schema', @LockMode='Exclusive',
+                        @LockOwner='Transaction', @LockTimeout=30000;
+                    IF @result<0 THROW 51000, 'Orbit schema lock timeout', 1;
+                    """, transaction: tx, commandTimeout: 35);
             await EnsureTables(db, tx);
             await CheckRole(db, tx, standby);
+            if (!standby) await ConsensusRepository.Bind(db, tx, sql, server.ClusterId, quorum);
+            else await db.ExecuteAsync(sql.InsertOnce(
+                "INSERT INTO orbit_candidate(slot_id,candidate_id) VALUES(1,@candidate)", "slot_id", "orbit_candidate", "slot_id=1"),
+                new { candidate = Guid.NewGuid().ToString("N") }, tx);
             if (sql.Engine == Engine.SQLite)
             {
                 var context = new SqlSessionContext(db, tx!, sql, server.ClusterId, true, cancel);
@@ -40,7 +52,8 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
                 await RegisterCluster(db, tx);
                 await ClusterProfile.Record(db, tx, server.ClusterId, policy, sql);
             }
-            await db.ExecuteAsync(sql.InsertOnce("INSERT INTO orbit_schema(step_id) VALUES(4)", "step_id"), transaction: tx);
+            foreach (var step in new[] { 4, 5 })
+                await db.ExecuteAsync(sql.Step(step), transaction: tx);
             if (tx is not null) await tx.CommitAsync(cancel);
         }
         finally
@@ -58,7 +71,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
         await db.ExecuteAsync(sql.InsertOnce("""
             INSERT INTO orbit_clusters(cluster_id,unhealthy_ms,expire_ms,standalone)
             VALUES(@cluster,@bad,@expiry,@solo)
-            """, "cluster_id"), p, tx);
+            """, "cluster_id", "orbit_clusters", "cluster_id=@cluster"), p, tx);
         // 单机文件锁确保当前进程独占旧库，重启后允许调整本机的租约参数。
         if (server.Standalone)
             await db.ExecuteAsync("""
@@ -82,23 +95,32 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             var mysql = sql.Engine == Engine.MySQL;
             if (mysql)
                 foreach (var (index, columns) in indexes) fields += $", INDEX {index}({columns})";
-            await db.ExecuteAsync($"CREATE TABLE IF NOT EXISTS {name} ({fields}){sql.Suffix}", transaction: tx);
+            await db.ExecuteAsync(sql.CreateTable(name, fields), transaction: tx);
             if (!mysql)
                 foreach (var (index, columns) in indexes)
-                    await db.ExecuteAsync($"CREATE INDEX IF NOT EXISTS {index} ON {name}({columns})", transaction: tx);
+                    await db.ExecuteAsync(sql.CreateIndex(name, index, columns), transaction: tx);
         }
         const string cluster = "cluster_id VARCHAR(100) NOT NULL";
         const string ns = "ns VARCHAR(200) NOT NULL";
         await Table("orbit_schema", "step_id INTEGER PRIMARY KEY");
-        if (await db.ExecuteScalarAsync<int>("SELECT COALESCE(MAX(step_id),0) FROM orbit_schema", transaction: tx) > 4)
+        if (await db.ExecuteScalarAsync<int>("SELECT COALESCE(MAX(step_id),0) FROM orbit_schema", transaction: tx) > 5)
             throw new InvalidOperationException("数据库版本高于当前服务，请使用匹配的版本。");
         await Table("orbit_replica", "slot_id INTEGER PRIMARY KEY, role_name VARCHAR(16) NOT NULL, source_id VARCHAR(100) NOT NULL, snapshot_at BIGINT NOT NULL");
+        await Table("orbit_candidate", "slot_id INTEGER PRIMARY KEY, candidate_id CHAR(32) NOT NULL");
+        await Table("orbit_fences", $"{cluster} PRIMARY KEY, quorum_id VARCHAR(32) NOT NULL, owner_id CHAR(32) NOT NULL, confirmed BIGINT NOT NULL");
         await Table("orbit_profiles", $"{cluster} PRIMARY KEY, release_policy VARCHAR(40) NOT NULL");
         await Table("orbit_accounts", $"{cluster}, username VARCHAR(64) NOT NULL, token_hash CHAR(64) NOT NULL, stamp CHAR(32) NOT NULL, profile {sql.Body} NOT NULL, PRIMARY KEY(cluster_id,username)", ("ix_accounts_token", "cluster_id,token_hash"));
         await Table("orbit_clusters", $"{cluster} PRIMARY KEY, unhealthy_ms INTEGER NOT NULL, expire_ms INTEGER NOT NULL, standalone INTEGER NOT NULL");
         // 空作用域用于节点管理，非空作用域对应单个命名空间。锁行与可删除的业务记录分开保存。
         await Table("orbit_guards", $"{cluster}, scope_id VARCHAR(200) NOT NULL, PRIMARY KEY(cluster_id,scope_id)");
         await Table("orbit_spaces", $"{cluster}, {ns}, description VARCHAR(400) NOT NULL, PRIMARY KEY(cluster_id,ns)");
+        await ApplicationSchema.Ensure(db, tx, sql);
+        await Table("orbit_quotas", $"""
+            {cluster}, {ns}, max_keys BIGINT NOT NULL, max_bytes BIGINT NOT NULL,
+            used_keys BIGINT NOT NULL, used_bytes BIGINT NOT NULL, PRIMARY KEY(cluster_id,ns)
+            """);
+        await Table("orbit_streams", Orbit.Infrastructure.Streaming.StreamStore.Fields,
+            ("ix_stream_ns", "cluster_id,ns,kind"), ("ix_stream_seen", "last_seen"));
         await Table("orbit_nodes", $"""
             {cluster}, node_id VARCHAR(100) NOT NULL, address VARCHAR(512) NOT NULL,
             version_text VARCHAR(32) NOT NULL, last_seen BIGINT NOT NULL, timeout_ms BIGINT NOT NULL,
@@ -121,7 +143,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             event_id {sql.Identity}, {cluster}, {ns}, event_name VARCHAR(64) NOT NULL,
             target TEXT NOT NULL, actor VARCHAR(100) NOT NULL, created_at BIGINT NOT NULL, node_id VARCHAR(100) NOT NULL
             """, ("ix_events_lookup","cluster_id,ns,event_id"));
-        await db.ExecuteAsync(sql.InsertOnce("INSERT INTO orbit_schema(step_id) VALUES(2)", "step_id"), transaction: tx);
+        await db.ExecuteAsync(sql.Step(2), transaction: tx);
     }
 
     /// <summary>备库必须独占全新数据库。角色在迁移锁内固定，常规启动不能接管尚未提升的数据库。</summary>
@@ -142,7 +164,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             {
                 foreach (var table in SnapshotTable.Durable.Where(t => t.Name != "orbit_releases"))
                 {
-                    if (await db.ExecuteScalarAsync<int>($"SELECT 1 FROM {table.Name} LIMIT 1", transaction: tx) == 1)
+                    if (await db.ExecuteScalarAsync<int>(SqlDialect.Exists($"SELECT 1 FROM {table.Name}"), transaction: tx) == 1)
                         throw new InvalidOperationException("目标数据库已有业务记录。");
                 }
             }

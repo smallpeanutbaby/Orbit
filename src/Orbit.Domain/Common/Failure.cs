@@ -13,5 +13,8 @@ public enum Failure
     Missing,
 
     /// <summary>内容超过允许的存储上限。</summary>
-    TooLarge
+    TooLarge,
+
+    /// <summary>无法取得当前写入权或确认外部共识，写事务必须回滚。</summary>
+    Unavailable
 }

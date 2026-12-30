@@ -7,6 +7,9 @@ namespace Orbit.Application.Abstractions;
 /// <summary>提供节点、命名空间以及近期审计查询。</summary>
 public interface IOperationsQueries
 {
+    /// <summary>查当前目标数据库的写入身份。未启用共识返回空。</summary>
+    Task<Orbit.Domain.Clusters.WriteFence?> Fence();
+
     /// <summary>默认只读当前集群，跨集群汇总需在调用前完成授权。</summary>
     Task<List<Member>> Nodes(bool allClusters = false);
 
@@ -16,7 +19,7 @@ public interface IOperationsQueries
     /// <summary>按事件编号倒序取该命名空间近期变更。</summary>
     Task<List<AuditEntry>> Events(string ns);
 
-    /// <summary>只检查未过期实例和当前配置，历史与审计不阻止删除空间。</summary>
+    /// <summary>检查应用、未过期实例、当前配置和活动申请，历史与审计不阻止删除空间。</summary>
     Task<bool> ContainsData(string ns);
 
     /// <summary>按主键查找成员，续约路径不扫描其他节点。</summary>

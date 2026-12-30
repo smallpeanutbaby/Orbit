@@ -10,7 +10,7 @@ import unittest
 
 from cluster import Node, WRITER, RUN, eventually
 from failover import DEMO
-from orbit_http import DISCOVERY
+from orbit_http import API, DISCOVERY
 
 
 @unittest.skipIf(os.name == "nt", "此进程测试依赖 POSIX SIGSTOP 和 SIGCONT")
@@ -27,6 +27,51 @@ class ManagedClient(unittest.TestCase):
             finally:
                 target.stop()
                 foreign.stop()
+
+    def test_push_reconnects_to_surviving_peer(self):
+        """真实 SDK 通过首个节点接收推送。关闭该节点后，连接和续约都能移到存活节点。"""
+        with tempfile.TemporaryDirectory() as data:
+            first = Node(data, "push-" + RUN, "first")
+            peer = Node(data, first.cluster, "peer")
+            try:
+                first.start()
+                peer.start()
+                env = dict(os.environ, ORBIT_URL=f"{first.base},{peer.base}",
+                           ORBIT_CLUSTER_ID=first.cluster, ORBIT_TOKEN=WRITER)
+                with subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DEMO), "--managed"],
+                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      encoding="utf-8") as demo:
+                    lines = queue.Queue()
+
+                    def receive():
+                        for line in demo.stdout:
+                            lines.put(line.strip())
+
+                    threading.Thread(target=receive, daemon=True).start()
+                    try:
+                        namespace = lines.get(timeout=12).split()[-1]
+                        self.assertIn("已托管", lines.get(timeout=12))
+                        self.assertIn("在线列表 1", lines.get(timeout=12))
+
+                        def nodes():
+                            result = peer.get(API + "/subscriptions",
+                                              dict(namespaceId=namespace, appId="demo-orders"))
+                            return {row["nodeId"] for row in result["items"] if row["protocol"] == "sse"}
+
+                        self.assertEqual(nodes(), {first.name})
+                        first.stop()
+                        eventually(lambda: peer.name in nodes(), "SDK 未重连到另一节点", timeout=15)
+                        self.assertIn("连接中断", lines.get(timeout=8))
+                        self.assertIn("在线列表 1", lines.get(timeout=8))
+                        demo.send_signal(signal.SIGINT)
+                        self.assertEqual(demo.wait(timeout=10), 0)
+                        eventually(lambda: peer.name not in nodes(), "停止后仍有活动订阅")
+                    finally:
+                        if demo.poll() is None:
+                            demo.kill()
+            finally:
+                first.stop()
+                peer.stop()
 
     def run_demo(self, foreign, target):
         env = dict(os.environ, ORBIT_URL=f"{foreign.base},{target.base}",

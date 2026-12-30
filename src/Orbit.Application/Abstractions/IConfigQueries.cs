@@ -23,4 +23,10 @@ public interface IConfigQueries
 
     /// <summary>批量取当前修订号，未发布或已删除的键按 0 处理。</summary>
     Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys);
+
+    /// <summary>只读取已持久化的限额，未启用的空间返回空。</summary>
+    Task<ConfigQuota?> Quota(string ns);
+
+    /// <summary>同时报告上限和用量，包含未设置限额的空间。</summary>
+    Task<ConfigQuota> MeasureQuota(string ns);
 }

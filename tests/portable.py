@@ -1,4 +1,4 @@
-"""SQLite → PostgreSQL → MySQL 离线迁移。仅可显式指定两份全新、独占的测试数据库。"""
+"""由 SQLite 按顺序迁移至指定的 PostgreSQL、MySQL、SQL Server 空库。仅使用全新、独占的测试数据库。"""
 
 import os
 from pathlib import Path
@@ -9,6 +9,13 @@ import unittest
 from cluster import DLL, Node, RUN, WRITER
 from orbit_http import API, CONFIGS, HISTORY, INSTANCES, OVERVIEW
 from releases import CATALOG, RELEASES, new_key
+
+
+APPLICATIONS = API + "/applications"
+QUOTA = CONFIGS + "/quota"
+TARGETS = (("PostgreSQL", "ORBIT_TEST_FRESH_POSTGRES"),
+           ("MySQL", "ORBIT_TEST_FRESH_MYSQL"),
+           ("SqlServer", "ORBIT_TEST_FRESH_SQLSERVER"))
 
 
 class PortableRecovery(unittest.TestCase):
@@ -48,7 +55,7 @@ class PortableRecovery(unittest.TestCase):
         result = subprocess.run([os.getenv("DOTNET", "dotnet"), str(DLL)], env=env,
                                 capture_output=True, timeout=60, cwd=self.root)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace")[-2200:])
-        print(settings["Orbit__Provider"], result.stdout.decode().strip(), flush=True)
+        print(settings["Orbit__Provider"], result.stdout.decode(errors="replace").strip(), flush=True)
 
     def put(self, node, content):
         revision = self.versions[0]["revision"] if self.versions else 0
@@ -63,12 +70,25 @@ class PortableRecovery(unittest.TestCase):
         self.assertGreater(release["id"], self.proposals[-1]["id"] if self.proposals else 0)
         self.proposals.append(release)
 
+    def verify_application(self, node):
+        """核对应用资料和实际资源、审批记录。配额按 UTF-8 正文字节计算，迁移后仍须拦截超额写入。"""
+        detail = node.get(APPLICATIONS + "/shipping", self.ns)
+        self.assertEqual(detail["application"], self.application)
+        self.assertEqual(detail["instances"], [self.persisted])
+        self.assertEqual([cfg["revision"] for cfg in detail["configs"]], [self.versions[0]["revision"]])
+        self.assertEqual([r["id"] for r in detail["releases"]], [r["id"] for r in reversed(self.proposals)])
+        quota = dict(self.ns, maxKeys=1, maxBytes=512, usedKeys=1, usedBytes=len(self.versions[0]["content"].encode()))
+        self.assertEqual(node.get(QUOTA, self.ns), quota)
+        node.call("PUT", CONFIGS, dict(self.key, key="越界", content="x"), status=409)
+        self.assertEqual(node.get(QUOTA, self.ns), quota)
+
     def verify(self, node, provider):
         """检查正文、修订与时间戳、删除标记、待审正文、持久实例和审计编号。"""
         overview = node.get(OVERVIEW, self.ns)
         self.assertEqual(overview["provider"].lower(), provider.lower())
         self.assertEqual(overview["clusterId"], self.cluster)
         self.assertEqual(node.get(CONFIGS, self.key), self.versions[0])
+        self.verify_application(node)
         self.assertEqual(node.get(HISTORY, self.key)["items"], self.versions)
         node.get(CONFIGS, self.deleted, status=404)
         self.assertEqual(node.get(HISTORY, self.deleted)["items"], [self.old])
@@ -79,12 +99,12 @@ class PortableRecovery(unittest.TestCase):
             self.assertEqual(node.get(f"{RELEASES}/{release['id']}", self.ns), release)
         latest = node.get(API + "/audit", self.ns)["items"][0]["id"]
         self.assertEqual(latest, self.audit_id)
-        print(provider, "读取已验证，稳定版、删除标记、审批及持久实例均保持一致", flush=True)
+        print(provider, "读取已验证，稳定版、删除标记、审批、应用、配额及持久实例均保持一致", flush=True)
 
     def test_portable_recovery(self):
-        names = ("ORBIT_TEST_FRESH_POSTGRES", "ORBIT_TEST_FRESH_MYSQL")
-        if not all(os.getenv(name) for name in names):
-            self.skipTest("需显式指定独占的 PostgreSQL 和 MySQL 测试空库")
+        targets = [(provider, name) for provider, name in TARGETS if os.getenv(name)]
+        if not targets:
+            self.skipTest("需显式指定独占的 PostgreSQL、MySQL 或 SQL Server 测试空库")
         source = self.node("SQLite")
         settings = dict(self.options, Orbit__Provider="SQLite")
         source.start(**settings)
@@ -95,10 +115,15 @@ class PortableRecovery(unittest.TestCase):
         self.tombstone = source.get(CATALOG, dict(self.ns, deleted="true"))["items"][0]
         self.persisted = source.call("POST", INSTANCES, dict(self.host, ephemeral=False, weight=2.5,
                                      metadata={"班次": "一班 & 二班"}), status=201)
-        source.call("POST", INSTANCES, dict(self.host, port=9124, ephemeral=True), status=201)
         self.propose(source, "SQLite")
+        self.application = source.call("PUT", APPLICATIONS, dict(self.ns, code="shipping", name="配送中心",
+            owner="李敏", services=[dict(group=self.host["group"], service=self.host["service"])],
+            configs=[dict(group=self.key["group"], key=self.key["key"])]))
+        source.call("PUT", QUOTA, dict(self.ns, maxKeys=1, maxBytes=512))
+        self.verify_application(source)
+        source.call("POST", INSTANCES, dict(self.host, port=9124, ephemeral=True), status=201)
         self.audit_id = source.get(API + "/audit", self.ns)["items"][0]["id"]
-        for provider, variable in zip(("PostgreSQL", "MySQL"), names):
+        for provider, variable in targets:
             source.stop()
             self.command(source, "backup", settings)
             self.assertNotIn("商品中心".encode(), self.snapshot.read_bytes())

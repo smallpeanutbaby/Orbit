@@ -2,6 +2,7 @@ using System.Text.Json;
 using Dapper;
 using Orbit.Application.Abstractions;
 using Orbit.Application.Clusters;
+using Orbit.Infrastructure.Consensus;
 using Orbit.Application.Identity;
 using Orbit.Domain.Common;
 using Orbit.Domain.Identity;
@@ -14,7 +15,7 @@ namespace Orbit.Infrastructure.Identity;
 /// 按服务端集群隔离的身份仓储。单条查询不持有跨请求事务，变更与审计同事务提交。
 /// profile 仅存账号资料，凭据摘要单独索引，查询账号列表时不读取摘要列。
 /// </summary>
-public sealed class IdentityStore(DatabaseOptions database, Deployment server) : IIdentityStore
+public sealed class IdentityStore(DatabaseOptions database, Deployment server, IWriteConsensus consensus) : IIdentityStore
 {
     private readonly SqlDialect _sql = new(database.Engine);
 
@@ -90,6 +91,7 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server) :
         // 账号属于集群，管理事件统一落在 public。审计只记录账号名，不记录凭据。
         var now = await context.Scalar<long>(_sql.Clock);
         await new AuditRepository(context, server.NodeId).Append("public", action, account.Username, scope.Actor, now);
+        await ConsensusRepository.Confirm(context, consensus, ct);
         await tx.CommitAsync(ct);
     }
 }

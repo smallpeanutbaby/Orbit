@@ -1,4 +1,6 @@
 using Orbit.Application.Naming;
+using Orbit.Application.Applications;
+using Orbit.Infrastructure.Applications;
 using Orbit.Application.Configuration;
 using Orbit.Application.Abstractions;
 using Orbit.Application.Clusters;
@@ -23,6 +25,12 @@ internal sealed class SqlSession : IWriteSession
     public IReleaseStore ReleaseCommands { get; }
 
     /// <inheritdoc />
+    public IApplicationQueries Applications => ApplicationCommands;
+
+    /// <inheritdoc />
+    public IApplicationStore ApplicationCommands { get; }
+
+    /// <inheritdoc />
     public Task<List<ConfigMetadata>> ConfigMetadata(string ns) => _configs.Metadata(ns);
 
     /// <inheritdoc />
@@ -31,8 +39,10 @@ internal sealed class SqlSession : IWriteSession
     /// <inheritdoc />
     public Task<ExportPage> ExportConfigs(ConfigFilter filter) => _configs.Export(filter);
 
+    private readonly SqlSessionContext _context;
     private readonly InstanceRepository _instances;
     private readonly ConfigRepository _configs;
+    private readonly QuotaRepository _quotas;
     private readonly NodeRepository _nodes;
     private readonly NamespaceRepository _spaces;
     private readonly AuditRepository _audit;
@@ -49,11 +59,14 @@ internal sealed class SqlSession : IWriteSession
     /// <summary>把仓储绑定至同一个事务上下文，防止在同一次操作中使用不同连接或时钟。</summary>
     private SqlSession(SqlSessionContext context, NodeRepository nodes, string source, long now, LeasePolicy lease)
     {
+        _context = context;
         Now = now;
         Lease = lease;
         _instances = new(context);
         _configs = new(context);
+        _quotas = new(context);
         ReleaseCommands = new ReleaseRepository(context);
+        ApplicationCommands = new ApplicationRepository(context);
         _nodes = nodes;
         _spaces = new(context);
         _audit = new(context, source);
@@ -116,7 +129,11 @@ internal sealed class SqlSession : IWriteSession
     public Task PutSpace(Space space) => _spaces.Put(space);
 
     /// <inheritdoc />
-    public Task DropSpace(string ns) => _spaces.Drop(ns);
+    public async Task DropSpace(string ns)
+    {
+        await _quotas.Remove(ns);
+        await _spaces.Drop(ns);
+    }
 
     /// <inheritdoc />
     public Task Audit(string ns, string action, string target, string actor) =>
@@ -140,4 +157,16 @@ internal sealed class SqlSession : IWriteSession
 
     /// <inheritdoc />
     public Task<List<AuditEntry>> AuditPage(string ns, long? before, int limit) => _audit.Page(ns, before, limit);
+
+    /// <inheritdoc />
+    public Task<ConfigQuota?> Quota(string ns) => _quotas.Find(ns);
+
+    /// <inheritdoc />
+    public Task<ConfigQuota> MeasureQuota(string ns) => _quotas.Measure(ns);
+
+    /// <inheritdoc />
+    public Task SaveQuota(ConfigQuota quota) => _quotas.Save(quota);
+
+    /// <inheritdoc />
+    public Task<WriteFence?> Fence() => Orbit.Infrastructure.Consensus.ConsensusRepository.Read(_context);
 }

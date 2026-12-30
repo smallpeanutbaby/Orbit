@@ -59,6 +59,8 @@ const cluster = byId('cluster'), zone = byId('zone'), healthFilter = byId('healt
 // 页面键与导航链接的哈希片段保持一致，同时提供页面标题和说明。
 const pages = {
   overview: ['运行概览', '查看当前命名空间的资源与健康状态'],
+  applications: ['应用中心', '按应用查看服务、配置、负责人和上下游依赖'],
+  subscriptions: ['订阅与监听', '查看当前命名空间中仍在订阅服务或监听配置的客户端'],
   services: ['服务发现', '按服务分组管理实例，展开服务可查看端点与健康状态'],
   configs: ['配置中心', '管理当前命名空间的配置，查看版本差异或恢复历史内容'],
   nodes: ['集群节点', '选择服务端集群，查看节点状态与最近心跳'],
@@ -91,7 +93,7 @@ function resetData() {
   byId('board').replaceChildren();
   byId('results').replaceChildren();
   document.querySelector('.stats').hidden = document.querySelector('.list').hidden = true;
-  for (const name of ['create','secondary','add-ns','export-config','import-config']) byId(name).hidden = true;
+  for (const name of ['create','secondary','add-ns','quota','export-config','import-config']) byId(name).hidden = true;
   byId('synced').className = '';
   byId('synced').textContent = '连接中';
 }
@@ -101,6 +103,7 @@ function showLogin(message = '') {
   modal.returnValue = '';
   fields.replaceChildren();
   dialogAction = null;
+  clearResourceRoute();
   resetData();
   clusters = [];
   localCluster = undefined;
@@ -267,6 +270,7 @@ function switchCluster(id) {
 }
 // 切换作用域时清除之前展开的实例和筛选条件。创建操作另在服务端确认成功后加入选项。
 function switchNamespace(name) {
+  clearResourceRoute();
   ns.value = name;
   ns.title = '命名空间 · ' + ns.value;
   resetData();
@@ -278,9 +282,16 @@ function toggleMenu(open) {
   byId('shade').hidden = !open;
   byId('menu').setAttribute('aria-expanded', String(open));
 }
+// 链接中的应用编码和订阅筛选只用于当前空间。切换集群、空间或账号时回到列表。
+function routeQuery() {
+  return new URLSearchParams(location.hash.split('?')[1]);
+}
+function clearResourceRoute() {
+  if (page && location.hash.includes('?')) history.replaceState(null,'','#' + page);
+}
 // 导航时按目标页面重载对应快照，防止把精简快照中的占位数组误作完整的资源统计。
 function changePage() {
-  const key = location.hash.slice(1);
+  const key = location.hash.slice(1).split('?')[0];
   page = Object.hasOwn(pages, key) && (!data || pageVisible(data,key)) ? key : 'overview';
   resetRemotePage();
   const [title,subtitle] = pages[page];
@@ -315,11 +326,13 @@ const create = () => {
   if (page === 'namespaces') return namespaceDialog();
   if (page === 'configs') return configDialog();
   if (page === 'accounts') return accountDialog();
+  if (page === 'applications') return applicationDialog();
   register();
 };
 // 静态元素只绑定一次事件，列表内的动态按钮由各行的渲染函数绑定。
 byId('create').onclick = create;
 byId('secondary').onclick = () => configDialog();
+byId('quota').onclick = () => quotaDialog();
 byId('export-config').onclick = () => exportDialog();
 byId('import-config').onclick = () => importDialog();
 byId('add-ns').onclick = () => namespaceDialog();

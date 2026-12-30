@@ -11,6 +11,7 @@ internal static class OperationsEndpoints
     {
         api.MapGet("/identity", (Deployment server, ReleasePolicy policy) =>
             Results.Ok(new { server.ClusterId, server.NodeId, server.Version, policy.RequireApproval }));
+        api.MapGet("/consensus", Consensus).WithMetadata(new AdminOnly());
         api.MapDelete("/nodes", Retire).WithMetadata(new AdminOnly());
         api.MapGet("/audit", Audit).WithMetadata(new AdminOnly());
         api.MapGet("/alerts", (RuntimeMetrics metrics, Deployment server, NodeWorker worker) => Results.Ok(new
@@ -37,5 +38,13 @@ internal static class OperationsEndpoints
             before = long.TryParse(text, out var id) && id > 0 ? id : throw Fault.Invalid("before 必须为正整数。");
         var rows = await store.Read(request.Scope().ClusterId, db => db.AuditPage(ns, before, size + 1), ct);
         return Results.Ok(new { items = rows.Take(size), nextBefore = rows.Count > size ? (long?)rows[size - 1].Id : null });
+    }
+
+    private static async Task<IResult> Consensus(HttpRequest request, Deployment server, IOrbitStore store,
+        IWriteConsensus consensus, CancellationToken ct)
+    {
+        var cluster = request.Scope().ClusterId;
+        var fence = await store.Read(cluster, db => db.Fence(), ct);
+        return Results.Ok(await consensus.Status(cluster, server.NodeId, fence, ct));
     }
 }

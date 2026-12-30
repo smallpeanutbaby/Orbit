@@ -1,0 +1,126 @@
+'use strict';
+
+// 这些用例复用控制台正在发送的请求和视图计算方法。只替换网络传输，不生成可用凭据。
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {createOrbitApi} = require('../src/Orbit/wwwroot/api.js');
+const {applicationNeighbors,matchingApplications} = require('../src/Orbit/wwwroot/applications.js');
+const {distinctResources} = require('../src/Orbit/wwwroot/relations.js');
+const {pageVisible,cloneTargets} = require('../src/Orbit/wwwroot/access.js');
+const {quotaValue} = require('../src/Orbit/wwwroot/config-tools.js');
+
+function capture() {
+  const calls = [];
+  const api = createOrbitApi({
+    getCluster: () => 'north',
+    send: async (path,init) => {
+      const url = new URL(path,'https://orbit.test');
+      assert.equal(init.headers['X-Orbit-Cluster'],'north');
+      calls.push({method:init.method,path:url.pathname,
+        query:Object.fromEntries(url.searchParams),body:init.body && JSON.parse(init.body)});
+      return init.method === 'DELETE' ? new Response(null,{status:204}) : Response.json({});
+    }
+  });
+  return {api,calls};
+}
+
+const orders = {
+  namespaceId:'prod',code:'orders',name:'订单中心',owner:'小周',team:'交易平台',version:'1.0',description:'',
+  services:[{group:'trade',service:'checkout'}],configs:[{group:'public',key:'limits.yaml'}],
+  accounts:['checkout-api'],dependsOn:['payment','missing']
+};
+
+test('应用保存仅提交声明字段，编辑和删除以读取时的状态标记为条件', async () => {
+  const {api,calls} = capture();
+  const previous = {...orders,stateTag:'saved-1',updatedAt:500,instances:[],token:'ignored'};
+  await api.applications('prod');
+  await api.application('prod','orders');
+  await api.saveApplication(orders);
+  await api.saveApplication(previous);
+  await api.deleteApplication(previous);
+  assert.deepEqual(calls.map(c => [c.method,c.path]),[
+    ['GET','/api/v1/applications'],['GET','/api/v1/applications/orders'],
+    ['PUT','/api/v1/applications'],['PUT','/api/v1/applications'],['DELETE','/api/v1/applications/orders']
+  ]);
+  assert.deepEqual(calls[1].query,{namespaceId:'prod'});
+  assert.deepEqual(calls[2].body,orders);
+  assert.deepEqual(calls[3].body,{...orders,expectedState:'saved-1'});
+  assert.deepEqual(calls[4].query,{namespaceId:'prod',expectedState:'saved-1'});
+});
+
+test('拓扑保留双向依赖，隐藏未授权的节点和依赖边', () => {
+  const payment = {code:'payment'},app = {code:'mobile'};
+  const detail = {application:orders,dependents:['mobile','payment','missing']};
+  assert.deepEqual(applicationNeighbors(detail,[orders,app,payment]),{
+    upstream:[app,payment],downstream:[payment]
+  });
+});
+
+test('应用检索覆盖业务标识和关联资源，团队筛选始终生效', () => {
+  for (const term of [' Orders ','订单','小周','CHECKOUT','limits.yaml','平台']) {
+    assert.deepEqual(matchingApplications([orders],term,'交易平台'),[orders]);
+    assert.deepEqual(matchingApplications([orders],term,'结算'),[]);
+  }
+  assert.deepEqual(matchingApplications([orders],'checkout-api',''),[]);
+});
+
+test('同服务不同实例只提供一个关联选项，分组分隔符不能造成合并', () => {
+  const first = {group:'A/B',service:'C'},second = {group:'A',service:'B/C'};
+  const rows = [{...first,port:1234},{...first,port:2345},second];
+  assert.deepEqual(distinctResources(rows,'service'),[first,second]);
+  assert.deepEqual(distinctResources([{group:'G',key:'K',content:'ignored'}],'key'),[{group:'G',key:'K'}]);
+});
+
+test('连接列表与共识信息仅供管理员，精确匹配服务、配置与应用编码', async () => {
+  for (const role of ['writer','reader','admin']) {
+    for (const page of ['subscriptions','nodes']) assert.equal(pageVisible({role},page),role === 'admin');
+    assert.equal(pageVisible({role},'applications'),true);
+  }
+  const {api,calls} = capture();
+  await api.subscriptions('prod',1,{appId:'orders',kind:'',group:'',name:''});
+  await api.subscriptions('lab',3,{kind:'config',group:'A+B',name:'超时&重试',namespaceId:'ignored',page:7});
+  await api.consensus();
+  assert.equal(calls[0].path,'/api/v1/subscriptions');
+  assert.deepEqual(calls[0].query,{namespaceId:'prod',page:'1',pageSize:'50',appId:'orders'});
+  assert.deepEqual(calls[1].query,{namespaceId:'lab',page:'3',pageSize:'50',kind:'config',group:'A+B',name:'超时&重试'});
+  assert.equal(calls[2].path,'/api/v1/consensus');
+});
+
+const source = {namespaceId:'dev',group:'trade',key:'time.yaml',revision:42,content:'ignored'};
+test('克隆分别判断源读取和目标写入权限，优先列出其他环境', () => {
+  const config = {resource:'config',group:'*',name:'*'};
+  const profile = {role:'writer',namespaceId:'dev',grants:[
+    {...config,namespaceId:'dev',access:'read'}, {...config,namespaceId:'stage',access:'write'},
+    {...config,namespaceId:'prod',access:'metadata'}
+  ]};
+  const spaces = ['dev','stage','prod'];
+  assert.deepEqual(cloneTargets(profile,source,spaces),['stage']);
+  profile.grants[0].access = 'metadata';
+  assert.deepEqual(cloneTargets(profile,source,spaces),[]);
+  assert.deepEqual(cloneTargets({role:'admin'},source,spaces),['stage','prod','dev']);
+  assert.deepEqual(cloneTargets({role:'admin',requireApproval:true},source,spaces),[]);
+  assert.deepEqual(cloneTargets({role:'reader'},source,spaces),[]);
+});
+
+test('克隆不传配置正文，保留源修订，覆盖时显式指定目标版本', async () => {
+  const {api,calls} = capture();
+  const target = {namespaceId:'stage',group:'app',key:'timeout.yaml',content:'old'};
+  await api.cloneConfig(source,target);
+  await api.cloneConfig(source,target,8);
+  assert.equal(calls[0].path,'/api/v1/configs/clone');
+  assert.deepEqual(calls[0].body,{namespaceId:'dev',group:'trade',key:'time.yaml',sourceRevision:42,
+    targetNamespaceId:'stage',targetGroup:'app',targetKey:'timeout.yaml',expectedRevision:0});
+  assert.deepEqual(calls[1].body,{...calls[0].body,expectedRevision:8});
+});
+
+test('配置容量允许解除上限，拒绝低于用量、空输入或超过整数精度的配额', async () => {
+  for (const invalid of ['','5','-1','1.5','abc','9007199254740992']) assert.throws(() => quotaValue(invalid,7));
+  assert.equal(quotaValue('0',7),0);
+  assert.equal(quotaValue('7',7),7);
+  const {api,calls} = capture();
+  await api.quota('prod');
+  await api.saveQuota('prod',0,5000);
+  assert.equal(calls[0].path,'/api/v1/configs/quota');
+  assert.deepEqual(calls[0].query,{namespaceId:'prod'});
+  assert.deepEqual(calls[1].body,{namespaceId:'prod',maxKeys:0,maxBytes:5000});
+});

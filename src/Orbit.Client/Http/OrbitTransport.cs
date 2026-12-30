@@ -55,6 +55,23 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
     private async Task<T> ExecuteAsync<T>(HttpMethod method, string path, byte[]? body,
         Func<byte[], T> decode, CancellationToken ct)
     {
+        using var response = await SendRequest(method, path, body, stream: false, ct).ConfigureAwait(false);
+        return decode(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
+    }
+
+    // 长连接与普通读取复用目标校验、令牌、身份探测和节点切换。读取响应头后立即交给 SSE 解析器。
+    internal Task<HttpResponseMessage> ConnectAsync(string path, CancellationToken ct) =>
+        SendRequest(HttpMethod.Get, path, null, stream: true, ct);
+
+    internal void PreferNext()
+    {
+        var index = Volatile.Read(ref _preferred);
+        Interlocked.CompareExchange(ref _preferred, (index + 1) % _nodes.Length, index);
+    }
+
+    private async Task<HttpResponseMessage> SendRequest(HttpMethod method, string path, byte[]? body, bool stream,
+        CancellationToken ct)
+    {
         ArgumentException.ThrowIfNullOrEmpty(path);
         // 路由只接受固定路径。编码后的参数保留在查询部分，避免影响心跳路径匹配。
         var route = path.Split('?', 2)[0];
@@ -107,14 +124,21 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
             }
             try
             {
-                using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
-                var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+                if (stream) request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+                var completion = stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead;
+                var response = await _http.SendAsync(request, completion, ct).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
-                    throw new OrbitException(response.StatusCode, JsonProtocol.ErrorDetail(bytes));
-
-                var result = decode(bytes);
+                {
+                    using (response)
+                    {
+                        // SSE 路径不等待错误正文，代理未结束响应时也能及时切换。
+                        var detail = stream ? null :
+                            JsonProtocol.ErrorDetail(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
+                        throw new OrbitException(response.StatusCode, detail);
+                    }
+                }
                 Volatile.Write(ref _preferred, index);
-                return result;
+                return response;
             }
             catch (Exception ex) when (canRetry && attempt + 1 < _nodes.Length &&
                                        !ct.IsCancellationRequested && IsTransient(ex))

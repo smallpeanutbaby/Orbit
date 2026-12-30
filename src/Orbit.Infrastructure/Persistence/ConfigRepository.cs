@@ -10,18 +10,18 @@ namespace Orbit.Infrastructure.Persistence;
 internal sealed class ConfigRepository(SqlSessionContext context)
 {
     // 后续查询追加当前版本或历史内容条件。别名与 VersionRow 属性对应。
-    private const string Versions = """
+    internal const string Versions = """
         SELECT ns AS NamespaceId, grp AS GroupName, data_id AS DataId, kind, content, digest,
             revision, modified FROM orbit_versions WHERE cluster_id=@cluster
         """;
 
-    private const string Headers = """
+    internal const string Headers = """
         SELECT ns AS NamespaceId,grp AS GroupName,data_id AS DataId,kind,revision,modified FROM orbit_versions v
         WHERE cluster_id=@cluster AND ns=@ns
         """;
 
     // 身份键与格式从数据库行重建，确保密文与配置对象匹配。
-    private ConfigVersion Read(VersionRow row)
+    internal ConfigVersion Read(VersionRow row)
     {
         var version = row.Map();
         var key = new ConfigKey(version.NamespaceId, version.Group, version.Key);
@@ -29,7 +29,7 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         return version with { Content = context.Protection.Reveal(version.Content, row.Digest, binding) };
     }
 
-    private static ConfigMetadata Header(VersionRow row) =>
+    internal static ConfigMetadata Header(VersionRow row) =>
         new(row.NamespaceId, row.GroupName, row.DataId, row.Kind, row.Revision, row.Modified);
 
     /// <summary>只选择概览所需标识、类型及修订，无须访问正文。</summary>
@@ -67,12 +67,17 @@ internal sealed class ConfigRepository(SqlSessionContext context)
             """ : " AND live=1";
         if (filter.Group is not null) where += " AND grp=@grp";
         if (filter.Key is not null)
-            where += context.Dialect.Engine == Engine.PostgreSQL
-                ? " AND strpos(data_id,@term)>0" : " AND instr(data_id,@term)>0";
+            where += context.Dialect.Engine switch
+            {
+                Engine.PostgreSQL => " AND strpos(data_id,@term)>0",
+                Engine.SqlServer => " AND CHARINDEX(@term,data_id)>0",
+                _ => " AND instr(data_id,@term)>0"
+            };
         var total = await context.Scalar<long>(
             "SELECT COUNT(*) FROM orbit_versions v WHERE cluster_id=@cluster AND ns=@ns" + where, args);
         var projection = metadataOnly ? Headers : Versions + " AND ns=@ns";
-        var rows = await context.Query<VersionRow>(projection + where + " ORDER BY revision DESC LIMIT @size OFFSET @skip", args);
+        var rows = await context.Query<VersionRow>(projection + where + " ORDER BY revision DESC" +
+            context.Dialect.Page("@size", "@skip"), args);
         return (total, rows);
     }
 
@@ -118,8 +123,8 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         // 修订号在全表分配，同一键的编号可能不连续。按行数定位首个应删除的版本，删除标记也计入上限。
         var obsolete = await context.Scalar<long?>("""
             SELECT revision FROM orbit_versions WHERE record_key=@id AND cluster_id=@cluster
-            ORDER BY revision DESC LIMIT 1 OFFSET @historyLimit
-            """, new { id, cluster = context.Cluster, historyLimit });
+            ORDER BY revision DESC
+            """ + context.Dialect.Page("1", "@historyLimit"), new { id, cluster = context.Cluster, historyLimit });
         if (obsolete.HasValue)
             await context.Execute("DELETE FROM orbit_versions WHERE record_key=@id AND cluster_id=@cluster AND revision<=@obsolete",
                 new { id, cluster = context.Cluster, obsolete });

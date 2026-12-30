@@ -10,5 +10,8 @@ public enum Engine
     PostgreSQL,
 
     /// <summary>通过 MySqlConnector 连接 MySQL。</summary>
-    MySQL
+    MySQL,
+
+    /// <summary>通过 Microsoft.Data.SqlClient 连接 SQL Server。</summary>
+    SqlServer
 }

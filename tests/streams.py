@@ -1,0 +1,152 @@
+"""启动三个真实节点，验证 SSE 推送、授权变化、跨节点目录、批量长轮询和断开清理。"""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+from urllib.parse import urlencode
+from urllib.request import Request, ProxyHandler, build_opener
+
+from cluster import Node, RUN, READER, eventually
+from orbit_http import API, SERVICES, CONFIGS, INSTANCES, WATCH, HEARTBEAT
+
+DIRECTORY = API + "/subscriptions"
+SERVICE = SERVICES + "/stream"
+CONFIG = CONFIGS + "/stream"
+SCOPE = dict(namespaceId="stream-" + RUN, group="team")
+CLIENT = dict(appId="shop-web", clientId="用户-01")
+
+
+def connect(node, path, params, token=READER):
+    """直接读取响应流，不能使用会等到 EOF 才开始解析的普通 JSON 客户端。"""
+    request = Request(node.base + path + "?" + urlencode(params), headers={
+        "Authorization": f"Bearer {token}", "Accept": "text/event-stream"
+    })
+    response = build_opener(ProxyHandler({})).open(request, timeout=12)
+    if response.headers.get_content_type() != "text/event-stream":
+        response.close()
+        raise AssertionError("预期 SSE 响应")
+    return response
+
+
+def receive(stream, event):
+    """强制检查第一帧和后续帧的类型及空行分隔，遇到心跳继续读取。"""
+    for _ in range(4):
+        header = stream.readline().decode().strip()
+        line = stream.readline().decode().strip()
+        if not line.startswith("data: ") or stream.readline().strip():
+            raise AssertionError("缺少完整的 SSE 帧")
+        if header == "event: " + event:
+            return json.loads(line[6:])
+        if header != "event: ping":
+            raise AssertionError("错误的 SSE 事件类型 " + header)
+    raise AssertionError("等待变更超时")
+
+
+class Streams(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.work.cleanup)
+        cls.a = Node(cls.work.name, "stream-" + RUN, "a")
+        cls.b = Node(cls.work.name, cls.a.cluster, "b")
+        cls.other = Node(cls.work.name, "foreign-" + RUN, "foreign")
+        for node in (cls.a, cls.b, cls.other):
+            cls.addClassCleanup(node.stop)
+            node.start()
+
+    def test_service_changes_lease_and_cleanup(self):
+        """本机和另一节点的提交都能改变现有连接。普通心跳、不可见的区域和其他集群不产生新视图。"""
+        service = dict(SCOPE, service="orders")
+        host = dict(service, ip="127.0.0.1", port=9080, zone="east")
+        filters = dict(SCOPE, kind="service", name="orders", appId=CLIENT["appId"])
+        self.a.get(DIRECTORY, filters, token=READER, status=403)
+        self.b.get(DIRECTORY, dict(filters, kind="unknown"), status=400)
+        self.b.get(SERVICE, dict(service, appId="Bad/App"), status=400)
+        with connect(self.a, SERVICE, dict(service, **CLIENT, zones="east", availableOnly=True)) as stream:
+            self.assertEqual(receive(stream, "service"), {"items": []})
+            page = self.b.get(DIRECTORY, filters)
+            self.assertEqual(page["total"], 1)
+            row = page["items"][0]
+            self.assertEqual((row["nodeId"], row["actor"], row["clientId"], row["protocol"]),
+                             (self.a.name, "reader", CLIENT["clientId"], "sse"))
+            self.assertEqual(self.other.get(DIRECTORY, filters)["total"], 0)
+            self.assertEqual(self.b.get(DIRECTORY, dict(filters, name="Orders"))["total"], 0)
+            self.other.call("POST", INSTANCES, host, status=201)
+            self.b.call("POST", INSTANCES, dict(host, zone="west", ephemeral=False), status=201)
+            self.b.call("POST", INSTANCES, host, status=201)
+            online = receive(stream, "service")["items"]
+            self.assertEqual([h["zone"] for h in online], ["east"])
+            self.a.call("POST", HEARTBEAT, host)
+            self.assertEqual(receive(stream, "service")["items"], [])
+            # 健康超时后续约恢复。使用持久实例重新登记，以免慢测试主机错过有限的临时租约窗口。
+            self.a.call("POST", INSTANCES, dict(host, port=9081, ephemeral=False), status=201)
+            self.assertEqual([h["port"] for h in receive(stream, "service")["items"]], [9081])
+            self.a.call("PATCH", INSTANCES, dict(host, port=9081, enabled=False))
+            self.assertEqual(receive(stream, "service")["items"], [])
+            self.assertEqual(receive(stream, "ping"), {})
+            self.assertGreater(self.b.get(DIRECTORY, filters)["items"][0]["lastSeen"], row["lastSeen"])
+        eventually(lambda: self.b.get(DIRECTORY, filters)["total"] == 0, "断开后订阅者未释放")
+
+    def test_concurrent_config_observers(self):
+        """两个连接在同一节点观察同一个键，一个断开不影响另一个。推送不得泄漏正文。"""
+        key = dict(SCOPE, key="结算.yaml")
+        with connect(self.b, CONFIG, dict(key, **CLIENT)) as first:
+            self.assertEqual(receive(first, "config"), dict(key, revision=0, deleted=True))
+            with connect(self.b, CONFIG, dict(key, **CLIENT)) as second:
+                self.assertEqual(receive(second, "config")["revision"], 0)
+                page = self.a.get(DIRECTORY, dict(SCOPE, kind="config", pageSize=1))
+                self.assertEqual((page["total"], len(page["items"])), (2, 1))
+                next_page = self.a.get(DIRECTORY, dict(SCOPE, kind="config", pageSize=1, page=2))
+                self.assertNotEqual(page["items"][0]["id"], next_page["items"][0]["id"])
+                revision = self.a.call("PUT", CONFIGS, dict(key, content="timeout: 200"))["revision"]
+                for stream in (first, second):
+                    self.assertEqual(receive(stream, "config"), dict(key, revision=revision, deleted=False))
+            self.b.call("DELETE", CONFIGS, key, status=204)
+            self.assertEqual(receive(first, "config"), dict(key, revision=0, deleted=True))
+        eventually(lambda: self.a.get(DIRECTORY, SCOPE)["total"] == 0, "监听者未移除")
+
+    def test_authorization_rechecked_before_push(self):
+        """动态账号只能监听获准的键。撤销后，在下一次提交或心跳时关闭连接。"""
+        grants = [dict(SCOPE, resource="config", name="flag", access="read")]
+        issued = self.b.call("POST", API + "/accounts", dict(username="robot", kind="service", grants=grants), status=201)
+        token = issued["token"]
+        self.a.get(CONFIG, dict(SCOPE, key="other"), token=token, status=403)
+        key = dict(SCOPE, key="flag")
+        with connect(self.a, CONFIG, key, token) as stream:
+            self.assertEqual(receive(stream, "config")["revision"], 0)
+            self.b.call("POST", API + "/accounts/robot/revoke", dict(version=issued["account"]["version"]))
+            self.a.call("PUT", CONFIGS, dict(key, content="new"))
+            self.assertEqual(receive(stream, "denied"), {})
+            self.assertEqual(stream.readline(), b"")
+        self.a.get(CONFIG, key, token=token, status=401)
+
+    def test_legacy_watch_appears_once_per_key(self):
+        """旧的批量长轮询保留原有返回格式，仅在真正等待期间登记。"""
+        key = dict(SCOPE, key="watch")
+        filters = dict(SCOPE, kind="config", appId=CLIENT["appId"])
+        pending = dict(CLIENT, items=[key, key, dict(key, key="second")], timeoutMs=8000)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            work = pool.submit(self.a.call, "POST", WATCH, pending, token=READER)
+            eventually(lambda: self.b.get(DIRECTORY, filters)["total"] == 2, "未登记批量监听")
+            page = self.b.get(DIRECTORY, filters)
+            self.assertEqual({i["protocol"] for i in page["items"]}, {"watch"})
+            self.b.call("PUT", CONFIGS, dict(key, content="published"))
+            self.assertEqual(work.result(timeout=10)["changes"][0]["key"], key["key"])
+        self.assertEqual(self.b.get(DIRECTORY, filters)["total"], 0)
+
+    @unittest.skipIf(os.environ.get("ORBIT_TEST_PROVIDER"), "直接调节时钟只使用临时 SQLite")
+    def test_lease_age_hides_crashed_client(self):
+        """模拟进程崩溃后没有执行清理的租约，查询在物理清理之前就应隐藏过期记录。"""
+        service = dict(SCOPE, service="offline")
+        with connect(self.a, SERVICE, service) as stream:
+            receive(stream, "service")
+            with sqlite3.connect(Path(self.work.name) / "orbit.db") as db:
+                db.execute("UPDATE orbit_streams SET last_seen=0 WHERE resource_name='offline'")
+            self.assertEqual(self.b.get(DIRECTORY, dict(SCOPE, name="offline"))["total"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

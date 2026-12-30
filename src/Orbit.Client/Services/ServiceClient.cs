@@ -8,7 +8,11 @@ namespace Orbit.Client.Services;
 public sealed class ServiceClient
 {
     private readonly OrbitTransport _transport;
-    internal ServiceClient(OrbitTransport transport) => _transport = transport;
+    private readonly string? _clientId;
+    private readonly string? _appId;
+
+    internal ServiceClient(OrbitTransport transport, string? clientId, string? appId) =>
+        (_transport, _clientId, _appId) = (transport, clientId, appId);
 
     /// <summary>仅创建新实例，重复注册返回 409。未指定持久性时使用临时租约。</summary>
     public Task<ServiceInstance> RegisterAsync(InstanceKey key, InstanceSettings? settings = null,
@@ -140,6 +144,37 @@ public sealed class ServiceClient
                 yield return snapshot;
             }
             await Task.Delay(delay, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>通过 SSE 订阅实例快照。断开时报告带过期标记的空列表，重新连接成功后恢复全量快照。</summary>
+    /// <remarks>可用区、授权和健康过滤与 DiscoverAsync 一致。需要有期限的离线数据时显式调用 ReadAsync。</remarks>
+    public async IAsyncEnumerable<ReadResult<IReadOnlyList<ServiceInstance>>> StreamAsync(
+        string service, string namespaceId = "public", string group = "DEFAULT_GROUP",
+        IEnumerable<string>? zones = null, bool availableOnly = true,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var areas = zones?.ToArray();
+        var cacheKey = DiscoveryPath(service, namespaceId, group, areas, availableOnly);
+        var path = ApiRoute.Query(ApiRoute.Services + "/stream", ("namespaceId", namespaceId), ("group", group),
+            ("service", service), ("zones", areas is null ? null : string.Join(",", areas)),
+            ("availableOnly", availableOnly), ("appId", _appId), ("clientId", _clientId));
+        var disconnected = false;
+        await foreach (var update in EventStream.Read<ItemList<ServiceInstance>>(_transport, path, "service", cacheKey, ct)
+            .ConfigureAwait(false))
+        {
+            if (update is null)
+            {
+                if (!disconnected) yield return new([], DateTimeOffset.MinValue, true);
+                disconnected = true;
+                continue;
+            }
+            if (update.Items.Any(h => h.Service != service || h.NamespaceId != namespaceId || h.Group != group))
+                throw new InvalidDataException("服务推送中的目标不匹配。");
+            disconnected = false;
+            // 使用 DiscoverAsync 相同的缓存地址，断线后的显式读取可使用最新收到的路由表。
+            yield return await _transport.ReadAsync(cacheKey,
+                () => Task.FromResult<IReadOnlyList<ServiceInstance>>(update.Items), ct).ConfigureAwait(false);
         }
     }
 

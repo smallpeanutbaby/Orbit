@@ -12,7 +12,7 @@ var endpoints = (Environment.GetEnvironmentVariable("ORBIT_URL") ?? "http://127.
     .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
     .Select(value => new Uri(value)).ToArray();
 var client = new OrbitClient(http, endpoints, Environment.GetEnvironmentVariable("ORBIT_TOKEN"),
-    expectedClusterId: Environment.GetEnvironmentVariable("ORBIT_CLUSTER_ID"));
+    expectedClusterId: Environment.GetEnvironmentVariable("ORBIT_CLUSTER_ID"), appId: "demo-orders");
 // Ctrl+C 中止等待，已发出的请求按自身超时收尾，再进入 finally 清理。
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Orbit.Client.Http;
 using Orbit.Client.Snapshots;
 
@@ -8,10 +9,12 @@ public sealed class ConfigClient
 {
     private readonly OrbitTransport _transport;
     private readonly string? _clientId;
+    private readonly string? _appId;
 
-    internal ConfigClient(OrbitTransport transport, string? clientId)
+    internal ConfigClient(OrbitTransport transport, string? clientId, string? appId)
     {
         _transport = transport;
+        _appId = appId;
         _clientId = clientId?.Trim();
         if (_clientId is not null && (_clientId.Length is 0 or > 200 || _clientId.Any(char.IsControl)))
             throw new ArgumentException("客户端标识应为 1 到 200 个非控制字符。", nameof(clientId));
@@ -79,6 +82,50 @@ public sealed class ConfigClient
         return history.Items;
     }
 
+    /// <summary>复制已确认的稳定版本，默认仅允许新建目标。强制审批时只生成申请，调用方需检查 ApprovalId。</summary>
+    public async Task<CloneResult> CloneAsync(ConfigKey source, long sourceRevision, ConfigKey target,
+        long expectedRevision = 0, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(target);
+        source.Validate();
+        target.Validate();
+        if (source == target) throw new ArgumentException("克隆来源和目标不能相同。", nameof(target));
+        if (sourceRevision < 1) throw new ArgumentOutOfRangeException(nameof(sourceRevision));
+        if (expectedRevision < 0) throw new ArgumentOutOfRangeException(nameof(expectedRevision));
+        var body = new
+        {
+            source.NamespaceId, source.Group, source.Key, sourceRevision,
+            targetNamespaceId = target.NamespaceId, targetGroup = target.Group, targetKey = target.Key, expectedRevision
+        };
+        // 与发布相同，先清理可能失效的目标缓存。源内容不经过客户端转发。
+        _transport.Invalidate(ReadPath(target));
+        var result = await _transport.SendAsync<CloneResult>(HttpMethod.Post, ApiRoute.Configs + "/clone", body, ct)
+            .ConfigureAwait(false);
+        if (result is not ({ Revision: > 0, ApprovalId: 0 } or { Revision: 0, ApprovalId: > 0 }))
+            throw new InvalidDataException("克隆结果缺少有效的目标修订或审批编号。");
+        return result;
+    }
+
+    /// <summary>管理员读取命名空间的当前配额与用量。</summary>
+    public Task<ConfigQuota> GetQuotaAsync(string namespaceId = "public", CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(namespaceId);
+        return _transport.GetAsync<ConfigQuota>(ApiRoute.Query(ApiRoute.Configs + "/quota",
+            ("namespaceId", namespaceId)), ct);
+    }
+
+    /// <summary>管理员同时设置键数和字节数上限。零表示解除对应限制，低于已用量时返回 409。</summary>
+    public Task<ConfigQuota> SetQuotaAsync(string namespaceId, long maxKeys, long maxBytes, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(namespaceId);
+        const long limit = 9_007_199_254_740_991;
+        if (maxKeys is < 0 or > limit) throw new ArgumentOutOfRangeException(nameof(maxKeys));
+        if (maxBytes is < 0 or > limit) throw new ArgumentOutOfRangeException(nameof(maxBytes));
+        return _transport.SendAsync<ConfigQuota>(HttpMethod.Put, ApiRoute.Configs + "/quota",
+            new { namespaceId, maxKeys, maxBytes }, ct);
+    }
+
     /// <summary>等待一批配置发生变化。调用方处理完返回的变化后，使用新的修订号再次监听。</summary>
     /// <param name="items">已读取的版本，当前不存在的键传 0。</param>
     /// <param name="timeoutMs">服务端最长等待毫秒数，0 表示立即比较。客户端超时应留出传输余量。</param>
@@ -96,9 +143,33 @@ public sealed class ConfigClient
         }).ToArray();
         if (cursors.Length == 0) throw new ArgumentException("至少需要一个监听项。", nameof(items));
         var result = await _transport.SendAsync<WatchResult>(HttpMethod.Post, ApiRoute.Configs + "/watch",
-            new { items = cursors, timeoutMs, clientId = _clientId }, ct).ConfigureAwait(false);
+            new { items = cursors, timeoutMs, clientId = _clientId, appId = _appId }, ct).ConfigureAwait(false);
         foreach (var change in result.Changes)
             _transport.Invalidate(ReadPath(new(change.Key, change.NamespaceId, change.Group)));
         return result.Changes;
+    }
+
+    /// <summary>通过 SSE 获取单键首次状态及后续修订变化。断线自动重连，删除或尚未创建时修订号为零。</summary>
+    /// <remarks>通知不含正文，使用同一客户端读取灰度或正式版本。令牌失效、无权限或协议错误会结束订阅。</remarks>
+    public async IAsyncEnumerable<ConfigChange> StreamAsync(ConfigKey key,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        key.Validate();
+        var path = ApiRoute.Query(ApiRoute.Configs + "/stream", ("namespaceId", key.NamespaceId),
+            ("group", key.Group), ("key", key.Key), ("clientId", _clientId), ("appId", _appId));
+        long? previous = null;
+        await foreach (var change in EventStream.Read<ConfigChange>(_transport, path, "config", ReadPath(key), ct)
+            .ConfigureAwait(false))
+        {
+            if (change is null) continue;
+            if (change.NamespaceId != key.NamespaceId || change.Group != key.Group || change.Key != key.Key ||
+                change.Revision < 0 || change.Deleted != (change.Revision == 0))
+                throw new InvalidDataException("配置推送中的目标或版本无效。");
+            if (previous == change.Revision) continue;
+            previous = change.Revision;
+            _transport.Invalidate(ReadPath(key));
+            yield return change;
+        }
     }
 }

@@ -11,14 +11,16 @@ internal static class SchemaCheck
     [
         "step_id", "slot_id", "snapshot_at", "unhealthy_ms", "expire_ms", "standalone", "last_seen", "timeout_ms",
         "port", "enabled", "healthy", "ephemeral", "last_beat", "revision", "modified", "live", "event_id",
-        "created_at", "release_id", "baseline", "percentage", "updated_at"
+        "created_at", "release_id", "baseline", "percentage", "updated_at", "max_keys", "max_bytes", "used_keys", "used_bytes", "connected_at", "confirmed"
     ];
 
     internal static async Task Validate(DbConnection db, DbTransaction? tx, CancellationToken ct)
     {
         SnapshotTable[] system =
         [
+            new("orbit_streams", Orbit.Infrastructure.Streaming.StreamStore.Columns),
             new("orbit_schema", "step_id"),
+            new("orbit_candidate", "slot_id,candidate_id"),
             new("orbit_profiles", "cluster_id,release_policy"),
             new("orbit_replica", "slot_id,role_name,source_id,snapshot_at"),
             new("orbit_clusters", "cluster_id,unhealthy_ms,expire_ms,standalone"),
@@ -34,7 +36,7 @@ internal static class SchemaCheck
                 var name = reader.GetName(j);
                 var type = reader.GetDataTypeName(j).ToUpperInvariant();
                 var valid = Numbers.Contains(name) ? type.Contains("INT")
-                    : name == "weight" ? type.Contains("DOUBLE") || type is "REAL" or "FLOAT8"
+                    : name == "weight" ? type.Contains("DOUBLE") || type is "REAL" or "FLOAT8" or "FLOAT"
                     : type.Contains("CHAR") || type.Contains("TEXT") || type == "STRING";
                 if (!valid) throw new InvalidDataException($"不兼容的列类型 {table.Name}.{name} ({type})。");
             }

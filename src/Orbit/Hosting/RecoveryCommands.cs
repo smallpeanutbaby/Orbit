@@ -6,14 +6,15 @@ namespace Orbit.Hosting;
 /// <summary>维护模式不监听 HTTP 端口。提升由运维在隔离原主库后单独执行，不依据网络超时自动切主。</summary>
 internal static class RecoveryCommands
 {
-    internal static async Task Run(RecoveryOptions plan, ServerOptions settings, ConfigProtection protection)
+    internal static async Task Run(RecoveryOptions plan, ServerOptions settings, ConfigProtection protection,
+        Orbit.Application.Clusters.IWriteConsensus consensus)
     {
         using var stop = new CancellationTokenSource();
         Console.CancelKeyPress += (_, args) => { args.Cancel = true; stop.Cancel(); };
         var ct = stop.Token;
         var server = settings.Server;
         var database = settings.Database;
-        var standby = new StandbyDatabase(database, server, protection);
+        var standby = new StandbyDatabase(database, server, protection, consensus);
         switch (plan.Action)
         {
             case "backup":
@@ -22,7 +23,7 @@ internal static class RecoveryCommands
                 Console.WriteLine($"backup cluster={server.ClusterId} snapshot={stamp}");
                 break;
             case "lease":
-                await LeaseMaintenance.Update(database, server, ct);
+                await LeaseMaintenance.Update(database, server, consensus, ct);
                 Console.WriteLine($"lease cluster={server.ClusterId} applied");
                 break;
             case "promote":

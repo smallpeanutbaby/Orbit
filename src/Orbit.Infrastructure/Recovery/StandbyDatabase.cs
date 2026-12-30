@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.Json;
 using Dapper;
+using Orbit.Infrastructure.Consensus;
 using Orbit.Application.Clusters;
 using Orbit.Infrastructure.Database;
 using Orbit.Infrastructure.Persistence;
@@ -9,7 +10,7 @@ using Orbit.Infrastructure.Schema;
 namespace Orbit.Infrastructure.Recovery;
 
 /// <summary>把已签封的单集群快照应用到独立备库。写入、校验与更新水位都在一个事务中完成。</summary>
-public sealed class StandbyDatabase(DatabaseOptions database, Deployment server, ConfigProtection protection)
+public sealed class StandbyDatabase(DatabaseOptions database, Deployment server, ConfigProtection protection, IWriteConsensus consensus)
 {
     private readonly SqlDialect _sql = new(database.Engine);
 
@@ -28,7 +29,7 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         using var input = new SnapshotStream(file, key, false);
         var header = input.Read<SnapshotHeader>();
-        if (header.Format != 1 || header.Cluster != server.ClusterId || header.Unhealthy != server.Lease.UnhealthyAfterMs
+        if (header.Format is not (1 or 2) || header.Cluster != server.ClusterId || header.Unhealthy != server.Lease.UnhealthyAfterMs
             || header.Expire != server.Lease.ExpireAfterMs || header.Timestamp <= 0)
             throw new InvalidDataException("快照版本、来源集群或租约参数不符。");
 
@@ -39,7 +40,21 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         if (previous > header.Timestamp) throw new InvalidOperationException("不能回退备库水位。");
         if (previous == header.Timestamp) return previous;
         foreach (var table in SnapshotTable.Durable)
-            await Replace(table, db, tx, input, ct);
+        {
+            // 旧格式不含应用和配额。导入旧快照时不能遗留上一份快照的新增数据。
+            if (header.Format == 1 && table.Name is "orbit_fences" or "orbit_applications" or "orbit_quotas")
+            {
+                await db.ExecuteAsync($"DELETE FROM {table.Name}", transaction: tx);
+                continue;
+            }
+            var preserveIds = _sql.Engine == Engine.SqlServer && table.Identity is not null;
+            if (preserveIds) await db.ExecuteAsync($"SET IDENTITY_INSERT {table.Name} ON", transaction: tx);
+            try { await Replace(table, db, tx, input, ct); }
+            finally
+            {
+                if (preserveIds) await db.ExecuteAsync($"SET IDENTITY_INSERT {table.Name} OFF", transaction: tx);
+            }
+        }
         if (input.Read<string>() != "complete" || file.Position != file.Length)
             throw new InvalidDataException("快照未正确结束。");
         // 恢复前先用目标密钥验证或轮换正文。不能把缺失旧密钥的问题留到切流以后才暴露。
@@ -88,8 +103,8 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
     }
 
     private async Task<long> Watermark(DbConnection db, DbTransaction tx) =>
-        await db.QuerySingleOrDefaultAsync<long?>("""
-            SELECT snapshot_at FROM orbit_replica WHERE slot_id=1 AND role_name='standby' AND source_id=@cluster
+        await db.QuerySingleOrDefaultAsync<long?>($"""
+            SELECT snapshot_at FROM orbit_replica{_sql.UpdateHint} WHERE slot_id=1 AND role_name='standby' AND source_id=@cluster
             """ + _sql.ForUpdate, new { cluster = server.ClusterId }, tx)
             ?? throw new InvalidOperationException("仅匹配的备库能接收快照或执行提升。");
 
@@ -122,6 +137,10 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         await ClusterProfile.Record(db, tx, server.ClusterId, ClusterProfile.Signature(server.RequireApproval, protection), _sql);
         await db.ExecuteAsync("UPDATE orbit_replica SET role_name='primary' WHERE slot_id=1", transaction: tx);
         await new AuditRepository(context, server.NodeId).Append("public", "replica.promote", stamp.ToString(), "system:operator", now);
+        // 候选身份由目标库本地生成且不随快照复制。确认后旧持有者的下一次写入会被拒绝。
+        var candidate = await context.Scalar<string>("SELECT candidate_id FROM orbit_candidate WHERE slot_id=1")
+            ?? throw new InvalidDataException("缺少目标备库身份。");
+        await ConsensusRepository.Confirm(context, consensus, ct, candidate);
         await tx.CommitAsync(ct);
         return stamp;
     }

@@ -25,6 +25,13 @@ jobs:
         run: node --test tests/*.test.cjs
       - name: Check layers, compile, test and exercise real processes
         run: python3 tests/verify.py
+      - name: Verify Raft leader changes, majority loss and SQL writer handoff
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/etcd.deb" \
+            https://deb.debian.org/debian/pool/main/e/etcd/etcd-server_3.5.30-2_amd64.deb
+          echo "11a4f7e350c5020b83edff5160a6063d4e56ac9cd014d21ce8916378bf96de79  $RUNNER_TEMP/etcd.deb" | sha256sum -c -
+          dpkg-deb -x "$RUNNER_TEMP/etcd.deb" "$RUNNER_TEMP/etcd"
+          ORBIT_ETCD="$RUNNER_TEMP/etcd/usr/bin/etcd" python3 tests/consensus.py
       - name: Check Compose and build the server image
         run: |
           export POSTGRES_PASSWORD=$(openssl rand -hex 32)
@@ -86,6 +93,9 @@ jobs:
           python3 tests/identity.py
           python3 tests/releases.py
           python3 tests/operations.py
+          python3 tests/applications.py
+          python3 tests/quota.py
+          python3 tests/streams.py
       - name: MySQL cluster
         if: success() || failure()
         env:
@@ -96,3 +106,30 @@ jobs:
           python3 tests/identity.py
           python3 tests/releases.py
           python3 tests/operations.py
+          python3 tests/applications.py
+          python3 tests/quota.py
+          python3 tests/streams.py
+
+  sqlserver:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the server from locked packages
+        shell: pwsh
+        run: |
+          dotnet restore src/Orbit/Orbit.csproj --locked-mode
+          if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+          dotnet build src/Orbit/Orbit.csproj -c Release --no-restore
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+      - name: Restore SQLite to SQL Server and run multi-node tests
+        shell: pwsh
+        run: ./tests/sqlserver.ps1

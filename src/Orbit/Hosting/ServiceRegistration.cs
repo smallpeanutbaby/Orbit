@@ -10,11 +10,18 @@ namespace Orbit.Hosting;
 internal static class ServiceRegistration
 {
     /// <summary>共享无状态用例和节点会话，数据库连接及事务仍按单次用例创建。</summary>
-    internal static void AddOrbit(this IServiceCollection services, ServerOptions settings, IOrbitStore store, IConfigurationSection section)
+    internal static void AddOrbit(this IServiceCollection services, ServerOptions settings,
+        Orbit.Infrastructure.Database.OrbitStore store, IConfigurationSection section)
     {
         services.AddSingleton(settings);
         services.AddSingleton(settings.Server);
-        services.AddSingleton(store);
+        services.AddSingleton<IOrbitStore>(store);
+        services.AddSingleton(store.Streams);
+        services.AddSingleton<Orbit.Application.Streaming.IStreamStore>(
+            new Orbit.Infrastructure.Streaming.StreamStore(settings.Database));
+        services.AddSingleton<Orbit.Application.Streaming.Subscriptions>();
+        services.AddSingleton<Orbit.Application.Applications.ApplicationCatalog>();
+        services.AddSingleton<ConfigManagement>();
         services.AddSingleton<Registry>();
         services.AddSingleton<ReleaseService>();
         var approval = settings.Server.RequireApproval;

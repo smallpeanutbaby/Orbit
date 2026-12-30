@@ -24,7 +24,7 @@ dotnet run --project examples/DemoClient -- --managed
 
 | 启动参数 | 可以观察到的行为 |
 | --- | --- |
-| `--managed` | SDK 托管续约和恢复，同时订阅实例列表。 |
+| `--managed` | SDK 托管续约和恢复，同时打开 SSE 连接订阅实例列表，使用应用编码 `demo-orders`。 |
 | `--watch` | 示例自己调用心跳，发布 `orders.json`，打印“心跳成功，发现 1 个健康实例”。退出时仅清理本次创建且未被修改的版本。 |
 | 不传参数 | 手工模式执行一轮后清理退出，适合本地冒烟测试。 |
 
@@ -57,7 +57,8 @@ using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = fals
     Timeout = TimeSpan.FromSeconds(4)
 };
 var orbit = new OrbitClient(http, nodes, token, expectedClusterId: cluster,
-    clientId: Environment.GetEnvironmentVariable("ORBIT_CLIENT_ID"));
+    clientId: Environment.GetEnvironmentVariable("ORBIT_CLIENT_ID"),
+    appId: Environment.GetEnvironmentVariable("ORBIT_APP_ID"));
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 var ct = stop.Token;
@@ -65,6 +66,7 @@ var ct = stop.Token;
 
 - 只填写可信的 HTTP(S) 根地址。生产环境使用 HTTPS，禁用自动重定向和外层写重试。身份探测本身会携带令牌，不能把陌生地址加入列表。
 - 提供 `expectedClusterId` 后，每次发送业务请求前先读取该节点的 `GET /api/v1/identity`，跳过集群不匹配的地址。所有节点都不匹配会抛出 `InvalidDataException`。如果省略该参数，保留 0.3 的信任地址列表行为。代理后端也要指向同一集群。
+- `appId` 填[应用中心](applications.md)里的应用编码，便于管理员从订阅目录定位应用。它不参与授权。
 - `clientId` 是灰度分流使用的稳定标识，建议每个部署单元分配一个。它与注册实例的端口、可用区和认证令牌相互独立。令牌轮换后重新构造客户端。
 - `HttpClient.Timeout` 限制一次 HTTP 往返。可用链接的取消令牌为整次操作设置预算。多节点和身份探测可能产生多次往返，超时应结合心跳频率调整。
 
@@ -90,7 +92,7 @@ await lease.Completion;
 ```csharp
 try
 {
-    await foreach (var result in orbit.Services.SubscribeAsync("orders", zones: ["east"], ct: ct))
+    await foreach (var result in orbit.Services.StreamAsync("orders", zones: ["east"], ct: ct))
     {
         if (result.IsStale)
         {
@@ -104,9 +106,9 @@ try
 catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 ```
 
-订阅每次返回全量快照。默认每 2 秒轮询，最小间隔 100 毫秒。第一次立即返回，此后只报告增删、设置、健康状态或在线状态变化。普通心跳不会产生重复通知。轮询可能略过两个采样点之间的短暂状态，消费端处理完后才会继续采样。
+`StreamAsync` 建立 [SSE 长连接](streams.md)并返回当前快照，之后报告增删、设置、健康状态或在线状态变化。普通心跳不会产生重复通知。无法转发 SSE 的环境仍可以用 `SubscribeAsync` 轮询，默认间隔 2 秒，最小间隔 100 毫秒。轮询每次都是单独的查询，无法显示在长连接目录。
 
-默认只返回健康、启用且权重大于零的实例。`availableOnly: false` 可查看所有未过期实例。网络故障时，没有可用快照会返回 `IsStale=true` 的空列表，采集时间为 `DateTimeOffset.MinValue`。恢复连接后回到实时列表。单次严格读取用 `DiscoverAsync`，允许降级时用 `ReadAsync`。
+默认只返回健康、启用且权重大于零的实例。`availableOnly: false` 可查看所有未过期实例。推送断线时会返回 `IsStale=true` 的空列表，采集时间为 `DateTimeOffset.MinValue`。恢复连接后回到实时列表。单次严格读取用 `DiscoverAsync`，允许降级时用 `ReadAsync`。
 
 ## 配置读取、灰度和版本保护
 
@@ -136,6 +138,31 @@ catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
 - 直接发布允许时，使用 `PutAsync(key, content, "json", expectedRevision: 0)` 仅创建。更新或删除时传入正式版修订号。冲突后重新读取并比较，避免覆盖别人的修改。历史通过 `HistoryAsync` 获取。审批、导入导出入口见 [HTTP 文档](api.md)。
 - GET 和心跳遇到连接、DNS、传输中断、超时或 502、503、504 时切换节点。每个不同地址单轮只尝试一次，后续优先上次成功的节点。写入和单次监听发送后不自动重放。遇到不确定的写入结果先查询实际状态。
 - 非成功响应抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)。按 `StatusCode` 区分认证、权限、缺失和冲突。避免记录令牌、正文或完整错误详情。
+
+## 克隆配置、管理容量与查询在线订阅
+
+以下示例使用管理员身份，假设 `dev` 空间中已有 `shop/orders.json`。克隆按稳定版修订号执行，读取来源时请使用未设置 `clientId` 的客户端，避免读到灰度版本。普通账号拥有来源读取和目标写入权限也能克隆。
+
+```csharp
+var management = new OrbitClient(http, nodes, token, expectedClusterId: cluster);
+var sourceKey = new ConfigKey("orders.json", "dev", "shop");
+var targetKey = sourceKey with { NamespaceId = "staging" };
+var sourceVersion = await management.Configs.GetAsync(sourceKey, ct);
+var copy = await management.Configs.CloneAsync(sourceKey, sourceVersion.Revision, targetKey, ct: ct);
+Console.WriteLine(copy.ApprovalId > 0
+    ? $"待审批，申请号 {copy.ApprovalId}"
+    : $"已发布，目标修订号 {copy.Revision}");
+
+var usage = await management.Configs.GetQuotaAsync("staging", ct);
+Console.WriteLine($"当前 {usage.UsedKeys} 个配置，正文占 {usage.UsedBytes} 字节");
+var connections = await management.Subscriptions.ListAsync("staging",
+    kind: "config", group: "shop", name: "orders.json", appId: "shop-web", ct: ct);
+Console.WriteLine($"匹配的在线监听共 {connections.Total} 条");
+```
+
+- `CloneAsync` 默认仅新建。覆盖已有配置须传 `expectedRevision`，值为目标当前修订号。来源已变化、目标冲突或容量不足时，重新读取再处理 HTTP 409。
+- 调整配额需管理员权限。例如 `await management.Configs.SetQuotaAsync("staging", 100, 1_048_576, ct)` 同时限制 100 个键和 1 MiB UTF-8 正文。某项上限设为零表示取消该项限制。
+- [订阅目录](streams.md)仅管理员可查。服务订阅用 `kind: "service"`，省略筛选项表示不限。默认页码为 1、每页 50 条，`pageSize` 上限为 500。调用方自己的 `appId` 不会自动成为筛选条件。
 
 ## 可选的离线快照
 

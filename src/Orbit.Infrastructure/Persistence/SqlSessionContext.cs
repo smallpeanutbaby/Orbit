@@ -23,6 +23,9 @@ internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDi
     /// <summary>只有写入前的单行读取需要保留更新锁，普通查询沿用事务快照。</summary>
     public string RowLock { get; } = write ? dialect.ForUpdate : "";
 
+    /// <summary>写前读取的 SQL Server 锁提示必须紧跟表名。</summary>
+    public string UpdateHint { get; } = write ? dialect.UpdateHint : "";
+
     /// <summary>绑定事务、命令超时和取消令牌，确保仓储内的所有查询随调用方一同结束。</summary>
     private CommandDefinition Command(string sql, object? args) =>
         new(sql, args, tx, commandTimeout: 15, cancellationToken: cancel);
@@ -46,9 +49,10 @@ internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDi
         ClusterLocked = guard.Length == 0;
         var p = new { cluster = Cluster, guard };
         await Execute(Dialect.InsertOnce(
-            "INSERT INTO orbit_guards(cluster_id,scope_id) VALUES(@cluster,@guard)", "scope_id"), p);
+            "INSERT INTO orbit_guards(cluster_id,scope_id) VALUES(@cluster,@guard)", "scope_id",
+            "orbit_guards", "cluster_id=@cluster AND scope_id=@guard"), p);
         // 锁行长期保留。事务提交或回滚会释放锁，删除锁行反而可能破坏并发写入的互斥关系。
-        if (Dialect.Engine != Engine.SQLite)
+        if (Dialect.Engine is not (Engine.SQLite or Engine.SqlServer))
             await Scalar<string>(
                 "SELECT scope_id FROM orbit_guards WHERE cluster_id=@cluster AND scope_id=@guard FOR UPDATE", p);
     }

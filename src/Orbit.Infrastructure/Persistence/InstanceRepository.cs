@@ -10,7 +10,7 @@ namespace Orbit.Infrastructure.Persistence;
 internal sealed class InstanceRepository(SqlSessionContext context)
 {
     // zone_name 表示实例所属的服务集群，cluster_id 则限定服务端的数据范围。
-    private const string HostSql = """
+    internal const string HostSql = """
         SELECT ns AS NamespaceId,grp AS GroupName,service_name AS ServiceName,zone_name AS ClusterName,
         ip,port,weight,enabled,healthy,ephemeral,metadata,last_beat AS LastBeat FROM orbit_hosts
         """;
@@ -35,14 +35,14 @@ internal sealed class InstanceRepository(SqlSessionContext context)
         var total = await context.Scalar<int>("SELECT COUNT(DISTINCT service_name)" + where, args);
         if (args.skip >= total) return new(total, []);
         var items = await context.Query<string>("SELECT DISTINCT service_name" + where +
-            " ORDER BY service_name LIMIT @take OFFSET @skip", args);
+            " ORDER BY service_name" + context.Dialect.Page("@take", "@skip"), args);
         return new(total, items);
     }
 
     /// <summary>按完整身份查询实例。写事务中锁定已有行，防止心跳与人工修改相互覆盖。</summary>
     public async Task<Instance?> Find(InstanceKey key)
     {
-        var row = await context.One<HostRow>(HostSql + " WHERE host_key=@id AND cluster_id=@cluster" + context.RowLock,
+        var row = await context.One<HostRow>(HostSql + context.UpdateHint + " WHERE host_key=@id AND cluster_id=@cluster" + context.RowLock,
             new { id = RecordKey.Host(context.Cluster, key), cluster = context.Cluster });
         return row?.Map();
     }
@@ -70,13 +70,13 @@ internal sealed class InstanceRepository(SqlSessionContext context)
         };
         // MySQL 的 affected rows 选项可将未改变的 UPDATE 报为 0，使用原生冲突处理。
         const string update = "weight=@Weight,enabled=@enabled,healthy=@healthy,ephemeral=@ephemeral,metadata=@metadata,last_beat=@LastBeat";
-        var clause = context.Dialect.Engine == Engine.MySQL ? " ON DUPLICATE KEY UPDATE " : " ON CONFLICT(host_key) DO UPDATE SET ";
-        await context.Execute("""
+        var sql = context.Dialect.Upsert("""
             INSERT INTO orbit_hosts(host_key,cluster_id,ns,grp,service_name,zone_name,ip,port,
                 weight,enabled,healthy,ephemeral,metadata,last_beat)
             VALUES(@id,@cluster,@ns,@grp,@ServiceName,@ClusterName,@Ip,@Port,
                 @Weight,@enabled,@healthy,@ephemeral,@metadata,@LastBeat)
-            """ + clause + update, values);
+            """, "orbit_hosts", "host_key", "host_key=@id", update);
+        await context.Execute(sql, values);
     }
 
     /// <summary>删除当前服务端集群中的指定实例。注销审计由调用方在同一事务内写入。</summary>

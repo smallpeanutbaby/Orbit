@@ -6,6 +6,9 @@ internal sealed record SnapshotTable(string Name, string Fields, string? Identit
     // 身份、配置和持久实例属于业务数据。节点、临时心跳与互斥锁由新进程重建。
     internal static readonly SnapshotTable[] Durable =
     [
+        new("orbit_fences", "cluster_id,quorum_id,owner_id,confirmed"),
+        new("orbit_applications", "cluster_id,ns,app_code,profile"),
+        new("orbit_quotas", "cluster_id,ns,max_keys,max_bytes,used_keys,used_bytes"),
         new("orbit_spaces", "cluster_id,ns,description"),
         new("orbit_hosts", "host_key,cluster_id,ns,grp,service_name,zone_name,ip,port,weight,enabled,healthy,ephemeral,metadata,last_beat"),
         new("orbit_versions", "revision,record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live", "revision"),

@@ -1,8 +1,10 @@
 using System.Text.Json;
+using Orbit.Client.Applications;
 using Orbit.Client.Configuration;
 using Orbit.Client.Http;
 using Orbit.Client.Services;
 using Orbit.Client.Snapshots;
+using Orbit.Client.Subscriptions;
 
 namespace Orbit.Client;
 
@@ -11,8 +13,14 @@ public sealed class OrbitClient
 {
     private readonly OrbitTransport _transport;
 
+    /// <summary>查询和管理应用资料、依赖关系与关联资源。</summary>
+    public ApplicationClient Applications { get; }
+
     /// <summary>服务注册、心跳、发现与管理。</summary>
     public ServiceClient Services { get; }
+
+    /// <summary>管理员查询服务订阅者与配置监听者。</summary>
+    public SubscriptionClient Subscriptions { get; }
 
     /// <summary>按版本发布、读取、删除、查询历史和监听配置。</summary>
     public ConfigClient Configs { get; }
@@ -24,15 +32,20 @@ public sealed class OrbitClient
     /// <param name="expectedClusterId">发送业务请求前核对每个候选节点的本机集群。省略时信任给定地址列表。</param>
     /// <param name="snapshots">启用离线读取需要显式指定集群和本地快照策略。</param>
     /// <param name="clientId">灰度配置的稳定客户端标识，普通读取和监听共用。省略时仅读取正式版本。</param>
+    /// <param name="appId">应用中心编码，供订阅者目录归属展示，不参与授权。</param>
     /// <exception cref="ArgumentException">地址、集群或快照策略无效。</exception>
     public OrbitClient(HttpClient http, IEnumerable<Uri> endpoints, string? token = null,
-        string? expectedClusterId = null, SnapshotOptions? snapshots = null, string? clientId = null)
+        string? expectedClusterId = null, SnapshotOptions? snapshots = null, string? clientId = null,
+        string? appId = null)
     {
         if (expectedClusterId is not null || snapshots is not null)
             ArgumentException.ThrowIfNullOrWhiteSpace(expectedClusterId);
         _transport = new(http, endpoints, token, expectedClusterId, snapshots);
-        Services = new(_transport);
-        Configs = new(_transport, clientId);
+        if (appId is not null) ApplicationClient.ValidateCode(appId);
+        Applications = new(_transport);
+        Subscriptions = new(_transport);
+        Configs = new(_transport, clientId, appId);
+        Services = new(_transport, clientId?.Trim(), appId);
     }
 
     /// <summary>查询返回 JSON 的只读接口，例如首次注册前调用 /health 预选就绪节点。</summary>

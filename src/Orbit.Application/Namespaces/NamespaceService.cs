@@ -4,7 +4,7 @@ using Orbit.Domain.Namespaces;
 
 namespace Orbit.Application.Namespaces;
 
-/// <summary>管理命名空间的生命周期。变更与所属实例、配置使用同一命名空间的写入锁。</summary>
+/// <summary>管理命名空间的生命周期。变更与所属应用、实例、配置使用同一命名空间的写入锁。</summary>
 public sealed class NamespaceService(IOrbitStore store)
 {
     /// <summary>在目标空间写锁内检查和保存描述，或删除非默认的空空间。保留历史及操作记录。</summary>
@@ -14,13 +14,13 @@ public sealed class NamespaceService(IOrbitStore store)
             var ns = space.NamespaceId;
             if (space.Description.Length > 400 || space.Description.Contains('\0'))
                 throw Fault.Invalid("命名空间描述最长 400 个字符，不能包含空字符。");
-            // 显式保存描述前，配置或实例也可能已让该空间出现在列表中。
+            // 显式保存描述前，应用资料、配置、配额或实例也可能已让该空间出现在列表中。
             var exists = (await db.Spaces()).Any(s => s.NamespaceId == ns);
             if (remove)
             {
                 if (ns == "public") throw Fault.Conflict("不能删除默认命名空间。");
                 if (!exists) throw Fault.Missing("命名空间不存在。");
-                if (await db.ContainsData(ns)) throw Fault.Conflict("请先清空该命名空间中的服务与配置。");
+                if (await db.ContainsData(ns)) throw Fault.Conflict("请先清空该命名空间中的应用、服务、配置与活动申请。");
                 await db.DropSpace(ns);
             }
             else await db.PutSpace(space);

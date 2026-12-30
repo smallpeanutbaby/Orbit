@@ -17,7 +17,7 @@ public sealed class DatabaseOptions
     // 连接字符串可能含凭据，不对外公开，也不把它写入诊断信息。
     private readonly string _connection;
 
-    /// <summary>SQLite 由数据目录确定文件位置，PostgreSQL 和 MySQL 要求提供连接字符串。</summary>
+    /// <summary>SQLite 由数据目录确定文件位置，外部数据库要求提供连接字符串。</summary>
     /// <exception cref="ArgumentException">驱动名称未知，或连接字符串与所选驱动不匹配。</exception>
     public DatabaseOptions(string provider, string? connectionString, string directory)
     {
@@ -26,7 +26,8 @@ public sealed class DatabaseOptions
             "sqlite" => Engine.SQLite,
             "postgresql" or "pgsql" or "postgres" => Engine.PostgreSQL,
             "mysql" => Engine.MySQL,
-            _ => throw new ArgumentException("Orbit:Provider 必须是 SQLite、PostgreSQL 或 MySQL。")
+            "sqlserver" or "mssql" => Engine.SqlServer,
+            _ => throw new ArgumentException("Orbit:Provider 必须是 SQLite、PostgreSQL、MySQL 或 SqlServer。")
         };
         DirectoryPath = directory;
         if (Engine == Engine.SQLite)
@@ -49,6 +50,7 @@ public sealed class DatabaseOptions
     {
         Engine.PostgreSQL => new NpgsqlConnection(_connection),
         Engine.MySQL => new MySqlConnection(_connection),
+        Engine.SqlServer => new Microsoft.Data.SqlClient.SqlConnection(_connection),
         _ => new SqliteConnection(_connection)
     };
 }
