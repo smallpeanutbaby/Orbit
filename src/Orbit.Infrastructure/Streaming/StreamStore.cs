@@ -21,7 +21,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         last_seen BIGINT NOT NULL, protocol VARCHAR(16) NOT NULL, PRIMARY KEY(lease_id,item_id)
         """;
 
-    // 最长批量监听为 30 秒。崩溃后记录最多可见 45 秒，物理删除由之后的接入或续约触发。
+    // 最长批量监听为 30 秒。崩溃后记录最多可见 45 秒，再过一个有效期后由其他接入或续约触发物理删除。
     private const int LifetimeMs = 45_000;
     private readonly SqlDialect _dialect = new(options.Engine);
     private long _nextSweep;
@@ -34,18 +34,16 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         await db.OpenAsync(ct);
         var now = await Clock(db, ct);
         await Sweep(db, now, ct);
-        await using var tx = await db.BeginTransactionAsync(ct);
         var rows = lease.Targets.Select(target => new
         {
             lease.Id, item = Guid.NewGuid().ToString("N"), lease.Scope.ClusterId, target.NamespaceId, target.Group,
             target.Kind, target.Name, lease.Client.AppId, lease.Client.ClientId, lease.Scope.Actor, lease.NodeId,
             now, lease.Protocol
         }).ToArray();
-        await db.ExecuteAsync(new CommandDefinition($"""
+        await Write(db, $"""
             INSERT INTO orbit_streams({Columns}) VALUES (@Id,@item,@ClusterId,@NamespaceId,@Group,@Kind,
                 @Name,@AppId,@ClientId,@Actor,@NodeId,@now,@now,@Protocol)
-            """, rows, tx, cancellationToken: ct));
-        await tx.CommitAsync(ct);
+            """, rows, ct);
     }
 
     /// <inheritdoc />
@@ -56,16 +54,17 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         await db.OpenAsync(ct);
         var now = await Clock(db, ct);
         await Sweep(db, now, ct);
-        var filter = " lease_id" + (_dialect.Engine == Engine.PostgreSQL ? "=ANY(@ids)" : " IN @ids") + " AND last_seen>@cutoff";
         var alive = new HashSet<string>(StringComparer.Ordinal);
         foreach (var ids in leases.Chunk(500))
         {
-            var args = new { ids, now, cutoff = now - LifetimeMs };
-            // 更新行数在各驱动中含义不同，改为读回仍然有效的租约。
-            await db.ExecuteAsync(new CommandDefinition("UPDATE orbit_streams SET last_seen=@now WHERE" + filter, args,
-                cancellationToken: ct));
-            alive.UnionWith(await db.QueryAsync<string>(new CommandDefinition("SELECT lease_id FROM orbit_streams WHERE" + filter,
-                args, cancellationToken: ct)));
+            // 更新行数在各驱动中含义不同，先查出仍然有效的租约。有效租约不会被清理，更新时只需按主键定位。
+            var valid = (await db.QueryAsync<string>(new CommandDefinition(
+                "SELECT DISTINCT lease_id FROM orbit_streams WHERE lease_id" + _dialect.AnyKey("@ids", 32) + " AND last_seen>@cutoff",
+                new { ids, cutoff = now - LifetimeMs }, cancellationToken: ct))).ToArray();
+            if (valid.Length == 0) continue;
+            await Write(db, "UPDATE orbit_streams SET last_seen=@now WHERE lease_id" + _dialect.AnyKey("@valid", 32),
+                new { valid, now }, ct);
+            alive.UnionWith(valid);
         }
         return alive;
     }
@@ -76,9 +75,8 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         using var turn = await options.EnterWrite(ct);
         await using var db = options.Create();
         await db.OpenAsync(ct);
-        await db.ExecuteAsync(new CommandDefinition(
-            "DELETE FROM orbit_streams WHERE cluster_id=@ClusterId AND lease_id=@Id",
-            new { lease.Scope.ClusterId, lease.Id }, cancellationToken: ct));
+        await Write(db, $"DELETE FROM orbit_streams WHERE cluster_id=@ClusterId AND lease_id={_dialect.Key("@Id", 32)}",
+            new { lease.Scope.ClusterId, lease.Id }, ct);
     }
 
     /// <inheritdoc />
@@ -124,7 +122,21 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
     {
         var next = Volatile.Read(ref _nextSweep);
         if (next > now || Interlocked.CompareExchange(ref _nextSweep, now + 30_000, next) != next) return;
-        await db.ExecuteAsync(new CommandDefinition("DELETE FROM orbit_streams WHERE last_seen<=@cutoff",
-            new { cutoff = now - LifetimeMs }, cancellationToken: ct));
+        // 直接按时间删除会先锁索引再锁数据行，还会锁住相邻的有效租约，与续约形成死锁。
+        // 超过两个有效期的租约不可能再续约，可以不加锁查出，再按主键删除。
+        var stale = await db.QueryAsync<string>(new CommandDefinition(
+            "SELECT DISTINCT lease_id FROM orbit_streams WHERE last_seen<=@cutoff", new { cutoff = now - 2 * LifetimeMs },
+            cancellationToken: ct));
+        foreach (var ids in stale.Chunk(500))
+            await Write(db, "DELETE FROM orbit_streams WHERE lease_id" + _dialect.AnyKey("@ids", 32), new { ids }, ct);
+    }
+
+    // MySQL 默认的可重复读会锁住记录之间的间隙，使登记与续约互相等待，因此与其他业务写入一样使用读已提交。
+    // 每批单独提交，事务内始终按主键顺序加锁。
+    private static async Task Write(DbConnection db, string sql, object args, CancellationToken ct)
+    {
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await db.ExecuteAsync(new CommandDefinition(sql, args, tx, cancellationToken: ct));
+        await tx.CommitAsync(ct);
     }
 }

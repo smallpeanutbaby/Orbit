@@ -33,6 +33,17 @@ internal sealed record SqlDialect(Engine Engine)
     /// <summary>SQL Server 用表提示锁住读取的实例。其余驱动使用查询尾部的 FOR UPDATE 或写事务。</summary>
     public string UpdateHint => Engine == Engine.SqlServer ? " WITH (UPDLOCK, HOLDLOCK)" : "";
 
+    /// <summary>
+    /// 与定长键列比较的参数。PostgreSQL 会把 CHAR 列转换为文本再与文本参数比较，索引因此失效，每次都扫描全表，
+    /// 须先把参数转换为列的类型。业务键为 64 位十六进制摘要，其他长度由调用方指定。
+    /// </summary>
+    public string Key(string parameter, int length = 64) =>
+        Engine == Engine.PostgreSQL ? $"CAST({parameter} AS CHAR({length}))" : parameter;
+
+    /// <summary>定长键列的集合条件。Npgsql 直接绑定数组，其余驱动由 Dapper 展开为 IN 参数列表。</summary>
+    public string AnyKey(string parameter, int length = 64) =>
+        Engine == Engine.PostgreSQL ? $"=ANY(CAST({parameter} AS CHAR({length})[]))" : $" IN {parameter}";
+
     /// <summary>所有分页调用都须先指定确定的 ORDER BY，页长和偏移量使用参数或固定常量。</summary>
     public string Page(string size, string? offset = null) => Engine == Engine.SqlServer
         ? $" OFFSET {offset ?? "0"} ROWS FETCH NEXT {size} ROWS ONLY"

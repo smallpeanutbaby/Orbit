@@ -7,7 +7,8 @@ x-orbit-environment: &orbit-environment
   Orbit__AdminToken: "${ORBIT_ADMIN_TOKEN:?Set ORBIT_ADMIN_TOKEN in .env}"
   Orbit__Provider: PostgreSQL
   Orbit__Mode: Cluster
-  Orbit__ConnectionString: "Host=postgres;Port=5432;Database=orbit;Username=orbit;Password=${ORBIT_DB_PASSWORD:?Set ORBIT_DB_PASSWORD in .env}"
+  # 三个节点最多共用 90 个连接，低于 PostgreSQL 默认的 100 个。
+  Orbit__ConnectionString: "Host=postgres;Port=5432;Database=orbit;Username=orbit;Password=${ORBIT_DB_PASSWORD:?Set ORBIT_DB_PASSWORD in .env};Maximum Pool Size=30"
   Orbit__KeyDirectory: /var/lib/orbit/keys
 
 x-orbit-node: &orbit-node

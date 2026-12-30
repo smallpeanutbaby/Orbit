@@ -4,7 +4,7 @@
 
 [Console](console.en.md) · [Applications](applications.en.md) · [C# client](client.en.md) · [HTTP contract](openapi.en.yaml)
 
-Use Server-Sent Events (SSE) to track available endpoints for one service or the current revision of one configuration. The server sends the current view immediately when a connection opens. It sends a new complete view only when the state changes. To watch several configuration keys at once, use the batch long-polling endpoint.
+Use Server-Sent Events (SSE) to track available endpoints for one service or the current revision of one configuration. The server sends the current view immediately when a connection opens. After that it pushes only when the state changes. A service subscription can receive the complete list each time or only the instances that changed. To watch several configuration keys at once, use the batch long-polling endpoint.
 
 ![Subscriptions filtered by service to show connected clients](images/subscriptions.en.png)
 
@@ -32,6 +32,30 @@ Open another terminal to watch a service. Register, enable, disable, or deregist
 ```bash
 curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&appId=shop-web&availableOnly=true'
 ```
+
+## Receive only the instances that changed
+
+By default, every change pushes the complete instance list. For services with many instances or subscribers, add `incremental=true` to receive only what changed. The C# SDK does this by default and needs no configuration.
+
+```bash
+curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&availableOnly=true&incremental=true'
+```
+
+The first event on each connection is still `service` with the complete list. Later changes arrive as `service-changes`.
+
+```text
+event: service-changes
+data: {"updated":[{"zone":"east","ip":"10.0.0.8","port":8080,"stateTag":"..."}],"removed":[{"zone":"east","ip":"10.0.0.3","port":8080}],"total":12}
+```
+
+Follow these rules when you write your own client.
+
+1. On `service`, replace the whole local list with `items`. The server also sends the complete list when more than half of the instances changed.
+2. On `service-changes`, first delete the instances in `removed` by `zone`, `ip`, and `port`. Then add or overwrite the instances in `updated`. Each of them has the same fields as in the complete list. The example above leaves some out.
+3. The number of local instances must equal `total`. If it does not, reconnect to get the complete list again.
+4. Discard the local list after a disconnect. Do not apply changes from a new connection to the old list.
+
+Instances that no longer match `zones` or `availableOnly` also appear in `removed`. Routine heartbeats push nothing, so unchanged instances keep an older `lastBeat`.
 
 ## Integrate with a C# application
 
@@ -80,7 +104,7 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 
 | Operation | Query parameters and response |
 | --- | --- |
-| `GET /api/v1/services/stream` | Requires `service`. Accepts `zones` and `availableOnly`. HTTP defaults to all unexpired instances. The `service` event uses the standard discovery response structure |
+| `GET /api/v1/services/stream` | Requires `service`. Accepts `zones`, `availableOnly`, and `incremental`. HTTP defaults to all unexpired instances. The `service` event uses the standard discovery response structure. For `service-changes`, see [Receive only the instances that changed](#receive-only-the-instances-that-changed) |
 | `GET /api/v1/configs/stream` | Requires `key` and configuration read access. The `config` event has the same shape as one item in a batch watch |
 | `POST /api/v1/configs/watch` | The batch watch body also accepts `appId`. Repeated keys in one request share a single directory entry. An immediate comparison with `timeoutMs=0` creates no entry |
 | `GET /api/v1/subscriptions` | Administrators inspect current connections by `namespaceId`. Exact filters include `kind=service` or `kind=config`, `group`, `name`, and `appId`. Defaults to page 1 with 50 rows per page, maximum 500 |
@@ -92,6 +116,7 @@ Both SSE endpoints accept `namespaceId`, `group`, `appId`, and `clientId`. Clien
 - Allow long responses through reverse proxies and disable caching and buffering. The server sends a `ping` event every 4 to 5 seconds. Allow for database and network jitter when setting idle timeouts. Keep access tokens out of query strings.
 - Each node runs one change loop per cluster, shared by SSE and configuration long polling. At intervals of up to 400 milliseconds, one query checks every subscribed namespace for new commits. A local commit triggers a check immediately. Without changes, database load does not grow with the number of resources or connections.
 - After a commit, Orbit rereads only the subscribed resources in that namespace. It checks for unhealthy and expired instances when their leases run out. An unhealthy instance is reread on every pass until it recovers or expires. Direct database edits leave no audit record. A periodic full check finds them within about 40 seconds. Load tests should vary the write rate within a namespace and the number of subscribed resources in it.
+- Subscribers with the same filters share one payload, which is serialized once. Connections that receive complete lists are paced. The interval is the list size times the number of connections on this node that subscribe to the service, at about 100 MiB per second and at most 5 seconds. Changes in between are merged into one push. Small services do not notice the pacing. Use incremental updates for large ones.
 - Existing connections usually survive database outages of up to about 2 seconds. If the database stays unavailable, connections close and clients reconnect to another node.
-- The server rechecks access before pushing data. For idle connections, it checks account versions in a batch at each heartbeat. On denial, it sends `denied` and closes the stream, or returns HTTP 403 if the response has not started. The directory uses a separate `orbit_streams` table excluded from disaster recovery snapshots. Normal shutdown removes entries. After an abnormal exit, entries expire after 45 seconds and are reclaimed during a later connection or renewal.
+- The server rechecks access before pushing data, and connections waiting to push share one account query. For idle connections, it checks account versions in a batch at each heartbeat. On denial, it sends `denied` and closes the stream, or returns HTTP 403 if the response has not started. The directory uses a separate `orbit_streams` table excluded from disaster recovery snapshots. Normal shutdown removes entries. After an abnormal exit, entries expire after 45 seconds and are reclaimed during a later connection or renewal.
 - [Multi-node tests](../tests/streams.py) check cross-node visibility, permission revocation, connection cleanup, and batch long polling. [SDK integration tests](../tests/sdk.py) verify automatic failover to a surviving node after an entry node stops.

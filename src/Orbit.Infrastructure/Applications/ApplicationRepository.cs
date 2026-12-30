@@ -17,7 +17,7 @@ namespace Orbit.Infrastructure.Applications;
 /// </summary>
 internal sealed class ApplicationRepository(SqlSessionContext context) : IApplicationStore
 {
-    private string MatchIds => context.Dialect.Engine == Engine.PostgreSQL ? "= ANY(@ids)" : "IN @ids";
+    private string MatchNames => context.Dialect.Engine == Engine.PostgreSQL ? "= ANY(@ids)" : "IN @ids";
 
     /// <inheritdoc />
     public async Task<List<ManagedApplication>> List(string ns)
@@ -34,7 +34,7 @@ internal sealed class ApplicationRepository(SqlSessionContext context) : IApplic
     {
         if (usernames.Count == 0) return [];
         var rows = await context.Query<string>(
-            "SELECT profile FROM orbit_accounts WHERE cluster_id=@cluster AND username " + MatchIds + " ORDER BY username",
+            "SELECT profile FROM orbit_accounts WHERE cluster_id=@cluster AND username " + MatchNames + " ORDER BY username",
             new { cluster = context.Cluster, ids = usernames.ToArray() });
         return rows.Select(row => JsonSerializer.Deserialize<Account>(row)
                 ?? throw new InvalidDataException("无法读取账号资料。"))
@@ -65,7 +65,8 @@ internal sealed class ApplicationRepository(SqlSessionContext context) : IApplic
     {
         if (configs.Count == 0) return [];
         var rows = await context.Query<VersionRow>(ConfigRepository.Headers +
-            " AND live=1 AND record_key " + MatchIds + " ORDER BY revision DESC", ConfigFilter(ns, configs));
+            " AND live=1 AND record_key" + context.Dialect.AnyKey("@ids") + " ORDER BY revision DESC",
+            ConfigFilter(ns, configs));
         return rows.Select(ConfigRepository.Header).ToList();
     }
 
@@ -76,7 +77,7 @@ internal sealed class ApplicationRepository(SqlSessionContext context) : IApplic
         var rows = await context.Query<ReleaseRow>(ReleaseRepository.Projection + """
             ,CASE WHEN content IS NULL THEN 1 ELSE 0 END AS Deleted
             FROM orbit_releases WHERE cluster_id=@cluster AND ns=@ns AND record_key
-            """ + " " + MatchIds + " ORDER BY release_id DESC" + context.Dialect.Page("50"),
+            """ + context.Dialect.AnyKey("@ids") + " ORDER BY release_id DESC" + context.Dialect.Page("50"),
             ConfigFilter(ns, configs));
         return rows.Select(row => row.Summary()).ToList();
     }

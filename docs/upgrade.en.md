@@ -14,6 +14,8 @@ Deleting a namespace now permanently removes its configuration history, recycle 
 
 In the new SDK, heartbeats, `StreamAsync`, and `SubscribeAsync` keep retrying after 408, 429, 499, and 5xx responses instead of throwing. If your alerts rely on that exception, check `IsStale` on service subscriptions and monitor server readiness instead. Applications that use offline snapshots should read configurations with `ReadAsync` instead of `GetAsync`, and read once before subscribing.
 
+The new SDK [receives only the instances that changed](streams.en.md#receive-only-the-instances-that-changed) when it subscribes to a service. `StreamAsync` still delivers the complete list, so applications need no changes. Older servers ignore the request and keep sending complete lists, so you can upgrade the two in any order.
+
 Error responses now include a [`code` field](errors.en.md). Existing fields and status codes stay the same. If a client rejects unknown JSON fields, relax that check before upgrading the server.
 
 When you publish YAML, the server now rejects aliases to undefined anchors, including anchors defined later in the document. You can still read configurations that are already published, but correct them before you publish them again. The new `Orbit.Extensions` rejects this content too, so check YAML configurations that use aliases before you upgrade applications.

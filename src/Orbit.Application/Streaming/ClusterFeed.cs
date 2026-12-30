@@ -62,6 +62,11 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
         _stop.Cancel();
     }
 
+    internal int Observers(FeedTopic topic)
+    {
+        lock (_gate) return topic.Views.Count;
+    }
+
     /// <summary>本机提交后立即开始下一轮，不必等待定时检查。</summary>
     internal void Notify(string ns)
     {
@@ -156,7 +161,9 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
                 var services = Registry.Active(hosts, db).ToLookup(host => host.ServiceName, StringComparer.Ordinal);
                 foreach (var target in batch)
                 {
-                    Instance[] active = [.. services[target.Name].OrderBy(host => host.Ip).ThenBy(host => host.Port)
+                    // SDK 应用增量后按同样的规则排序，所有订阅者看到的顺序一致。
+                    Instance[] active = [.. services[target.Name]
+                        .OrderBy(host => host.Ip, StringComparer.Ordinal).ThenBy(host => host.Port)
                         .ThenBy(host => host.ClusterName, StringComparer.Ordinal)];
                     states[target] = (new(active), FeedTopic.NextCheck(active, db.Lease, db.Now));
                 }

@@ -1053,11 +1053,12 @@ paths:
         - {$ref: '#/components/parameters/Service'}
         - {name: zones, in: query, description: "Comma-separated zones.", schema: {type: string}}
         - {name: availableOnly, in: query, schema: {type: boolean, default: false}}
+        - {name: incremental, in: query, description: "When true, events after the first one contain only the instances that changed.", schema: {type: boolean, default: false}}
         - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
         - {name: clientId, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
       responses:
         '200':
-          description: "Each service event contains the full Instances list. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid."
+          description: "Each service event contains the full Instances list. A service-changes event contains InstanceChanges and appears only when incremental is true. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid."
           content:
             text/event-stream:
               schema: {type: string}
@@ -1465,6 +1466,22 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Instance'}}
+    InstanceChanges:
+      type: object
+      required: [updated, removed, total]
+      properties:
+        updated: {type: array, description: "Instances that were added, or whose settings or health changed.", items: {$ref: '#/components/schemas/Instance'}}
+        removed:
+          type: array
+          description: "Instances that went offline or no longer match the filters."
+          items:
+            type: object
+            required: [zone, ip, port]
+            properties:
+              zone: {type: string}
+              ip: {type: string}
+              port: {type: integer, minimum: 1, maximum: 65535}
+        total: {type: integer, minimum: 0, description: "Number of instances after applying the changes. Reconnect if the local count differs."}
     ConfigWrite:
       type: object
       required: [key, content]

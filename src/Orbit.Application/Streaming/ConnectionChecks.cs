@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Orbit.Application.Clusters;
 using Orbit.Application.Identity;
 
@@ -8,9 +7,6 @@ namespace Orbit.Application.Streaming;
 public sealed class ConnectionChecks(IStreamStore directory, IIdentityStore accounts, Deployment server)
 {
     private static readonly TimeSpan Window = TimeSpan.FromMilliseconds(20);
-    // 一批失败会断开其中所有连接，因此短暂故障先重试，与变更读取循环的容忍时间一致。
-    private static readonly TimeSpan Tolerance = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(400);
     private readonly Lock _gate = new();
     private Batch? _open;
 
@@ -57,23 +53,12 @@ public sealed class ConnectionChecks(IStreamStore directory, IIdentityStore acco
         catch (Exception ex) { batch.Result.SetException(ex); }
     }
 
-    private async Task<(IReadOnlySet<string>, IReadOnlyDictionary<string, string>)> ReadAsync(Batch batch)
-    {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var started = Stopwatch.GetTimestamp();
-        while (true)
+    // 续约和读取账号版本都可以安全重复。
+    private Task<(IReadOnlySet<string>, IReadOnlyDictionary<string, string>)> ReadAsync(Batch batch) =>
+        BriefFailures.RetryAsync<(IReadOnlySet<string>, IReadOnlyDictionary<string, string>)>(async ct =>
         {
-            try
-            {
-                var alive = await directory.Renew(batch.Leases, limit.Token);
-                return (alive, batch.Accounts.Count == 0 ? new Dictionary<string, string>()
-                    : await accounts.Versions(server.ClusterId, batch.Accounts, limit.Token));
-            }
-            // 续约可以安全重复。持续失败时抛出，不沿用之前的授权结果。
-            catch (Exception) when (Stopwatch.GetElapsedTime(started) < Tolerance)
-            {
-                await Task.Delay(RetryDelay, limit.Token);
-            }
-        }
-    }
+            var alive = await directory.Renew(batch.Leases, ct);
+            return (alive, batch.Accounts.Count == 0 ? new Dictionary<string, string>()
+                : await accounts.Versions(server.ClusterId, batch.Accounts, ct));
+        });
 }

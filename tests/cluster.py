@@ -6,16 +6,19 @@
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from http.cookiejar import CookieJar
+import itertools
 import os
 from pathlib import Path
 import secrets
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
 from urllib.error import URLError
+from urllib.request import ProxyHandler, Request, build_opener
 
 from orbit_http import (
     CLUSTERS, CONFIGS, DISCOVERY, HEARTBEAT, HISTORY, INSTANCES, NAMESPACES, OVERVIEW,
@@ -282,6 +285,48 @@ class ClusterTests(unittest.TestCase):
             self.assertEqual(node.get(CONFIGS, key)["content"], winner)
             history = node.get(HISTORY, key)["items"]
             self.assertEqual([item["content"] for item in history], [winner, "initial"])
+
+    @unittest.skipIf(os.environ.get("ORBIT_TEST_PROVIDER"), "直接检查数据行只使用临时 SQLite")
+    def test_expired_instances_are_removed(self):
+        """服务发现会隐藏过期实例，因此直接检查数据库，确认过期的临时实例被删除，持久实例保留。"""
+        service = "expired-" + RUN
+        for port, ephemeral in ((9250, True), (9251, True), (9252, False)):
+            self.a.call("POST", INSTANCES, dict(service=service, ip="127.0.0.1", port=port, ephemeral=ephemeral), status=201)
+        with sqlite3.connect(Path(self.a.data) / "orbit.db") as db:
+            query = "SELECT port FROM orbit_hosts WHERE service_name=? ORDER BY port"
+            self.assertEqual(len(db.execute(query, (service,)).fetchall()), 3)
+            eventually(lambda: db.execute(query, (service,)).fetchall() == [(9252,)], "过期实例没有清理", timeout=15)
+
+    # 清理过期实例时不能锁住正在续约的实例。两者加锁顺序相反时会死锁，心跳返回 503 或节点续约失败。
+    def test_expiry_sweep_does_not_conflict_with_heartbeats(self):
+        with tempfile.TemporaryDirectory() as data:
+            nodes = [Node(data, "sweep-" + RUN, f"sweep-{number}") for number in range(5)]
+            try:
+                for node in nodes:
+                    # 每个节点每 300 毫秒清理一次，远高于默认频率，使冲突在数秒内出现。
+                    # 租期与清理冲突无关，使用默认值，避免较慢的机器来不及续约。
+                    node.start(Orbit__NodeHeartbeatMs="100", Orbit__UnhealthyAfterMs="15000", Orbit__ExpireAfterMs="30000")
+                hosts = [dict(service="sweep", ip="127.0.0.1", port=9300 + number) for number in range(48)]
+                for host in hosts:
+                    nodes[0].call("POST", INSTANCES, host, status=201)
+                deadline, turns = time.monotonic() + 5, itertools.count()
+
+                def beat(_):
+                    # 依次续约，使每次心跳都落在最久没有续约的实例上，也就是紧邻清理范围的那一条。
+                    while time.monotonic() < deadline:
+                        number = next(turns)
+                        nodes[number % len(nodes)].call("POST", HEARTBEAT, hosts[number % len(hosts)])
+
+                with ThreadPoolExecutor(max_workers=16) as pool:
+                    list(pool.map(beat, range(16)))
+                self.assertEqual(len(nodes[0].get(DISCOVERY, dict(service="sweep"))["items"]), len(hosts))
+                for node in nodes:
+                    metrics = Request(node.base + "/metrics", headers={"Authorization": "Bearer " + ADMIN})
+                    with build_opener(ProxyHandler({})).open(metrics, timeout=10) as response:
+                        self.assertIn("orbit_renewal_failures_total 0", response.read().decode().splitlines())
+            finally:
+                for node in nodes:
+                    node.stop()
 
     # 验证节点失联与重新加入，并检查重启后持久数据仍可读。
     def test_node_liveness_and_persistence(self):

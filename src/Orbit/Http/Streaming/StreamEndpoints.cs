@@ -22,12 +22,13 @@ internal static class StreamEndpoints
         var client = new StreamClient(request.Field("appId"), request.Field("clientId"));
         long? previous = null;
 
-        object? Select(StreamSnapshot snapshot)
+        byte[]? Select(StreamSnapshot snapshot)
         {
             var revision = snapshot.ForClient(client.ClientId);
             if (previous == revision) return null;
             previous = revision;
-            return new { key.NamespaceId, key.Group, key = key.Name, revision, deleted = revision == 0 };
+            return EventFrame.Encode(StreamTarget.ConfigKind,
+                new { key.NamespaceId, key.Group, key = key.Name, revision, deleted = revision == 0 });
         }
 
         return EventWriter.Run(request, lifetime, StreamTarget.Config(key), client,
@@ -39,26 +40,37 @@ internal static class StreamEndpoints
         var key = InstanceAddress.ForService(request.Field("namespaceId"), request.Field("group"), request.Field("service"));
         request.Demand(key);
         var client = new StreamClient(request.Field("appId"), request.Field("clientId"));
-        var zones = (request.Field("zones") ?? "").Split(',',
-            StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
-        if (!bool.TryParse(request.Field("availableOnly") ?? "false", out var available))
-            throw Fault.Invalid("availableOnly 只能为 true 或 false。");
-        (string, bool)[]? previous = null;
+        var filter = new InstanceFilter((request.Field("zones") ?? "").Split(',',
+            StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), Flag(request, "availableOnly"));
+        var incremental = Flag(request, "incremental");
+        ServiceView? previous = null;
 
-        object? Select(StreamSnapshot snapshot)
+        byte[]? Select(StreamSnapshot snapshot)
         {
-            var items = snapshot.Hosts.Where(h => (zones.Count == 0 || zones.Contains(h.ClusterName)) &&
-                (!available || h.IsAvailable())).Select(InstanceView.From).ToArray();
-            var current = items.Select(item => (item.StateTag, item.Healthy)).ToArray();
-            // 纯续约只改变 lastBeat，避免对所有消费端反复广播相同的路由表。
-            if (previous is not null && previous.SequenceEqual(current)) return null;
+            var current = snapshot.View(filter);
+            var changes = previous is null ? null : current.ChangesSince(previous);
             previous = current;
-            return new { items };
+            // 纯续约只改变 lastBeat，避免对所有消费端反复广播相同的路由表。
+            if (changes is { IsEmpty: true }) return null;
+            return incremental && changes is { IsMinor: true }
+                ? EventFrame.Share(changes, "service-changes", delta => new
+                {
+                    updated = delta.Updated.Select(View),
+                    removed = delta.Removed.Select(address => new { zone = address.ClusterName, address.Ip, address.Port }),
+                    delta.Total
+                })
+                : EventFrame.Share(current, StreamTarget.ServiceKind, view => new { items = view.Items.Select(View) });
         }
 
         return EventWriter.Run(request, lifetime, StreamTarget.Service(key), client,
-            p => p.Allows(key), Select);
+            p => p.Allows(key), Select, paced: !incremental);
+
+        static InstanceView View(ServiceItem item) => InstanceView.From(item.Host, item.StateTag);
     }
+
+    private static bool Flag(HttpRequest request, string name) =>
+        bool.TryParse(request.Field(name) ?? "false", out var value) ? value
+            : throw Fault.Invalid(name + " 只能为 true 或 false。");
 
     private static async Task<IResult> List(HttpRequest request, Subscriptions subscriptions, CancellationToken ct)
     {

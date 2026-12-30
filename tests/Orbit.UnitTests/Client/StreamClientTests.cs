@@ -78,6 +78,67 @@ public sealed class StreamClientTests
         Assert.All(frames.Calls, call => Assert.Contains("zones=east&availableOnly=true", call.Uri.Query));
     }
 
+    private static string Item(string ip, double weight = 1) =>
+        "{\"namespaceId\":\"public\",\"group\":\"DEFAULT_GROUP\",\"service\":\"orders\",\"zone\":\"a\",\"ip\":\"" + ip +
+        "\",\"port\":80,\"weight\":" + weight + ",\"enabled\":true,\"healthy\":true,\"ephemeral\":true,\"metadata\":{}," +
+        "\"lastBeat\":1,\"stateTag\":\"" + ip + weight + "\"}";
+
+    private static string Full(params string[] items) => "event: service\ndata: {\"items\":[" + string.Join(',', items) + "]}\n\n";
+
+    private static string Delta(string[] updated, string[] removed, int total) =>
+        "event: service-changes\ndata: {\"updated\":[" + string.Join(',', updated) + "],\"removed\":[" +
+        string.Join(',', removed.Select(ip => "{\"zone\":\"a\",\"ip\":\"" + ip + "\",\"port\":80}")) +
+        "],\"total\":" + total + "}\n\n";
+
+    /// <summary>SDK 请求增量，每次仍交付排好序的完整列表。服务端随时可以改为推送全量。</summary>
+    [Fact]
+    public async Task AppliesIncrementalChanges()
+    {
+        var frames = new Frames(_ => Full(Item("10.0.0.2"), Item("10.0.0.3"), Item("10.0.0.4")) +
+            Delta([Item("10.0.0.1"), Item("10.0.0.3", 5)], ["10.0.0.4"], 3) + Delta([], ["10.0.0.2"], 2) + Full(Item("10.0.0.9")));
+        using var http = new HttpClient(frames);
+        await using var iter = new OrbitClient(http, Nodes).Services.StreamAsync("orders").GetAsyncEnumerator();
+        foreach (var expected in new[]
+        {
+            "10.0.0.2=1 10.0.0.3=1 10.0.0.4=1", "10.0.0.1=1 10.0.0.2=1 10.0.0.3=5", "10.0.0.1=1 10.0.0.3=5", "10.0.0.9=1"
+        })
+        {
+            Assert.True(await iter.MoveNextAsync());
+            Assert.False(iter.Current.IsStale);
+            Assert.Equal(expected, string.Join(' ', iter.Current.Value.Select(item => $"{item.Ip}={item.Weight}")));
+        }
+        Assert.Contains("incremental=true", Assert.Single(frames.Calls).Uri.Query);
+    }
+
+    /// <summary>增量与本地列表对不上时不能继续路由，按断线处理并从新连接取得全量。</summary>
+    [Fact]
+    public async Task ReconnectsWhenAnIncrementDoesNotMatch()
+    {
+        var frames = new Frames(i => i == 1 ? Full(Item("10.0.0.1")) + Delta([Item("10.0.0.2")], [], 3) : Full(Item("10.0.0.5")));
+        using var http = new HttpClient(frames);
+        await using var iter = new OrbitClient(http, Nodes).Services.StreamAsync("orders").GetAsyncEnumerator();
+        foreach (var (stale, ip) in new[] { (false, "10.0.0.1"), (true, null), (false, "10.0.0.5") })
+        {
+            Assert.True(await iter.MoveNextAsync());
+            Assert.Equal(stale, iter.Current.IsStale);
+            Assert.Equal(ip, iter.Current.Value.SingleOrDefault()?.Ip);
+        }
+        Assert.Equal(2, frames.Calls.Count);
+    }
+
+    /// <summary>重连后的首个事件必须是全量，不能把增量应用到断线前的旧列表。</summary>
+    [Fact]
+    public async Task RequiresAFullListOnEachConnection()
+    {
+        var frames = new Frames(i => i == 1 ? Full(Item("10.0.0.1")) : Delta([Item("10.0.0.2")], [], 2));
+        using var http = new HttpClient(frames);
+        await using var iter = new OrbitClient(http, Nodes).Services.StreamAsync("orders").GetAsyncEnumerator();
+        Assert.True(await iter.MoveNextAsync());
+        Assert.True(await iter.MoveNextAsync());
+        Assert.True(iter.Current.IsStale);
+        await Assert.ThrowsAsync<InvalidDataException>(() => iter.MoveNextAsync().AsTask());
+    }
+
     /// <summary>限流、停机或服务端内部错误只中断一次连接。换节点重连，服务订阅期间先停止分配流量。</summary>
     [Theory]
     [InlineData(408)]

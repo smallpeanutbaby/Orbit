@@ -79,7 +79,7 @@ The test moves configuration with Chinese characters and different line endings,
 6. In Applications, filter by team and switch to list view. Confirm that the results stay the same. Collapse the sidebar and refresh to verify that the layout persists. Switch to a mobile viewport and use the navigation drawer to open Configuration.
 7. In Overview, switch between light and dark themes and refresh to check persistence. As a read-only user, press Ctrl+K and search for “Accounts & access”. Confirm the restricted page is absent. Disable browser storage and retry. Theme and view switching should still work.
 8. Switch to English on the sign-in page. After signing in, check that the toolbar and navigation use English. Refresh to verify the language preference persists, then switch back to Chinese from the toolbar. With local storage disabled, language switching should still work on the current page.
-9. Run a [local load test](performance.en.md) and compare latency and memory under the same workload. Small samples cannot establish production capacity.
+9. Run a [local load test](performance.en.md) and compare latency and memory under the same workload. To simulate thousands of instances, run `python3 tests/fleet_load.py`. Neither replaces a capacity test in the target environment.
 
 [GitHub Actions](../.github/workflows/verify.yml) also exercises three-node consensus, validates Compose, builds the container image, and runs PostgreSQL, MySQL, and SQL Server tests. Check the status of each commit for its individual results.
 
