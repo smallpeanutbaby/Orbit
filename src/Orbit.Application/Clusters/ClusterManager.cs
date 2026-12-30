@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Orbit.Application.Abstractions;
 using Orbit.Domain.Clusters;
 using Orbit.Domain.Common;
@@ -10,21 +11,41 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
     private readonly string _sessionId = Guid.NewGuid().ToString("N");
     // 空串是集群管理操作专用的锁键，业务命名空间不能为空。
     private const string ClusterGuard = "";
+    private static readonly TimeSpan TakeoverPoll = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>在集群锁内校验同名节点、清理无效数据、确保默认空间存在并登记本次启动。</summary>
-    public Task<bool> Join(CancellationToken cancel) =>
-        store.Write(deployment.ClusterId, ClusterGuard, async db =>
+    /// <summary>加入集群。上次异常退出留下的同名记录还没有到期时，等它到期后接管。</summary>
+    /// <param name="waiting">开始等待时调用一次，参数为旧记录的超时时间。</param>
+    /// <param name="cancel">进程停止时结束等待。</param>
+    /// <exception cref="InvalidOperationException">同名节点仍在续约，说明两个进程使用了相同的标识。</exception>
+    public async Task Join(Action<TimeSpan>? waiting, CancellationToken cancel)
+    {
+        if (await TryJoin(cancel) is not { } holder) return;
+        var (timeout, started) = (TimeSpan.FromMilliseconds(holder.TimeoutMs), Stopwatch.GetTimestamp());
+        waiting?.Invoke(timeout);
+        while (true)
+        {
+            var overdue = Stopwatch.GetElapsedTime(started) > timeout;
+            await Task.Delay(TakeoverPoll, cancel);
+            if (await TryJoin(cancel) is not { } current) return;
+            // 记录有变化说明对方仍在运行。没有变化却迟迟不到期，说明数据库时间回退过。
+            if (current != holder) throw new InvalidOperationException("同一集群内已有同名在线节点，请修改 Orbit__NodeId。");
+            if (overdue) throw new InvalidOperationException("同名节点的旧记录超时后仍未到期，请检查数据库服务器的时间。");
+        }
+    }
+
+    /// <summary>在集群锁内校验同名节点、清理无效数据、确保默认空间存在并登记本次启动。返回仍未到期的同名记录。</summary>
+    private Task<Member?> TryJoin(CancellationToken cancel) =>
+        store.Write<Member?>(deployment.ClusterId, ClusterGuard, async db =>
         {
             if (db.Lease != deployment.Lease)
                 throw new InvalidOperationException("入群时检测到租约策略发生变化，请核对部署设置。");
-            if (!deployment.Standalone && (await db.Node(deployment.NodeId))?.Alive(db.Now) == true)
-                throw new InvalidOperationException("同一集群内已有同名在线节点，请修改 Orbit__NodeId。");
+            if (!deployment.Standalone && await db.Node(deployment.NodeId) is { } holder && holder.Alive(db.Now)) return holder;
             // 单机重启会重置临时实例。集群节点加入时必须保留其他节点仍在续约的记录。
             await db.Sweep(deployment.Standalone);
             if (!(await db.Spaces()).Any(s => s.NamespaceId == "public"))
                 await db.PutSpace(new("public", "默认命名空间"));
             await db.SaveNode(Self(db.Now));
-            return true;
+            return null;
         }, cancel);
 
     /// <summary>只有本次启动仍持有节点记录时才续期。返回 false 表示当前进程应停止服务。</summary>

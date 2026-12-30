@@ -1,6 +1,3 @@
-using System.Collections.Concurrent;
-using System.Net;
-
 namespace Orbit.Client.Services;
 
 /// <summary>持续跟踪一个服务，并按权重选择实例。每个目标创建一个，由所有请求共用。</summary>
@@ -9,11 +6,10 @@ public sealed class ServiceSelector : IDisposable
 {
     private readonly OrbitClient _client;
     private readonly OrbitServiceTarget _target;
-    private readonly long _cooldownMs;
+    private readonly EndpointCooldown _cooldown;
     private readonly CancellationTokenSource _stop = new();
     private readonly CancellationToken _stopping;
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly ConcurrentDictionary<IPEndPoint, long> _failed = new();
     private int _started;
     private volatile State _state = new(null, null);
 
@@ -27,7 +23,7 @@ public sealed class ServiceSelector : IDisposable
         ArgumentNullException.ThrowIfNull(target);
         var cooldown = failureCooldown ?? TimeSpan.FromSeconds(10);
         if (cooldown < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(failureCooldown));
-        (_client, _target, _cooldownMs, _stopping) = (client, target, (long)cooldown.TotalMilliseconds, _stop.Token);
+        (_client, _target, _cooldown, _stopping) = (client, target, new(cooldown), _stop.Token);
     }
 
     /// <summary>选择一个可用实例。首次调用会等待列表到达。</summary>
@@ -46,21 +42,14 @@ public sealed class ServiceSelector : IDisposable
             throw new HttpRequestException(state.Endpoints is null
                 ? $"无法从 Orbit 读取服务 {_target.Service} 的实例。"
                 : $"服务 {_target.Service} 没有可用实例。", state.Error);
-        if (!_failed.IsEmpty)
-        {
-            // 全部实例都刚发生故障时仍要尝试，避免一次网络抖动让服务彻底不可用。
-            var now = Environment.TickCount64;
-            var working = endpoints.Where(item => !_failed.TryGetValue(item.Address, out var until) || until <= now).ToArray();
-            if (working.Length > 0) endpoints = working;
-        }
-        return WeightedRandom.Pick(endpoints, static item => item.Weight);
+        return WeightedRandom.Pick(_cooldown.Prefer(endpoints, static item => item.Address), static item => item.Weight);
     }
 
     /// <summary>报告实例连接失败，在冷却时间内优先选择其他实例。只影响当前进程。</summary>
     public void ReportFailure(ServiceEndpoint endpoint)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
-        _failed[endpoint.Address] = Environment.TickCount64 + _cooldownMs;
+        _cooldown.Report(endpoint.Address);
     }
 
     /// <summary>停止订阅，不释放客户端。</summary>
@@ -74,11 +63,7 @@ public sealed class ServiceSelector : IDisposable
     private void Publish(State state)
     {
         _state = state;
-        if (state.Endpoints is { } endpoints && !_failed.IsEmpty)
-        {
-            var current = endpoints.Select(item => item.Address).ToHashSet();
-            foreach (var address in _failed.Keys.Where(address => !current.Contains(address))) _failed.TryRemove(address, out _);
-        }
+        if (state.Endpoints is { } endpoints) _cooldown.Retain(endpoints.Select(item => item.Address));
         _ready.TrySetResult();
     }
 

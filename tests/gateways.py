@@ -166,6 +166,15 @@ class Gateways(unittest.TestCase):
         registry.call("DELETE", INSTANCES, b, status=204)
         self.expect_only(first)
 
+        # 关闭实例的端口但保留注册，相当于进程崩溃后租约尚未到期。hits 要求每个请求都成功。
+        crashed = self.backend()
+        c = register(crashed, weight=9)
+        eventually(lambda: self.hits(30)[crashed.server_port] > 5, "新实例没有接收流量")
+        crashed.shutdown()
+        crashed.server_close()
+        self.assertEqual(self.hits(100), {first.server_port: 100}, "崩溃的实例影响了业务流量")
+        registry.call("DELETE", INSTANCES, c, status=204)
+
         # 再加入一个权重相同的临时实例。最后一次续约后立即让注册中心崩溃，模拟停机期间租约到期。
         lease = register(second, zone="west", weight=9, ephemeral=True)
         del lease["ephemeral"], lease["weight"]

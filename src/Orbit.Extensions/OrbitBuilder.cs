@@ -18,6 +18,7 @@ public sealed class OrbitBuilder
         (_host, _session, _options) = (host, session, options);
 
     /// <summary>立即读取一项配置并合并到 IConfiguration，之后自动应用新版本。后添加的优先级更高。</summary>
+    /// <remarks>新版本会让已绑定的选项无法创建或校验失败时，保留当前值并记录错误。</remarks>
     /// <param name="key">配置键名。按服务端记录的格式解析，与键名后缀无关。</param>
     /// <param name="optional">允许配置不存在或启动时暂不可用。默认缺失时终止启动。</param>
     /// <param name="section">把全部键放到指定的配置节下。</param>
@@ -28,7 +29,7 @@ public sealed class OrbitBuilder
         string? group = null, string? namespaceId = null)
     {
         _host.Configuration.AddOrbit(_session.Client,
-            new(key, namespaceId ?? _options.NamespaceId, group ?? _options.Group), optional, section, _session.Logger);
+            new(key, namespaceId ?? _options.NamespaceId, group ?? _options.Group), optional, section, _session.Logger, _session.Probe);
         return this;
     }
 

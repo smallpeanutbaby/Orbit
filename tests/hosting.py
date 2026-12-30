@@ -104,6 +104,15 @@ class HostedApplication(unittest.TestCase):
         eventually(lambda: watchers() == 1, "配置订阅数量不为 1")
         self.publish("PageSize: 50\nNotice: 夜间维护\n", form="yaml")
         self.expect(pageSize=50, notice="夜间维护")
+
+        # 类型错误的正文可以发布，但运行中的应用继续使用原值。下一次正确的发布正常生效。
+        self.publish('{"PageSize": "五十", "Notice": "错误的发布"}')
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            self.assertEqual(self.request("/orders/settings"), dict(pageSize=50, notice="夜间维护"))
+            time.sleep(0.05)
+        self.publish('{"PageSize": 60}')
+        self.expect(pageSize=60, notice=None)
         self.server.call("DELETE", CONFIGS, dict(self.scope, key="orders.json"), status=204)
         self.expect(pageSize=10, notice=None)
 

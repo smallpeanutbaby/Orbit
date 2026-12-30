@@ -37,6 +37,14 @@ The following issues were reproduced at [d7ab0bf](https://github.com/smallpeanut
 | The first configuration notification deletes a valid offline snapshot, so an application restarted during an outage cannot read its configuration | The snapshot stays when the revision matches and is discarded after an update or deletion. The example now reads with `ReadAsync` first. [Unit tests](../tests/Orbit.UnitTests/Client/SnapshotTests.cs) |
 | Console sign-in returns 403 when a reverse proxy provides HTTPS, and everyone behind the same proxy shares one sign-in allowance | Once the proxy is registered, origin checks and limits use the browser's actual scheme and source IP. Unregistered forwarded headers are ignored. [Proxy tests](../tests/proxy.py) · [Setup](operations.en.md) |
 
+The following issues were reproduced in version 0.0.1 at [77420d7](https://github.com/smallpeanutbaby/Orbit/commit/77420d7). Each load test ran for 8 seconds at 256 connections on one 4-core machine, and one of two backend instances was killed partway through.
+
+| Scenario | Fix and verification |
+| --- | --- |
+| After a backend instance crashes, gateways keep forwarding to it until its lease expires. 18% of requests failed with YARP and 29% with Ocelot | A request that cannot connect moves to another instance, and the failed one is avoided for 10 seconds. Failures dropped to 0.05% and 0.14%, mostly requests already sent at the moment of the crash. [YARP tests](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) · [Ocelot tests](../tests/Orbit.GatewayTests/Ocelot/OcelotFailoverTests.cs) |
+| A number released as text makes running applications throw every time they read the option | Each new revision is tried against the application's options before it takes effect. If one can no longer be created, the current values stay and an error is logged. [Unit tests](../tests/Orbit.UnitTests/Extensions/OptionsCheckTests.cs) · [Process test](../tests/hosting.py) |
+| A cluster node that restarts right after a crash exits because its old lease has not expired. Without a restart policy it stays down | If the old record is no longer renewed, the node waits for it to expire and takes over. A name used by a running node is still rejected. [Cluster test](../tests/cluster.py) |
+
 ## Fixes in the 0.4 baseline
 
 [0.3 baseline](https://github.com/smallpeanutbaby/Orbit/commit/e72c97ec941aeabe7db82f185d1fa1c43800626a) · [Original gaps](https://github.com/smallpeanutbaby/Orbit/blob/e72c97ec941aeabe7db82f185d1fa1c43800626a/docs/review.md) · [Verification commands](testing.en.md)

@@ -91,4 +91,8 @@ app.Lifetime.ApplicationStarted.Register(() =>
     app.Logger.LogInformation("Orbit {Version} {Cluster}/{Node} · {Provider} · {Urls}",
         settings.Server.Version, settings.Server.ClusterId, settings.Server.NodeId,
         settings.Server.Provider, string.Join(", ", app.Urls)));
-await app.RunAsync();
+// 宿主结束后不能再读取 Lifetime，需要提前保存。
+var stopping = app.Lifetime.ApplicationStopping;
+try { await app.RunAsync(); }
+// 等待接管旧节点记录时收到停止信号，属于正常退出。
+catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }

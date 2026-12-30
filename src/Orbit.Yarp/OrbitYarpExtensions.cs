@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Orbit.Client.Services;
 using Yarp.ReverseProxy.Configuration;
+using Yarp.ReverseProxy.Forwarder;
+using Yarp.ReverseProxy.Health;
 using Yarp.ReverseProxy.LoadBalancing;
 
 namespace Orbit.Yarp;
@@ -22,6 +24,7 @@ public static class OrbitYarpExtensions
         builder.AddOrbitCluster(new ClusterConfig { ClusterId = clusterId }, target, scheme);
 
     /// <summary>保留调用方的 YARP 集群策略，用 Orbit 订阅结果管理全部目标地址。</summary>
+    /// <remarks>实例无法连接时最多换两个实例重试，并在 10 秒内避开故障实例。设置 HealthCheck.Passive 可改用其他摘除策略。</remarks>
     /// <param name="builder">反向代理构建器。</param>
     /// <param name="cluster">可指定负载均衡、健康检查等策略。目标地址必须留空。</param>
     /// <param name="target">要订阅的服务。</param>
@@ -43,12 +46,22 @@ public static class OrbitYarpExtensions
             && entry.ServiceKey is string id && StringComparer.OrdinalIgnoreCase.Equals(id, cluster.ClusterId)))
             throw new ArgumentException($"YARP 集群 {cluster.ClusterId} 已绑定 Orbit 服务。", nameof(cluster));
 
+        // 包装已注册的转发器，应用替换过的实现仍会使用。多个集群共用一个包装。
+        if (builder.Services.All(entry => entry.ServiceType != typeof(OrbitClusterSource)))
+        {
+            var inner = builder.Services.Last(entry => entry.ServiceType == typeof(IHttpForwarder));
+            builder.Services.AddSingleton<IHttpForwarder>(services => ActivatorUtilities.CreateInstance<FailoverForwarder>(services,
+                inner.ImplementationInstance ?? inner.ImplementationFactory?.Invoke(services) ??
+                ActivatorUtilities.CreateInstance(services, inner.ImplementationType!)));
+        }
+
         // 通过工厂保证每个宿主拥有自己的快照和变更令牌，工作进程只注册一次。
         builder.Services.AddKeyedSingleton<OrbitClusterSource>(cluster.ClusterId,
-            (_, _) => new OrbitClusterSource(cluster, target, scheme));
+            (_, _) => new OrbitClusterSource(ConnectFailurePolicy.AddTo(cluster), target, scheme));
         builder.Services.AddSingleton<IProxyConfigProvider>(services =>
             services.GetRequiredKeyedService<OrbitClusterSource>(cluster.ClusterId));
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoadBalancingPolicy, OrbitWeighted>());
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IPassiveHealthCheckPolicy, ConnectFailurePolicy>());
         builder.Services.AddHostedService<OrbitDiscoveryWorker>();
         return builder;
     }

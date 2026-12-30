@@ -15,7 +15,7 @@ internal sealed class OrbitWeighted(IServiceDiscoveryProvider provider) : ILoadB
     /// <summary>没有可用实例时与内置策略返回相同的错误，网关给出一致的状态码。</summary>
     public Task<Response<ServiceHostAndPort>> LeaseAsync(HttpContext httpContext) =>
         Task.FromResult<Response<ServiceHostAndPort>>((provider as OrbitDiscoveryProvider)?.Pick() is { } address
-            ? new OkResponse<ServiceHostAndPort>(address)
+            ? new OkResponse<ServiceHostAndPort>(new(address.Address.ToString(), address.Port))
             : new ErrorResponse<ServiceHostAndPort>(new ServicesAreEmptyError("Orbit 没有可用实例。")));
 
     /// <summary>选择时不记录连接数，无需归还。</summary>

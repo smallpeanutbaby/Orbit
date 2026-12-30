@@ -211,7 +211,7 @@ Each request picks an instance by the weights set in the console. If a connectio
 | --- | --- |
 | It loses its connection to Orbit | Keeps the current configuration, calls services at the last known addresses, and reconnects in the background |
 | Orbit is unavailable at startup | Startup fails if a required configuration can’t be read. With `optional: true`, the application uses other sources until Orbit is back. You can also enable [encrypted snapshots](docs/hosting.en.md#start-while-orbit-is-unavailable) |
-| Someone publishes content the application can’t read, such as JSON with an array at the root | Keeps the current values and logs an error. The server rejects content with syntax errors at publication |
+| Someone publishes content the application can’t read, such as JSON with an array at the root, or text where a number belongs | Keeps the current values and logs an error. The server rejects content with syntax errors at publication |
 | A required configuration is deleted while the application is running | Keeps the current values and logs a warning. The next startup fails |
 | It can’t connect to an instance | Tries another one and avoids the failed instance for 10 seconds |
 | It crashes before it can deregister | The instance is removed when its lease expires, 30 seconds by default |
@@ -329,7 +329,7 @@ Until 0.0.1 is published to nuget.org, [build the packages and add the local sou
 
 - Read the value through `IOptionsMonitor<T>` or `IOptionsSnapshot<T>`. `IOptions<T>` never changes after the first read.
 - Check that the release isn’t a canary. During a canary, applications without a `ClientId` always read the original value.
-- Check the application log. If the content can’t be read, such as JSON with an array at the root, the application keeps its current values and logs an error.
+- Check the application log. If the content can’t be read or has the wrong type, such as text where a number belongs, the application keeps its current values and logs an error.
 
 </details>
 

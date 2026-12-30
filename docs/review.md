@@ -37,6 +37,14 @@
 | 配置订阅的首次通知删除仍有效的离线快照，服务端不可用时重启应用读不到配置 | 修订号一致时保留快照，更新或删除时作废。示例改为先用 `ReadAsync` 读取。[单元测试](../tests/Orbit.UnitTests/Client/SnapshotTests.cs) |
 | 由反向代理提供 HTTPS 时控制台登录返回 403，同一代理后的用户还共用登录次数 | 登记代理后按浏览器实际使用的协议和来源 IP 校验与限流，未登记的转发头一律忽略。[代理用例](../tests/proxy.py) · [配置方法](operations.md) |
 
+以下问题在 0.0.1 版本 [77420d7](https://github.com/smallpeanutbaby/Orbit/commit/77420d7) 复现。压测为同一台 4 核机器、256 并发、持续 8 秒，中途强制结束两个业务实例中的一个。
+
+| 场景 | 处理和复核 |
+| --- | --- |
+| 业务实例崩溃后，网关在租约到期前继续向它转发。YARP 有 18% 的请求失败，Ocelot 有 29% | 无法连接时换实例重试，并在 10 秒内避开故障实例。失败降到 0.05% 和 0.14%，主要是崩溃瞬间已经发出的请求。[YARP 用例](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) · [Ocelot 用例](../tests/Orbit.GatewayTests/Ocelot/OcelotFailoverTests.cs) |
+| 配置中的数字误写成文字，发布后运行中的应用每次读取选项都抛出异常 | 新版本生效前先试算应用的选项，无法创建时保留当前值并记录错误。[单元测试](../tests/Orbit.UnitTests/Extensions/OptionsCheckTests.cs) · [进程测试](../tests/hosting.py) |
+| 集群节点崩溃后立即重启，因旧租约未到期而退出，没有自动重启策略时不再恢复 | 旧记录没有续约时等待到期后接管，与运行中的节点重名仍会报错退出。[集群用例](../tests/cluster.py) |
+
 ## 0.4 基线的修复记录
 
 [0.3 基线](https://github.com/smallpeanutbaby/Orbit/commit/e72c97ec941aeabe7db82f185d1fa1c43800626a) · [原始缺口](https://github.com/smallpeanutbaby/Orbit/blob/e72c97ec941aeabe7db82f185d1fa1c43800626a/docs/review.md) · [验证命令](testing.md)

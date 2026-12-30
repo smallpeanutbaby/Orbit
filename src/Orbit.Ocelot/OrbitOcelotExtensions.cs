@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
+using Ocelot.Configuration;
 using Ocelot.DependencyInjection;
+using Ocelot.Requester;
 using Ocelot.ServiceDiscovery;
 using Orbit.Client;
 using Orbit.Client.Services;
@@ -33,18 +35,21 @@ public static class OrbitOcelotExtensions
         builder.Services.AddSingleton(_ => allowed.Values.ToDictionary(
             target => target.Service, target => new OrbitDiscoveryProvider(target), StringComparer.Ordinal));
         builder.Services.AddHostedService<OrbitDiscoveryWorker>();
+        // 未声明的服务或不匹配的命名空间一律没有后端，不能从请求内容追加订阅。
         builder.Services.AddSingleton<ServiceDiscoveryFinderDelegate>((services, config, route) =>
-        {
-            var providers = services.GetRequiredService<Dictionary<string, OrbitDiscoveryProvider>>();
-            if (string.Equals(config.Type, nameof(OrbitDiscoveryProvider), StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrEmpty(route.ServiceName) && providers.TryGetValue(route.ServiceName, out var provider) &&
-                (string.IsNullOrEmpty(route.ServiceNamespace) || provider.Target.NamespaceId == route.ServiceNamespace))
-                return provider;
-
-            // 未声明的服务或不匹配的命名空间一律没有后端，不能从请求内容追加订阅。
-            return OrbitDiscoveryProvider.Empty;
-        });
+            string.Equals(config.Type, nameof(OrbitDiscoveryProvider), StringComparison.OrdinalIgnoreCase)
+                ? Find(services, route) ?? OrbitDiscoveryProvider.Empty : OrbitDiscoveryProvider.Empty);
+        // 包装已注册的处理器工厂，应用自己的处理器和熔断设置照常工作。
+        var inner = builder.Services.Last(entry => entry.ServiceType == typeof(IDelegatingHandlerFactory));
+        builder.Services.AddSingleton<IDelegatingHandlerFactory>(services => new FailoverHandlerFactory(
+            (IDelegatingHandlerFactory)(inner.ImplementationInstance ?? inner.ImplementationFactory?.Invoke(services) ??
+                ActivatorUtilities.CreateInstance(services, inner.ImplementationType!)), route => Find(services, route)));
         // 路由把 LoadBalancerOptions.Type 设为 OrbitWeighted 时启用，其他策略不受影响。
         return builder.AddCustomLoadBalancer((_, provider) => new OrbitWeighted(provider));
     }
+
+    private static OrbitDiscoveryProvider? Find(IServiceProvider services, DownstreamRoute route) =>
+        !string.IsNullOrEmpty(route.ServiceName) && services.GetRequiredService<Dictionary<string, OrbitDiscoveryProvider>>()
+            .TryGetValue(route.ServiceName, out var provider) &&
+        (string.IsNullOrEmpty(route.ServiceNamespace) || provider.Target.NamespaceId == route.ServiceNamespace) ? provider : null;
 }

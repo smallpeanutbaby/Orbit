@@ -33,6 +33,7 @@ public static class OrbitHostingExtensions
         builder.Services.AddSingleton(services =>
         {
             session.Logger.Attach(services.GetRequiredService<ILogger<OrbitClient>>());
+            session.Probe.Attach(services, builder.Services);
             return session;
         });
         builder.Services.AddSingleton<IHostedService>(services => services.GetRequiredService<OrbitSession>());
@@ -84,8 +85,13 @@ public static class OrbitHostingExtensions
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(key);
+        return configuration.AddOrbit(client, key, optional, section, logger ?? NullLogger.Instance, null);
+    }
+
+    internal static IConfigurationBuilder AddOrbit(this IConfigurationBuilder configuration, OrbitClient client,
+        ConfigKey key, bool optional, string? section, ILogger logger, OptionsProbe? probe)
+    {
         if (section is not null) ArgumentException.ThrowIfNullOrWhiteSpace(section);
-        return configuration.Add(new OrbitConfigurationSource(client, key, optional, section,
-            logger ?? NullLogger.Instance));
+        return configuration.Add(new OrbitConfigurationSource(client, key, optional, section, logger, probe));
     }
 }

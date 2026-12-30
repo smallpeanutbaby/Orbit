@@ -104,10 +104,15 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 - 只转发到健康、启用且权重大于零的实例。
 - `LoadBalancerOptions.Type` 设为 `OrbitWeighted` 时按控制台中的权重分流。也可以使用 Ocelot 的其他策略，此时权重只用来排除权重为零的实例。
 
+## 实例故障时
+
+- 实例崩溃后，Orbit 要等租约到期才会摘除，默认 15 秒内仍会列为可用。在此期间连接失败的请求自动换一个实例，最多尝试三个，并在 10 秒内避开故障实例。此时请求还没有发出，POST 也可以安全重试。
+- 崩溃瞬间已经发出的请求仍会失败，由调用方决定是否重试。
+- 所有负载均衡策略都适用。机器断电时等待连接 3 秒后换实例。
+
 ## 与 Orbit 断线时
 
 - 沿用最后收到的地址，业务流量不中断，重连后自动更新。
-- 断线期间下线的实例仍可能收到请求。
 - 令牌的读取权限被撤销后，下游地址会清空。
 
 ## 不使用 Orbit.Extensions
@@ -231,10 +236,15 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 - Only healthy, enabled instances with a positive weight receive traffic.
 - Set `LoadBalancerOptions.Type` to `OrbitWeighted` to split traffic by the weights set in the console. Other Ocelot policies also work, and weights then only exclude instances set to zero.
 
+## When an instance fails
+
+- After an instance crashes, Orbit keeps listing it as available until its lease lapses, 15 seconds by default. Until then, a request that cannot connect moves to another instance, up to three in total, and the failed instance is avoided for 10 seconds. The request has not been sent at that point, so POST is safe to retry too.
+- Requests already sent at the moment of the crash still fail. The caller decides whether to retry.
+- This applies to every load balancing policy. If a machine loses power, the gateway moves on after waiting 3 seconds for the connection.
+
 ## When Orbit is unreachable
 
 - The gateway keeps the last addresses, so traffic continues. It updates again after reconnecting.
-- An instance that stops during the disconnect may still receive requests.
 - Downstream addresses are cleared when the token loses read access.
 
 ## Without Orbit.Extensions

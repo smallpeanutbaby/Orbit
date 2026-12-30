@@ -7,7 +7,7 @@ using System.Threading.Channels;
 namespace Orbit.UnitTests.Support;
 
 /// <summary>内存中的单键配置服务。支持读取、SSE 推送和断网，发布后由测试决定何时推送。</summary>
-internal sealed class ConfigServer : HttpMessageHandler
+internal sealed class ConfigServer(string key = "orders") : HttpMessageHandler
 {
     private readonly Lock _gate = new();
     private Channel<string> _frames = Channel.CreateUnbounded<string>();
@@ -38,9 +38,9 @@ internal sealed class ConfigServer : HttpMessageHandler
 
     private void Push(long revision) => _frames.Writer.TryWrite(Frame(revision));
 
-    private static string Frame(long revision) => "event: config\ndata: " + JsonSerializer.Serialize(new
+    private string Frame(long revision) => "event: config\ndata: " + JsonSerializer.Serialize(new
     {
-        namespaceId = "public", group = "DEFAULT_GROUP", key = "orders", revision, deleted = revision == 0
+        namespaceId = "public", group = "DEFAULT_GROUP", key, revision, deleted = revision == 0
     }) + "\n\n";
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -57,7 +57,7 @@ internal sealed class ConfigServer : HttpMessageHandler
             "/api/v1/configs/stream" => Stream(current?.Revision ?? 0),
             _ when current is { } value => Json(new
             {
-                namespaceId = "public", group = "DEFAULT_GROUP", key = "orders",
+                namespaceId = "public", group = "DEFAULT_GROUP", key,
                 format = value.Format, content = value.Content, revision = value.Revision, modifiedAt = 1
             }),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") }

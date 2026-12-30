@@ -135,6 +135,8 @@ When all connections are in use, further requests wait inside the node, so a sma
 
 Before retiring a node, remove it from the load balancer, drain requests, and shut it down gracefully. After an unexpected stop, wait for the node’s own `NodeTimeoutMs` to elapse. As an administrator, retire the offline member in **Cluster nodes** or run the following command. A 204 response means the record was removed. A 409 means the node is still online. Retirement preserves audit history and allows a future process with the same name to rejoin.
 
+A crashed node can restart under its own name at once, without being retired. The new process waits for the old lease to expire and then takes over, within about 10 seconds by default. Until then it does not listen on its port, so readiness checks fail. A log entry saying that the previous run did not exit cleanly (`上次运行没有正常退出`) is expected.
+
 ```bash
 orbit_admin -X DELETE "$base/api/v1/nodes?nodeId=orders-02"
 ```
@@ -153,7 +155,7 @@ The command refuses to proceed while any node in the cluster remains online. Whe
 | Symptom | Check first | Action |
 | --- | --- | --- |
 | Startup logs repeat that the database cannot be reached (`暂时无法连接数据库`) | Whether the database is running, its address and port, and the firewall. For SQL Server, also check the database name | Startup continues once the database is ready. The process exits after about one minute, so correct the cause and start it again |
-| Node exits during startup | Database account, password, and certificate, duplicate node name, runtime mode, column types, migration version, standby role | Locate the conflicting node or verify the schema version. Avoid dropping tables manually. Promote a standby using the documented procedure |
+| Node exits during startup | Database account, password, and certificate, a node name already used by a running node, runtime mode, column types, migration version, standby role | Locate the conflicting node or verify the schema version. Avoid dropping tables manually. Promote a standby using the documented procedure |
 | 401 or 403 | Account validity, target cluster, namespace, resource grants, request origin | Verify the signed-in identity and grant version. Service accounts use Bearer tokens |
 | 409 | `expectedRevision`, `expectedState`, approval or canary state, target cluster release policy | Read and compare the current state before resubmitting. Bulk imports without a revision can only create keys |
 | Readiness returns 503 | Primary database reads and writes, [connection limit](#set-the-database-connection-pool), node clock, session replacement | Stop routing traffic to the affected node. After recovery, check its identity and verify reads and writes |

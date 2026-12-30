@@ -14,10 +14,11 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
     public bool Ready => _lastRenewal != 0 &&
         Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastRenewal)).TotalMilliseconds < server.NodeTimeoutMs;
 
-    /// <summary>开始受理请求前完成入群，重复节点名等错误直接阻止启动。</summary>
+    /// <summary>开始受理请求前完成入群。崩溃后马上重启时等待旧记录到期，与运行中的节点重名则阻止启动。</summary>
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        await manager.Join(cancellationToken);
+        await manager.Join(timeout => log.LogWarning(
+            "节点 {NodeId} 的记录尚未到期，可能是上次运行没有正常退出，最多等待 {Seconds} 秒后接管。", server.NodeId, timeout.TotalSeconds), cancellationToken);
         Interlocked.Exchange(ref _lastRenewal, Stopwatch.GetTimestamp());
         await base.StartAsync(cancellationToken);
     }

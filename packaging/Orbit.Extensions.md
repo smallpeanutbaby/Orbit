@@ -102,7 +102,10 @@ public sealed class OrderSettings
 | 启动时没有权限或内容无法读取 | 终止启动 | 终止启动 |
 | 运行中断线 | 保留当前值并重连 | 保留当前值并重连 |
 | 运行中发布了无法读取的内容 | 保留当前值，记录错误 | 保留当前值，记录错误 |
+| 运行中发布的值无法用于应用的选项 | 保留当前值，记录错误 | 保留当前值，记录错误 |
 | 运行中被删除 | 保留当前值，记录警告 | 移除这些键，回到其他来源的值 |
+
+新版本生效前，会先试算用 `Configure<T>` 或 `BindConfiguration` 绑定的选项。数字写成文字、`Validate` 不通过时，整个版本都不生效。新启动的应用仍会读到这个版本，加上 `ValidateOnStart()` 可以在启动时就发现。
 
 日志只包含配置键、修订号和错误类型，不包含正文。
 
@@ -269,7 +272,10 @@ A configuration is required by default. Pass `optional: true` to relax that.
 | Forbidden or unreadable at startup | Startup fails | Startup fails |
 | Connection lost while running | Keeps current values and reconnects | Keeps current values and reconnects |
 | Unreadable content published while running | Keeps current values and logs an error | Keeps current values and logs an error |
+| Values that do not fit the app's options published while running | Keeps current values and logs an error | Keeps current values and logs an error |
 | Deleted while running | Keeps current values and logs a warning | Removes the keys, so other sources apply |
+
+Each new revision is first tried against options bound with `Configure<T>` or `BindConfiguration`. If a number is now text or `Validate` fails, the whole revision is ignored. A newly started app still reads that revision. Add `ValidateOnStart()` to catch it at startup.
 
 Logs contain the key, revision and error type, never the content.
 
