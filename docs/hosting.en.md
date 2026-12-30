@@ -4,7 +4,7 @@
 
 [Home](../README.en.md) · [C# client](client.en.md) · [Configuration releases](releases.en.md) · [Example source](../examples/OrdersApi/Program.cs)
 
-Use `Orbit.Extensions` in ASP.NET Core and Worker applications. It merges Orbit configuration into `IConfiguration`, so `IOptionsMonitor` picks up new releases automatically. It also registers and deregisters the application instance with the host. If you need only the SDK, keep using [Orbit.Client](client.en.md), which has no dependencies.
+Use `Orbit.Extensions` in ASP.NET Core and Worker applications. It merges Orbit configuration into `IConfiguration`, so `IOptionsMonitor` picks up new releases automatically. It also registers and deregisters the application instance with the host, and lets `HttpClient` call other services by name. If you need only the SDK, keep using [Orbit.Client](client.en.md), which has no dependencies.
 
 ## Install
 
@@ -101,6 +101,27 @@ builder.AddOrbit(options => options.Snapshots = new SnapshotOptions(
 - Registration runs in the background. If Orbit is unavailable, the application still starts and retries every 5 seconds after a failure. After a crash, a restart at the same address waits for the old lease to expire before registering, about 30 seconds at most by default. It never replaces a process that is still renewing its lease.
 - If you omit `ip`, the instance uses the outbound address of its connection to Orbit. This suits container networks and Kubernetes pods. Behind NAT or port mapping, specify an `ip` and `port` that other services can reach.
 - You can call `AddRegistration` more than once per process, for example to publish separate HTTP and gRPC ports.
+
+## Call other services by name
+
+```csharp
+builder.AddOrbit();
+builder.Services.AddHttpClient("inventory").AddOrbitDiscovery("inventory");
+
+app.MapGet("/stock", (IHttpClientFactory clients, CancellationToken ct) =>
+    clients.CreateClient("inventory").GetStringAsync("/stock", ct));
+```
+
+Typed clients work too, for example `AddHttpClient<InventoryClient>().AddOrbitDiscovery("inventory")`. If no `BaseAddress` is set, the client uses `http://<service name>/`.
+
+- **Instance selection.** Each request goes to a healthy, enabled instance chosen by its weight in Orbit. Weight changes apply immediately. All clients for the same service share one subscription. Use `group`, `namespaceId`, and `zones` to narrow the scope.
+- **Instance failures.** If a connection cannot be established, the request moves to another instance, trying up to three, and the failed instance is avoided for 10 seconds. The request has not been sent at that point, so POST is safe to retry too. Errors after the connection is established go straight to the caller. `ConnectTimeout` defaults to 3 seconds if you have not set it.
+- **Orbit unavailable.** The last received list stays in use, so calls between services continue. The list is cleared immediately if read access is revoked. With [encrypted snapshots](#start-while-orbit-is-unavailable) enabled, a restarted application can also find the previous instances.
+- **No available instances.** The call throws `HttpRequestException`, which your existing retry or fallback policy can handle.
+- **HTTPS.** Use `https://<service name>/`. The certificate must be valid for the service name. If it uses another domain, set that domain in `DefaultRequestHeaders.Host`.
+- **Other addresses.** Only requests whose host matches the service name are rewritten. All others are sent as they are. The service name must be usable as a host name.
+
+For custom protocols and long-lived connections, choose addresses with [ServiceSelector](client.en.md) directly.
 
 ## Without the generic host
 

@@ -22,10 +22,12 @@ internal sealed class ServiceFrames : HttpMessageHandler
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
     }
 
-    internal static string Frame(params string[] ips)
+    internal static string Frame(params string[] ips) => Frame(ips.Select(ip => (ip, 1d)).ToArray());
+
+    internal static string Frame(params (string Ip, double Weight)[] instances)
     {
-        var items = ips.Select(ip => new ServiceInstance("public", "DEFAULT_GROUP", "orders", "default",
-            ip, 8080, 1, true, true, false, new Dictionary<string, string>(), 0, ip));
+        var items = instances.Select(item => new ServiceInstance("public", "DEFAULT_GROUP", "orders", "default",
+            item.Ip, 8080, item.Weight, true, true, false, new Dictionary<string, string>(), 0, item.Ip));
         return "event: service\ndata: " + JsonSerializer.Serialize(new { items }, JsonSerializerOptions.Web) + "\n\n";
     }
 

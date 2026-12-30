@@ -20,8 +20,8 @@ internal sealed class OrbitDiscoveryWorker(OrbitClient client, IEnumerable<IProx
             try
             {
                 // SDK 已处理瞬时断线和退避重连，失去连接时会先推送空列表。
-                await foreach (var endpoints in source.Target.WatchAsync(client, ct))
-                    source.Publish(endpoints);
+                await foreach (var update in source.Target.StreamAsync(client, ct))
+                    source.Publish(update.Value);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)

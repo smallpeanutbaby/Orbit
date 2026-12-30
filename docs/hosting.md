@@ -4,7 +4,7 @@
 
 [首页](../README.md) · [C# 客户端](client.md) · [配置发布](releases.md) · [示例源码](../examples/OrdersApi/Program.cs)
 
-`Orbit.Extensions` 适合 ASP.NET Core 和 Worker 应用。引用后，Orbit 中的配置会合并到 `IConfiguration`，发布新版本后 `IOptionsMonitor` 自动取得新值，应用实例随宿主启动和退出完成注册与注销。只需要 SDK 时继续使用零依赖的 [Orbit.Client](client.md)。
+`Orbit.Extensions` 适合 ASP.NET Core 和 Worker 应用。引用后，Orbit 中的配置会合并到 `IConfiguration`，发布新版本后 `IOptionsMonitor` 自动取得新值，应用实例随宿主启动和退出完成注册与注销，`HttpClient` 可以直接用服务名调用其他服务。只需要 SDK 时继续使用零依赖的 [Orbit.Client](client.md)。
 
 ## 安装
 
@@ -102,6 +102,27 @@ builder.AddOrbit(options => options.Snapshots = new SnapshotOptions(
 - 省略 `ip` 时使用本机连接 Orbit 的出站地址，适合容器网络和 Kubernetes Pod。经过 NAT 或端口映射时，需要明确指定其他服务能访问的 `ip` 和 `port`。
 - 同一进程可多次调用 `AddRegistration`，例如分别公布 HTTP 和 gRPC 端口。
 
+## 按服务名调用其他服务
+
+```csharp
+builder.AddOrbit();
+builder.Services.AddHttpClient("inventory").AddOrbitDiscovery("inventory");
+
+app.MapGet("/stock", (IHttpClientFactory clients, CancellationToken ct) =>
+    clients.CreateClient("inventory").GetStringAsync("/stock", ct));
+```
+
+也可以用于类型化客户端，例如 `AddHttpClient<InventoryClient>().AddOrbitDiscovery("inventory")`。没有设置 `BaseAddress` 时自动使用 `http://服务名/`。
+
+- **选择实例**　每次请求按 Orbit 中的权重选择一个健康且启用的实例，调整权重后立即生效。同一服务的所有客户端共用一条订阅。`group`、`namespaceId` 和 `zones` 可以限定范围。
+- **实例故障**　连接无法建立时换一个实例重试，最多尝试三个，并在 10 秒内避开故障实例。此时请求尚未发出，因此 POST 也能安全重试。连接建立后的错误直接返回给调用方。没有设置 `ConnectTimeout` 时使用 3 秒。
+- **Orbit 不可用**　沿用最后收到的列表，服务间调用不受影响。读取权限被撤销时立即清空。启用[加密快照](#断网时仍能启动)后，重启的应用也能找到上次的实例。
+- **没有可用实例**　抛出 `HttpRequestException`，可由现有的重试或降级策略处理。
+- **HTTPS**　地址写作 `https://服务名/`，证书须对服务名有效。证书使用其他域名时，用 `DefaultRequestHeaders.Host` 指定。
+- **其他地址**　只改写主机名等于服务名的请求，其余原样发送。服务名须能用作主机名。
+
+自定义协议和长连接可以直接使用 [ServiceSelector](client.md) 选择地址。
+
 ## 不使用通用宿主
 
 控制台程序可以把现有客户端直接加到 `ConfigurationBuilder`。客户端和 `HttpClient` 由调用方释放。
@@ -121,4 +142,4 @@ dotnet test tests/Orbit.UnitTests -c Release --no-build --filter "FullyQualified
 python3 -B tests/hosting.py
 ```
 
-[单元测试](../tests/Orbit.UnitTests/Extensions)覆盖格式、快照和故障处理。[进程测试](../tests/hosting.py)启动真实服务端和[示例应用](../examples/OrdersApi)，检查热更新、删除、断线恢复和退出注销。
+[单元测试](../tests/Orbit.UnitTests/Extensions)覆盖格式、快照、服务调用和故障处理。[进程测试](../tests/hosting.py)启动真实服务端和[示例应用](../examples/OrdersApi)，检查热更新、删除、断线恢复、退出注销，以及按服务名调用时的权重和故障切换。

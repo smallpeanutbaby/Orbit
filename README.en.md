@@ -19,7 +19,7 @@ Orbit brings application owners, service instances, configuration, and release h
 
 **0.5.1** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.6.0** · [Orbit.Extensions](docs/hosting.en.md) for `IConfiguration` and automatic registration · [Orbit.Client](docs/client.en.md) for the SDK alone · [Orbit.Yarp or Orbit.Ocelot](docs/gateways.en.md) for gateways
+**NuGet 0.6.0** · [Orbit.Extensions](docs/hosting.en.md) for `IConfiguration`, automatic registration, and calls by service name · [Orbit.Client](docs/client.en.md) for the SDK alone · [Orbit.Yarp or Orbit.Ocelot](docs/gateways.en.md) for gateways
 
 ![Orbit dashboard with available instances by service and zone, server nodes, and recent activity](docs/images/overview.en.png)
 
@@ -70,7 +70,7 @@ Orbit manages service registrations and application profiles separately. To reco
 | Area | What you can do | Limits |
 | --- | --- | --- |
 | [Applications](docs/applications.en.md) | Track owners, teams, versions, dependencies, services, and configuration | The graph shows only direct dependencies you declare |
-| [Service discovery](docs/api.en.md) | Register ephemeral or persistent instances, run health checks, set weights, and filter by zone | Orbit derives services from their instances. Clients choose which instance to call |
+| [Service discovery](docs/api.en.md) | Register ephemeral or persistent instances, run health checks, set weights, and filter by zone | Orbit derives services from their instances. The SDK and gateways can choose instances by weight |
 | [Configuration releases](docs/releases.en.md) | Check revisions, review diffs, approve canaries, roll back changes, and restore deleted keys | Canary assignment uses the client ID. Each key can have one active candidate |
 | [Subscriptions](docs/streams.en.md) | Stream service and configuration updates over SSE, long-poll for configuration, and inspect active subscriptions | Reconnecting restores the current state. Intermediate events may be skipped |
 | [Configuration transfers](docs/capacity.en.md) | Clone across namespaces, set quotas, and import or export in bulk | Large imports can be split into files. Each file commits independently |

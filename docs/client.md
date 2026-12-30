@@ -145,6 +145,18 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 
 默认只返回健康、启用且权重大于零的实例。`availableOnly: false` 可查看所有未过期实例。推送断线时会返回 `IsStale=true` 的空列表，采集时间为 `DateTimeOffset.MinValue`。恢复连接后回到实时列表。单次严格读取用 `DiscoverAsync`，允许降级时用 `ReadAsync`。
 
+### 按权重选择一个实例
+
+```csharp
+using var selector = new ServiceSelector(orbit, new OrbitServiceTarget("orders", zones: ["east"]));
+var endpoint = await selector.SelectAsync(ct);
+Console.WriteLine($"连接 {endpoint.Address}");
+```
+
+[ServiceSelector](../src/Orbit.Client/Services/ServiceSelector.cs) 在首次选择时建立一条订阅，之后只读内存，可由所有请求共用。连接失败时调用 `ReportFailure(endpoint)`，默认 10 秒内优先选择其他实例。与上面的 `StreamAsync` 不同，断线时它沿用最后收到的列表，撤销读取权限时才清空。没有可用实例时抛出 `HttpRequestException`。
+
+使用 `HttpClient` 的应用无需自行选择，见[按服务名调用其他服务](hosting.md)。
+
 ## 配置读取、灰度和版本保护
 
 先以手工模式运行演示，把下列空间替换成实际输出。示例使用 2 秒长轮询，为 4 秒 HTTP 超时留出余量。

@@ -27,7 +27,12 @@ builder.Services.AddReverseProxy()
         ClusterId = "orders",
         Match = new RouteMatch { Path = "/orders/{**catch-all}" }
     }], [])
-    .AddOrbitCluster("orders", target);
+    // 按控制台中设置的实例权重分流。省略策略时使用 YARP 默认的负载均衡。
+    .AddOrbitCluster(new ClusterConfig
+    {
+        ClusterId = "orders",
+        LoadBalancingPolicy = OrbitYarpExtensions.WeightedPolicy
+    }, target);
 
 var app = builder.Build();
 app.MapReverseProxy();

@@ -12,8 +12,12 @@ builder.AddOrbit()
     .AddConfig("orders.json", optional: true, section: "Orders")
     .AddRegistration("orders", port, ip: "127.0.0.1");
 builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orders"));
+// 用服务名调用其他服务，每次请求按 Orbit 中的权重选择实例。
+builder.Services.AddHttpClient("inventory").AddOrbitDiscovery("inventory");
 
 var app = builder.Build();
 // IOptionsMonitor 始终返回最新值，发布新配置后无需重启。
 app.MapGet("/orders/settings", (IOptionsMonitor<OrderSettings> settings) => settings.CurrentValue);
+app.MapGet("/orders/stock", (IHttpClientFactory clients, CancellationToken ct) =>
+    clients.CreateClient("inventory").GetStringAsync("/stock", ct));
 await app.RunAsync();

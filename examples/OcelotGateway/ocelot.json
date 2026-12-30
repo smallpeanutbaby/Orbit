@@ -6,7 +6,7 @@
       "DownstreamPathTemplate": "/orders/{everything}",
       "DownstreamScheme": "http",
       "ServiceName": "orders",
-      "LoadBalancerOptions": { "Type": "RoundRobin" }
+      "LoadBalancerOptions": { "Type": "OrbitWeighted" }
     }
   ],
   "GlobalConfiguration": {

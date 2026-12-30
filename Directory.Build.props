@@ -26,7 +26,7 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>Orbit;service-discovery;configuration;$(MSBuildProjectName)</PackageTags>
     <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Client'">Standalone .NET SDK for Orbit service registration, discovery, live configuration and application management.</Description>
-    <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Extensions'">Orbit for the .NET generic host. Live IConfiguration sources, dependency injection and automatic service registration.</Description>
+    <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Extensions'">Orbit for the .NET generic host. Live IConfiguration sources, dependency injection, automatic service registration and HttpClient service discovery.</Description>
     <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Yarp'">Live Orbit service discovery for YARP clusters. Keep routes and policies in the gateway.</Description>
     <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Ocelot'">Ocelot service discovery backed by Orbit subscriptions, with explicit service bindings.</Description>
   </PropertyGroup>

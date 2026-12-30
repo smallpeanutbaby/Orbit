@@ -47,7 +47,7 @@
 | 持久实例探活 | 部分 | [探测目标](../src/Orbit/Hosting/ProbeTarget.cs)由部署方逐地址配置 HTTP(S)，支持连续成功与失败阈值。缺 TCP、MySQL 检查和可用区级探测策略。 |
 | 运维元数据与摘流 | 部分 | [实例补丁](../src/Orbit.Domain/Naming/InstancePatch.cs)提供字典整体替换。没有独立的运维覆盖层、同名键优先级与撤销覆盖后恢复原值的机制。托管租约和运维编辑的冲突见下文。 |
 | 服务保护阈值 | 未实现 | [可用性判定](../src/Orbit.Domain/Naming/Instance.cs)仅检查健康、启用和正权重。不能按服务配置健康比例阈值，或在低于阈值时提供单独的保护视图。 |
-| 选址与订阅过滤 | 部分 | [客户端](../src/Orbit.Client/Services/ServiceClient.cs)按可用区和可用性返回候选集。没有按权重挑选一个实例的内置方法，也缺少按 IP 模式、元数据条件筛选回调的能力。 |
+| 选址与订阅过滤 | 部分 | [客户端](../src/Orbit.Client/Services/ServiceSelector.cs)按可用区和可用性筛选，按权重选择一个实例，并暂时避开连接失败的地址。YARP、Ocelot 和 `HttpClient` 也可按权重分流。缺少按 IP 模式、元数据条件筛选回调的能力。 |
 | 精确订阅与重连 | 已实现 | [服务流](../src/Orbit/Http/Streaming/StreamEndpoints.cs)发送首次快照与后续变更，[SDK](../src/Orbit.Client/Http/EventStream.cs)在断线后退避重连。慢连接只保留最新快照，不能据此回放全部历史。 |
 | 模糊订阅 | 未实现 | [订阅目标](../src/Orbit.Domain/Streaming/StreamTarget.cs)按单个资源确定。缺少按服务名、组名模式接收服务新增或删除事件的接口。此处比较的是服务目录变化。 |
 | 订阅与发布诊断 | 部分 | [连接目录](../src/Orbit.Application/Streaming/SubscriptionFilter.cs)支持按应用、资源、分组与类型查询活动连接。缺少全体注册客户端清单、按客户端查询发布内容、由服务反查发布端及负责节点的完整视图。 |

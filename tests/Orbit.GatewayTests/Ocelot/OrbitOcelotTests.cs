@@ -1,9 +1,12 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Ocelot.Configuration;
 using Ocelot.Configuration.Builder;
 using Ocelot.DependencyInjection;
+using Ocelot.LoadBalancer.Errors;
+using Ocelot.LoadBalancer.Interfaces;
 using Ocelot.ServiceDiscovery;
 using Ocelot.ServiceDiscovery.Providers;
 using Orbit.Client;
@@ -76,8 +79,24 @@ public sealed class OrbitOcelotTests
             await stream.SendAsync(ServiceFrames.Frame("192.0.2.1"), limit.Token);
             await WaitForCount(provider, 1, limit.Token);
             Assert.Equal("192.0.2.1", Assert.Single(await provider.GetAsync()).HostAndPort.DownstreamHost);
+
+            // 使用 Ocelot 按类型名找到的策略。权重调整后立即按新比例选择。
+            var route = new DownstreamRouteBuilder().WithServiceName("orders")
+                .WithLoadBalancerOptions(new LoadBalancerOptions { Type = "OrbitWeighted" }).Build();
+            var creator = Assert.Single(root.GetServices<ILoadBalancerCreator>(), item => item.Type == "OrbitWeighted");
+            var balancer = creator.Create(route, provider).Data;
+            await stream.SendAsync(ServiceFrames.Frame(("192.0.2.1", 9), ("192.0.2.2", 1)), limit.Token);
+            await WaitForCount(provider, 2, limit.Token);
+            var hits = 0;
+            for (var i = 0; i < 20_000; i++)
+            {
+                var lease = await balancer.LeaseAsync(new DefaultHttpContext());
+                if (lease.Data.DownstreamHost == "192.0.2.2") hits++;
+            }
+            Assert.InRange(hits, 1_500, 2_500);
             await stream.SendAsync("event: denied\ndata: {}\n\n", limit.Token);
             await WaitForCount(provider, 0, limit.Token);
+            Assert.IsType<ServicesAreEmptyError>(Assert.Single((await balancer.LeaseAsync(new DefaultHttpContext())).Errors));
         }
         finally
         {

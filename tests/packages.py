@@ -14,7 +14,7 @@ VERSION = ElementTree.parse(ROOT / "Directory.Build.props").findtext(".//OrbitPa
 EXAMPLES = {
     "Orbit.Client": ("DemoClient", set()),
     "Orbit.Extensions": ("OrdersApi", {
-        "Orbit.Client", "YamlDotNet", "Microsoft.Extensions.Hosting.Abstractions",
+        "Orbit.Client", "YamlDotNet", "Microsoft.Extensions.Hosting.Abstractions", "Microsoft.Extensions.Http",
         *(f"Microsoft.Extensions.Configuration.{name}" for name in ("Binder", "Json", "Xml"))}),
     "Orbit.Yarp": ("YarpGateway", {"Orbit.Client", "Yarp.ReverseProxy"}),
     "Orbit.Ocelot": ("OcelotGateway", {"Orbit.Client", "Ocelot", "Microsoft.AspNetCore.Mvc.NewtonsoftJson"}),

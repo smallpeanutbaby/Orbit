@@ -92,6 +92,38 @@ await app.RunAsync();
 
 将 [ocelot.json](../examples/OcelotGateway/ocelot.json) 放在项目根目录。`GlobalConfiguration.ServiceDiscoveryProvider.Type` 必须是 `OrbitDiscoveryProvider`。路由用 `ServiceName` 指向 `orders`，用 `DownstreamScheme` 选择协议。给 `AddOrbitDiscovery` 一次传入全部目标，每个服务名只能绑定一个范围。未声明的服务不能接收流量。
 
+## 按权重分流
+
+默认只用权重排除零权重实例，流量比例由网关自己的策略决定。需要让控制台中的权重决定比例时，启用随包提供的 `OrbitWeighted` 策略。权重调整后立即生效，无需重启网关。
+
+YARP 在集群上指定：
+
+```csharp
+builder.Services.AddReverseProxy()
+    .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
+    .AddOrbitCluster(new ClusterConfig
+    {
+        ClusterId = "sales",
+        LoadBalancingPolicy = OrbitYarpExtensions.WeightedPolicy
+    }, target);
+```
+
+Ocelot 在 `ocelot.json` 的路由中指定：
+
+```json
+"LoadBalancerOptions": { "Type": "OrbitWeighted" }
+```
+
+## 把路由也放进 Orbit
+
+再引用 [Orbit.Extensions](hosting.md)，网关路由就能像其他配置一样发布、审批和回滚，发布后无需重启。它同时注册了 `OrbitClient`，可以省去上面手工创建客户端的代码。
+
+```csharp
+builder.AddOrbit().AddConfig("gateway.json");
+```
+
+YARP 把 `ReverseProxy` 配置节写入 `gateway.json`，用 `LoadFromConfig` 加载。Ocelot 把 `ocelot.json` 的完整内容发布到 Orbit，并去掉 `AddJsonFile`。路由引用的服务仍须在代码中用 `AddOrbitCluster` 或 `AddOrbitDiscovery` 声明，仅发布配置不能把流量引向未声明的服务。
+
 ## 本地验证转发与摘除
 
 在独立的本地测试环境中，从仓库根目录分别打开四个终端。以下命令使用默认配置、Bash、Python 3 和 curl。
@@ -136,10 +168,10 @@ curl -fsS -X DELETE "$api?service=orders&ip=127.0.0.1&port=18080"
 curl -i "$url"
 ```
 
-订阅异步更新，注销后可再请求一次。后端仍在运行，但 YARP 示例会返回 503，Ocelot 的 RoundRobin 示例会返回 404。若注册后持续收到这些状态码，核对服务范围、集群、读取权限和网关日志。
+订阅异步更新，注销后可再请求一次。后端仍在运行，但 YARP 示例会返回 503，Ocelot 示例会返回 404。若注册后持续收到这些状态码，核对服务范围、集群、读取权限和网关日志。
 
 ## 运行边界
 
 - [OrbitServiceTarget](../src/Orbit.Client/Services/OrbitServiceTarget.cs) 提供单次解析 `ResolveAsync` 和 SSE 订阅 `WatchAsync`。两个网关在后台接收完整列表，请求转发时读取内存中的地址。
-- 只有启用、健康且权重大于零的实例可以接收请求。相同 IP 和端口只保留一份。正权重用于筛选，流量比例由网关的负载均衡策略决定。
+- 只有启用、健康且权重大于零的实例可以接收请求。相同 IP 和端口只保留一份。使用 `OrbitWeighted` 策略时按权重分配流量，使用其他策略时正权重只用于筛选。
 - 首次快照到达前、检测到断线或收到权限拒绝时，目标列表为空。恢复连接并收到新快照后恢复转发。生产环境要为网关配置独立的访问控制，并限制谁能注册后端地址。

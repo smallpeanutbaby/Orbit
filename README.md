@@ -19,7 +19,7 @@ Orbit 把一个应用的负责人、服务实例、配置和发布记录放在�
 
 **0.5.1**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.6.0**　应用用 [Orbit.Extensions](docs/hosting.md) 接入 `IConfiguration` 和自动注册，只需 SDK 时用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。
+**NuGet 0.6.0**　应用用 [Orbit.Extensions](docs/hosting.md) 接入 `IConfiguration`、自动注册和按服务名调用，只需 SDK 时用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。
 
 ![Orbit 控制台，按服务和可用区显示实例可用数、服务端节点和近期操作](docs/images/overview.png)
 
@@ -70,7 +70,7 @@ dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 | 模块 | 可用能力 | 需要注意 |
 | --- | --- | --- |
 | [应用中心](docs/applications.md) | 负责人、团队、版本、上下游、关联服务与配置 | 拓扑展示已声明的直接依赖 |
-| [服务发现](docs/api.md) | 临时租约、持久实例、主动探活、权重与可用区筛选 | 服务从实例汇总，客户端自行选择调用目标 |
+| [服务发现](docs/api.md) | 临时租约、持久实例、主动探活、权重与可用区筛选 | 服务从实例汇总，SDK 和网关可按权重选择实例 |
 | [配置发布](docs/releases.md) | 修订号并发控制、差异对比、审批、灰度、回滚与恢复 | 灰度按客户端标识分桶，每个键同时生效一个候选 |
 | [订阅与监听](docs/streams.md) | 服务和配置 SSE、配置长轮询、重连、活跃订阅目录 | 重连恢复当前状态，事件流不保证逐条回放 |
 | [配置迁移](docs/capacity.md) | 跨空间克隆、配额、批量导入与导出 | 大文件可拆分，每份独立提交 |

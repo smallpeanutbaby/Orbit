@@ -145,6 +145,18 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 
 By default, the SDK returns only healthy, enabled instances with positive weights. Set `availableOnly: false` to see all unexpired instances. On stream disconnection, it delivers an empty list with `IsStale=true` and a capture time of `DateTimeOffset.MinValue`. Reconnecting restores the live list. Use `DiscoverAsync` for a strict one-off read or `ReadAsync` if you allow fallback.
 
+### Choose one instance by weight
+
+```csharp
+using var selector = new ServiceSelector(orbit, new OrbitServiceTarget("orders", zones: ["east"]));
+var endpoint = await selector.SelectAsync(ct);
+Console.WriteLine($"连接 {endpoint.Address}");
+```
+
+[ServiceSelector](../src/Orbit.Client/Services/ServiceSelector.cs) opens one subscription on first use and then reads from memory, so all requests can share it. If a connection fails, call `ReportFailure(endpoint)` to prefer other instances for the next 10 seconds by default. Unlike `StreamAsync` above, it keeps the last received list while disconnected and clears it only when read access is revoked. If no instance is available, it throws `HttpRequestException`.
+
+Applications that use `HttpClient` do not need to select instances themselves. See [Call other services by name](hosting.en.md).
+
 ## Read configuration, target canaries, and protect revisions
 
 Run the demo in manual mode with `--watch` first and keep it running. Replace the sample namespace below with the one it prints. A 2-second long poll leaves room within the 4-second HTTP timeout.

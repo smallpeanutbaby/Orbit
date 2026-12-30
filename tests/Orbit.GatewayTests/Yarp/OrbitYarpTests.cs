@@ -1,9 +1,12 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Orbit.Client;
 using Orbit.Client.Services;
 using Orbit.Yarp;
 using Yarp.ReverseProxy.Configuration;
+using Yarp.ReverseProxy.LoadBalancing;
+using Yarp.ReverseProxy.Model;
 
 namespace Orbit.GatewayTests.Yarp;
 
@@ -78,6 +81,10 @@ public sealed class OrbitYarpTests
             var second = await Publish(stream, source, ServiceFrames.Frame("127.0.0.1"), limit.Token);
             Assert.Equal("https://127.0.0.1:8080/", Assert.Single(second.Destinations!).Value.Address);
             Assert.Equal(2, first.Destinations!.Count);
+
+            // 只调整权重也要更新目标，权重策略从元数据读取新值。
+            var weighted = await Publish(stream, source, ServiceFrames.Frame(("127.0.0.1", 2.5)), limit.Token);
+            Assert.Equal("2.5", Assert.Single(weighted.Destinations!).Value.Metadata!["orbit.weight"]);
             var denied = await Publish(stream, source, "event: denied\ndata: {}\n\n", limit.Token);
             Assert.Empty(denied.Destinations!);
         }
@@ -86,6 +93,29 @@ public sealed class OrbitYarpTests
             foreach (var worker in workers.Reverse()) await worker.StopAsync(limit.Token);
             await stream.Writer.CompleteAsync();
         }
+    }
+
+    /// <summary>按元数据中的权重分配请求，没有权重的静态目标按 1 计算。策略只注册一次，可供多个集群使用。</summary>
+    [Fact]
+    public void DistributesRequestsByWeight()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddReverseProxy().AddOrbitCluster("orders", new OrbitServiceTarget("orders"))
+            .AddOrbitCluster("stock", new OrbitServiceTarget("stock"));
+        using var root = services.BuildServiceProvider();
+        var policy = Assert.Single(root.GetServices<ILoadBalancingPolicy>(), item => item.Name == OrbitYarpExtensions.WeightedPolicy);
+        DestinationState Destination(string id, string? weight) => new(id, new DestinationModel(new DestinationConfig
+        {
+            Address = "http://127.0.0.1/",
+            Metadata = weight is null ? null : new Dictionary<string, string> { ["orbit.weight"] = weight }
+        }));
+        var cluster = new ClusterState("orders");
+        Assert.Null(policy.PickDestination(new DefaultHttpContext(), cluster, []));
+        var candidates = new[] { Destination("heavy", "9"), Destination("static", null) };
+        var hits = Enumerable.Range(0, 20_000)
+            .Count(_ => policy.PickDestination(new DefaultHttpContext(), cluster, candidates)!.DestinationId == "static");
+        Assert.InRange(hits, 1_500, 2_500);
     }
 
     // 按 YARP 的变更令牌推进测试，每次只写一帧，不依赖固定等待时间。

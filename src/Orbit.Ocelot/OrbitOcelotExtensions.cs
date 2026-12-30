@@ -44,6 +44,7 @@ public static class OrbitOcelotExtensions
             // 未声明的服务或不匹配的命名空间一律没有后端，不能从请求内容追加订阅。
             return OrbitDiscoveryProvider.Empty;
         });
-        return builder;
+        // 路由把 LoadBalancerOptions.Type 设为 OrbitWeighted 时启用，其他策略不受影响。
+        return builder.AddCustomLoadBalancer((_, provider) => new OrbitWeighted(provider));
     }
 }

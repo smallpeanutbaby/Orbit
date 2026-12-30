@@ -18,8 +18,8 @@ internal sealed class OrbitDiscoveryWorker(OrbitClient client, Dictionary<string
         {
             try
             {
-                await foreach (var endpoints in provider.Target.WatchAsync(client, ct).ConfigureAwait(false))
-                    provider.Publish(endpoints);
+                await foreach (var update in provider.Target.StreamAsync(client, ct).ConfigureAwait(false))
+                    provider.Publish(update.Value);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception error)

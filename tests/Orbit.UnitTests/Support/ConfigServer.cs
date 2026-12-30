@@ -77,30 +77,4 @@ internal sealed class ConfigServer : HttpMessageHandler
     {
         Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
     };
-
-    // 没有新帧时保持等待，与真实的长连接一致。
-    private sealed class FrameStream(ChannelReader<string> frames) : Stream
-    {
-        private ReadOnlyMemory<byte> _rest;
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
-        {
-            if (_rest.IsEmpty) _rest = Encoding.UTF8.GetBytes(await frames.ReadAsync(ct));
-            var size = Math.Min(buffer.Length, _rest.Length);
-            _rest[..size].CopyTo(buffer);
-            _rest = _rest[size..];
-            return size;
-        }
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    }
 }

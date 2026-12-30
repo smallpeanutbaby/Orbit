@@ -1,4 +1,5 @@
 """构建 Release 后运行 python3 tests/gateways.py。两个网关均使用临时 SQLite 和真实的回环 HTTP 服务。"""
+from collections import Counter
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +12,7 @@ import threading
 import time
 import unittest
 
-from cluster import Node, READER, RUN
+from cluster import Node, READER, RUN, eventually
 from orbit_http import INSTANCES
 
 
@@ -94,6 +95,25 @@ class Gateways(unittest.TestCase):
             time.sleep(0.12)
         self.fail(f"网关未收敛至预期目标，期待 HTTP {expected} 和正确转发路径，最近结果 {last}")
 
+    def hits(self, times):
+        """统计各后端收到的请求数，每个请求都必须成功。"""
+        ports = Counter()
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=3)) as conn:
+            for _ in range(times):
+                conn.request("GET", PATH)
+                reply = conn.getresponse()
+                body = reply.read()
+                self.assertEqual(reply.status, 200)
+                ports[int(body.split()[0])] += 1
+        return ports
+
+    def expect_share(self, minor, major):
+        eventually(lambda: self.hits(30)[major.server_port] > 20, "流量没有转向权重较高的实例")
+        self.assertIn(self.hits(200)[minor.server_port], range(2, 61), "流量比例与 1:9 的权重不符")
+
+    def expect_only(self, backend):
+        eventually(lambda: set(self.hits(30)) == {backend.server_port}, "已注销的实例仍在接收流量")
+
     def exercise(self, name, empty_status):
         # 网关自行定义无可用后端的状态码。不能把任意错误响应都当作摘流成功。
         self.empty_status = empty_status
@@ -135,6 +155,15 @@ class Gateways(unittest.TestCase):
         self.expect_route()
         registry.call("PATCH", INSTANCES, dict(a, weight=1))
         self.expect_route(first)
+
+        # 权重决定流量比例，在线调整后按新比例分配。200 次请求中少数方期望 20 次，标准差约 4。
+        b = register(second, zone="west", weight=9)
+        self.expect_share(first, second)
+        registry.call("PATCH", INSTANCES, dict(a, weight=9))
+        registry.call("PATCH", INSTANCES, dict(b, weight=1))
+        self.expect_share(second, first)
+        registry.call("DELETE", INSTANCES, b, status=204)
+        self.expect_only(first)
 
         # 保持业务端口在线，只断开注册中心。既要给调用方明确响应，也不能继续访问已失效的端点。
         registry.stop(crash=True)
