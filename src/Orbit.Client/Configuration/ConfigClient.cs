@@ -145,12 +145,14 @@ public sealed class ConfigClient
         var result = await _transport.SendAsync<WatchResult>(HttpMethod.Post, ApiRoute.Configs + "/watch",
             new { items = cursors, timeoutMs, clientId = _clientId, appId = _appId }, ct).ConfigureAwait(false);
         foreach (var change in result.Changes)
-            _transport.Invalidate(ReadPath(new(change.Key, change.NamespaceId, change.Group)));
+            await DiscardOutdatedAsync(new(change.Key, change.NamespaceId, change.Group), change.Revision)
+                .ConfigureAwait(false);
         return result.Changes;
     }
 
     /// <summary>通过 SSE 获取单键首次状态及后续修订变化。断线自动重连，删除或尚未创建时修订号为零。</summary>
-    /// <remarks>通知不含正文，使用同一客户端读取灰度或正式版本。令牌失效、无权限或协议错误会结束订阅。</remarks>
+    /// <remarks>通知不含正文，使用同一客户端读取灰度或正式版本。需要断网降级时用 ReadAsync 读取，它会更新本地快照。
+    /// 令牌失效、无权限或协议错误会结束订阅。</remarks>
     public async IAsyncEnumerable<ConfigChange> StreamAsync(ConfigKey key,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
@@ -168,8 +170,12 @@ public sealed class ConfigClient
                 throw new InvalidDataException("配置推送中的目标或版本无效。");
             if (previous == change.Revision) continue;
             previous = change.Revision;
-            _transport.Invalidate(ReadPath(key));
+            await DiscardOutdatedAsync(key, change.Revision).ConfigureAwait(false);
             yield return change;
         }
     }
+
+    // 首次通知只是报告当前版本。本地副本已是该版本时继续用于断网降级，删除时修订号为零，必然作废。
+    private Task DiscardOutdatedAsync(ConfigKey key, long revision) =>
+        _transport.InvalidateUnlessAsync<ConfigSnapshot>(ReadPath(key), snapshot => snapshot.Revision == revision);
 }

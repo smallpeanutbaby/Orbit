@@ -71,7 +71,7 @@ public sealed class ServiceRegistration : IAsyncDisposable
                     delay = await RenewAsync(ct).ConfigureAwait(false);
                     retry = 250;
                 }
-                catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRenewable(ex))
+                catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRetryable(ex))
                 {
                     // 传输层只为网络故障切换节点。节点持续返回 500 或 429 时，下一轮改用其他入口。
                     if (!OrbitTransport.IsTransient(ex)) _services.PreferNext();

@@ -112,6 +112,30 @@ public sealed class ManagedServiceTests
         Assert.Equal(5, handler.Calls.Count);
     }
 
+    /// <summary>单次限流或服务端错误只让路由暂停一轮。下一轮换节点恢复，不能永久结束轮询。</summary>
+    [Theory]
+    [InlineData(429)]
+    [InlineData(500)]
+    public async Task PollingRecoversOnAnotherNodeAfterServerErrors(int status)
+    {
+        var handler = new RecordingHandler(i => i == 2 ? (HttpStatusCode)status : HttpStatusCode.OK)
+        {
+            JsonBody = _ => """{"items":[""" + Host + "]}"
+        };
+        using var http = new HttpClient(handler);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var client = new OrbitClient(http, [new("https://one.local"), new("https://two.local")]);
+        await using var watch = client.Services.SubscribeAsync("orders",
+            interval: TimeSpan.FromMilliseconds(100), ct: stop.Token).GetAsyncEnumerator();
+        foreach (var stale in new[] { false, true, false })
+        {
+            Assert.True(await watch.MoveNextAsync());
+            Assert.Equal(stale, watch.Current.IsStale);
+            Assert.Equal(stale ? 0 : 1, watch.Current.Value.Count);
+        }
+        Assert.Equal(new[] { "one.local", "one.local", "two.local" }, handler.Calls.Select(call => call.Uri.Host));
+    }
+
     private const string Generation = "7ee9c3ae293848dc8150e2a64736bfe8";
     private static string ManagedHost(string state, string generation = Generation) =>
         Host.Replace("tag-a", state).Replace("{}", "{\"orbit.registration\":\"" + generation + "\"}");

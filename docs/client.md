@@ -141,7 +141,7 @@ try
 catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 ```
 
-`StreamAsync` 建立 [SSE 长连接](streams.md)并返回当前快照，之后报告增删、设置、健康状态或在线状态变化。普通心跳不会产生重复通知。无法转发 SSE 的环境仍可以用 `SubscribeAsync` 轮询，默认间隔 2 秒，最小间隔 100 毫秒。轮询每次都是单独的查询，无法显示在长连接目录。
+`StreamAsync` 建立 [SSE 长连接](streams.md)并返回当前快照，之后报告增删、设置、健康状态或在线状态变化。普通心跳不会产生重复通知。无法转发 SSE 的环境仍可以用 `SubscribeAsync` 轮询，默认间隔 2 秒，最小间隔 100 毫秒。轮询每次都是单独的查询，无法显示在长连接目录。两种方式遇到网络故障、408、429、499 和 5xx 时都会换节点重试，期间交付一次 `IsStale=true` 的结果。权限错误仍会抛出异常并结束。
 
 默认只返回健康、启用且权重大于零的实例。`availableOnly: false` 可查看所有未过期实例。推送断线时会返回 `IsStale=true` 的空列表，采集时间为 `DateTimeOffset.MinValue`。恢复连接后回到实时列表。单次严格读取用 `DiscoverAsync`，允许降级时用 `ReadAsync`。
 
@@ -212,7 +212,11 @@ var hosts = await offline.Services.ReadAsync("orders", ct: ct);
 Console.WriteLine($"离线数据 {hosts.IsStale}，采集于 {hosts.CapturedAt:O}");
 ```
 
-`Services.ReadAsync`、`Services.SubscribeAsync` 和 `Configs.ReadAsync` 会先请求远端。成功后使用 AES-GCM 加密并原子替换快照。快照按集群、令牌和查询条件隔离，包括配置的灰度标识。应用重启后可以复用相同目录与密钥。目录应限制为应用账号独占，Unix 新建文件权限为 0600。初始化快照时目录必须可创建。运行期间写入或清理失败，当前客户端停用缓存降级，已完成的实时请求仍返回成功。目录恢复后先清理旧快照，再重建客户端。
+`Services.ReadAsync`、`Services.SubscribeAsync` 和 `Configs.ReadAsync` 会先请求远端。成功后使用 AES-GCM 加密并原子替换快照。快照按集群、令牌和查询条件隔离，包括配置的灰度标识。应用重启后可以复用相同目录与密钥。
+
+`Configs.StreamAsync` 和 `WatchAsync` 报告的修订号与本地快照相同时，快照保留。版本已更新或配置已删除时，快照立即作废，下次 `ReadAsync` 成功后重新生成。有效期从最近一次成功读取算起，通知不会延长。配置长期不变时，按应用能接受的最长时间设置有效期，或定期调用 `ReadAsync`。
+
+目录应限制为应用账号独占，Unix 新建文件权限为 0600。初始化快照时目录必须可创建。运行期间写入或清理失败，当前客户端停用缓存降级，已完成的实时请求仍返回成功。目录恢复后先清理旧快照，再重建客户端。
 
 只有临时网络故障允许读取旧值，必须检查 `IsStale` 和 `CapturedAt`。到达有效期、时钟倒退到采集时间之前、文件损坏或密钥变化时均拒绝使用，单次读取会抛出原网络异常。401、403、404 不触发降级，并使该查询的本地副本失效。断网时无法获知新发生的权限撤销或配置删除，对此敏感的数据请使用严格在线读取。过期和轮换后不再使用的文件需按应用数据保留策略清理。
 

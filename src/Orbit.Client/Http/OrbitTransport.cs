@@ -47,6 +47,10 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
 
     internal void Invalidate(string path) => _snapshots?.Invalidate(path);
 
+    // 收到变更通知后调用。本地副本已是通知中的版本时保留，否则作废。
+    internal Task InvalidateUnlessAsync<T>(string path, Func<T, bool> isCurrent) =>
+        _snapshots?.InvalidateUnlessAsync(path, isCurrent) ?? Task.CompletedTask;
+
     // DELETE 成功时没有正文，不能将空内容交给 JSON 解析器。
     internal Task DeleteAsync(string path, CancellationToken ct) =>
         ExecuteAsync(HttpMethod.Delete, path, null, static _ => true, ct);
@@ -173,8 +177,8 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
         _ => false
     };
 
-    // 后台续约可安全重复，单次限流、停机（499）或服务端内部错误不代表租约失效。
-    // 其他调用不使用此范围，避免把 500 当作网络故障并返回离线数据。
-    internal static bool IsRenewable(Exception error) => IsTransient(error) ||
+    // 后台续约和订阅可安全重复，单次限流、停机（499）或服务端内部错误不代表租约或授权失效。
+    // 一次性调用不使用此范围，避免把 500 当作网络故障并返回离线数据。
+    internal static bool IsRetryable(Exception error) => IsTransient(error) ||
         error is OrbitException { StatusCode: { } status } && (int)status is 408 or 429 or 499 or >= 500;
 }
