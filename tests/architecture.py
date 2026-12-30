@@ -110,6 +110,18 @@ class Architecture(unittest.TestCase):
                 elif name == HOST:
                     self.assertIn(PROJECTS[INFRA], actual)
 
+    def test_key_lookups_use_the_index(self):
+        """PostgreSQL 直接比较 CHAR 列与文本参数时不走索引。查找定长键须经过 SqlDialect.Key 或 AnyKey。"""
+        # Upsert 的条件只用于 SQL Server，旧库导入只用于 SQLite，两处都不会在 PostgreSQL 上执行。
+        direct = re.compile(r'(?<!")\b(?:host_key|record_key|token_hash|lease_id)\s*(?:=\s*@|=\s*ANY|IN\s+@)',
+                            re.IGNORECASE)
+        folder = PROJECTS[INFRA].parent
+        for path in folder.rglob("*.cs"):
+            if {"bin", "obj"}.intersection(path.relative_to(folder).parts) or path.name == "LegacyImporter.cs":
+                continue
+            with self.subTest(path=path.relative_to(ROOT)):
+                self.assertEqual(direct.findall(path.read_text(encoding="utf-8-sig")), [])
+
     def test_client_has_no_gateway_dependencies(self):
         """网关依赖只能存在于各自适配层，普通 SDK 不引用第三方包和 ASP.NET Core。"""
         sdk = ElementTree.parse(PROJECTS["Orbit.Client"])

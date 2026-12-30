@@ -83,24 +83,23 @@ internal sealed class ConfigRepository(SqlSessionContext context)
 
     /// <summary>读取唯一生效的版本。删除后没有生效行，写入时读取此行并加锁以核对期望修订号。</summary>
     public async Task<ConfigVersion?> Current(ConfigKey key) =>
-        (await context.One<VersionRow>(Versions + " AND record_key=@id AND live=1" + context.RowLock,
+        (await context.One<VersionRow>(Versions + $" AND record_key={context.Dialect.Key("@id")} AND live=1" + context.RowLock,
             new { cluster = context.Cluster, id = RecordKey.Config(context.Cluster, key) })) is { } row ? Read(row) : null;
 
     /// <summary>返回保留下来的正文版本，包括当前版本和删除前的内容，跳过删除标记。</summary>
     public async Task<List<ConfigVersion>> History(ConfigKey key) =>
-        (await context.Query<VersionRow>(Versions + " AND record_key=@id AND content IS NOT NULL ORDER BY revision DESC",
+        (await context.Query<VersionRow>(Versions +
+            $" AND record_key={context.Dialect.Key("@id")} AND content IS NOT NULL ORDER BY revision DESC",
             new { cluster = context.Cluster, id = RecordKey.Config(context.Cluster, key) })).Select(Read).ToList();
 
     /// <summary>批量获取生效版本的修订号，长轮询无需传输正文。不存在或已删除的键不会出现在结果中。</summary>
     public async Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys)
     {
         var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
-        // Npgsql 可直接绑定数组，其余驱动由 Dapper 将集合展开为 IN 参数列表。
-        var filter = context.Dialect.Engine == Engine.PostgreSQL ? "= ANY(@ids)" : "IN @ids";
         var rows = await context.Query<VersionRow>("""
             SELECT ns AS NamespaceId, grp AS GroupName, data_id AS DataId, revision FROM orbit_versions
             WHERE cluster_id=@cluster AND live=1 AND record_key
-            """ + " " + filter, new { cluster = context.Cluster, ids });
+            """ + context.Dialect.AnyKey("@ids"), new { cluster = context.Cluster, ids });
         return rows.ToDictionary(r => new ConfigKey(r.NamespaceId, r.GroupName, r.DataId), r => r.Revision);
     }
 
@@ -109,7 +108,8 @@ internal sealed class ConfigRepository(SqlSessionContext context)
     {
         var key = change.Key;
         var id = RecordKey.Config(context.Cluster, key);
-        await context.Execute("UPDATE orbit_versions SET live=0 WHERE cluster_id=@cluster AND record_key=@id AND live=1",
+        var match = context.Dialect.Key("@id");
+        await context.Execute($"UPDATE orbit_versions SET live=0 WHERE cluster_id=@cluster AND record_key={match} AND live=1",
             new { cluster = context.Cluster, id });
         var binding = ConfigProtection.Binding(id, change.Format, now);
         var body = context.Protection.Protect(change.Content, binding);
@@ -121,12 +121,13 @@ internal sealed class ConfigRepository(SqlSessionContext context)
                 Type = change.Format, body, now, digest = context.Protection.Marker, live = change.Content is null ? 0 : 1 });
 
         // 修订号在全表分配，同一键的编号可能不连续。按行数定位首个应删除的版本，删除标记也计入上限。
-        var obsolete = await context.Scalar<long?>("""
-            SELECT revision FROM orbit_versions WHERE record_key=@id AND cluster_id=@cluster
+        var obsolete = await context.Scalar<long?>($"""
+            SELECT revision FROM orbit_versions WHERE record_key={match} AND cluster_id=@cluster
             ORDER BY revision DESC
             """ + context.Dialect.Page("1", "@historyLimit"), new { id, cluster = context.Cluster, historyLimit });
         if (obsolete.HasValue)
-            await context.Execute("DELETE FROM orbit_versions WHERE record_key=@id AND cluster_id=@cluster AND revision<=@obsolete",
+            await context.Execute(
+                $"DELETE FROM orbit_versions WHERE record_key={match} AND cluster_id=@cluster AND revision<=@obsolete",
                 new { id, cluster = context.Cluster, obsolete });
     }
 }

@@ -61,8 +61,9 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
     {
         await using var db = database.Create();
         await db.OpenAsync(ct);
+        var match = column == "token_hash" ? _sql.Key("@value") : "@value";
         var row = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
-            $"SELECT profile FROM orbit_accounts WHERE cluster_id=@cluster AND {column}=@value",
+            $"SELECT profile FROM orbit_accounts WHERE cluster_id=@cluster AND {column}={match}",
             new { cluster, value }, commandTimeout: 15, cancellationToken: ct));
         return row is null ? null : Read(row);
     }

@@ -54,7 +54,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         await db.OpenAsync(ct);
         var now = await Clock(db, ct);
         await Sweep(db, now, ct);
-        var filter = " lease_id" + (_dialect.Engine == Engine.PostgreSQL ? "=ANY(@ids)" : " IN @ids") + " AND last_seen>@cutoff";
+        var filter = " lease_id" + _dialect.AnyKey("@ids", 32) + " AND last_seen>@cutoff";
         var alive = new HashSet<string>(StringComparer.Ordinal);
         foreach (var ids in leases.Chunk(500))
         {
@@ -74,7 +74,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         await using var db = options.Create();
         await db.OpenAsync(ct);
         await db.ExecuteAsync(new CommandDefinition(
-            "DELETE FROM orbit_streams WHERE cluster_id=@ClusterId AND lease_id=@Id",
+            $"DELETE FROM orbit_streams WHERE cluster_id=@ClusterId AND lease_id={_dialect.Key("@Id", 32)}",
             new { lease.Scope.ClusterId, lease.Id }, cancellationToken: ct));
     }
 

@@ -78,11 +78,10 @@ internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseSto
     public async Task<List<Canary>> Canaries(ConfigKey[] keys)
     {
         var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
-        var filter = context.Dialect.Engine == Engine.PostgreSQL ? "= ANY(@ids)" : "IN @ids";
         var rows = await context.Query<ReleaseRow>("""
             SELECT release_id AS Id,ns AS NamespaceId,grp AS GroupName,data_id AS DataId,baseline,percentage
             FROM orbit_releases WHERE cluster_id=@cluster AND state='canary' AND record_key
-            """ + " " + filter, new { cluster = context.Cluster, ids });
+            """ + context.Dialect.AnyKey("@ids"), new { cluster = context.Cluster, ids });
         return rows.Select(r => new Canary(r.Identity(), r.Id, r.Percentage, r.Baseline)).ToList();
     }
 }
