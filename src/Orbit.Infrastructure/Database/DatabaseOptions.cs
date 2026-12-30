@@ -17,6 +17,9 @@ public sealed class DatabaseOptions
     // 连接字符串可能含凭据，不对外公开，也不把它写入诊断信息。
     private readonly string _connection;
 
+    private const int LockSeconds = 12;
+    private readonly WriteQueue? _writes;
+
     /// <summary>SQLite 由数据目录确定文件位置，外部数据库要求提供连接字符串。</summary>
     /// <exception cref="ArgumentException">驱动名称未知，或连接字符串与所选驱动不匹配。</exception>
     public DatabaseOptions(string provider, string? connectionString, string directory)
@@ -38,12 +41,18 @@ public sealed class DatabaseOptions
             _connection = new SqliteConnectionStringBuilder
             {
                 DataSource = Path.Combine(directory, "orbit.db"),
-                Pooling = true, DefaultTimeout = 12
+                Pooling = true, DefaultTimeout = LockSeconds
             }.ToString();
+            _writes = new(TimeSpan.FromSeconds(LockSeconds));
         }
         else _connection = !string.IsNullOrWhiteSpace(connectionString) ? connectionString :
             throw new ArgumentException("请设置 Orbit__ConnectionString。");
     }
+
+    /// <summary>
+    /// 在打开写事务之前调用，并在事务释放之后释放返回值。SQLite 按顺序排队，外部数据库由行锁协调，直接返回空值。
+    /// </summary>
+    internal async Task<IDisposable?> EnterWrite(CancellationToken ct) => _writes is null ? null : await _writes.Enter(ct);
 
     /// <summary>返回未打开的连接。调用方负责打开和释放，不能在并发的事务间共享。</summary>
     internal DbConnection Create() => Engine switch

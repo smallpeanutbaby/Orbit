@@ -1,5 +1,6 @@
 """在临时目录启动三台独立 etcd，实测领导者故障、丢失多数派和主库写入权交接。"""
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -112,6 +113,12 @@ class Consensus(unittest.TestCase):
         self.assertEqual({m["nodeId"] for m in before["members"]}, set(self.voters.ids))
         key = dict(key="fenced")
         item = n.call("PUT", CONFIGS, dict(key, content="第一版"))
+
+        # 等锁的写入不能占满线程，否则持锁的写入收到确认后无法提交。
+        started = time.monotonic()
+        with ThreadPoolExecutor(32) as pool:
+            list(pool.map(lambda i: n.call("PUT", CONFIGS, dict(key=f"burst-{i}", content="并发")), range(64)))
+        self.assertLess(time.monotonic() - started, 5)
         leader = self.voters.ids[before["leaderId"]]
         self.voters.stop(leader)
 
