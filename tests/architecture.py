@@ -14,6 +14,8 @@ ALLOWED = {
     INFRA: {DOMAIN, APP},
     HOST: {DOMAIN, APP, INFRA},
     "Orbit.Client": set(),
+    "Orbit.Yarp": {"Orbit.Client"},
+    "Orbit.Ocelot": {"Orbit.Client"},
 }
 PROJECTS = {name: ROOT / "src" / name / (name + ".csproj") for name in ALLOWED}
 CORE_EXCLUDES = (
@@ -98,12 +100,27 @@ class Architecture(unittest.TestCase):
                 actual = set(references(project, "ProjectReference", "Include"))
                 allowed = {PROJECTS[other] for other in ALLOWED[name]}
                 self.assertFalse(actual - allowed, f"不允许的项目引用 {actual - allowed}")
-                if name == APP:
+                if name in ("Orbit.Yarp", "Orbit.Ocelot"):
+                    self.assertEqual(actual, {PROJECTS["Orbit.Client"]})
+                elif name == APP:
                     self.assertIn(PROJECTS[DOMAIN], actual)
                 elif name == INFRA:
                     self.assertIn(PROJECTS[APP], actual)
                 elif name == HOST:
                     self.assertIn(PROJECTS[INFRA], actual)
+
+    def test_client_has_no_gateway_dependencies(self):
+        """网关依赖只能存在于各自适配层，普通 SDK 不引用第三方包和 ASP.NET Core。"""
+        sdk = ElementTree.parse(PROJECTS["Orbit.Client"])
+        for tag in ("PackageReference", "FrameworkReference"):
+            self.assertFalse(list(sdk.iter(tag)))
+        for project, required, excluded in (
+            ("Orbit.Yarp", "Yarp.ReverseProxy", "Ocelot"),
+            ("Orbit.Ocelot", "Ocelot", "Yarp.ReverseProxy"),
+        ):
+            packages = {item.get("Include") for item in ElementTree.parse(PROJECTS[project]).iter("PackageReference")}
+            self.assertIn(required, packages)
+            self.assertNotIn(excluded, packages)
 
     def test_dependency_boundaries(self):
         # 除项目引用外，还检查直接包引用和 using，避免把 SQL 驱动引入领域层。

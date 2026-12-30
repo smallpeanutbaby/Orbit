@@ -9,6 +9,7 @@
   <a href="#快速启动">快速启动</a> ·
   <a href="docs/console.md">控制台</a> ·
   <a href="docs/client.md">C# SDK</a> ·
+  <a href="docs/gateways.md">网关接入</a> ·
   <a href="docs/openapi.yaml">OpenAPI</a> ·
   <a href="docs/architecture.md">架构设计</a> ·
   <a href="docs/comparison.md">功能对照</a>
@@ -17,6 +18,8 @@
 Orbit 把一个应用的负责人、服务实例、配置和发布记录放在一起。排查订单服务时，可以从应用拓扑找到上游调用方，按可用区定位异常实例，再对照最近一次配置变更。
 
 **0.5.1**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+
+**NuGet 0.6.0**　业务服务使用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。
 
 ![Orbit 控制台，按服务和可用区显示实例可用数、服务端节点和近期操作](docs/images/overview.png)
 

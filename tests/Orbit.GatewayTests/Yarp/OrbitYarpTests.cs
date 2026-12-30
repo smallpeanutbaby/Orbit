@@ -1,0 +1,101 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Orbit.Client;
+using Orbit.Client.Services;
+using Orbit.Yarp;
+using Yarp.ReverseProxy.Configuration;
+
+namespace Orbit.GatewayTests.Yarp;
+
+/// <summary>以真实 YARP 配置提供程序和内存 SSE 验证目标变更、路由隔离及断开保护。</summary>
+public sealed class OrbitYarpTests
+{
+    /// <summary>调用者必须明确指定服务。静态目标和非 HTTP(S) 协议在启动时拒绝。</summary>
+    [Fact]
+    public void RejectsAmbiguousClusterSettings()
+    {
+        var proxy = new ServiceCollection().AddReverseProxy();
+        var target = new OrbitServiceTarget("orders");
+        Assert.Throws<ArgumentException>(() => proxy.AddOrbitCluster(" ", target));
+        Assert.Throws<ArgumentException>(() => proxy.AddOrbitCluster("orders", target, "ftp"));
+        Assert.Throws<ArgumentException>(() => proxy.AddOrbitCluster(new ClusterConfig
+        {
+            ClusterId = "orders",
+            Destinations = new Dictionary<string, DestinationConfig>
+            {
+                ["static"] = new() { Address = "http://127.0.0.1:8111/" }
+            }
+        }, target));
+        proxy.AddOrbitCluster("orders", target);
+        Assert.Throws<ArgumentException>(() => proxy.AddOrbitCluster("ORDERS", target));
+    }
+
+    /// <summary>同一网关可为多个 Orbit 服务声明独立集群，并保留独立来源的静态路由。</summary>
+    [Fact]
+    public void KeepsRoutesAndDiscoveredClustersSeparate()
+    {
+        var services = new ServiceCollection();
+        services.AddReverseProxy()
+            .LoadFromMemory([new RouteConfig { RouteId = "checkout", ClusterId = "orders" }], [])
+            .AddOrbitCluster("orders", new OrbitServiceTarget("order-api"))
+            .AddOrbitCluster("stock", new OrbitServiceTarget("inventory-api"));
+        using var root = services.BuildServiceProvider();
+        var snapshots = root.GetServices<IProxyConfigProvider>().Select(source => source.GetConfig()).ToList();
+        Assert.Equal("checkout", Assert.Single(snapshots.SelectMany(snapshot => snapshot.Routes)).RouteId);
+        var clusters = snapshots.SelectMany(snapshot => snapshot.Clusters).ToList();
+        Assert.Equal(new[] { "orders", "stock" }, clusters.Select(cluster => cluster.ClusterId));
+        Assert.All(clusters, cluster => Assert.Empty(cluster.Destinations!));
+        using var otherHost = services.BuildServiceProvider();
+        var other = otherHost.GetServices<IProxyConfigProvider>().SelectMany(source => source.GetConfig().Clusters);
+        Assert.NotSame(clusters[0], other.First());
+    }
+
+    /// <summary>使用真正的 SSE 解析器消费完整快照，更新时保留网关策略，撤权时清空所有目标。</summary>
+    [Fact]
+    public async Task AppliesFullSnapshotsThenClearsDestinationsOnDenial()
+    {
+        var stream = new ServiceFrames();
+        using var http = new HttpClient(stream);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(new OrbitClient(http, [new Uri("http://registry.local")]));
+        services.AddReverseProxy().AddOrbitCluster(
+            new ClusterConfig { ClusterId = "sales", LoadBalancingPolicy = "RoundRobin" },
+            new OrbitServiceTarget("orders"), "https");
+        await using var root = services.BuildServiceProvider();
+        var source = Assert.Single(root.GetServices<IProxyConfigProvider>());
+        var workers = root.GetServices<IHostedService>().ToArray();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        foreach (var worker in workers) await worker.StartAsync(limit.Token);
+        try
+        {
+            var first = await Publish(stream, source, ServiceFrames.Frame("127.0.0.1", "::1"), limit.Token);
+            Assert.Equal("RoundRobin", first.LoadBalancingPolicy);
+            var addresses = first.Destinations!.Values.Select(destination => destination.Address);
+            Assert.Equal(new[] { "https://127.0.0.1:8080/", "https://[::1]:8080/" },
+                addresses.Order(StringComparer.Ordinal));
+
+            var second = await Publish(stream, source, ServiceFrames.Frame("127.0.0.1"), limit.Token);
+            Assert.Equal("https://127.0.0.1:8080/", Assert.Single(second.Destinations!).Value.Address);
+            Assert.Equal(2, first.Destinations!.Count);
+            var denied = await Publish(stream, source, "event: denied\ndata: {}\n\n", limit.Token);
+            Assert.Empty(denied.Destinations!);
+        }
+        finally
+        {
+            foreach (var worker in workers.Reverse()) await worker.StopAsync(limit.Token);
+            await stream.Writer.CompleteAsync();
+        }
+    }
+
+    // 按 YARP 的变更令牌推进测试，每次只写一帧，不依赖固定等待时间。
+    private static async Task<ClusterConfig> Publish(ServiceFrames stream, IProxyConfigProvider source,
+        string frame, CancellationToken ct)
+    {
+        var change = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = source.GetConfig().ChangeToken.RegisterChangeCallback(_ => change.TrySetResult(), null);
+        await stream.SendAsync(frame, ct);
+        await change.Task.WaitAsync(ct);
+        return Assert.Single(source.GetConfig().Clusters);
+    }
+}

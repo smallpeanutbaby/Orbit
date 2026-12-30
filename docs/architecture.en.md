@@ -51,6 +51,8 @@ Solid arrows show .NET project references. Dashed arrows show HTTP calls. The do
 ```mermaid
 flowchart TD
     Demo["DemoClient"] --> SDK["Orbit.Client"]
+    Yarp["Orbit.Yarp"] --> SDK
+    Ocelot["Orbit.Ocelot"] --> SDK
     SDK -.-> Host["Orbit"]
     UI["Web console"] -.-> Host
     Host --> Infra["Orbit.Infrastructure"]
@@ -71,6 +73,7 @@ flowchart TD
 | [src/Orbit.Infrastructure](../src/Orbit.Infrastructure) | Connections, Dapper SQL, database time and locking, content encryption, upgrades, and recovery | [Database](../src/Orbit.Infrastructure/Database), [Persistence](../src/Orbit.Infrastructure/Persistence), [Schema](../src/Orbit.Infrastructure/Schema), [Recovery](../src/Orbit.Infrastructure/Recovery) |
 | [src/Orbit](../src/Orbit) | Web entry point, middleware, parameter binding, routing, hosted tasks, and static files | [Program.cs](../src/Orbit/Program.cs) and [ServiceRegistration.cs](../src/Orbit/Hosting/ServiceRegistration.cs) |
 | [src/Orbit.Client](../src/Orbit.Client) | Standalone .NET SDK for node selection, managed lease renewal, subscriptions, and optional offline reads | [OrbitClient.cs](../src/Orbit.Client/OrbitClient.cs) and the [client guide](client.en.md) |
+| [Orbit.Yarp](../src/Orbit.Yarp) · [Orbit.Ocelot](../src/Orbit.Ocelot) | Optional adapters that apply SDK subscriptions to gateway destinations. Routing stays in the gateway | [Service scope](../src/Orbit.Client/Services/OrbitServiceTarget.cs) and [gateway examples](gateways.en.md) |
 | [examples/DemoClient](../examples/DemoClient) | Runnable example of registration, reading configuration, and cleanup on exit | [Program.cs](../examples/DemoClient/Program.cs) |
 | [tests](../tests) | xUnit tests, tests using real processes and databases, frontend tests, and contract checks | [Verification entry point](../tests/verify.py) and [test matrix](testing.en.md) |
 

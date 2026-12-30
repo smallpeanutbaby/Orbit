@@ -1,15 +1,20 @@
 <Solution>
   <Folder Name="/examples/">
     <Project Path="examples/DemoClient/DemoClient.csproj" />
+    <Project Path="examples/OcelotGateway/OcelotGateway.csproj" />
+    <Project Path="examples/YarpGateway/YarpGateway.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Orbit.Application/Orbit.Application.csproj" />
     <Project Path="src/Orbit.Client/Orbit.Client.csproj" />
     <Project Path="src/Orbit.Domain/Orbit.Domain.csproj" />
     <Project Path="src/Orbit.Infrastructure/Orbit.Infrastructure.csproj" />
+    <Project Path="src/Orbit.Ocelot/Orbit.Ocelot.csproj" />
+    <Project Path="src/Orbit.Yarp/Orbit.Yarp.csproj" />
     <Project Path="src/Orbit/Orbit.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Orbit.GatewayTests/Orbit.GatewayTests.csproj" />
     <Project Path="tests/Orbit.UnitTests/Orbit.UnitTests.csproj" />
   </Folder>
 </Solution>

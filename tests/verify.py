@@ -15,9 +15,10 @@ for cmd in [
     [dotnet, "restore", "Orbit.slnx", "--locked-mode", "-m:1"],
     [dotnet, "build", "Orbit.slnx", "--no-restore", "-c", "Release", "-m:1"],
     [dotnet, "test", "tests/Orbit.UnitTests", "--no-build", "-c", "Release", "-m:1"],
+    [dotnet, "test", "tests/Orbit.GatewayTests", "--no-build", "-c", "Release", "-m:1"],
     *[[sys.executable, "-B", f"tests/{name}.py"] for name in
-      ("architecture", "openapi_contract", "documentation", "integration", "migration", "cluster",
-       "identity", "releases", "operations", "applications", "quota", "streams", "recovery", "replication", "failover", "sdk")],
+      ("architecture", "openapi_contract", "documentation", "packages", "integration", "migration", "cluster",
+       "identity", "releases", "operations", "applications", "quota", "streams", "recovery", "replication", "failover", "sdk", "gateways")],
 ]:
     print("+", *cmd, flush=True)
     subprocess.run(cmd, cwd=root, env=env, check=True)

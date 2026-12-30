@@ -1,0 +1,144 @@
+# 从 NuGet 接入 YARP 或 Ocelot
+
+**简体中文** · [English](gateways.en.md)
+
+[首页](../README.md) · [客户端](client.md) · [测试矩阵](testing.md)
+
+网关负责路由、认证、协议和负载均衡。Orbit 为指定服务持续提供可用的 IP 和端口。新项目若想在 ASP.NET Core 里用 C# 定义路由，可以从 YARP 示例开始。已有 Ocelot 路由的项目可直接使用 Ocelot 适配包。
+
+## 选择一个包
+
+以下组合通过 .NET 10 和 Orbit 服务端 0.5.1 验证。三个包使用同一客户端版本 0.6.0，可与服务端独立升级。
+
+| 项目 | 直接引用 | 由 NuGet 带入 | 示例 |
+| --- | --- | --- | --- |
+| 普通应用 | `Orbit.Client` | 无第三方依赖 | [DemoClient](../examples/DemoClient) |
+| YARP 网关 | `Orbit.Yarp` | Orbit.Client、Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
+| Ocelot 网关 | `Orbit.Ocelot` | Orbit.Client、Ocelot 25.0.3、MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
+
+在 [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) 中打开主分支通过验证的推送记录，下载并解压 `orbit-nuget` 构建产物。已有包时，将 `Orbit.Client` 和所选适配包的 `.nupkg` 放在同一个目录。也可以从仓库根目录生成全部三个包。
+
+```bash
+dotnet restore Orbit.slnx --locked-mode
+dotnet pack Orbit.slnx -c Release --no-restore -o ./artifacts/packages
+```
+
+在已有的 ASP.NET Core 项目中，把本地包目录加入 NuGet 源，保留能还原第三方依赖的源。下面演示 YARP，使用 Ocelot 时将包名换为 `Orbit.Ocelot`。只需添加一次本地源。示例不要求将 Orbit 发布到公共包源。
+
+```bash
+dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
+dotnet add package Orbit.Yarp --version 0.6.0
+```
+
+## 连接注册中心
+
+两个示例都使用独立的 HTTP 连接池订阅服务，宿主退出时释放。下面是固定服务名的最小配置。将所选网关的 `using` 放在文件顶部，注册代码放在 `builder.Build()` 前。
+
+```csharp
+using Orbit.Client;
+using Orbit.Client.Services;
+
+var builder = WebApplication.CreateBuilder(args);
+var config = builder.Configuration;
+builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+{
+    Timeout = TimeSpan.FromSeconds(5)
+});
+builder.Services.AddSingleton(sp => new OrbitClient(sp.GetRequiredService<HttpClient>(),
+    [new Uri(config["ORBIT_URL"] ?? "http://127.0.0.1:8848")],
+    config["ORBIT_TOKEN"], expectedClusterId: config["ORBIT_CLUSTER_ID"] ?? "default"));
+var target = new OrbitServiceTarget("orders");
+```
+
+示例项目还可用 `ORBIT_NAMESPACE`、`ORBIT_GROUP` 和 `ORBIT_ZONES` 限定订阅。默认是 `public`、`DEFAULT_GROUP` 和全部可用区。多个区域用逗号分隔，如 `east,west`。`ORBIT_URL` 填一个可信的根地址。需要同集群多入口时，按[客户端指南](client.md)传入地址数组。启用认证后，向网关注入有目标服务读取权限的 `ORBIT_TOKEN`。业务请求不会携带该注册中心令牌。
+
+### YARP
+
+```csharp
+using Orbit.Yarp;
+using Yarp.ReverseProxy.Configuration;
+
+builder.Services.AddReverseProxy()
+    .LoadFromMemory([new RouteConfig
+    {
+        RouteId = "orders",
+        ClusterId = "sales",
+        Match = new RouteMatch { Path = "/orders/{**rest}" }
+    }], [])
+    .AddOrbitCluster("sales", target);
+
+var app = builder.Build();
+app.MapReverseProxy();
+await app.RunAsync();
+```
+
+`sales` 是 YARP 集群标识，`orders` 是服务名。每个集群只绑定一次。可传入 `ClusterConfig` 设置代理策略，`Destinations` 留空。下游使用 HTTPS 时传入 `scheme: "https"`，确保证书对实例地址有效。
+
+### Ocelot
+
+```csharp
+using Ocelot.DependencyInjection;
+using Ocelot.Middleware;
+using Orbit.Ocelot;
+
+builder.Configuration.AddJsonFile("ocelot.json", optional: false, reloadOnChange: false);
+builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(target);
+
+var app = builder.Build();
+await app.UseOcelot();
+await app.RunAsync();
+```
+
+将 [ocelot.json](../examples/OcelotGateway/ocelot.json) 放在项目根目录。`GlobalConfiguration.ServiceDiscoveryProvider.Type` 必须是 `OrbitDiscoveryProvider`。路由用 `ServiceName` 指向 `orders`，用 `DownstreamScheme` 选择协议。给 `AddOrbitDiscovery` 一次传入全部目标，每个服务名只能绑定一个范围。未声明的服务不能接收流量。
+
+## 本地验证转发与摘除
+
+在独立的本地测试环境中，从仓库根目录分别打开四个终端。以下命令使用默认配置、Bash、Python 3 和 curl。
+
+**1. 启动注册中心。** 保持窗口运行。
+
+```bash
+dotnet run --project src/Orbit --no-launch-profile
+```
+
+**2. 启动订单服务。** 只在回环地址提供临时目录中的测试文件。
+
+```bash
+demo=$(mktemp -d)
+mkdir "$demo/orders"
+printf 'orders OK\n' > "$demo/orders/ping"
+python3 -m http.server 18080 --bind 127.0.0.1 --directory "$demo"
+```
+
+**3. 运行一个网关。** 下列命令二选一。
+
+```bash
+ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/YarpGateway --no-launch-profile
+```
+
+```bash
+ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/OcelotGateway --no-launch-profile
+```
+
+**4. 注册、请求、注销。** 这里使用持久实例，无需发送心跳。等待首次订阅更新后应看到 `orders OK`。仅在本次注册成功后执行注销。
+
+```bash
+api=http://127.0.0.1:8848/api/v1/instances
+url='http://127.0.0.1:5081/orders/ping?foo=bar'
+curl -fsS "$api" -H 'Content-Type: application/json' \
+  -d '{"service":"orders","ip":"127.0.0.1","port":18080,"ephemeral":false}'
+curl -fsS --retry 10 --retry-all-errors --retry-delay 1 "$url"
+```
+
+```bash
+curl -fsS -X DELETE "$api?service=orders&ip=127.0.0.1&port=18080"
+curl -i "$url"
+```
+
+订阅异步更新，注销后可再请求一次。后端仍在运行，但 YARP 示例会返回 503，Ocelot 的 RoundRobin 示例会返回 404。若注册后持续收到这些状态码，核对服务范围、集群、读取权限和网关日志。
+
+## 运行边界
+
+- [OrbitServiceTarget](../src/Orbit.Client/Services/OrbitServiceTarget.cs) 提供单次解析 `ResolveAsync` 和 SSE 订阅 `WatchAsync`。两个网关在后台接收完整列表，请求转发时读取内存中的地址。
+- 只有启用、健康且权重大于零的实例可以接收请求。相同 IP 和端口只保留一份。正权重用于筛选，流量比例由网关的负载均衡策略决定。
+- 首次快照到达前、检测到断线或收到权限拒绝时，目标列表为空。恢复连接并收到新快照后恢复转发。生产环境要为网关配置独立的访问控制，并限制谁能注册后端地址。
