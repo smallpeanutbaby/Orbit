@@ -18,7 +18,7 @@ public sealed class ServiceRegistration : IAsyncDisposable
     /// <summary>最近一次注册或冲突核对时的实例。普通心跳不会修改该快照。</summary>
     public ServiceInstance Current => Volatile.Read(ref _current);
 
-    /// <summary>取消后正常完成。权限、并发冲突或协议错误会终止续约并通过此任务报告。</summary>
+    /// <summary>取消后正常完成。限流和服务端临时错误会退避重试，权限、并发冲突或协议错误会终止续约并通过此任务报告。</summary>
     public Task Completion { get; }
 
     internal ServiceRegistration(ServiceClient services, InstanceKey key, InstanceSettings settings,
@@ -71,8 +71,10 @@ public sealed class ServiceRegistration : IAsyncDisposable
                     delay = await RenewAsync(ct).ConfigureAwait(false);
                     retry = 250;
                 }
-                catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsTransient(ex))
+                catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRenewable(ex))
                 {
+                    // 传输层只为网络故障切换节点。节点持续返回 500 或 429 时，下一轮改用其他入口。
+                    if (!OrbitTransport.IsTransient(ex)) _services.PreferNext();
                     // 即使重注册的响应丢失，也先用同一状态尝试续约，禁止直接重发创建请求。
                     delay = Random.Shared.Next(retry / 2, retry + 1);
                     retry = Math.Min(retry * 2, 5000);

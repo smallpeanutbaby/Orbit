@@ -101,7 +101,16 @@ Console.WriteLine($"Registered {lease.Current.Service}");
 await lease.Completion;
 ```
 
-The [managed registration](../src/Orbit.Client/Services/ServiceRegistration.cs) makes one initial creation attempt. A conflict returns 409. After registration, the SDK renews at the interval recommended by the server. During temporary network failures it retries with exponential backoff and jitter, capped at 5 seconds. After recovery it first sends a conditional heartbeat. It recreates the registration only after a 404 indicates a missing lease. Authentication failures, unresolved state conflicts, and protocol errors surface through `Completion` and asynchronous disposal.
+The [managed registration](../src/Orbit.Client/Services/ServiceRegistration.cs) makes one initial creation attempt. A conflict returns 409. After registration, the SDK renews at the interval recommended by the server. During temporary network failures, or after a 408, 429, 499, or 5xx response, it retries with exponential backoff and jitter, capped at 5 seconds. After such a response, the next attempt uses another node. After recovery it first sends a conditional heartbeat. It recreates the registration only after a 404 indicates a missing lease. Authentication failures, unresolved state conflicts, and protocol errors surface through `Completion` and asynchronous disposal.
+
+**Restarting quickly after a crash.** After an abnormal exit, the old lease remains for up to the server's `ExpireAfterMs`, 30 seconds by default. Registering the same address during that time returns 409. Deployments with a fixed IP and port can set a maximum wait:
+
+```csharp
+await using var lease = await orbit.Services.MaintainAsync(key, settings: null,
+    takeoverTimeout: TimeSpan.FromSeconds(45), ct);
+```
+
+The SDK checks about once per second with a read-only request. It registers again only after the old instance expires or is deregistered, and never overwrites a process that is still renewing. If the address is still occupied when the wait ends, the original 409 is thrown. A persistent instance never expires, so the 409 is thrown immediately. Set the limit above `ExpireAfterMs`. The instance stays out of the service list while waiting.
 
 **Changing weights and deregistering instances.** In 0.5.1 the server assigns an `orbit.registration` ID in ephemeral instance metadata to identify the current registration. This public ID grants no permissions. Leave the reserved key out of your application metadata.
 

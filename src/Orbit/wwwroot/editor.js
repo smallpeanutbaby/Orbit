@@ -68,7 +68,7 @@ function namespaceDialog(item) {
 function removeNamespace(item) {
   const {namespaceId} = item;
   dialog(tr('确认删除命名空间？'), [el('strong','',namespaceId),
-    hint(tr('只能删除空命名空间。请先确认其中没有需要保留的实例、配置或历史记录。'))],
+    hint(tr('只能删除空命名空间。配置历史、回收站和已结束的发布申请会一并永久删除，操作审计保留。'))],
     tr('删除'), async () => {
       await api.deleteNamespace(namespaceId);
       if (namespaceId === ns.value) {

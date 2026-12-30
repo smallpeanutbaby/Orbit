@@ -172,4 +172,9 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
             or HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.ResponseEnded,
         _ => false
     };
+
+    // 后台续约可安全重复，单次限流、停机（499）或服务端内部错误不代表租约失效。
+    // 其他调用不使用此范围，避免把 500 当作网络故障并返回离线数据。
+    internal static bool IsRenewable(Exception error) => IsTransient(error) ||
+        error is OrbitException { StatusCode: { } status } && (int)status is 408 or 429 or 499 or >= 500;
 }

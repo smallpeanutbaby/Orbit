@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Net;
 using System.Runtime.CompilerServices;
 using Orbit.Client.Http;
 using Orbit.Client.Snapshots;
@@ -18,13 +20,25 @@ public sealed class ServiceClient
     public Task<ServiceInstance> RegisterAsync(InstanceKey key, InstanceSettings? settings = null,
         CancellationToken ct = default) => WriteAsync(HttpMethod.Post, key, settings ?? new(), null, ct);
 
-    /// <summary>注册并托管临时租约。调用方负责异步释放返回的会话，并检查其 Completion。</summary>
+    internal void PreferNext() => _transport.PreferNext();
+
+    /// <summary>注册并托管临时租约，地址已被占用时立即返回 409。调用方负责异步释放返回的会话，并检查其 Completion。</summary>
     /// <param name="key">该进程独占的实例地址。</param>
     /// <param name="settings">注册设置。SDK 用保留键 orbit.registration 请求服务端分配本次注册代次。</param>
     /// <param name="ct">取消首次注册或停止后台续约。释放时使用独立超时进行条件注销。</param>
-    public async Task<ServiceRegistration> MaintainAsync(InstanceKey key, InstanceSettings? settings = null,
-        CancellationToken ct = default)
+    public Task<ServiceRegistration> MaintainAsync(InstanceKey key, InstanceSettings? settings = null,
+        CancellationToken ct = default) => MaintainAsync(key, settings, TimeSpan.Zero, ct);
+
+    /// <summary>注册并托管临时租约。同地址的旧租约尚未过期时，最多等待指定时间再注册，用于进程崩溃后的快速重启。</summary>
+    /// <remarks>只等待旧实例过期或注销，不会覆盖它。旧进程仍在续约时，等待结束后抛出原始 409。持久实例不会过期，立即抛出 409。</remarks>
+    /// <param name="key">该进程独占的实例地址。</param>
+    /// <param name="settings">注册设置，null 使用默认值。</param>
+    /// <param name="takeoverTimeout">等待旧租约结束的上限，应大于服务端的 ExpireAfterMs。零表示不等待。</param>
+    /// <param name="ct">取消等待、首次注册或停止后台续约。</param>
+    public async Task<ServiceRegistration> MaintainAsync(InstanceKey key, InstanceSettings? settings,
+        TimeSpan takeoverTimeout, CancellationToken ct)
     {
+        if (takeoverTimeout < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(takeoverTimeout));
         settings ??= new();
         if (settings.Ephemeral is false) throw new ArgumentException("只能托管临时实例。", nameof(settings));
         // 拷贝调用方的元数据，防止断线重建时意外使用运行中编辑过的字典。
@@ -32,8 +46,45 @@ public sealed class ServiceClient
         if (!metadata.TryAdd(ServiceRegistration.OwnerKey, Guid.NewGuid().ToString("N")))
             throw new ArgumentException("orbit.registration 是托管实例的保留字段。", nameof(settings));
         var owned = settings with { Metadata = metadata, Ephemeral = true };
-        var initial = await RegisterAsync(key, owned, ct).ConfigureAwait(false);
-        return new(this, key, owned, initial, ct);
+        var started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            try
+            {
+                var initial = await RegisterAsync(key, owned, ct).ConfigureAwait(false);
+                return new(this, key, owned, initial, ct);
+            }
+            catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.Conflict && takeoverTimeout > TimeSpan.Zero)
+            {
+                // 仅在确认地址已空出后再次创建。期间被其他进程抢先注册时继续等待，直到用完时限。
+                if (!await WaitForVacancyAsync(key, started, takeoverTimeout, ct).ConfigureAwait(false)) throw;
+            }
+        }
+    }
+
+    // 用只读查询等待，避免反复争用命名空间的写入锁。服务端已按数据库时间排除过期租约。
+    private async Task<bool> WaitForVacancyAsync(InstanceKey key, long started, TimeSpan timeout, CancellationToken ct)
+    {
+        var delay = TimeSpan.FromMilliseconds(250);
+        for (var last = false; !last;)
+        {
+            var remaining = timeout - Stopwatch.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero) return false;
+            // 剩余时间不足一个间隔时只再查一次。计时器按毫秒截断，不能靠剩余时间归零来结束循环。
+            last = remaining <= delay;
+            await Task.Delay(last ? remaining : delay, ct).ConfigureAwait(false);
+            delay = TimeSpan.FromSeconds(1);
+            try
+            {
+                if (!(await GetAsync(key, ct).ConfigureAwait(false)).Ephemeral) return false;
+            }
+            catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound) { return true; }
+            catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRenewable(ex))
+            {
+                if (!OrbitTransport.IsTransient(ex)) PreferNext();
+            }
+        }
+        return false;
     }
 
     /// <summary>只更新明确提供的属性。传入读取时的状态标记可以检测并发编辑。</summary>

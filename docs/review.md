@@ -26,6 +26,14 @@
 | 页内条数合规，序列化后的导入请求超过 1 MiB | 控制台按目标空间和请求编码重新计量，提示分批下载。每份文件单独提交。[边界测试](../tests/config-transfer.test.cjs) |
 | 概览只显示色条，同区多实例时无法直接读出可用数 | 各格显示可用数与总数，保留逐地址详情。空空间展示可访问的入口。[矩阵](../src/Orbit/wwwroot/overview.js) · [用例](../tests/frontend-overview.test.cjs) |
 
+以下问题在 0.5.1 的 [d7ab0bf](https://github.com/smallpeanutbaby/Orbit/commit/d7ab0bf) 复现。
+
+| 场景 | 处理和复核 |
+| --- | --- |
+| 心跳收到一次 500 或 429，托管会话永久停止，实例随后过期 | 限流、停机和服务端错误按退避重试，并换用其他节点。权限和冲突仍立即停止。[单元测试](../tests/Orbit.UnitTests/Client/ManagedServiceTests.cs) |
+| 删除命名空间后重建同名空间，新成员能读到旧配置正文 | 删除时在同一事务内清除历史和已结束的申请，保留审计。[集群用例](../tests/cluster.py) |
+| 进程崩溃后用相同地址重启，旧租约到期前注册一直返回 409 | `MaintainAsync` 可指定等待上限，旧租约结束后再注册，不覆盖活跃实例。[SDK 说明](client.md) |
+
 ## 0.4 基线的修复记录
 
 [0.3 基线](https://github.com/smallpeanutbaby/Orbit/commit/e72c97ec941aeabe7db82f185d1fa1c43800626a) · [原始缺口](https://github.com/smallpeanutbaby/Orbit/blob/e72c97ec941aeabe7db82f185d1fa1c43800626a/docs/review.md) · [验证命令](testing.md)

@@ -185,7 +185,7 @@ curl -fsS -X POST "$base/configs/releases/$cleanup/approve" -H "$admin"
 | GET `/identity` | 入口的 `clusterId`、`nodeId`、`version`、`requireApproval`，不随请求头选择改变 |
 | GET `/overview` | 按 `namespaceId` 返回授权内实例与配置元数据、空间列表、身份和授权。只有管理员有节点及最近 100 条审计。配置正文须按键读取 |
 | GET `/clusters` | 返回含 `clusterId`、`onlineNodes`、`totalNodes` 的数组。认证管理员能列出同库有节点记录的集群 |
-| PUT、DELETE `/namespaces` | 管理员创建或更新描述，也可按 `namespaceId` 删除空空间，成功为 204。默认空间不能删除 |
+| PUT、DELETE `/namespaces` | 管理员创建或更新描述，也可按 `namespaceId` 删除空空间，成功为 204。删除会永久清除该空间的配额、配置历史和已结束的发布申请，保留审计。默认空间不能删除 |
 | GET `/audit` | 管理员按空间倒序查询审计。默认每页 50 条，`pageSize` 最大 200。下一页将上次的 `nextBefore` 传入 `before`，为 null 时结束 |
 | GET `/alerts` | 管理员读取本节点 `nodeId`、续约状态 `ready` 和当前告警 `items` |
 | DELETE `/nodes` | 管理员通过 `nodeId` 退役已离线节点。成功返回 204，仍在线时返回 409 |

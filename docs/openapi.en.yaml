@@ -453,7 +453,7 @@ paths:
       operationId: deleteNamespace
       tags: ["Namespaces"]
       summary: "Delete an empty namespace"
-      description: "Administrators only. The default namespace `public` cannot be deleted. Namespaces with live configurations, pending or active canary requests, or unexpired instances cannot be deleted either."
+      description: "Administrators only. The default namespace `public` cannot be deleted. Namespaces with live configurations, pending or active canary requests, or unexpired instances cannot be deleted either. Deletion permanently removes the quota, configuration history, and finished release requests, and keeps audit entries."
       parameters:
         - {$ref: '#/components/parameters/Console'}
         - name: namespaceId

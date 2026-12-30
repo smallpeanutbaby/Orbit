@@ -28,7 +28,7 @@ public interface IWriteSession : IReadSession
     /// <summary>保存显式命名空间或更新描述，即使没有业务数据也保留。</summary>
     Task PutSpace(Space space);
 
-    /// <summary>移除命名空间描述，调用方负责先核对当前数据是否为空。</summary>
+    /// <summary>移除命名空间及其配额、配置历史和已结束的申请，保留审计。调用方负责先核对当前数据是否为空。</summary>
     Task DropSpace(string ns);
 
     /// <summary>与业务变更一起记录审计，避免仅其中一项提交。</summary>
