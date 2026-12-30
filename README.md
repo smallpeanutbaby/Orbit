@@ -1,5 +1,6 @@
 <p align="center"><img src="src/Orbit/wwwroot/mark.svg" width="68" alt=""></p>
 <h1 align="center">Orbit</h1>
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 <p align="center"><strong>面向 .NET 应用的服务发现、动态配置与发布管理平台</strong></p>
 <p align="center">
   <a href="https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml"><img alt="构建与测试" src="https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml/badge.svg?branch=main"></a>
@@ -30,7 +31,7 @@ Orbit 把一个应用的负责人、服务实例、配置和发布记录放在�
 
 ![灰度审批中的配置差异和变更比例](docs/images/canary.png)
 
-[紧凑列表](docs/images/application-list.png) · [服务发现](docs/images/services.png) · [配置中心](docs/images/configs.png) · [订阅与监听](docs/images/subscriptions.png) · [移动端](docs/images/mobile.png)
+[紧凑列表](docs/images/application-list.png) · [服务发现](docs/images/services.png) · [配置中心](docs/images/configs.png) · [发布审批](docs/images/releases.png) · [订阅与监听](docs/images/subscriptions.png) · [写入共识](docs/images/consensus.png) · [移动端](docs/images/mobile.png)
 
 </details>
 
@@ -47,13 +48,17 @@ dotnet run --project src/Orbit -c Release --no-restore
 
 打开 [控制台](http://127.0.0.1:8848) 或检查 [服务就绪状态](http://127.0.0.1:8848/health)。默认使用本机 SQLite，初始空间为 `public`。截图使用独立的演示数据。
 
-在第二个终端进入仓库目录，运行托管注册示例。
+在第二个终端进入仓库目录，运行托管注册示例。SDK 会注册 `demo-orders` 并自动续约。示例只登记地址 `127.0.0.1:18080`，不会在该端口启动订单服务。
 
 ```bash
 dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 ```
 
-在控制台选择终端输出的 `demo-…` 空间，进入 **服务发现**。展开 `demo-orders`，打开自动刷新可看到心跳更新。按 Ctrl+C 结束示例，客户端会尝试注销实例。应用资料需要在 **应用中心** 单独创建。
+1. 在控制台顶部选择终端输出的 `demo-…` 命名空间。
+2. 进入 **服务发现**，展开 `demo-orders`，开启 **自动刷新** 查看心跳更新。
+3. 按 Ctrl+C 结束示例，客户端会尝试注销实例。
+
+服务注册与应用资料分开管理。要记录负责人、团队和上下游依赖，请在 **应用中心** 创建应用。
 
 > 默认本机请求具有管理权限。共享部署前请先[启用认证](docs/identity.md)、配置 TLS，并按需启用[配置正文加密](docs/releases.md)。
 

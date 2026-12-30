@@ -8,12 +8,12 @@ from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8")
+READMES = (ROOT / "README.md", ROOT / "README.en.md")
 
 
 class Documentation(unittest.TestCase):
     def test_local_links_and_fences(self):
-        docs = [ROOT / "README.md", ROOT / "CONTRIBUTING.md", *ROOT.glob("docs/**/*.md"), *ROOT.glob("deploy/**/*.md")]
+        docs = [*READMES, ROOT / "CONTRIBUTING.md", *ROOT.glob("docs/**/*.md"), *ROOT.glob("deploy/**/*.md")]
         for path in docs:
             source = path.read_text(encoding="utf-8")
             with self.subTest(document=path.name):
@@ -57,14 +57,27 @@ class Documentation(unittest.TestCase):
 
     def test_homepage_tracks_release(self):
         version = ElementTree.parse(ROOT / "Directory.Build.props").findtext(".//Version")
-        self.assertIn(version, README)
-        previews = re.findall(r'!\[[^\]]+\]\((docs/images/[^)]+\.png)\)', README)
-        self.assertGreaterEqual(len(previews), 1)
-        for name in previews:
-            image = (ROOT / name).read_bytes()
-            self.assertTrue(image.startswith(b"\x89PNG\r\n\x1a\n"))
-            self.assertGreater(int.from_bytes(image[16:20], "big"), 0)
-            self.assertGreater(int.from_bytes(image[20:24], "big"), 0)
+        for path in READMES:
+            with self.subTest(document=path.name):
+                source = path.read_text(encoding="utf-8")
+                self.assertIn(version, source)
+                previews = re.findall(r'!\[[^\]]+\]\((docs/images/[^)]+\.png)\)', source)
+                self.assertGreaterEqual(len(previews), 1)
+                for name in previews:
+                    image = (ROOT / name).read_bytes()
+                    self.assertTrue(image.startswith(b"\x89PNG\r\n\x1a\n"))
+                    self.assertGreater(int.from_bytes(image[16:20], "big"), 0)
+                    self.assertGreater(int.from_bytes(image[20:24], "big"), 0)
+
+    def test_readme_languages(self):
+        """中英文首页需能互相切换，并提供相同的启动和测试命令。"""
+        chinese, english = (path.read_text(encoding="utf-8") for path in READMES)
+        self.assertIn('<a href="README.en.md">', chinese)
+        self.assertIn('<a href="README.md">', english)
+        bash = re.compile(r"^```bash\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+        commands = bash.findall(chinese)
+        self.assertTrue(commands)
+        self.assertEqual(commands, bash.findall(english))
 
 
 if __name__ == "__main__":
