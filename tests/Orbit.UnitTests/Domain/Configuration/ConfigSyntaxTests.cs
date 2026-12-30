@@ -38,10 +38,23 @@ public sealed class ConfigSyntaxTests
         Assert.Equal($"YAML 格式错误，行 {line}。", error.Message);
     }
 
+    /// <summary>别名只能引用同一文档中前文的锚点。先引用后定义的写法会让部分解析库无限递归。</summary>
+    [Theory]
+    [InlineData("a: 1\nb: *password\n", 2)]
+    [InlineData("*password : 1\nx: &password\n  y: 2\n", 1)]
+    [InlineData("x: &password 1\n---\ny: *password\n", 3)]
+    public void YamlAliasesNeedAnEarlierAnchor(string content, int line)
+    {
+        var error = Assert.Throws<Fault>(() => new Change(Key, "yaml", content, 0).ShouldApply(null));
+        Assert.Equal(ErrorCode.ConfigContentInvalid, error.Code);
+        Assert.Equal($"YAML 引用了未定义的锚点，行 {line}。", error.Message);
+    }
+
     /// <summary>通过校验后写入原始字符串，避免解析器重排键、换行或转义。</summary>
     [Theory]
     [InlineData("json", "{ \"lang\": \"中文\" }\r\n")]
     [InlineData("yaml", "services:\n  - registry\n  - console\n")]
+    [InlineData("yaml", "base: &base { x: 1 }\nweb:\n  <<: *base\nname: &n web\n*n : 2\n")]
     [InlineData("xml", "<configuration enabled='true'/>")]
     [InlineData("properties", "# note\nkey=\\u4e00")]
     [InlineData("properties", "path=\\\\users\\\\alice")]
