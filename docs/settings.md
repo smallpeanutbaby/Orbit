@@ -48,7 +48,7 @@
 | `Orbit__Provider` | `SQLite` | 可用 `SQLite`、`PostgreSQL`、`MySQL`、`SqlServer`（别名 `mssql`）。忽略大小写和两端空白。PostgreSQL 也接受 `postgres`、`pgsql` |
 | `Orbit__Mode` | SQLite 为 `Standalone`，外部库为 `Cluster` | 四种库均支持 Cluster。Standalone 仅支持 SQLite。忽略大小写 |
 | `Orbit__DataDirectory` | `data` | SQLite 使用目录下的 `orbit.db`。Standalone 还持有 `server.lock` 的独占句柄 |
-| `Orbit__ConnectionString` | 未设置 | PostgreSQL、MySQL 和 SQL Server 必须提供非空连接字符串。SQLite 的文件位置由数据目录决定，不能另传非空连接字符串 |
+| `Orbit__ConnectionString` | 未设置 | PostgreSQL、MySQL 和 SQL Server 必须提供非空连接字符串。SQLite 的文件位置由数据目录决定，不能另传非空连接字符串。多节点部署须[限制连接池](operations.md#设置数据库连接池) |
 
 应用以内容根目录解析相对路径。数据目录、票据密钥目录与备份文件都必须在 `wwwroot` 之外。跨机器部署请选择 PostgreSQL、MySQL 或 SQL Server，SQLite 的 Cluster 模式适合同机多进程测试。Standalone 重启会清空临时实例，保留持久实例、配置和账号。
 

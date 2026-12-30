@@ -119,6 +119,18 @@ The sample rules cover scrape failures, renewal problems, persistent alerts, and
 
 Requests support W3C `traceparent`. Responses include `X-Trace-Id`. Set `Logging__LogLevel__Orbit.Http.RequestBoundary` to `Debug` to log trace IDs, route templates, status codes, and duration. For database child spans, subscribe your .NET tracing collector to the `Orbit` ActivitySource. Provide your own trace storage.
 
+## Set the database connection pool
+
+By default, the PostgreSQL and MySQL drivers let each Orbit node open up to 100 connections. PostgreSQL accepts only 100 in total by default, and MySQL accepts 151. With more nodes or a burst of requests, the database rejects new connections and requests return 503 with `storage_unavailable`. If heartbeats keep failing for longer than the instance expiry time, the instances are removed.
+
+Limit the connections of each node with `Maximum Pool Size` at the end of the connection string. Keep the total of all nodes below the database limit, and leave room for backups, monitoring, and manual sessions. For example, use 30 per node when three nodes share a PostgreSQL server with default settings.
+
+```text
+Host=db.example.internal;Port=5432;Database=orbit;Username=orbit;Password=...;Maximum Pool Size=30
+```
+
+When all connections are in use, further requests wait inside the node, so a smaller pool usually does not reduce throughput. In the [benchmark](performance.en.md#benchmark-with-thousands-of-instances), one node handled 5000 instances with only 20 connections. If `orbit_connection_seconds` keeps rising, raise the pool and the database limit together.
+
 ## Retire nodes and adjust leases
 
 Before retiring a node, remove it from the load balancer, drain requests, and shut it down gracefully. After an unexpected stop, wait for the node’s own `NodeTimeoutMs` to elapse. As an administrator, retire the offline member in **Cluster nodes** or run the following command. A 204 response means the record was removed. A 409 means the node is still online. Retirement preserves audit history and allows a future process with the same name to rejoin.
@@ -143,7 +155,7 @@ The command refuses to proceed while any node in the cluster remains online. Whe
 | Node exits during startup | Duplicate node name, runtime mode, column types, migration version, standby role | Locate the conflicting node or verify the schema version. Avoid dropping tables manually. Promote a standby using the documented procedure |
 | 401 or 403 | Account validity, target cluster, namespace, resource grants, request origin | Verify the signed-in identity and grant version. Service accounts use Bearer tokens |
 | 409 | `expectedRevision`, `expectedState`, approval or canary state, target cluster release policy | Read and compare the current state before resubmitting. Bulk imports without a revision can only create keys |
-| Readiness returns 503 | Primary database reads and writes, connection pool, node clock, session replacement | Stop routing traffic to the affected node. After recovery, check its identity and verify reads and writes |
+| Readiness returns 503 | Primary database reads and writes, [connection limit](#set-the-database-connection-pool), node clock, session replacement | Stop routing traffic to the affected node. After recovery, check its identity and verify reads and writes |
 | A healthy instance cannot be discovered | Namespace, group, zone, grants, enabled flag, weight | Compare results with and without `availableOnly`. A healthy instance with weight 0 cannot receive traffic |
 | A new deployment cannot read history | Missing old keys in the keyring, changed cluster ID | Restore the old keys and retry. Test rotation on an isolated copy using the [release guide](releases.en.md) first |
 

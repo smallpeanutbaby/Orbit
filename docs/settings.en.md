@@ -48,7 +48,7 @@ The [Dockerfile](../Dockerfile) sets the listener to `http://0.0.0.0:8848`, the 
 | `Orbit__Provider` | `SQLite` | Accepts `SQLite`, `PostgreSQL`, `MySQL`, or `SqlServer` (alias `mssql`). Ignores case and surrounding whitespace. PostgreSQL also accepts `postgres` and `pgsql` |
 | `Orbit__Mode` | `Standalone` for SQLite, `Cluster` for external databases | All four providers support Cluster. Only SQLite supports Standalone. Case-insensitive |
 | `Orbit__DataDirectory` | `data` | SQLite uses `orbit.db` in this directory. Standalone also holds an exclusive handle to `server.lock` |
-| `Orbit__ConnectionString` | Unset | PostgreSQL, MySQL, and SQL Server require a nonempty connection string. SQLite uses the data directory to locate its file and rejects nonempty connection strings |
+| `Orbit__ConnectionString` | Unset | PostgreSQL, MySQL, and SQL Server require a nonempty connection string. SQLite uses the data directory to locate its file and rejects nonempty connection strings. [Limit the connection pool](operations.en.md#set-the-database-connection-pool) when running several nodes |
 
 The application resolves relative paths from the content root. Keep the data directory, ticket key directory, and backup files outside `wwwroot`. For deployment across machines, choose PostgreSQL, MySQL, or SQL Server. SQLite Cluster mode supports testing multiple processes on one machine. Restarting Standalone clears ephemeral instances and preserves persistent instances, configurations, and accounts.
 

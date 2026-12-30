@@ -45,7 +45,7 @@ do
 done
 ```
 
-On first startup, PostgreSQL runs `init.sql` to create the application role and grant permission to create tables. Once the database is ready, `alpha-1` initializes the schema. The other two nodes start after `alpha-1` passes its health check.
+On first startup, PostgreSQL runs `init.sql` to create the application role and grant permission to create tables. Once the database is ready, `alpha-1` initializes the schema. The other two nodes start after `alpha-1` passes its health check. Each node uses up to 30 database connections. [Divide the connections again](../docs/operations.en.md#set-the-database-connection-pool) before adding nodes.
 
 Sign in as `admin` using `ORBIT_ADMIN_TOKEN` from `.env`. Publish a test configuration in the default namespace on port 8848. Open the consoles on ports 8849 and 8850. The configuration should appear on 8849 and remain absent on 8850. Delete the test configuration from either alpha node when finished.
 
@@ -69,7 +69,7 @@ On a MySQL 8.4 instance reachable from the container network, create an `orbit` 
 
 ```yaml
 Orbit__Provider: MySQL
-Orbit__ConnectionString: "Server=mysql.internal.example;Port=3306;Database=orbit;User ID=orbit;Password=${ORBIT_MYSQL_PASSWORD:?Set ORBIT_MYSQL_PASSWORD in .env};SSL Mode=VerifyFull"
+Orbit__ConnectionString: "Server=mysql.internal.example;Port=3306;Database=orbit;User ID=orbit;Password=${ORBIT_MYSQL_PASSWORD:?Set ORBIT_MYSQL_PASSWORD in .env};SSL Mode=VerifyFull;Maximum Pool Size=30"
 ```
 
 Replace the example hostname with an address that matches the server certificate. Ensure that the containers trust the issuer. Remove the `postgres` service and the corresponding `depends_on` entry on `alpha-1`. Restart once MySQL is ready. Changing the connection leaves existing PostgreSQL data in place. Migrate it separately if needed.

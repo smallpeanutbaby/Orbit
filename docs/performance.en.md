@@ -2,7 +2,7 @@
 
 [简体中文](performance.md) · **English**
 
-[Benchmark script](../tests/load.py) · [Testing guide](testing.en.md) · [Monitoring and operations](operations.en.md)
+[Small benchmark](../tests/load.py) · [Fleet benchmark](../tests/fleet_load.py) · [Testing guide](testing.en.md) · [Monitoring and operations](operations.en.md)
 
 ## Repeat the benchmark
 
@@ -49,6 +49,56 @@ The table below uses the difference between cumulative Prometheus histograms bef
 | `orbit_watch_seconds` | 100 | 912.87277 | 1000 | 5000 | 5000 |
 
 Connection timing covers the driver's `OpenAsync`, including any time waiting for the pool and opening the connection. Current instrumentation cannot isolate pool wait time. Database samples include server background tasks and repeated watch queries. These results describe only this local SQLite workload. They cannot predict PostgreSQL, MySQL, multi-node performance, or peak production capacity.
+
+## Benchmark with thousands of instances
+
+In [`tests/fleet_load.py`](../tests/fleet_load.py), every simulated instance uses its own connection and sends a heartbeat every 5 seconds. Every subscriber watches one service over SSE. The script measures registration, subscription setup, steady operation, a rolling deployment, and the maximum heartbeat rate. The rolling deployment replaces a share of the instances within 15 seconds and records how long each subscriber takes to see the new ones. The script starts only local processes and requires Linux.
+
+```sh
+python3 -B tests/fleet_load.py --instances 1000 --services 100 --subscribers 1000
+```
+
+It uses a temporary SQLite database by default. For an external database, set `ORBIT_TEST_PROVIDER` and `ORBIT_TEST_CONNECTION_STRING`, and point them only to a dedicated empty database. `--nodes 2` starts two nodes. `--crash 10` stops heartbeats for a tenth of the instances and checks the cleanup.
+
+### Results on 2026-12-30
+
+The test ran Orbit 0.5.1 with Python 3.13, PostgreSQL 16, and MySQL 8.0. The load generator, one Orbit node, and the database shared one 4-core Linux machine, so separate machines should do better. The PostgreSQL connection pool was limited to 40. Apart from the single large service, every service had 10 instances and the rolling deployment replaced 10% of them. Latencies are in milliseconds and list p50, p95, and p99.
+
+| Database | Instances / services / subscribers | Registrations per second | Steady heartbeat | Rolling deployment notification | Maximum heartbeats per second | Peak memory |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PostgreSQL | 1000 / 100 / 1000 | 205 | 5 / 7 / 11 | 61 / 73 / 80 | 2598 | 277 MiB |
+| PostgreSQL | 5000 / 500 / 5000 | 257 | 4 / 15 / 64 | 73 / 141 / 232 | 2607 | 616 MiB |
+| PostgreSQL | 10000 / 1000 / 9000 | 232 | 75 / 2039 / 2251 | 1411 / 2767 / 3148 | 1762 | 1011 MiB |
+| MySQL | 1000 / 100 / 1000 | 216 | 4 / 6 / 8 | 61 / 71 / 83 | 2006 | 270 MiB |
+| MySQL | 5000 / 500 / 5000 | 194 | 9 / 50 / 159 | 157 / 349 / 506 | 1768 | 635 MiB |
+| SQLite | 1000 / 100 / 1000 | 277 | 2 / 189 / 453 | 57 / 207 / 211 | 2328 | 249 MiB |
+| PostgreSQL, 2% replaced | 1000 / 1 / 1000 | 234 | 4 / 6 / 9 | 3452 / 6566 / 7586 | 2975 | 1270 MiB |
+
+No run dropped a subscription, missed a change, or marked a running instance as unhealthy. The MySQL run with 5000 instances had 4 heartbeats that returned 503, for the reason given below. The other runs had no failed requests. In a separate run, 10% of 1000 instances stopped sending heartbeats. After 34 seconds, discovery had removed only those instances.
+
+- **Scale.** This machine still had headroom at 5000 instances. At 10000 the processor was almost fully used and the heartbeat p95 was about 2 seconds. That is well below the 15-second unhealthy threshold, and no instance was misjudged.
+- **Two nodes.** With 5000 instances spread over two nodes, rolling deployment notifications took 81 / 222 / 321 milliseconds. Both nodes shared the same machine, so this run shows only that several nodes work, not how well they scale.
+
+### Known limits
+
+- **One large service.** Every change to an instance sends the complete list to each subscriber of that service, so the volume grows with instances times subscribers. The last row of the table replaced only 20 instances but sent 2.7 GiB, and the heartbeat p99 reached 4.6 seconds meanwhile. With 300 instances and 300 subscribers, notifications took 195 / 355 / 418 milliseconds.
+- **Concurrent SQLite writes.** When the write lock is busy, the driver waits and retries, so a few heartbeats take hundreds of milliseconds. The maximum heartbeat rate varied widely between runs, from 428 to 2328 per second. Use an external database for larger fleets.
+- **MySQL deadlocks.** Removing expired instances and a heartbeat at the same moment occasionally take locks in opposite order. MySQL rolls one of them back, and the heartbeat returns 503. The SDK recovers with its next heartbeat, and the lease is not affected.
+- **Connections.** Each node's connection pool allows up to 100 connections by default, while PostgreSQL allows only 100 in total. When connections run out, requests return 503, and instances expire if that lasts too long. [Limit the pool](operations.en.md#set-the-database-connection-pool) when you run several nodes.
+
+### Index use for fixed-length keys
+
+PostgreSQL previously looked up instances, configurations, tokens, and subscription leases without the primary key index. It scanned the whole table instead, which became slower as data grew. When a `CHAR(64)` column is compared with a text parameter, PostgreSQL converts the column first. Orbit now converts the parameter. The table compares results on the same machine before and after the fix, with the default connection pool and 300 connections allowed in PostgreSQL.
+
+| Case | Before | After |
+| --- | ---: | ---: |
+| 5000 instances, steady heartbeat | 34 / 735 / 856 | 4 / 10 / 56 |
+| 5000 instances, rolling deployment notification | 3220 / 4238 / 4515 | 82 / 128 / 180 |
+| 5000 instances, maximum heartbeats per second | 1022 | 2497 |
+| 20,000 historical revisions, p50 to read one configuration | 3.46 | 2.44 |
+| 20,000 historical revisions, p50 to publish one configuration | 17.80 | 10.50 |
+
+MySQL uses these indexes and is not affected. SQL Server was not benchmarked.
 
 ## Legacy SQLite migration sample
 

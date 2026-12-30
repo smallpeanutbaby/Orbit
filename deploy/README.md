@@ -45,7 +45,7 @@ do
 done
 ```
 
-首次启动时，PostgreSQL 通过 `init.sql` 创建应用角色并授予建表权限。数据库就绪后，`alpha-1` 先初始化表结构，通过健康检查后其余两个节点再启动。
+首次启动时，PostgreSQL 通过 `init.sql` 创建应用角色并授予建表权限。数据库就绪后，`alpha-1` 先初始化表结构，通过健康检查后其余两个节点再启动。每个节点最多使用 30 个数据库连接，增加节点前请[重新分配连接数](../docs/operations.md#设置数据库连接池)。
 
 用账号 `admin` 和 `.env` 中的 `ORBIT_ADMIN_TOKEN` 登录。在 8848 的默认命名空间发布一条测试配置，再打开 8849 和 8850。8849 应能读到这条配置，8850 应保持独立。验证后可在任一 alpha 节点删除测试配置。
 
@@ -69,7 +69,7 @@ docker compose run --rm --no-deps --entrypoint id alpha-1 -u
 
 ```yaml
 Orbit__Provider: MySQL
-Orbit__ConnectionString: "Server=mysql.internal.example;Port=3306;Database=orbit;User ID=orbit;Password=${ORBIT_MYSQL_PASSWORD:?Set ORBIT_MYSQL_PASSWORD in .env};SSL Mode=VerifyFull"
+Orbit__ConnectionString: "Server=mysql.internal.example;Port=3306;Database=orbit;User ID=orbit;Password=${ORBIT_MYSQL_PASSWORD:?Set ORBIT_MYSQL_PASSWORD in .env};SSL Mode=VerifyFull;Maximum Pool Size=30"
 ```
 
 将示例主机名换成与服务器证书匹配的实际地址，确保容器信任其签发机构。移除 `postgres` 服务和 `alpha-1` 对它的 `depends_on`，确认 MySQL 已就绪后重新启动。此操作只切换连接，不迁移 PostgreSQL 中的已有数据。
