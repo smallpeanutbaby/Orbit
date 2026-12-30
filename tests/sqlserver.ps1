@@ -21,12 +21,27 @@ function Invoke-OrbitSuite([string] $Name) {
     if ($LASTEXITCODE -ne 0) { throw "tests/$Name.py failed with exit code $LASTEXITCODE" }
 }
 
+# 清理步骤相互独立。命令无法启动或返回非零时都记录原因，继续释放其余资源。
+function Invoke-OrbitCleanupStep([string] $Name, [scriptblock] $Command, [int] $Attempts = 1) {
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        try {
+            & $Command
+            if ($LASTEXITCODE -eq 0) { return }
+            throw "exit code $LASTEXITCODE"
+        } catch {
+            if ($attempt -lt $Attempts) { Start-Sleep -Seconds 1 }
+            else { $cleanupErrors.Add("${Name}: $_") }
+        }
+    }
+}
+
 $localdb = Resolve-OrbitSqlTool 'SqlLocalDB.exe' '*\Tools\Binn'
 $sqlcmd = Resolve-OrbitSqlTool 'SQLCMD.EXE' 'Client SDK\ODBC\*\Tools\Binn'
 $dsn = "Server=$server;Database=$instance;Integrated Security=true;Encrypt=true;TrustServerCertificate=true"
 $previous = @{}
 $created = $false
 $databaseCreated = $false
+$verified = $false
 try {
     # 移除已有的外部测试数据库设置，避免本地重跑时误写其他实例。
     foreach ($key in @('ORBIT_TEST_PROVIDER', 'ORBIT_TEST_CONNECTION_STRING', 'ORBIT_TEST_FRESH_POSTGRES',
@@ -54,25 +69,26 @@ try {
     foreach ($suite in @('cluster', 'identity', 'releases', 'operations', 'quota', 'applications', 'streams')) {
         Invoke-OrbitSuite $suite
     }
+    $verified = $true
 } finally {
     foreach ($key in $previous.Keys) {
         [Environment]::SetEnvironmentVariable($key, $previous[$key])
     }
-    # 只清理本次成功创建的随机数据库和实例，避免遗留 mdf 文件影响同机下次测试。
-    try {
-        if ($databaseCreated) {
-            for ($attempt = 1; $attempt -le 3; $attempt++) {
-                & $sqlcmd -S $server -E -C -b -l 30 -d master -Q "DROP DATABASE IF EXISTS [$instance]"
-                if ($LASTEXITCODE -eq 0) { break }
-                if ($attempt -lt 3) { Start-Sleep -Seconds 1 }
-                else { Write-Warning "Cannot remove LocalDB test database $instance" }
-            }
-        }
-    } finally {
-        if ($created) {
-            & $localdb stop $instance -i
-            & $localdb delete $instance
-            if ($LASTEXITCODE -ne 0) { throw "Unable to remove temporary instance $instance" }
-        }
+    $cleanupErrors = [System.Collections.Generic.List[string]]::new()
+    if ($databaseCreated) {
+        # Windows 刚终止服务进程时，连接可能尚未释放。只重试本次创建的随机数据库。
+        Invoke-OrbitCleanupStep 'DROP DATABASE' {
+            & $sqlcmd -S $server -E -C -b -l 30 -d master -Q "DROP DATABASE IF EXISTS [$instance]"
+        } -Attempts 3
+    }
+    if ($created) {
+        Invoke-OrbitCleanupStep 'LocalDB stop' { & $localdb stop $instance -i }
+        Invoke-OrbitCleanupStep 'LocalDB delete' { & $localdb delete $instance }
+    }
+    if ($cleanupErrors.Count) {
+        # 套件失败时保留原始异常及调用栈。若套件通过，清理失败也必须让 CI 报错。
+        $message = "LocalDB cleanup failed for $instance. " + ($cleanupErrors -join ', ')
+        if ($verified) { throw $message }
+        Write-Warning $message -WarningAction Continue
     }
 }

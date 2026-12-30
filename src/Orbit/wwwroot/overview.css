@@ -1,0 +1,108 @@
+/* 每个区块都取自同一轮快照。色条、图例和圆环共用可用、暂停、不健康三种状态色。 */
+.overview-board{
+  --on:#10ae91;--pause:#eea733;--down:#ef655f;--soft:#eff2f8;
+  display:grid;grid-template-columns:minmax(0,1.83fr) minmax(320px,1fr);gap:var(--gap);
+}
+.overview-column{display:grid;min-width:0;align-content:start;gap:var(--gap)}
+.overview-board .panel{border-radius:14px;background:#fff}
+.overview-board .panel-title{padding:19px 22px 0;gap:8px}
+.overview-board .panel-title .muted{font-size:12px}
+.overview-board .more{font-weight:550}
+.overview-board .ready{--ink-state:var(--on)}
+.overview-board .paused{--ink-state:var(--pause)}
+.overview-board .failed{--ink-state:var(--down)}
+.overview-board .small-empty{min-height:185px}
+.overview-board .node-list{margin-top:14px}
+.overview-board .node-list .row{padding-inline:22px;border-color:var(--soft)}
+.overview-board .node-list .titles{background:#f8f9fd;border-bottom:1px solid var(--soft);font-size:12px}
+.overview-board .node-list time{font-size:12px}
+
+/* 表格保留横纵表头。色条是实际可点击的按钮，空的服务与区域交叉项不显示假按钮。 */
+.service-matrix{padding-top:14px}
+.matrix-scroll{overflow:auto}
+.service-matrix table{width:100%;table-layout:fixed;border-collapse:collapse;text-align:center;font-size:13px}
+.service-matrix th{font-weight:500}
+.service-matrix th span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.service-matrix tr>:first-child{padding-left:22px;width:30%;text-align:left}
+.service-matrix tr>:last-child{padding-right:22px;width:19%;text-align:right}
+.service-matrix thead th{background:#f8f9fc;color:#596880;font-size:12px;height:56px;border-block:1px solid var(--soft)}
+.service-matrix thead small{display:block;margin-top:1px;font-size:11px;color:#75839c;font-weight:400}
+.service-matrix tbody th{font-weight:550}
+.service-matrix tbody th small{display:block;font-size:11px;overflow-wrap:anywhere;font-weight:400}
+.service-matrix th .ratio-label{display:inline}
+.service-matrix tbody tr+tr{border-top:1px solid var(--soft)}
+.service-matrix tbody tr:hover{background:#fafbff}
+.service-matrix td,.service-matrix th{padding:3px 5px;height:41px}
+.zone-cell{display:flex;width:100%;border:0;border-radius:7px;padding:10px 0;background:transparent}
+.zone-cell:hover,.zone-cell:focus-visible{background:#edf1fe}
+.zone-cell svg{display:block;stroke:none;width:64%;max-width:65px;height:10px;border-radius:4px}
+.zone-cell rect{fill:var(--ink-state)}
+.zone-none{color:#b8c3d6}
+.service-ratio{font-variant-numeric:tabular-nums;color:#7b899e}
+.service-ratio strong{font-weight:600;color:var(--ink)}
+.service-ratio.paused strong{color:#9a6400}
+.service-ratio.failed strong{color:#c6393c}
+.matrix-foot{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;padding:10px 22px;font-size:12px;
+  justify-content:flex-end;border-top:1px solid var(--soft);color:var(--muted)}
+.matrix-foot:empty{display:none}
+.matrix-foot>div{display:flex;align-items:center;gap:8px}
+.matrix-foot button{padding:0;width:24px;height:24px;font-size:18px}
+
+/* 圆环只表达可用率，图例明确区分停用与检查失败。数量为零时用中性灰色空环。 */
+.readiness{display:grid;grid-template-columns:minmax(105px,.86fr) 1fr;
+  align-items:center;gap:6%;padding:15px 22px 20px}
+.readiness-dial{position:relative;max-width:156px;justify-self:center;width:100%}
+.readiness-dial svg{display:block;width:100%;height:auto;stroke:none}
+.readiness-dial circle[class]{stroke:var(--ink-state)}
+.readiness-dial>div{position:absolute;inset:0;display:grid;align-content:center;text-align:center;gap:2px}
+.readiness-dial strong{font-weight:650;font-size:clamp(18px,1.83vw,27px);letter-spacing:-.6px;line-height:1.3}
+.readiness-dial .muted{font-size:12px}
+.readiness-legend{display:grid;gap:14px}
+.readiness-legend div{display:flex;align-items:center;gap:9px;font-size:13px;color:#576780}
+.readiness-legend i{flex:none;width:9px;height:9px;border-radius:3px;background:var(--ink-state)}
+.readiness-legend strong{margin-left:auto;color:var(--ink);font-size:15px;font-weight:600}
+
+/* 操作流在首页只保留单行目标，原值与完整时间可在审计页查询。 */
+.overview-board .timeline.compact{padding:18px 22px 0}
+.overview-board .event-icon{background:#eff1ff;color:#5046e5}
+.overview-board .event-icon.network{background:#e4f6f2;color:#00856f}
+.overview-board .event-icon.config{background:#e8f2ff;color:#3275d7}
+.overview-board .event-body{display:grid;grid-template-columns:minmax(0,1fr) auto;
+  gap:2px 8px;font-size:13px;padding:0 0 20px}
+.overview-board .event-header{grid-column:1/-1;gap:6px}
+.overview-board .event-header time{white-space:nowrap}
+.overview-board .actor{max-width:130px}
+.overview-board .actor::before{content:""}
+.overview-board .event-target,.overview-board .actor{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.overview-board .event-target{color:var(--muted)}
+@media(max-width:1160px){
+  .overview-board{grid-template-columns:minmax(0,1.6fr) minmax(290px,1fr)}
+  .overview-board .panel-title,.overview-board .node-list .row,.overview-board .timeline.compact,.readiness{padding-inline:16px}
+  .service-matrix tr>:first-child{padding-left:16px}
+  .service-matrix tr>:last-child{padding-right:16px}
+  .readiness-legend div{gap:6px;font-size:12px}
+  .readiness{gap:4%}
+}
+@media(max-width:840px){
+  .overview-board{grid-template-columns:minmax(0,1fr)}
+  .overview-column{display:contents}
+  .overview-column:last-child>.panel:first-child{order:-1}
+  .readiness{padding:10px 22px 16px;grid-template-columns:1fr 1.4fr;gap:7%}
+  .readiness-dial{max-width:124px}
+  .readiness-dial strong{font-size:20px}
+  .readiness-legend div{font-size:13px}
+}
+@media(max-width:580px){
+  .overview-board .panel-title{padding-top:15px}
+  .readiness{padding-inline:16px;gap:5%;grid-template-columns:1fr 1.23fr}
+  .service-matrix table{font-size:12px}
+  .service-matrix td,.service-matrix th{padding-inline:3px}
+  .service-matrix tr>:first-child{width:33%;padding-left:10px}
+  .service-matrix tr>:last-child{width:16%;padding-right:10px}
+  .service-matrix thead th{font-size:10px;line-height:1.4}
+  .service-matrix thead small{font-size:10px}
+  .service-matrix th .ratio-label{display:none}
+  .service-matrix tbody th span{white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+  .zone-cell svg{width:76%;height:9px}
+  .matrix-foot{padding-inline:12px}
+}

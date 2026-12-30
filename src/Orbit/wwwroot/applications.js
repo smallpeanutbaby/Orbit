@@ -29,32 +29,81 @@ function appLink(app, css, ...children) {
   return a;
 }
 
+// 只按完整的编码片段选择图标，避免把 display 当作 pay。未命中时仍使用通用包图标。
+// 图形与颜色仅帮助辨认应用，不代表运行状态、授权或服务类型。
+const badgeFamilies = [
+  ['cart-icon',0,['order','orders','cart','checkout']],
+  ['wallet-icon',1,['wallet','payment','payments','pay','billing']],
+  ['users-icon',2,['user','users','account','customer','member','identity']],
+  ['bell-icon',4,['message','messaging','notify','notification','notifications']],
+  ['store-icon',3,['store','shop','storefront','mall']],
+  ['briefcase-icon',5,['office','merchant','business','admin']],
+  ['search-icon',2,['search','indexer']],
+  ['layers',1,['catalog','product','products']],
+  ['box-icon',4,['inventory','warehouse','stock']],
+  ['network',0,['gateway','proxy','router']]
+];
+
+function badgeStyle(code) {
+  const words = code.split(/[-_.]/);
+  const family = badgeFamilies.find(([, ,keys]) => keys.some(key => words.includes(key)));
+  if (family) return {symbol:family[0],tint:family[1]};
+  const tint = [...code].reduce((n,c) => n + c.charCodeAt(0),0) % 6;
+  return {symbol:'apps',tint};
+}
+
 function appBadge(app) {
-  // 颜色只区分应用，不代表运行状态。相同编码在卡片与拓扑中使用同一颜色。
-  const tint = [...app.code].reduce((n,c) => n + c.charCodeAt(0),0) % 5;
-  return el('i','app-badge tint-' + tint,icon('apps'));
+  const {symbol,tint} = badgeStyle(app.code);
+  return el('i','app-badge tint-' + tint,icon(symbol));
 }
 
 function appCard(app) {
   const info = el('div','app-identity',el('strong','',app.name),el('span','mono',app.code));
-  const stats = el('div','app-stats',
-    el('span','',icon('network'),app.services.length + ' 个服务'),
-    el('span','',icon('config'),app.configs.length + ' 条配置'),
-    el('span','',icon('arrow'),app.dependsOn.length + ' 个依赖'));
+  const stat = (symbol,label,items) => el('span','',icon(symbol),label,el('b','',String(items.length)));
+  const stats = el('div','app-stats',stat('network','服务',app.services),
+    stat('config','配置',app.configs),stat('arrow','依赖',app.dependsOn));
+  const owner = el('span','app-owner',icon('users-icon'),[app.team,app.owner].filter(Boolean).join(' · '));
   return appLink(app,'panel app-card',el('div','app-heading',appBadge(app),info,icon('chevron')),
-    el('div','between',hint([app.team,app.owner].filter(Boolean).join(' · ')),el('span','tag',app.version || '未标版本')),
-    stats);
+    el('div','between',owner,el('span','tag',app.version || '未标版本')),stats);
+}
+
+// 两种密度共用同一组应用链接，切换时保留搜索、筛选与键盘焦点，无需重新取数。
+function layoutControl(grid) {
+  const control = el('div','catalog-layout');
+  control.setAttribute('role','group');
+  control.setAttribute('aria-label','应用视图');
+  function select(list) {
+    grid.classList.toggle('as-list',list);
+    cards.setAttribute('aria-pressed',String(!list));
+    rows.setAttribute('aria-pressed',String(list));
+  }
+  function option(name,label,symbol) {
+    const item = button('',() => {
+      select(name === 'list');
+      viewPreference('catalog',name);
+    },'');
+    item.title = label;
+    item.setAttribute('aria-label',label);
+    item.append(icon(symbol));
+    return item;
+  }
+  const cards = option('cards','卡片视图','grid');
+  const rows = option('list','列表视图','rows-icon');
+  control.append(cards,rows);
+  select(viewPreference('catalog') === 'list');
+  return control;
 }
 
 function appCatalog(items) {
   const input = el('input');
-  Object.assign(input,{type:'search',value:applicationSearch,placeholder:'搜索名称、编码、负责人、服务或配置键'});
+  Object.assign(input,{type:'search',value:applicationSearch,placeholder:'搜索应用、负责人、服务或配置键'});
   input.setAttribute('aria-label',input.placeholder);
   const teams = el('select');
   teams.setAttribute('aria-label','按团队筛选');
   fillFilter(teams,'所有团队',items.map(app => app.team).filter(Boolean));
   if ([...teams.options].some(option => option.value === applicationTeam)) teams.value = applicationTeam;
   const total = el('span','muted');
+  total.setAttribute('aria-live','polite');
   const grid = el('div','app-catalog');
   function filter() {
     applicationSearch = input.value;
@@ -69,7 +118,7 @@ function appCatalog(items) {
   input.oninput = teams.onchange = filter;
   filter();
   return el('div','app-browser',el('div','filters panel',el('div','search',icon('search-icon'),input),teams,
-    button('重置',() => { input.value = teams.value = ''; filter(); }),total),grid);
+    button('重置',() => { input.value = teams.value = ''; filter(); }),total,layoutControl(grid)),grid);
 }
 
 // 左右列使用相同的行高并垂直居中。坐标按行数归一，容器改变宽度时无需重新测量 DOM。
@@ -104,7 +153,7 @@ function applicationFlow(app, {upstream,downstream}) {
     el('div','flow-map',side(upstream,'暂无上游',true),
       el('div','flow-point current',...point(app)),
       side(downstream,'暂无依赖',false)));
-  return panel('依赖拓扑',hint('箭头从调用方指向被依赖方 · 按应用声明绘制'),el('div','flow-scroll',graph));
+  return panel('依赖拓扑',hint('按应用声明绘制 · 箭头指向被依赖方'),el('div','flow-scroll',graph));
 }
 
 // 关联允许先于实际部署。未找到服务或配置时仍显示声明，避免空部署被误解为关联丢失。
@@ -197,4 +246,4 @@ async function renderApplications(board) {
 }
 
 if (typeof module !== 'undefined' && module.exports)
-  module.exports = {applicationNeighbors,matchingApplications};
+  module.exports = {applicationNeighbors,matchingApplications,badgeStyle};

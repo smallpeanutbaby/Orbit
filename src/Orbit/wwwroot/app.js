@@ -58,17 +58,17 @@ const address = host => (host.ip.includes(':') ? '[' + host.ip + ']' : host.ip) 
 const cluster = byId('cluster'), zone = byId('zone'), healthFilter = byId('health-filter');
 // 页面键与导航链接的哈希片段保持一致，同时提供页面标题和说明。
 const pages = {
-  overview: ['运行概览', '查看当前命名空间的资源与健康状态'],
-  applications: ['应用中心', '按应用查看服务、配置、负责人和上下游依赖'],
-  subscriptions: ['订阅与监听', '查看当前命名空间中仍在订阅服务或监听配置的客户端'],
-  services: ['服务发现', '按服务分组管理实例，展开服务可查看端点与健康状态'],
-  configs: ['配置中心', '管理当前命名空间的配置，查看版本差异或恢复历史内容'],
-  nodes: ['集群节点', '选择服务端集群，查看节点状态与最近心跳'],
+  overview: ['运行概览', '当前命名空间的资源、健康状态与变更记录'],
+  applications: ['应用中心', '管理应用归属、关联资源与上下游依赖'],
+  subscriptions: ['订阅与监听', '服务订阅与配置监听的活跃客户端'],
+  services: ['服务发现', '按分组、可用区与健康状态筛选实例'],
+  configs: ['配置中心', '管理配置、对比版本与回滚变更'],
+  nodes: ['集群节点', '节点状态、心跳与写入共识'],
   namespaces: ['命名空间', '按环境或项目隔离当前集群内的服务与配置'],
   accounts: ['账号与授权', '管理当前集群的人员、服务账号和资源权限'],
   releases: ['发布审批', '核对申请内容与当前版本，审批灰度或全量变更'],
   archive: ['配置回收站', '按保留的历史版本找回已删除配置'],
-  events: ['操作审计', '按时间倒序查看当前命名空间的操作记录']
+  events: ['操作审计', '当前命名空间的操作记录']
 };
 // 前端权限只决定可见操作，服务端仍会独立校验每次请求。
 const isAdmin = () => data?.role === 'admin';
@@ -245,6 +245,7 @@ function markSynced() {
 function applyProfile() {
   const roles = {admin:'管理员', writer:'读写成员', reader:'只读成员'};
   byId('user').textContent = data.authEnabled ? data.username : '本地会话';
+  byId('avatar').title = byId('user').textContent;
   byId('role').textContent = data.authEnabled ? (roles[data.role] || data.role) : '未启用认证';
   byId('avatar').textContent = data.authEnabled ? Array.from(data.username || 'O')[0].toUpperCase() : 'O';
   byId('logout').hidden = !data.authEnabled;
@@ -276,6 +277,35 @@ function switchNamespace(name) {
   resetData();
   return refresh(true);
 }
+// 仅持久化两个视图偏好，不记录身份或资源名称。隐私模式禁用存储时保持当前页可用。
+function viewPreference(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem('orbit.ui.' + key);
+    localStorage.setItem('orbit.ui.' + key, value);
+  } catch { return null; }
+}
+
+// 桌面窄栏与移动端抽屉互不影响。导航保留可访问名称，鼠标停留时显示对应标题。
+function setupRail() {
+  const toggle = byId('rail-toggle');
+  for (const item of document.querySelectorAll('nav a')) {
+    item.title = item.textContent.trim();
+    item.setAttribute('aria-label', item.title);
+  }
+  function setCompact(compact) {
+    document.documentElement.classList.toggle('compact-rail',compact);
+    toggle.title = compact ? '展开侧栏' : '收起侧栏';
+    toggle.setAttribute('aria-label',toggle.title);
+    toggle.setAttribute('aria-expanded',String(!compact));
+  }
+  setCompact(viewPreference('rail') === 'compact');
+  toggle.onclick = () => {
+    const compact = toggle.getAttribute('aria-expanded') === 'true';
+    setCompact(compact);
+    viewPreference('rail',compact ? 'compact' : 'full');
+  };
+}
+
 // 同步窄屏侧栏、遮罩和辅助技术使用的展开状态。
 function toggleMenu(open) {
   byId('sidebar').classList.toggle('open', open);
@@ -336,6 +366,7 @@ byId('quota').onclick = () => quotaDialog();
 byId('export-config').onclick = () => exportDialog();
 byId('import-config').onclick = () => importDialog();
 byId('add-ns').onclick = () => namespaceDialog();
+setupRail();
 byId('menu').onclick = () => toggleMenu(true);
 byId('close-menu').onclick = byId('shade').onclick = () => toggleMenu(false);
 byId('refresh-list').onclick = () => refresh(true);

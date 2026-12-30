@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 238" fill="none">
+  <!-- 侧栏底部的轨道呼应品牌图形，明度低于前景文字。 -->
+  <g transform="rotate(-32 120 134)" stroke="#97afff">
+    <ellipse cx="100" cy="134" rx="206" ry="44" stroke-opacity=".13"/>
+    <ellipse cx="100" cy="134" rx="216" ry="61" stroke-opacity=".08"/>
+    <ellipse cx="100" cy="134" rx="237" ry="81" stroke-opacity=".05"/>
+    <circle cx="156" cy="92" r="3.5" fill="#8caeff" fill-opacity=".55" stroke-opacity=".26"/>
+    <circle cx="156" cy="92" r="8" stroke-opacity=".11"/>
+    <circle cx="39" cy="192" r="2.5" fill="#7c98ff" fill-opacity=".38" stroke="none"/>
+  </g>
+</svg>

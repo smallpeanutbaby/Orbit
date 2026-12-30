@@ -124,3 +124,14 @@ test('配置容量允许解除上限，拒绝低于用量、空输入或超过�
   assert.deepEqual(calls[0].query,{namespaceId:'prod'});
   assert.deepEqual(calls[1].body,{namespaceId:'prod',maxKeys:0,maxBytes:5000});
 });
+
+test('应用图标只匹配完整的编码片段，未知类型使用稳定的通用图标', () => {
+  const {badgeStyle} = require('../src/Orbit/wwwroot/applications.js');
+  for (const code of ['trade-pay','pay.web','edge_pay_v2']) {
+    assert.deepEqual(badgeStyle(code),badgeStyle('payment'));
+  }
+  assert.equal(badgeStyle('display').symbol,'apps');
+  const code = 'custom-service-2';
+  assert.deepEqual(badgeStyle(code),badgeStyle(code));
+  assert.ok(badgeStyle(code).tint >= 0 && badgeStyle(code).tint < 6);
+});

@@ -1,7 +1,4 @@
 /* 应用中心共用控制台的栏宽、面板及状态色。宽度不足时先收缩非操作列。 */
-nav{gap:3px}
-nav a{padding-block:10px}
-nav>span{margin-top:20px}
 .row.services{grid-template-columns:1.8fr 1.35fr 1.1fr .68fr .85fr 143px}
 .row.configs{grid-template-columns:1.55fr 1.1fr .6fr .54fr 1.35fr 242px}
 .row .actions{flex-wrap:wrap;gap:5px 10px}
@@ -11,32 +8,55 @@ nav>span{margin-top:20px}
 .app-browser .filters>.muted{margin-left:auto}
 .app-catalog{grid-template-columns:repeat(auto-fill,minmax(min(315px,100%),1fr))}
 .app-catalog>.panel:only-child:not(a){grid-column:1/-1}
-.app-card{padding:20px;display:grid;gap:16px;overflow-wrap:anywhere}
-.app-card:hover,.flow-point:is(a):hover{border-color:#afaafb;box-shadow:0 4px 10px #1020500a}
-.app-heading,.app-stats,.app-stats span,.app-details,.app-badge,.flow-point,.app-tabs,.voter-list{
-  display:flex;align-items:center;gap:12px}
+/* 卡片、列表、详情页和拓扑图使用相同图标和主题色。 */
+.catalog-layout{display:flex;gap:2px;background:#f1f4fa;padding:3px;border-radius:9px}
+.catalog-layout button{padding:7px 10px;color:var(--muted);background:transparent;border:0;border-radius:7px}
+.catalog-layout button:hover{color:var(--accent)}
+.catalog-layout button[aria-pressed=true]{background:white;color:var(--accent);box-shadow:0 1px 4px #1828491f}
+.app-card{padding:21px 22px 17px;display:grid;align-content:space-between;gap:17px;overflow-wrap:anywhere;
+  transition:box-shadow .18s,border-color .18s}
+.app-card:hover,a.flow-point:hover{border-color:#aba9f6;box-shadow:0 5px 15px #20287012}
+.app-heading,.app-stats,.app-stats span,.app-owner,.app-details,.app-badge,.flow-point,.app-tabs,.voter-list{
+  display:flex;align-items:center;gap:13px}
 .app-heading{min-width:0}
 .app-heading>svg{margin-left:auto;color:#8d9bb3;width:16px}
-.app-badge{flex:none;width:42px;height:42px;justify-content:center;border-radius:12px;background:#efefff;color:#514ee2}
-.app-badge svg{width:23px;height:23px}
-.tint-1{color:#007c70;background:#dff7f2}
-.tint-2{color:#2275c6;background:#e6f2ff}
-.tint-3{color:#9944c3;background:#f6eafa}
-.tint-4{color:#ad5a17;background:#fff0df}
+.app-card:hover .app-heading>svg,.app-card:hover .app-identity strong{color:var(--accent)}
+.app-badge{--from:#8079ff;--to:#5247d9;flex:none;width:46px;height:46px;justify-content:center;
+  border-radius:14px;color:white;background:linear-gradient(140deg,var(--from),var(--to));
+  box-shadow:inset 0 1px #ffffff42,inset 0 -1px #22245818,0 3px 6px color-mix(in srgb,var(--to) 18%,transparent)}
+.app-badge svg{width:24px;height:24px}
+.tint-1{--from:#20baab;--to:#018477}
+.tint-2{--from:#5fa4fe;--to:#2869d0}
+.tint-3{--from:#ba80f6;--to:#8c47ce}
+.tint-4{--from:#f6b04d;--to:#e1781d}
+.tint-5{--from:#f47e9d;--to:#d34974}
 .app-identity{display:grid;gap:3px;min-width:0;line-height:1.4;overflow-wrap:anywhere}
 .app-identity strong{font-size:16px}
 .app-identity .mono{color:var(--muted)}
-.app-stats{padding-top:14px;border-top:1px solid var(--edge);font-size:13px;color:#50617c;justify-content:space-between;flex-wrap:wrap}
-.app-stats span{gap:6px}
-.app-stats svg{color:#7a87a4;width:15px;height:15px}
-.app-card .between{align-self:end}
-.app-card .tag,.app-heading .tag{max-width:40%}
+.app-owner,.app-stats{font-size:13px;color:#52627c}
+.app-stats{padding-top:14px;border-top:1px solid #ebeff5;justify-content:space-between;gap:9px;flex-wrap:wrap}
+.app-owner,.app-stats span{gap:6px}
+.app-stats b{font-size:14px;font-weight:650;color:var(--ink)}
+.app-owner svg,.app-stats svg{color:#7b8aa7;width:16px;height:16px}
+.app-card .tag,.app-heading .tag{max-width:40%;font:12px/1.5 ui-monospace,Consolas,monospace}
+/* 窄屏的列表压缩纵向留白。宽屏把归属和统计并入同一行。 */
+.app-catalog.as-list{grid-template-columns:minmax(0,1fr);gap:8px}
+.as-list .app-card{padding:12px 18px;gap:8px;border-radius:11px}
+.as-list .app-heading{gap:10px}
+.as-list .app-badge{width:36px;height:36px;border-radius:10px}
+.as-list .app-badge svg{width:20px;height:20px}
+.as-list .app-identity strong{font-size:14px}
+.as-list .app-stats{padding:0;border:none}
+@media(min-width:800px){
+  .as-list .app-card{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(230px,1fr);align-items:center;gap:4%}
+  .as-list .app-heading>svg{display:none}
+}
 .app-summary{display:grid;gap:14px;padding:18px 23px 20px;overflow-wrap:anywhere}
 .app-summary .more{width:fit-content}
 .app-summary .more svg:first-child{transform:rotate(180deg)}
 .app-summary .more svg:last-child{display:none}
 .app-summary .between{flex-wrap:wrap;gap:16px}
-.app-summary .app-badge{background:#514ee2;color:#fff;width:48px;height:48px}
+.app-summary .app-badge{width:50px;height:50px}
 .app-heading h2{font-size:20px}
 .app-details{flex-wrap:wrap;gap:6px 24px}
 .app-summary .actions{flex-wrap:wrap}
@@ -47,8 +67,9 @@ nav>span{margin-top:20px}
 .app-profile .resource-row>.more{justify-self:end}
 
 /* 从上游到下游按三列绘制有向图。连接线独占两个间隔列，空列表不绘线。 */
-.flow-scroll{overflow:auto;max-height:390px;border-top:1px solid var(--edge);background-color:#fafbff;
-  background-image:radial-gradient(#dfe4f1 .8px,transparent .8px);background-size:15px 15px}
+.flow-scroll{overflow:auto;max-height:390px;border-top:1px solid var(--edge);background-color:#f8faff;
+  background-image:radial-gradient(#cdd7ec .85px,transparent .85px),radial-gradient(ellipse at center,#eaeaff,transparent 70%);
+  background-size:16px 16px,100% 100%}
 .flow-canvas{min-width:300px;padding:15px 5% 19px}
 .flow-axis,.flow-map{display:grid;align-items:center;grid-template-columns:24% 14% 24% 14% 24%}
 .flow-axis{font-size:12px;font-weight:550;color:#61708c;text-align:center;padding-bottom:5px}
@@ -56,16 +77,16 @@ nav>span{margin-top:20px}
 .flow-axis span:last-child,.flow-map .flow-points:last-child{grid-column:5}
 .flow-points{position:relative;display:grid;gap:14px;padding:7px 0;text-align:center;min-width:0}
 .flow-point{min-width:0;height:62px;background:white;border-radius:10px;border:1px solid #dce2f0;
-  text-align:left;padding:10px 12px;gap:10px;box-shadow:0 2px 5px #10163407}
+  text-align:left;padding:10px 12px;gap:10px;box-shadow:0 3px 8px #1016340c}
 .flow-point .app-badge{width:32px;height:32px;border-radius:9px}
 .flow-point .app-badge svg{width:18px;height:18px}
 .flow-point .app-identity>*{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .flow-point .app-identity strong{font-size:14px}
-.flow-point.current{border-color:#514ee2;background:#514ee2;color:white;box-shadow:0 5px 15px #423cc627;height:70px}
+.flow-point.current{border-color:#514ee2;background:linear-gradient(112deg,#655ef1,#463ccf);color:white;box-shadow:0 0 0 5px #5853de17,0 5px 15px #423cc629;height:70px}
 .flow-point.current .app-identity .mono{color:#e4e6ff}
 .flow-point.current .app-badge{color:white;background:#ffffff26}
 /* 每个间隔宽 14%，节点列宽 24%。SVG 绝对定位，不让固有长宽比挤高网格。 */
-.flow-wires{position:absolute;top:0;width:calc(1400% / 24);height:100%;stroke:#8d98df;stroke-width:1.6;overflow:visible}
+.flow-wires{position:absolute;top:0;width:calc(1400% / 24);height:100%;stroke:#847fe2;stroke-width:1.75;overflow:visible}
 .flow-points:first-child .flow-wires{left:100%}
 .flow-points:last-child .flow-wires{right:100%}
 .flow-point.current{position:relative}
@@ -125,6 +146,12 @@ nav>span{margin-top:20px}
 }
 @media(max-width:590px){
   .app-card{gap:12px;padding:16px}
+  .app-browser .filters select{flex:1 1 75px;width:0}
+  .catalog-layout button{padding-inline:7px}
+  .app-browser .filters>.muted{font-size:12px}
+  .app-browser .search input{font-size:13px}
+  .app-stats{gap:6px}
+  .app-stats span{gap:4px}
   .app-summary .actions{gap:10px}
   .app-profile .app-heading{flex-wrap:wrap}
   .binding-row{grid-template-columns:minmax(0,1fr);gap:5px;padding-bottom:5px;border-bottom:1px solid var(--edge)}

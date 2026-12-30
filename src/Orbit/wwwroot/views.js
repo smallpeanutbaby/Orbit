@@ -49,78 +49,9 @@ function svgNode(tag, values) {
   for (const [attribute,value] of Object.entries(values)) node.setAttribute(attribute,value);
   return node;
 }
-// 圆环按健康实例占比绘制。空命名空间没有可计算的比率，显示占位符。
-function ring(healthy, total) {
-  const percent = total ? healthy / total : 0;
-  const label = total ? Number((100*percent).toFixed(1)) + '%' : '—';
-  const chart = svgNode('svg',{viewBox:'0 0 124 124','aria-hidden':'true'});
-  const circle = {cx:62,cy:62,r:48,'stroke-width':10,fill:'none'};
-  // 外圈短刻度用于估计比例，不参与实际数据弧长。
-  chart.append(svgNode('circle',{cx:62,cy:62,r:58,fill:'none',stroke:'#6b83ac',
-    'stroke-width':4,'stroke-dasharray':'0.7 5.37','stroke-linecap':'butt'}));
-  chart.append(svgNode('circle',{...circle,stroke:total ? '#ff988c' : '#415479'}));
-  // 将周长归一为 100，绿色弧段长度直接对应百分比，从正上方顺时针绘制。
-  if (healthy) chart.append(svgNode('circle',{...circle,stroke:'#54e1c6',transform:'rotate(-90 62 62)',
-    pathLength:100,'stroke-dasharray':(percent * 100) + ' 100'}));
-  return el('div','donut',chart,el('div','',el('strong','',label),el('span','muted','健康率')));
-}
-// 按可用区的健康占比叠加绿色条。调用方只为已有实例的可用区绘图。
-function bar(n, total) {
-  const svg = svgNode('svg',{class:'bar',viewBox:'0 0 100 6',preserveAspectRatio:'none','aria-hidden':'true'});
-  svg.append(svgNode('rect',{width:100,height:6,fill:'#f58a84'}));
-  if (n) svg.append(svgNode('rect',{width:100*n/total,height:6,fill:'#16b499'}));
-  return svg;
-}
 // 小型面板缺少记录时提供原因和下一步提示，不填充模拟数据。
 function smallEmpty(title, description) {
   return el('div','small-empty',icon('layers'),el('strong','',title),hint(description));
-}
-// 与服务端 Instance.IsAvailable 的可用性规则保持一致。健康但禁用或零权重的实例仍不可用。
-function available(host) {
-  return host.healthy && host.enabled && host.weight > 0;
-}
-// 概览基于完整命名空间快照汇总，服务列表中的搜索和筛选不会改变这些统计值。
-function dashboard(board) {
-  const count = data.instances.length;
-  const healthy = data.instances.filter(h => h.healthy).length;
-  const ready = data.instances.filter(available).length;
-  const breakdown = el('div','breakdown');
-  for (const [name, number, css] of [['健康',healthy,'green'],['不健康',count-healthy,'coral'],['可用',ready,'gray']]) {
-    breakdown.append(el('div','',el('span','dot ' + css),name,el('b','',String(number))));
-  }
-  const health = panel('实例健康度',pageVisible(data,'services') ? link('服务列表','services') : null,
-    el('div','health-chart', ring(healthy,count),breakdown),hint('可用实例须健康、已启用且权重大于 0。'));
-  health.classList.add('health-panel');
-  // 这里按业务实例的可用区归并，可跨多个服务统计同名机房。
-  const groups = new Map();
-  for (const host of data.instances) {
-    const key = host.zone;
-    const item = groups.get(key) || {name:key, healthy:0, total:0};
-    item.total++;
-    if (host.healthy) item.healthy++;
-    groups.set(key,item);
-  }
-  const zones = el('div','zone-list');
-  for (const item of [...groups.values()].sort((a,b) => b.total - a.total)) {
-    const label = el('span','zone-label',item.name);
-    label.title = item.name;
-    const row = el('div','zone-overview',label,bar(item.healthy,item.total),
-      el('span','ratio',item.healthy + ' / ' + item.total));
-    zones.append(row);
-  }
-  const distribution = panel('可用区分布',el('span','muted','健康 / 总实例'),
-    groups.size ? zones : smallEmpty('暂无可用区','注册实例后可查看各可用区的健康情况'));
-  if (!isAdmin()) {
-    board.append(el('div','chart-grid',health,distribution));
-    return;
-  }
-  // 概览仅取前五条操作和前五个节点，完整列表通过右上角入口访问。
-  const events = panel('最近操作',link('全部记录','events'),data.events.length ?
-    el('div','timeline compact',...data.events.slice(0,5).map(e => eventRow(e, true))) :
-    smallEmpty('暂无操作','当前命名空间的变更会显示在这里'));
-  const servers = panel('服务端节点',link('节点详情','nodes'),nodeTable(data.nodes.slice(0,5),true));
-  const left = el('div','dashboard-main',el('div','chart-grid',health,distribution),servers);
-  board.append(el('div','dashboard',left,events));
 }
 
 // 切换集群卡片会改变服务端数据范围。节点表只列出当前集群的成员。
@@ -352,9 +283,11 @@ function configRow(c) {
     if (targets.length) actions.append(button('克隆',() => cloneDialog(c,targets)));
     if (mayEdit) actions.append(button('删除',() => removeConfig(c),'link danger'));
   } else actions.append(el('span','muted','仅元数据'));
+  const format = el('span','tag',c.format.toUpperCase());
+  format.dataset.format = c.format.toLowerCase();
   return el('article','',el('div','row configs',
     el('div','',name),el('span','muted',c.group),
-    el('span','tag',c.format.toUpperCase()),el('span','muted','v' + c.revision),el('time','',time(c.modifiedAt)),actions));
+    format,el('span','muted','v' + c.revision),el('time','',time(c.modifiedAt)),actions));
 }
 // 当前命名空间显示选中标记。默认 public 空间不能删除。
 function namespaceRow(item) {

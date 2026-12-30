@@ -178,7 +178,9 @@ PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式�
 
 ## 控制台、SDK 与运行信号
 
-[控制台目录](../src/Orbit/wwwroot) 随宿主发布。`api.js` 负责 HTTP 调用，`app.js` 管理会话和刷新，`views.js` 与 `editor.js` 负责列表和编辑。账号、发布和运维操作分别放在 `accounts.js`、`releases.js`、`operations.js` 中。自动刷新开启时每 5 秒检查一次，后台标签、弹窗和未完成的请求会暂停刷新。前端权限用于控制可见操作，服务端仍独立校验。
+[控制台目录](../src/Orbit/wwwroot) 随宿主发布。`api.js` 负责 HTTP 调用，`app.js` 管理会话和刷新，`views.js` 与 `editor.js` 负责列表和编辑。服务分布和可用率在 [overview.js](../src/Orbit/wwwroot/overview.js) 内使用同一份实例快照计算，服务列表的可用性筛选使用相同的判断规则。[applications.js](../src/Orbit/wwwroot/applications.js) 负责目录、拓扑和资源页签，关联编辑由 [relations.js](../src/Orbit/wwwroot/relations.js) 处理。
+
+账号、发布和运维操作分别放在 `accounts.js`、`releases.js`、`operations.js` 中。自动刷新开启时每 5 秒检查一次，后台标签、弹窗和未完成的请求会暂停刷新。前端权限用于控制可见操作，服务端仍独立校验。
 
 [OrbitTransport](../src/Orbit.Client/Http/OrbitTransport.cs) 可在发出业务请求前核对入口集群。普通 GET 和实例续约遇到暂时故障时可切换入口，已发出的普通写入不会自动重放。[托管注册](../src/Orbit.Client/Services/ServiceRegistration.cs) 按返回间隔续约，确认租约丢失后重新注册。服务订阅通过轮询发现结果报告变化。启用[本地快照](../src/Orbit.Client/Snapshots)时，降级读取返回 `IsStale` 和 `CapturedAt`，由调用者判断能否使用。
 
