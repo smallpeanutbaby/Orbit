@@ -48,6 +48,22 @@ The readmes in [packaging](packaging) ship inside the packages and cannot be cha
 
 The workflow uploads the exact packages verified for that commit. It does not rebuild them, and the repository stores no API key. If a run fails partway, run it again. Packages that are already uploaded are skipped.
 
+## Publishing the server image
+
+The server image is published to `ghcr.io/smallpeanutbaby/orbit`. Its version comes from `Version` in [Directory.Build.props](Directory.Build.props) and is independent of the NuGet package version. The workflow never overwrites a published version, so raise the version whenever the contents change.
+
+1. Wait for verification to pass on the latest commit to `main`.
+2. In GitHub Actions, run [Publish server image](.github/workflows/publish-image.yml) from `main`. It takes no parameters.
+
+The workflow rebuilds the linux/amd64 image for that commit, starts it, and checks its health. It then pushes the version tag and updates `latest`. It signs in with the temporary token of the run, and the repository stores no long-lived secret.
+
+The image is private when first published. Before pulling it, sign in with a GitHub personal access token (classic) that has the `read:packages` scope. Enter the token as the password.
+
+```sh
+docker login ghcr.io -u smallpeanutbaby
+docker pull ghcr.io/smallpeanutbaby/orbit:latest
+```
+
 ## Changing release and recovery workflows
 
 - Use `IReleaseQueries` on read-only paths. Create and update requests only through the write session’s `ReleaseCommands`. Keep the configuration baseline, approval state, and audit event in one transaction.
