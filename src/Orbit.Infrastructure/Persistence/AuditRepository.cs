@@ -1,3 +1,4 @@
+using Dapper;
 using Orbit.Domain.Auditing;
 
 namespace Orbit.Infrastructure.Persistence;
@@ -6,10 +7,34 @@ namespace Orbit.Infrastructure.Persistence;
 internal sealed class AuditRepository(SqlSessionContext context, string sourceNode)
 {
     /// <summary>随业务变更写入动作、目标标识、操作者角色和入口节点，不保存配置正文。</summary>
-    public Task Append(string ns, string action, string target, string actor, long now) => context.Execute("""
-        INSERT INTO orbit_events(cluster_id,ns,event_name,target,actor,created_at,node_id)
-        VALUES(@cluster,@ns,@action,@target,@actor,@now,@node)
-        """, new { cluster = context.Cluster, ns, action, target, actor, now, node = sourceNode });
+    public async Task Append(string ns, string action, string target, string actor, long now)
+    {
+        // 订阅用最大编号判断有无新提交。账号和节点管理也写入 public，必须先取得空间锁，
+        // 否则较小的编号可能晚于较大的编号提交，使同一空间的业务变更被漏掉。
+        await context.LockScope(ns);
+        await context.Execute("""
+            INSERT INTO orbit_events(cluster_id,ns,event_name,target,actor,created_at,node_id)
+            VALUES(@cluster,@ns,@action,@target,@actor,@now,@node)
+            """, new { cluster = context.Cluster, ns, action, target, actor, now, node = sourceNode });
+    }
+
+    /// <summary>逐个空间取最大编号，每个都只需读取索引末端，与审计总量无关。</summary>
+    public async Task<Dictionary<string, long>> Latest(string[] namespaces)
+    {
+        var latest = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var batch in namespaces.Chunk(100))
+        {
+            var args = new DynamicParameters(new { cluster = context.Cluster });
+            var query = string.Join(" UNION ALL ", batch.Select((ns, i) =>
+            {
+                args.Add($"ns{i}", ns);
+                return $"SELECT {i} AS Slot,MAX(event_id) AS Id FROM orbit_events WHERE cluster_id=@cluster AND ns=@ns{i}";
+            }));
+            foreach (var (slot, id) in await context.Query<(int Slot, long? Id)>(query, args))
+                if (id is { } value) latest[batch[slot]] = value;
+        }
+        return latest;
+    }
 
     /// <summary>按事件号倒序读取命名空间最近 100 条事件，供控制台概览使用。</summary>
     public Task<List<AuditEntry>> Recent(string ns) => Page(ns, null, 100);

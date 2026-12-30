@@ -81,7 +81,7 @@ internal static class ConfigEndpoints
         await using var lease = body.TimeoutMs == 0 ? null : await ActiveConnection.Open(request, subscriptions,
             client, "watch", watches.Select(w => StreamTarget.Config(w.Key)), stop.Token);
         var updates = await center.Listen(request.Scope(), watches, body.TimeoutMs, stop.Token, client.ClientId);
-        if (!await StreamAccess.Allowed(request, p => watches.All(w => p.Allows(w.Key)), stop.Token))
+        if (!await new StreamAccess(request, p => watches.All(w => p.Allows(w.Key))).Allowed(stop.Token))
             throw new ApiError(403, "监听授权已失效。");
         var changes = updates.Select(w => new
         {

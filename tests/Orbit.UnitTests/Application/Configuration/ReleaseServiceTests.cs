@@ -1,5 +1,6 @@
 using Orbit.Application.Abstractions;
 using Orbit.Application.Configuration;
+using Orbit.Application.Streaming;
 using Orbit.Domain.Common;
 using Orbit.Domain.Configuration;
 using Orbit.UnitTests.Support;
@@ -20,7 +21,7 @@ public sealed class ReleaseServiceTests
     public ReleaseServiceTests()
     {
         _db.Versions[Key] = new("prod", "shop", "theme", "text", "stable", 7, 5);
-        _center = new(_db);
+        _center = new(_db, new ChangeFeed(_db, new StreamSignal()));
         _service = new(_db);
     }
 
@@ -68,7 +69,7 @@ public sealed class ReleaseServiceTests
     [Fact]
     public async Task ApprovalPolicyCoversAllDirectWrites()
     {
-        var locked = new ConfigurationCenter(_db, new ReleasePolicy(true));
+        var locked = new ConfigurationCenter(_db, new ChangeFeed(_db, new StreamSignal()), new ReleasePolicy(true));
         await Assert.ThrowsAsync<Fault>(() => locked.Publish(Author, Edit, default));
         await Assert.ThrowsAsync<Fault>(() => locked.Publish(Author, Edit with { Content = null }, default));
         await Assert.ThrowsAsync<Fault>(() => locked.Import(Author, "prod", [Edit], default));

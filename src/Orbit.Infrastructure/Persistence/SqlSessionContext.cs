@@ -46,7 +46,7 @@ internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDi
     /// <summary>按集群和作用域取得事务锁，即使目标业务记录尚未创建也能串行化写入。</summary>
     public async Task LockScope(string guard)
     {
-        ClusterLocked = guard.Length == 0;
+        if (!_scopes.Add(guard)) return;
         var p = new { cluster = Cluster, guard };
         await Execute(Dialect.InsertOnce(
             "INSERT INTO orbit_guards(cluster_id,scope_id) VALUES(@cluster,@guard)", "scope_id",
@@ -57,6 +57,9 @@ internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDi
                 "SELECT scope_id FROM orbit_guards WHERE cluster_id=@cluster AND scope_id=@guard FOR UPDATE", p);
     }
 
+    // 空串表示集群作用域。需要两把锁时先取集群锁，再取命名空间锁，避免互相等待。
+    private readonly HashSet<string> _scopes = [];
+
     /// <summary>入群时需在锁内重新核对部署策略，避免与离线变更竞态。</summary>
-    internal bool ClusterLocked { get; private set; }
+    internal bool ClusterLocked => _scopes.Contains("");
 }

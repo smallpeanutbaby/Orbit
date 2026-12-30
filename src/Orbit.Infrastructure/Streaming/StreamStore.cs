@@ -48,17 +48,24 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
     }
 
     /// <inheritdoc />
-    public async Task<bool> Renew(StreamLease lease, CancellationToken ct)
+    public async Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, CancellationToken ct)
     {
         await using var db = options.Create();
         await db.OpenAsync(ct);
         var now = await Clock(db, ct);
         await Sweep(db, now, ct);
-        var count = await db.ExecuteAsync(new CommandDefinition("""
-            UPDATE orbit_streams SET last_seen=@now
-            WHERE cluster_id=@ClusterId AND lease_id=@Id AND last_seen>@cutoff
-            """, new { lease.Scope.ClusterId, lease.Id, now, cutoff = now - LifetimeMs }, cancellationToken: ct));
-        return count == lease.Targets.Length;
+        var filter = " lease_id" + (_dialect.Engine == Engine.PostgreSQL ? "=ANY(@ids)" : " IN @ids") + " AND last_seen>@cutoff";
+        var alive = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ids in leases.Chunk(500))
+        {
+            var args = new { ids, now, cutoff = now - LifetimeMs };
+            // 更新行数在各驱动中含义不同，改为读回仍然有效的租约。
+            await db.ExecuteAsync(new CommandDefinition("UPDATE orbit_streams SET last_seen=@now WHERE" + filter, args,
+                cancellationToken: ct));
+            alive.UnionWith(await db.QueryAsync<string>(new CommandDefinition("SELECT lease_id FROM orbit_streams WHERE" + filter,
+                args, cancellationToken: ct)));
+        }
+        return alive;
     }
 
     /// <inheritdoc />

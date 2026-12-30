@@ -15,7 +15,7 @@ internal static class StreamEndpoints
         api.MapGet("/subscriptions", List).WithMetadata(new AdminOnly());
     }
 
-    private static Task Config(HttpRequest request, Subscriptions subscriptions, IHostApplicationLifetime lifetime)
+    private static Task Config(HttpRequest request, IHostApplicationLifetime lifetime)
     {
         var key = ConfigAddress.FromQuery(request);
         request.Demand(key);
@@ -30,11 +30,11 @@ internal static class StreamEndpoints
             return new { key.NamespaceId, key.Group, key = key.Name, revision, deleted = revision == 0 };
         }
 
-        return EventWriter.Run(request, subscriptions, lifetime, StreamTarget.Config(key), client,
+        return EventWriter.Run(request, lifetime, StreamTarget.Config(key), client,
             p => p.Allows(key), Select);
     }
 
-    private static Task Service(HttpRequest request, Subscriptions subscriptions, IHostApplicationLifetime lifetime)
+    private static Task Service(HttpRequest request, IHostApplicationLifetime lifetime)
     {
         var key = InstanceAddress.ForService(request.Field("namespaceId"), request.Field("group"), request.Field("service"));
         request.Demand(key);
@@ -56,14 +56,14 @@ internal static class StreamEndpoints
             return new { items };
         }
 
-        return EventWriter.Run(request, subscriptions, lifetime, StreamTarget.Service(key), client,
+        return EventWriter.Run(request, lifetime, StreamTarget.Service(key), client,
             p => p.Allows(key), Select);
     }
 
     private static async Task<IResult> List(HttpRequest request, Subscriptions subscriptions, CancellationToken ct)
     {
         var kind = request.Field("kind");
-        if (kind is not (null or "service" or "config")) throw Fault.Invalid("kind 须为 service 或 config。");
+        if (kind is not (null or StreamTarget.ServiceKind or StreamTarget.ConfigKind)) throw Fault.Invalid("kind 须为 service 或 config。");
         var filter = new SubscriptionFilter(ApiInput.Namespace(request.Field("namespaceId")), kind,
             request.Field("group") is { } group ? ApiInput.Group(group) : null,
             request.Field("name") is { } name ? ApiInput.Name(name, "name") : null,

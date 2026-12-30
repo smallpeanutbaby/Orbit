@@ -16,12 +16,15 @@ internal sealed class RequestAuthenticator(ServerOptions options, IdentityServic
         return AuthenticatedAccount.From(await identities.Authenticate(options.Server.ClusterId, token, browser, ct));
     }
 
+    /// <summary>固定角色由部署配置定义，核对时不访问数据库。</summary>
+    internal static bool IsBuiltIn(string username) => username is "admin" or "writer" or "reader";
+
     /// <summary>每次请求重新核对版本，数据库读取失败时不沿用历史授权。</summary>
     internal async Task<AuthenticatedAccount?> Session(HttpContext ctx)
     {
         if (ctx.User.Identity?.Name is not { } username || ctx.User.FindFirst(VersionClaim)?.Value is not { } version)
             return null;
-        if (username is "admin" or "writer" or "reader")
+        if (IsBuiltIn(username))
         {
             var identity = options.Access.BuiltIn(username);
             return identity?.Version == version ? identity : null;

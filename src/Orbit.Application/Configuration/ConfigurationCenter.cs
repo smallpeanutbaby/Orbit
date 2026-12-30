@@ -1,12 +1,14 @@
 using System.Diagnostics;
 using Orbit.Application.Abstractions;
+using Orbit.Application.Streaming;
 using Orbit.Domain.Common;
 using Orbit.Domain.Configuration;
+using Orbit.Domain.Streaming;
 
 namespace Orbit.Application.Configuration;
 
 /// <summary>管理配置的当前值、变更记录和跨节点的内容监听。</summary>
-public sealed class ConfigurationCenter(IOrbitStore store, ReleasePolicy? policy = null)
+public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, ReleasePolicy? policy = null)
 {
     /// <summary>普通读取只见稳定版。指定客户端时，与监听共用灰度分桶规则和事务快照。</summary>
     public Task<ConfigVersion> Get(UserScope scope, ConfigKey key, CancellationToken cancel, string? clientId = null) =>
@@ -107,34 +109,26 @@ public sealed class ConfigurationCenter(IOrbitStore store, ReleasePolicy? policy
             ?? throw new InvalidOperationException("发布后未能读取新版本。");
     }
 
-    /// <summary>先立即检查一次，再在超时预算内重复比较。只返回发生差异的监听项，正文需另行读取。</summary>
+    /// <summary>先立即检查一次，再等待变化直到超时。只返回发生差异的监听项，正文需另行读取。</summary>
     public async Task<Watch[]> Listen(UserScope scope, Watch[] watches, int timeoutMs, CancellationToken cancel,
         string? clientId = null)
     {
         if (watches.Length is < 1 or > 256) throw Fault.Invalid("一次可监听 1 到 256 条配置。");
         if (watches.Any(w => w.Revision < 0)) throw Fault.Invalid("revision 不能为负。");
         if (timeoutMs is < 0 or > 30_000) throw Fault.Invalid("timeoutMs 必须在 0 到 30000 之间。");
-        // 多个请求项可引用同一键。批量查一次后按当前修订号去重返回。
-        var keys = watches.Select(w => w.Key).Distinct().ToArray();
         var start = Stopwatch.GetTimestamp();
-        while (true)
+        using var view = feed.Observe(scope.ClusterId, watches.Select(w => StreamTarget.Config(w.Key)));
+        // 首次比较必须完成，不受较短的超时影响。等待期间所有监听者共用同一份读取结果。
+        var updated = await view.WaitAsync(Timeout.InfiniteTimeSpan, cancel);
+        while (updated)
         {
-            // 每轮读取后立即释放连接，下次迭代能看到其他节点刚提交的变更。
-            var actual = await store.Read(scope.ClusterId, async db =>
-            {
-                var revisions = await db.Revisions(keys);
-                if (clientId is not null)
-                    foreach (var candidate in await db.Releases.Canaries(keys))
-                        if (candidate.Matches(clientId, revisions.GetValueOrDefault(candidate.Key)))
-                            revisions[candidate.Key] = candidate.Revision;
-                return revisions;
-            }, cancel);
-            var changed = watches.Where(w => actual.GetValueOrDefault(w.Key) != w.Revision)
-                .Select(w => new Watch(w.Key, actual.GetValueOrDefault(w.Key))).Distinct().ToArray();
-            // 用单调计时器扣除查询耗时。数据库操作自身仍受数据库超时和取消令牌约束。
-            var left = timeoutMs - (int)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            if (changed.Length != 0 || left <= 0) return changed;
-            await Task.Delay(Math.Min(left, 400), cancel);
+            // 多个请求项可引用同一键，按当前修订号去重返回。
+            var changed = watches.Select(w => (Item: w, Revision: view[StreamTarget.Config(w.Key)].ForClient(clientId)))
+                .Where(w => w.Revision != w.Item.Revision).Select(w => new Watch(w.Item.Key, w.Revision)).Distinct().ToArray();
+            var left = TimeSpan.FromMilliseconds(timeoutMs) - Stopwatch.GetElapsedTime(start);
+            if (changed.Length != 0 || left <= TimeSpan.Zero) return changed;
+            updated = await view.WaitAsync(left, cancel);
         }
+        return [];
     }
 }

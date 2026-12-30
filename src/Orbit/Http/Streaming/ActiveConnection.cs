@@ -15,7 +15,8 @@ internal sealed class ActiveConnection(Subscriptions subscriptions, StreamLease 
         return new(subscriptions, lease, logger);
     }
 
-    internal Task<bool> Renew(CancellationToken ct) => subscriptions.Renew(lease, ct);
+    /// <summary>用于成批续约的目录租约。</summary>
+    internal StreamLease Lease => lease;
 
     /// <summary>清理使用独立超时，不能把一次断开的订阅读成持续活动的会话。</summary>
     public async ValueTask DisposeAsync()

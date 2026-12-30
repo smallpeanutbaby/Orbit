@@ -1,5 +1,6 @@
 using Orbit.Application.Abstractions;
 using Orbit.Application.Configuration;
+using Orbit.Application.Streaming;
 using Orbit.Domain.Common;
 using Orbit.Domain.Configuration;
 using Orbit.UnitTests.Support;
@@ -16,7 +17,7 @@ public sealed class ConfigurationCenterTests
 
     public ConfigurationCenterTests()
     {
-        _center = new(_store);
+        _center = new(_store, new ChangeFeed(_store, new StreamSignal()));
         _store.Versions[Key] = new("team", "shop", "theme", "text", "blue", 7, 1);
     }
 

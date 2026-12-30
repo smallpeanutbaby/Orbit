@@ -14,7 +14,7 @@ Orbit 将服务注册、配置发布、账号管理和集群运维放在同一�
 | --- | --- | --- |
 | 应用建档、拓扑与详情 | [ApplicationEndpoints](../src/Orbit/Http/Applications/ApplicationEndpoints.cs) · [ApplicationCatalog](../src/Orbit.Application/Applications/ApplicationCatalog.cs) | [ApplicationRepository](../src/Orbit.Infrastructure/Applications/ApplicationRepository.cs) 按声明批量查原表，应用资料不复制配置正文 |
 | 克隆与配额 | [CatalogEndpoints](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) · [ConfigManagement](../src/Orbit.Application/Configuration/ConfigManagement.cs) | [QuotaRepository](../src/Orbit.Infrastructure/Persistence/QuotaRepository.cs) 与稳定版在同一事务内更新。克隆的源版本来自独立只读快照 |
-| SSE 与在线目录 | [StreamEndpoints](../src/Orbit/Http/Streaming/StreamEndpoints.cs) · [Subscriptions](../src/Orbit.Application/Streaming/Subscriptions.cs) | [StreamStore](../src/Orbit.Infrastructure/Streaming/StreamStore.cs) 持有短期连接记录，同节点提交后唤醒共享主题。慢消费者只保留最新状态 |
+| SSE 与在线目录 | [StreamEndpoints](../src/Orbit/Http/Streaming/StreamEndpoints.cs) · [ChangeFeed](../src/Orbit.Application/Streaming/ChangeFeed.cs) · [Subscriptions](../src/Orbit.Application/Streaming/Subscriptions.cs) | 每个节点对每个集群运行一个变更读取循环，SSE 和长轮询共用。[StreamStore](../src/Orbit.Infrastructure/Streaming/StreamStore.cs) 持有短期连接记录并成批续约。慢消费者只保留最新状态 |
 | 写入权确认 | [IWriteConsensus](../src/Orbit.Application/Clusters/IWriteConsensus.cs) · [EtcdConsensus](../src/Orbit.Infrastructure/Consensus/EtcdConsensus.cs) | [ConsensusRepository](../src/Orbit.Infrastructure/Consensus/ConsensusRepository.cs) 核对目标集群绑定，提交前检查主库身份并记录递增确认号 |
 
 ## 集群与数据边界
@@ -137,7 +137,7 @@ sequenceDiagram
 
 **审批与灰度。** 强制审批时，直接变更入口拒绝写入。申请固定目标键和基线，审批或放量时重新校验。申请人不能审核或放量自己的申请。部分放量只在已有配置上生效。读取和监听共用[分桶规则](../src/Orbit.Domain/Configuration/Canary.cs)，用配置键与 `clientId` 选择同一候选版本。灰度游标只用于判断是否变化。撤销灰度无需回写稳定版，游标数值可以减小。完整流程见[配置发布](releases.md)。
 
-**等待与通知。** 每轮监听用短事务批量读取修订号，轮与轮之间最多等待 400 毫秒，等待期间释放连接。单次最多 256 个键、最长 30 秒。多次变更可以合并为一次通知。消费者成功应用后，应拿实际读取到的修订号继续监听。
+**等待与通知。** 监听请求与 SSE 共用[变更读取循环](../src/Orbit.Application/Streaming/ClusterFeed.cs)，等待期间不单独查库。循环最多每 400 毫秒用一次查询比较各命名空间的最大审计编号，只重新读取有新提交的空间内被订阅的键。单次最多 256 个键、最长 30 秒。多次变更可以合并为一次通知。消费者成功应用后，应拿实际读取到的修订号继续监听。
 
 ## 事务、锁与健康状态
 
@@ -148,6 +148,7 @@ sequenceDiagram
 | 创建或删除空间，变更配置、发布申请、注册与注销实例 | 按集群和空间取得 `orbit_guards` 互斥行 | 目标还不存在也能串行创建，检查空空间与写入数据不会交错 |
 | 节点加入、续约、退役和账号变更 | 以空字符串作为集群管理锁的作用域 | 不同节点对同一集群管理记录的变更依次执行 |
 | 实例心跳 | 直接锁定已有实例行 | 避免频繁续约与整个空间的业务写入争用同一把锁 |
+| 写入审计 | 先取得审计所属空间的互斥行，再分配编号。账号变更和节点退役写入 `public`，按先集群、后空间的顺序加锁 | 同一空间的编号按提交顺序递增，订阅可以用最大编号判断有无新提交 |
 | 普通读取、总数和当前页 | PostgreSQL 和 MySQL 采用可重复读，SQL Server 使用可串行化，SQLite 使用延迟读事务 | 同一次操作内的多条查询看到一致快照 |
 
 PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式行锁在事务结束时释放。SQLite 写事务在开始时取得写权限。热点空间内不同键的写入仍会排队。概览虽然不加载配置正文，仍会读取空间中的实例和配置元数据。大规模查询优先选择分页接口，实测范围见[性能记录](performance.md)。

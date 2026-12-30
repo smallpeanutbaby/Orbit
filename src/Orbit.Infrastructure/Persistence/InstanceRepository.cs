@@ -57,6 +57,15 @@ internal sealed class InstanceRepository(SqlSessionContext context)
         return rows.Select(r => r.Map()).ToList();
     }
 
+    /// <summary>一次读取同一分组内多个服务的实例，供订阅循环成批刷新。</summary>
+    public async Task<List<Instance>> List(string ns, string group, string[] services)
+    {
+        var filter = context.Dialect.Engine == Engine.PostgreSQL ? "=ANY(@services)" : " IN @services";
+        var rows = await context.Query<HostRow>(HostSql + " WHERE cluster_id=@cluster AND ns=@ns AND grp=@group AND service_name" + filter,
+            new { cluster = context.Cluster, ns, group, services });
+        return rows.Select(r => r.Map()).ToList();
+    }
+
     /// <summary>按实例键插入或更新。身份字段固定，只替换可变属性、元数据和心跳时间。</summary>
     public async Task Save(Instance host)
     {
