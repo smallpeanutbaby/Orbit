@@ -40,6 +40,8 @@
 
 四个类库以 MIT 许可证发布，版本号取自 [Directory.Build.props](Directory.Build.props) 的 `OrbitPackageVersion`。nuget.org 上的版本不能覆盖或删除，内容有变化时先提高版本号。
 
+[packaging](packaging) 中的说明随包发布，发布后同样不能修改。仓库是私有的，说明和包信息中不要放指向仓库的链接。
+
 1. 首次发布前，登录 nuget.org，在用户菜单的 Trusted Publishing 中添加策略。仓库所有者填 `smallpeanutbaby`，仓库填 `Orbit`，流程文件填 `publish.yml`，环境留空。私有仓库的策略先生效 7 天，期间成功发布一次后长期有效。
 2. 等待主分支最新提交的验证流程通过。
 3. 在 GitHub Actions 中选择 [Publish NuGet packages](.github/workflows/publish.yml)，从 `main` 运行，填写版本号和 nuget.org 用户名。

@@ -22,9 +22,6 @@
     <Authors>Orbit</Authors>
     <Copyright>Copyright (c) 2026 smallpeanutbaby</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <RepositoryType>git</RepositoryType>
-    <RepositoryUrl>https://github.com/smallpeanutbaby/Orbit</RepositoryUrl>
-    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>Orbit;service-discovery;configuration;$(MSBuildProjectName)</PackageTags>
     <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Client'">Standalone .NET SDK for Orbit service registration, discovery, live configuration and application management.</Description>
