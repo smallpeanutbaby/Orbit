@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Orbit.Domain.Common;
@@ -46,9 +47,14 @@ internal sealed class EtcdGateway : IDisposable
     }
 
     private int _preferred;
+    private long _stalled;
+
+    /// <summary>最近一次未得到多数派应答的请求晚于指定时刻开始。任意一次请求成功后恢复。</summary>
+    internal bool Stalled(long since = 0) => Volatile.Read(ref _stalled) > since;
 
     internal async Task<JsonElement> Request(string path, object payload, string? group, CancellationToken ct)
     {
+        var started = Stopwatch.GetTimestamp();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
         try
@@ -61,10 +67,12 @@ internal sealed class EtcdGateway : IDisposable
                 if (result is not { } reply || !reply.TryGetProperty("header", out var header)) continue;
                 if (group is not null && header.GetProperty("cluster_id").GetString() != group) throw Unavailable();
                 Volatile.Write(ref _preferred, index);
+                Volatile.Write(ref _stalled, 0);
                 return reply;
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        Volatile.Write(ref _stalled, started);
         throw Unavailable();
     }
 

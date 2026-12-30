@@ -48,6 +48,8 @@ sequenceDiagram
 
 Every application write transaction, instance heartbeat, node renewal, and account change requires confirmation. Short-lived connection directory leases and maintenance tasks such as table creation run independently. Reads still use the relational database. Consensus adds network overhead and serializes commit confirmations within a cluster. Run load tests at the intended traffic level. A single gateway request has an 850 millisecond budget. One round takes at most 3 seconds. Elections can briefly cause 503 responses.
 
+After a confirmation gets no majority response, later writes probe the voting group before taking a database lock. If it is still unavailable, they return 503 with `write_not_confirmed` and never hold the lock while waiting. Writes resume automatically once a probe succeeds. Each commit still needs the confirmation shown above.
+
 The etcd key holds only a random primary database identifier. Configuration, accounts, and content stay out of the voting group. Every successful confirmation produces a new etcd revision even when the writer identifier stays the same. A failed SQL commit can leave an unused confirmation number. After a timeout, reread the target and revision before deciding whether to retry a write with an uncertain outcome.
 
 ## Handling failures

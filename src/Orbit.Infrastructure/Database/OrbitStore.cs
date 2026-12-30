@@ -72,6 +72,9 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     private async Task<T> Execute<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work,
         CancellationToken cancel)
     {
+        // 确认超时期间会一直持有写锁。多数派中断时在锁外探测，避免节点续约等写入轮流占锁。
+        var ready = write ? await consensus.Ready(cluster, cancel) : 0;
+        using var turn = write ? await options.EnterWrite(cancel) : null;
         await using var db = options.Create();
         var started = Stopwatch.GetTimestamp();
         try { await db.OpenAsync(cancel); }
@@ -92,7 +95,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
         var session = await SqlSession.Open(context, server);
         var result = await work(session);
-        if (write) await ConsensusRepository.Confirm(context, consensus, cancel);
+        if (write) await ConsensusRepository.Confirm(context, consensus, cancel, ready: ready);
         await tx.CommitAsync(cancel);
         if (write && !string.IsNullOrEmpty(guard)) Streams.Notify(cluster, guard);
         return result;
