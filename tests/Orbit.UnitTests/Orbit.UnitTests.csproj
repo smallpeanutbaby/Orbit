@@ -7,8 +7,10 @@
     <ProjectReference Include="../../src/Orbit.Domain/Orbit.Domain.csproj" />
     <ProjectReference Include="../../src/Orbit.Application/Orbit.Application.csproj" />
     <ProjectReference Include="../../src/Orbit.Client/Orbit.Client.csproj" />
+    <ProjectReference Include="../../src/Orbit.Extensions/Orbit.Extensions.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />

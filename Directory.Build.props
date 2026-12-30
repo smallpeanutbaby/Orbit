@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>0.5.1</Version>
-    <!-- 服务端与 SDK 独立发布，默认只允许打包面向调用方的三个类库。 -->
+    <!-- 服务端与 SDK 独立发布，默认只允许打包面向调用方的四个类库。 -->
     <OrbitPackageVersion>0.6.0</OrbitPackageVersion>
     <IsPackable>false</IsPackable>
     <WarnOnPackingNonPackableProject Condition="'$(BuildingSolutionFile)' == 'true'">false</WarnOnPackingNonPackableProject>
@@ -15,7 +15,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Orbit.Client' or '$(MSBuildProjectName)' == 'Orbit.Yarp' or '$(MSBuildProjectName)' == 'Orbit.Ocelot'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Orbit.Client' or '$(MSBuildProjectName)' == 'Orbit.Extensions' or '$(MSBuildProjectName)' == 'Orbit.Yarp' or '$(MSBuildProjectName)' == 'Orbit.Ocelot'">
     <Version>$(OrbitPackageVersion)</Version>
     <IsPackable>true</IsPackable>
     <PackageId>$(MSBuildProjectName)</PackageId>
@@ -26,6 +26,7 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>Orbit;service-discovery;configuration;$(MSBuildProjectName)</PackageTags>
     <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Client'">Standalone .NET SDK for Orbit service registration, discovery, live configuration and application management.</Description>
+    <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Extensions'">Orbit for the .NET generic host. Live IConfiguration sources, dependency injection, automatic service registration and HttpClient service discovery.</Description>
     <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Yarp'">Live Orbit service discovery for YARP clusters. Keep routes and policies in the gateway.</Description>
     <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Ocelot'">Ocelot service discovery backed by Orbit subscriptions, with explicit service bindings.</Description>
   </PropertyGroup>

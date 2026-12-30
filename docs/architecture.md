@@ -51,6 +51,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     Demo["DemoClient"] --> SDK["Orbit.Client"]
+    Ext["Orbit.Extensions"] --> SDK
     Yarp["Orbit.Yarp"] --> SDK
     Ocelot["Orbit.Ocelot"] --> SDK
     SDK -.-> Host["Orbit"]
@@ -62,6 +63,7 @@ flowchart TD
     Infra --> Domain
     App --> Domain
     Tests["Orbit.UnitTests"] --> SDK
+    Tests --> Ext
     Tests --> App
     Tests --> Domain
 ```
@@ -73,6 +75,7 @@ flowchart TD
 | [src/Orbit.Infrastructure](../src/Orbit.Infrastructure) | 连接、Dapper SQL、数据库时钟与锁、正文加密、升级和恢复 | [Database](../src/Orbit.Infrastructure/Database)、[Persistence](../src/Orbit.Infrastructure/Persistence)、[Schema](../src/Orbit.Infrastructure/Schema)、[Recovery](../src/Orbit.Infrastructure/Recovery) |
 | [src/Orbit](../src/Orbit) | Web 入口、中间件、参数绑定、路由、托管任务和静态文件 | [Program.cs](../src/Orbit/Program.cs) 及 [ServiceRegistration.cs](../src/Orbit/Hosting/ServiceRegistration.cs) |
 | [src/Orbit.Client](../src/Orbit.Client) | 独立 .NET SDK，负责节点选择、托管续约、订阅和可选离线读取 | [OrbitClient.cs](../src/Orbit.Client/OrbitClient.cs) 和[客户端说明](client.md) |
+| [Orbit.Extensions](../src/Orbit.Extensions) | 可选适配层，提供 `IConfiguration` 配置源、依赖注入、随宿主注册和 `HttpClient` 服务发现 | [OrbitBuilder.cs](../src/Orbit.Extensions/OrbitBuilder.cs) 和[宿主接入](hosting.md) |
 | [Orbit.Yarp](../src/Orbit.Yarp) · [Orbit.Ocelot](../src/Orbit.Ocelot) | 可选适配层，将 SDK 订阅结果转为网关目标列表。网关管理路由 | [服务范围](../src/Orbit.Client/Services/OrbitServiceTarget.cs) 和[网关示例](gateways.md) |
 | [examples/DemoClient](../examples/DemoClient) | 注册、配置消费和退出清理的可运行示例 | [Program.cs](../examples/DemoClient/Program.cs) |
 | [tests](../tests) | xUnit 单元测试、真实进程与数据库测试、前端测试及契约检查 | [验证入口](../tests/verify.py)及[测试矩阵](testing.md) |

@@ -1,4 +1,4 @@
-using System.Net;
+using System.Globalization;
 using Orbit.Client.Services;
 using Yarp.ReverseProxy.Configuration;
 
@@ -26,16 +26,22 @@ internal sealed class OrbitClusterSource : IProxyConfigProvider
     /// <summary>提供当前集群与变更令牌，路由由网关自己的配置源提供。</summary>
     public IProxyConfig GetConfig() => _provider.GetConfig();
 
-    internal void Publish(IReadOnlyList<IPEndPoint> endpoints)
+    internal void Publish(IReadOnlyList<ServiceEndpoint> endpoints)
     {
-        // 地址作为稳定的目标 ID。同一批地址顺序改变或只更新元数据时避免重载 YARP。
+        // 地址作为稳定的目标 ID。地址和权重都没有变化时避免重载 YARP。
         var previous = GetConfig().Clusters[0].Destinations!;
-        var addresses = endpoints.Select(endpoint => endpoint.ToString()).ToArray();
-        if (previous.Count == addresses.Length && addresses.All(previous.ContainsKey)) return;
-
         // IPEndPoint.ToString 会保留 IPv6 地址的方括号，端口始终来自已校验的实例。
-        var destinations = addresses.ToDictionary(address => address, address =>
-            new DestinationConfig { Address = $"{_scheme}://{address}/" }, StringComparer.Ordinal);
+        var destinations = endpoints.ToDictionary(endpoint => endpoint.Address.ToString(), endpoint =>
+            new DestinationConfig
+            {
+                Address = $"{_scheme}://{endpoint.Address}/",
+                Metadata = new Dictionary<string, string>
+                {
+                    [OrbitWeighted.MetadataKey] = endpoint.Weight.ToString("R", CultureInfo.InvariantCulture)
+                }
+            }, StringComparer.Ordinal);
+        if (previous.Count == destinations.Count && destinations.All(item =>
+                previous.TryGetValue(item.Key, out var old) && item.Value.Equals(old))) return;
         _provider.Update([], [_cluster with { Destinations = destinations }]);
     }
 }

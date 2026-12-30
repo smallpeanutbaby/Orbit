@@ -43,7 +43,7 @@ class Documentation(unittest.TestCase):
     def test_gateway_examples_and_package_version(self):
         """客户端版本单独维护。两个语言版本的安装、注册和启动示例应逐字一致。"""
         version = ElementTree.parse(ROOT / "Directory.Build.props").findtext(".//OrbitPackageVersion")
-        snippets = []
+        snippets, hosting = [], []
         for suffix, readme in zip((".md", ".en.md"), READMES):
             client = (ROOT / "docs" / ("client" + suffix)).read_text(encoding="utf-8")
             guide = (ROOT / "docs" / ("gateways" + suffix)).read_text(encoding="utf-8")
@@ -51,8 +51,12 @@ class Documentation(unittest.TestCase):
             self.assertIn("Orbit.Client --version " + version, client)
             self.assertIn("Orbit.Yarp --version " + version, guide)
             snippets.append(re.findall(r"^```.*?^```$", guide, re.M | re.S))
+            host = (ROOT / "docs" / ("hosting" + suffix)).read_text(encoding="utf-8")
+            self.assertIn("Orbit.Extensions --version " + version, host)
+            hosting.append(re.findall(r"^```.*?^```$", host, re.M | re.S))
         self.assertTrue(snippets[0])
         self.assertEqual(*snippets)
+        self.assertEqual(*hosting)
 
     def test_feature_review_totals(self):
         """复核表中的每一项只能归入一种状态，避免扩充清单后仍引用旧统计。"""

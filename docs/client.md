@@ -6,7 +6,7 @@
 
 [Orbit.Client](../src/Orbit.Client/OrbitClient.cs) 仅依赖 .NET 10 自带的 HTTP、JSON 和文件接口。它负责续约和订阅，应用负责选择流量目标、处理断网策略和管理凭据。
 
-网关项目可直接选用 [Orbit.Yarp 或 Orbit.Ocelot](gateways.md)。两个适配包都会引入 Orbit.Client，在后台订阅可用实例。
+ASP.NET Core 和 Worker 应用推荐从 [Orbit.Extensions](hosting.md) 开始，它把配置接入 `IConfiguration`，并随宿主管理注册。网关项目可直接选用 [Orbit.Yarp 或 Orbit.Ocelot](gateways.md)。两个适配包都会引入 Orbit.Client，在后台订阅可用实例。
 
 ## 独立使用 SDK
 
@@ -144,6 +144,18 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 `StreamAsync` 建立 [SSE 长连接](streams.md)并返回当前快照，之后报告增删、设置、健康状态或在线状态变化。普通心跳不会产生重复通知。无法转发 SSE 的环境仍可以用 `SubscribeAsync` 轮询，默认间隔 2 秒，最小间隔 100 毫秒。轮询每次都是单独的查询，无法显示在长连接目录。两种方式遇到网络故障、408、429、499 和 5xx 时都会换节点重试，期间交付一次 `IsStale=true` 的结果。权限错误仍会抛出异常并结束。
 
 默认只返回健康、启用且权重大于零的实例。`availableOnly: false` 可查看所有未过期实例。推送断线时会返回 `IsStale=true` 的空列表，采集时间为 `DateTimeOffset.MinValue`。恢复连接后回到实时列表。单次严格读取用 `DiscoverAsync`，允许降级时用 `ReadAsync`。
+
+### 按权重选择一个实例
+
+```csharp
+using var selector = new ServiceSelector(orbit, new OrbitServiceTarget("orders", zones: ["east"]));
+var endpoint = await selector.SelectAsync(ct);
+Console.WriteLine($"连接 {endpoint.Address}");
+```
+
+[ServiceSelector](../src/Orbit.Client/Services/ServiceSelector.cs) 在首次选择时建立一条订阅，之后只读内存，可由所有请求共用。连接失败时调用 `ReportFailure(endpoint)`，默认 10 秒内优先选择其他实例。与上面的 `StreamAsync` 不同，断线时它沿用最后收到的列表，撤销读取权限时才清空。没有可用实例时抛出 `HttpRequestException`。
+
+使用 `HttpClient` 的应用无需自行选择，见[按服务名调用其他服务](hosting.md)。
 
 ## 配置读取、灰度和版本保护
 

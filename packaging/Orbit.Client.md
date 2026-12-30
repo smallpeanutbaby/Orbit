@@ -12,11 +12,11 @@ using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = fals
 var client = new OrbitClient(http, [new Uri("http://127.0.0.1:8848")],
     Environment.GetEnvironmentVariable("ORBIT_TOKEN"), expectedClusterId: "default");
 var target = new OrbitServiceTarget("orders");
-foreach (var endpoint in await target.ResolveAsync(client))
-    Console.WriteLine(endpoint);
+using var selector = new ServiceSelector(client, target);
+Console.WriteLine((await selector.SelectAsync()).Address);
 ```
 
-在长期运行的进程中复用 HttpClient 和 OrbitClient。网关应用按需选用 Orbit.Yarp 或 Orbit.Ocelot。
-Reuse both clients for the lifetime of your service. For a gateway, choose Orbit.Yarp or Orbit.Ocelot.
+ServiceSelector 跟踪实例变化并按权重选择。在长期运行的进程中复用这三个对象。网关应用按需选用 Orbit.Yarp 或 Orbit.Ocelot。
+ServiceSelector tracks instance changes and picks by weight. Reuse all three objects for the lifetime of your service. For a gateway, choose Orbit.Yarp or Orbit.Ocelot.
 
 [中文接入指南](https://github.com/smallpeanutbaby/Orbit/blob/main/docs/client.md) · [English guide](https://github.com/smallpeanutbaby/Orbit/blob/main/docs/client.en.md)

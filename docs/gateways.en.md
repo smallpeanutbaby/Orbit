@@ -8,15 +8,16 @@ The gateway owns routes, authentication, protocols and load balancing. Orbit sup
 
 ## Choose one package
 
-These packages were tested with .NET 10 and Orbit server 0.5.1. All three use client version 0.6.0. The server has its own release cycle.
+These packages were tested with .NET 10 and Orbit server 0.5.1. All packages use client version 0.6.0. The server has its own release cycle.
 
 | Application | Direct reference | Dependencies installed by NuGet | Example |
 | --- | --- | --- | --- |
 | Service or client | `Orbit.Client` | No third-party dependencies | [DemoClient](../examples/DemoClient) |
+| [Generic host application](hosting.en.md) | `Orbit.Extensions` | Orbit.Client, Microsoft.Extensions 10.0.16, YamlDotNet 18.1.2 | [OrdersApi](../examples/OrdersApi/Program.cs) |
 | YARP gateway | `Orbit.Yarp` | Orbit.Client, Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
 | Ocelot gateway | `Orbit.Ocelot` | Orbit.Client, Ocelot 25.0.3, MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
 
-Open a successful push to `main` in [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) and extract the `orbit-nuget` artifact. If you have the `.nupkg` files, put `Orbit.Client` and the chosen adapter in the same directory. You can also build all three packages from the repository root.
+Open a successful push to `main` in [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) and extract the `orbit-nuget` artifact. If you have the `.nupkg` files, put `Orbit.Client` and the chosen adapter in the same directory. You can also build all packages from the repository root.
 
 ```bash
 dotnet restore Orbit.slnx --locked-mode
@@ -91,6 +92,38 @@ await app.RunAsync();
 
 Copy [ocelot.json](../examples/OcelotGateway/ocelot.json) to the project root. Set `GlobalConfiguration.ServiceDiscoveryProvider.Type` to `OrbitDiscoveryProvider`. Set the route's `ServiceName` to `orders` and choose the protocol with `DownstreamScheme`. Pass all targets in one call to `AddOrbitDiscovery`. Each service name maps to exactly one scope. Undeclared services receive no traffic.
 
+## Split traffic by weight
+
+By default, weights only exclude instances set to zero, and the gateway's own policy decides the share of traffic. To let the weights in the console decide it, enable the included `OrbitWeighted` policy. Weight changes apply immediately without restarting the gateway.
+
+For YARP, set it on the cluster:
+
+```csharp
+builder.Services.AddReverseProxy()
+    .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"))
+    .AddOrbitCluster(new ClusterConfig
+    {
+        ClusterId = "sales",
+        LoadBalancingPolicy = OrbitYarpExtensions.WeightedPolicy
+    }, target);
+```
+
+For Ocelot, set it on the route in `ocelot.json`:
+
+```json
+"LoadBalancerOptions": { "Type": "OrbitWeighted" }
+```
+
+## Keep routes in Orbit too
+
+Add [Orbit.Extensions](hosting.en.md) to release, review, and roll back gateway routes like any other configuration, without restarting the gateway. It also registers `OrbitClient`, so you can drop the manual client setup above.
+
+```csharp
+builder.AddOrbit().AddConfig("gateway.json");
+```
+
+For YARP, put the `ReverseProxy` section in `gateway.json` and load it with `LoadFromConfig`. For Ocelot, release the full content of `ocelot.json` to Orbit and remove `AddJsonFile`. Services used by routes must still be declared in code with `AddOrbitCluster` or `AddOrbitDiscovery`. Releasing configuration alone cannot send traffic to an undeclared service.
+
 ## Verify forwarding and removal locally
 
 Use a fresh local test environment with default settings. Open four terminals in the repository root. The commands below use Bash, Python 3 and curl.
@@ -135,10 +168,12 @@ curl -fsS -X DELETE "$api?service=orders&ip=127.0.0.1&port=18080"
 curl -i "$url"
 ```
 
-Updates arrive asynchronously. Retry the last request after deregistration if necessary. With the backend still running, the YARP example returns 503 and the Ocelot RoundRobin example returns 404. If these responses persist after registration, check the service scope, cluster, read permissions and gateway logs.
+Updates arrive asynchronously. Retry the last request after deregistration if necessary. With the backend still running, the YARP example returns 503 and the Ocelot example returns 404. If these responses persist after registration, check the service scope, cluster, read permissions and gateway logs.
 
 ## Runtime behavior
 
 - [OrbitServiceTarget](../src/Orbit.Client/Services/OrbitServiceTarget.cs) supports a single lookup with `ResolveAsync` or an SSE subscription with `WatchAsync`. Both adapters receive full lists in the background and read the current addresses from memory when forwarding.
-- Only healthy, enabled instances with a positive weight qualify. Each IP and port appears once. Positive weights affect eligibility. The gateway's load balancer determines the share of traffic.
-- Destinations are empty before the first snapshot, when a disconnect is detected or when access is denied. Traffic resumes after reconnection and a fresh snapshot. Configure separate access controls for the gateway and restrict who can register backend addresses in production.
+- Only healthy, enabled instances with a positive weight qualify. Each IP and port appears once. The `OrbitWeighted` policy splits traffic by weight. With any other policy, positive weights only affect eligibility.
+- While disconnected from Orbit, the gateway keeps the last received addresses, so traffic continues. It updates automatically after reconnecting. For the first 10 seconds, existing instances that have not registered again are kept, so an Orbit restart does not interrupt traffic. Instances that go offline in the meantime may still receive requests. Exclude them with a gateway policy such as YARP passive health checks.
+- Destinations are empty before the first snapshot and after read access is revoked. If `OrbitClient` uses [encrypted snapshots](client.en.md), a gateway restarted while Orbit is unavailable can use the previous addresses until the snapshot expires.
+- In production, configure separate access controls for the gateway and restrict who can register backend addresses.

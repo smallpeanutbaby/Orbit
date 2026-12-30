@@ -1,5 +1,6 @@
 using System.Net;
 using System.Runtime.CompilerServices;
+using Orbit.Client.Snapshots;
 
 namespace Orbit.Client.Services;
 
@@ -43,13 +44,19 @@ public sealed class OrbitServiceTarget
     public async Task<IReadOnlyList<IPEndPoint>> ResolveAsync(OrbitClient client, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(client);
-        var rows = await client.Services.DiscoverAsync(Service, NamespaceId, Group,
-            Zones.Count == 0 ? null : Zones, availableOnly: true, ct: ct).ConfigureAwait(false);
-        return Endpoints(rows);
+        return Addresses(Endpoints(await client.Services.DiscoverAsync(Service, NamespaceId, Group,
+            Zones.Count == 0 ? null : Zones, availableOnly: true, ct: ct).ConfigureAwait(false)));
     }
 
     /// <summary>通过 SSE 接收完整端点列表。断线时返回空列表，重连后交付新快照。权限失效时抛出异常。</summary>
     public async IAsyncEnumerable<IReadOnlyList<IPEndPoint>> WatchAsync(OrbitClient client,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await foreach (var update in StreamAsync(client, ct).ConfigureAwait(false)) yield return Addresses(update.Value);
+    }
+
+    /// <summary>通过 SSE 接收带权重的完整端点列表。断线时返回 IsStale 为 true 的空列表，可与“没有可用实例”区分。</summary>
+    public async IAsyncEnumerable<ReadResult<IReadOnlyList<ServiceEndpoint>>> StreamAsync(OrbitClient client,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(client);
@@ -58,9 +65,32 @@ public sealed class OrbitServiceTarget
         await foreach (var update in stream.ConfigureAwait(false))
         {
             ct.ThrowIfCancellationRequested();
-            yield return update.IsStale ? [] : Endpoints(update.Value);
+            yield return new(update.IsStale ? [] : Endpoints(update.Value), update.CapturedAt, update.IsStale);
         }
     }
+
+    /// <summary>持续跟踪可用实例，直到取消。用于需要在注册中心故障期间继续转发流量的网关和客户端。</summary>
+    /// <remarks>断线、限流或响应无效时不调用 <paramref name="publish"/>，调用方沿用上一份列表。读取权限被撤销时发布空列表。
+    /// 从未取得列表时，启用了离线快照的客户端会先发布有效期内的本地副本。回调依次执行，不应抛出异常。</remarks>
+    /// <param name="client">由调用方管理的客户端。</param>
+    /// <param name="publish">收到完整列表时调用，用新列表替换旧列表。</param>
+    /// <param name="report">订阅中断时报告原因，之后会自动重试。异常可能包含响应详情，不要直接写入日志。</param>
+    /// <param name="reconnectGrace">重连后保留尚未重新注册的原有实例的时长，默认 10 秒。</param>
+    /// <param name="ct">停止跟踪。</param>
+    public Task TrackAsync(OrbitClient client, Action<IReadOnlyList<ServiceEndpoint>> publish,
+        Action<Exception>? report = null, TimeSpan? reconnectGrace = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(publish);
+        var grace = reconnectGrace ?? TimeSpan.FromSeconds(10);
+        if (grace < TimeSpan.Zero || grace > TimeSpan.FromHours(1)) throw new ArgumentOutOfRangeException(nameof(reconnectGrace));
+        return new ServiceTracker(this, client, publish, report, grace).RunAsync(ct);
+    }
+
+    // 注册中心不可用时返回有效期内的本地快照。
+    internal async Task<IReadOnlyList<ServiceEndpoint>> ReadAsync(OrbitClient client, CancellationToken ct) =>
+        Endpoints((await client.Services.ReadAsync(Service, NamespaceId, Group,
+            Zones.Count == 0 ? null : Zones, availableOnly: true, ct: ct).ConfigureAwait(false)).Value);
 
     private static string Validate(string value, string parameter)
     {
@@ -70,10 +100,14 @@ public sealed class OrbitServiceTarget
         return value;
     }
 
-    private IReadOnlyList<IPEndPoint> Endpoints(IReadOnlyList<ServiceInstance> rows)
+    private static IPEndPoint[] Addresses(IReadOnlyList<ServiceEndpoint> endpoints) =>
+        endpoints.Select(endpoint => endpoint.Address).ToArray();
+
+    private IReadOnlyList<ServiceEndpoint> Endpoints(IReadOnlyList<ServiceInstance> rows)
     {
         // 相同 IP 和端口跨可用区出现时只加入一次，避免重复记录影响网关负载分配。
-        var endpoints = new HashSet<IPEndPoint>();
+        // 权重不同时取较小值，运维在任一可用区降权都能生效。
+        var endpoints = new Dictionary<IPEndPoint, double>();
         foreach (var row in rows)
         {
             if (row.NamespaceId != NamespaceId || row.Group != Group || row.Service != Service)
@@ -84,9 +118,11 @@ public sealed class OrbitServiceTarget
                 (!row.Ip.Contains(':') && row.Ip != ip.ToString()))
                 throw new InvalidDataException("注册中心返回的实例地址无效。");
             if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-            endpoints.Add(new IPEndPoint(ip, row.Port));
+            var address = new IPEndPoint(ip, row.Port);
+            endpoints[address] = endpoints.TryGetValue(address, out var weight) ? Math.Min(weight, row.Weight) : row.Weight;
         }
         // 排序稳定，纯心跳或数据源重排不会触发无意义的网关配置变更。
-        return endpoints.OrderBy(endpoint => endpoint.ToString(), StringComparer.Ordinal).ToArray();
+        return endpoints.OrderBy(item => item.Key.ToString(), StringComparer.Ordinal)
+            .Select(item => new ServiceEndpoint(item.Key, item.Value)).ToArray();
     }
 }

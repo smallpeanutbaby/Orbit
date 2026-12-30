@@ -1,4 +1,4 @@
-"""用本次构建的包在仓库外编译三个示例。执行前需要还原锁文件并生成 Release 程序集。"""
+"""用本次构建的包在仓库外编译四个示例。执行前需要还原锁文件并生成 Release 程序集。"""
 import json
 import os
 from pathlib import Path
@@ -13,6 +13,9 @@ DOTNET = os.environ.get("DOTNET", "dotnet")
 VERSION = ElementTree.parse(ROOT / "Directory.Build.props").findtext(".//OrbitPackageVersion")
 EXAMPLES = {
     "Orbit.Client": ("DemoClient", set()),
+    "Orbit.Extensions": ("OrdersApi", {
+        "Orbit.Client", "YamlDotNet", "Microsoft.Extensions.Hosting.Abstractions", "Microsoft.Extensions.Http",
+        *(f"Microsoft.Extensions.Configuration.{name}" for name in ("Binder", "Json", "Xml"))}),
     "Orbit.Yarp": ("YarpGateway", {"Orbit.Client", "Yarp.ReverseProxy"}),
     "Orbit.Ocelot": ("OcelotGateway", {"Orbit.Client", "Ocelot", "Microsoft.AspNetCore.Mvc.NewtonsoftJson"}),
 }

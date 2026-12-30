@@ -6,7 +6,7 @@
 
 [Orbit.Client](../src/Orbit.Client/OrbitClient.cs) uses only the HTTP, JSON, and file APIs built into .NET 10. It manages lease renewals and subscriptions. Your application selects traffic destinations, decides how to handle network outages, and manages credentials.
 
-For gateways, choose [Orbit.Yarp or Orbit.Ocelot](gateways.en.md). Each adapter brings in Orbit.Client and subscribes to available endpoints in the background.
+For ASP.NET Core and Worker applications, start with [Orbit.Extensions](hosting.en.md). It connects configuration to `IConfiguration` and manages registration with the host. For gateways, choose [Orbit.Yarp or Orbit.Ocelot](gateways.en.md). Each adapter brings in Orbit.Client and subscribes to available endpoints in the background.
 
 ## Use the SDK independently
 
@@ -144,6 +144,18 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 `StreamAsync` opens an [SSE connection](streams.en.md) and returns the current snapshot. Later updates cover additions, removals, settings, health, and online status. Routine heartbeats produce no duplicate notifications. If your environment cannot forward SSE, use `SubscribeAsync` polling. Its default interval is 2 seconds and its minimum is 100 milliseconds. Each poll is a separate query, so polling clients do not appear in the live connection directory. Both retry on another node after network failures, 408, 429, 499, and 5xx responses, and deliver one result with `IsStale=true` in the meantime. Permission failures still throw and end the subscription.
 
 By default, the SDK returns only healthy, enabled instances with positive weights. Set `availableOnly: false` to see all unexpired instances. On stream disconnection, it delivers an empty list with `IsStale=true` and a capture time of `DateTimeOffset.MinValue`. Reconnecting restores the live list. Use `DiscoverAsync` for a strict one-off read or `ReadAsync` if you allow fallback.
+
+### Choose one instance by weight
+
+```csharp
+using var selector = new ServiceSelector(orbit, new OrbitServiceTarget("orders", zones: ["east"]));
+var endpoint = await selector.SelectAsync(ct);
+Console.WriteLine($"连接 {endpoint.Address}");
+```
+
+[ServiceSelector](../src/Orbit.Client/Services/ServiceSelector.cs) opens one subscription on first use and then reads from memory, so all requests can share it. If a connection fails, call `ReportFailure(endpoint)` to prefer other instances for the next 10 seconds by default. Unlike `StreamAsync` above, it keeps the last received list while disconnected and clears it only when read access is revoked. If no instance is available, it throws `HttpRequestException`.
+
+Applications that use `HttpClient` do not need to select instances themselves. See [Call other services by name](hosting.en.md).
 
 ## Read configuration, target canaries, and protect revisions
 

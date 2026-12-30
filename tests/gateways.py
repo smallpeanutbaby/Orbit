@@ -1,4 +1,5 @@
 """构建 Release 后运行 python3 tests/gateways.py。两个网关均使用临时 SQLite 和真实的回环 HTTP 服务。"""
+from collections import Counter
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,8 +12,8 @@ import threading
 import time
 import unittest
 
-from cluster import Node, READER, RUN
-from orbit_http import INSTANCES
+from cluster import Node, READER, RUN, eventually
+from orbit_http import API, DISCOVERY, HEARTBEAT, INSTANCES
 
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -94,6 +95,25 @@ class Gateways(unittest.TestCase):
             time.sleep(0.12)
         self.fail(f"网关未收敛至预期目标，期待 HTTP {expected} 和正确转发路径，最近结果 {last}")
 
+    def hits(self, times):
+        """统计各后端收到的请求数，每个请求都必须成功。"""
+        ports = Counter()
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=3)) as conn:
+            for _ in range(times):
+                conn.request("GET", PATH)
+                reply = conn.getresponse()
+                body = reply.read()
+                self.assertEqual(reply.status, 200)
+                ports[int(body.split()[0])] += 1
+        return ports
+
+    def expect_share(self, minor, major):
+        eventually(lambda: self.hits(30)[major.server_port] > 20, "流量没有转向权重较高的实例")
+        self.assertIn(self.hits(200)[minor.server_port], range(2, 61), "流量比例与 1:9 的权重不符")
+
+    def expect_only(self, backend):
+        eventually(lambda: set(self.hits(30)) == {backend.server_port}, "已注销的实例仍在接收流量")
+
     def exercise(self, name, empty_status):
         # 网关自行定义无可用后端的状态码。不能把任意错误响应都当作摘流成功。
         self.empty_status = empty_status
@@ -101,14 +121,15 @@ class Gateways(unittest.TestCase):
         self.addCleanup(work.cleanup)
         registry = Node(work.name, "gateway-" + RUN, "registry")
         self.addCleanup(registry.stop)
-        registry.start(Orbit__Provider="SQLite", Orbit__ConnectionString="", Orbit__NodeTimeoutMs="30000")
+        settings = dict(Orbit__Provider="SQLite", Orbit__ConnectionString="", Orbit__NodeTimeoutMs="30000")
+        registry.start(**settings)
         first, second, excluded = self.backend(), self.backend(), self.backend()
         scope = dict(namespaceId="shop-" + RUN, group="retail", service="orders", ip="127.0.0.1")
 
         def register(backend, **fields):
             key = dict(scope, port=backend.server_port, zone="east")
             key.update(fields)
-            registry.call("POST", INSTANCES, dict(key, ephemeral=False), status=201)
+            registry.call("POST", INSTANCES, {"ephemeral": False, **key}, status=201)
             return key
 
         # 这些地址都能响应 HTTP。任何被错误纳入的后端即使仅命中一次，也会在末尾被检测到。
@@ -136,12 +157,50 @@ class Gateways(unittest.TestCase):
         registry.call("PATCH", INSTANCES, dict(a, weight=1))
         self.expect_route(first)
 
-        # 保持业务端口在线，只断开注册中心。既要给调用方明确响应，也不能继续访问已失效的端点。
+        # 权重决定流量比例，在线调整后按新比例分配。200 次请求中少数方期望 20 次，标准差约 4。
+        b = register(second, zone="west", weight=9)
+        self.expect_share(first, second)
+        registry.call("PATCH", INSTANCES, dict(a, weight=9))
+        registry.call("PATCH", INSTANCES, dict(b, weight=1))
+        self.expect_share(second, first)
+        registry.call("DELETE", INSTANCES, b, status=204)
+        self.expect_only(first)
+
+        # 再加入一个权重相同的临时实例。最后一次续约后立即让注册中心崩溃，模拟停机期间租约到期。
+        lease = register(second, zone="west", weight=9, ephemeral=True)
+        del lease["ephemeral"], lease["weight"]
+
+        def renewed():
+            registry.call("POST", HEARTBEAT, lease)
+            return self.hits(30)[second.server_port] > 0
+
+        eventually(renewed, "临时实例没有接收流量")
+        registry.call("POST", HEARTBEAT, lease)
         registry.stop(crash=True)
-        self.expect_route(timeout=25)
-        first.visited.clear()
-        self.expect_route()
-        self.assertFalse(first.visited.is_set(), "注册中心断开后仍在使用旧实例")
+        both = {first.server_port, second.server_port}
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            self.assertEqual(set(self.hits(40)), both, "注册中心停机影响了业务流量")
+            time.sleep(0.1)
+
+        # 由新节点接替原地址，崩溃节点的标识在超时前不能复用。此时临时实例已从目录中消失。
+        registry.name += "-next"
+        registry.start(registry.base, **settings)
+        listed = registry.get(DISCOVERY, {k: scope[k] for k in ("namespaceId", "group", "service")})["items"]
+        self.assertIn(first.server_port, [row["port"] for row in listed])
+        self.assertNotIn(second.server_port, [row["port"] for row in listed])
+
+        # 网关重连后先保留尚未重新注册的实例。已重新出现的实例注销后立即摘除，其余在宽限期后摘除。
+        # 订阅目录会暂时保留崩溃节点的旧记录，须确认连接已建立在新节点上。
+        def resubscribed():
+            rows = registry.get(API + "/subscriptions", dict(namespaceId=scope["namespaceId"]))["items"]
+            return any(row["nodeId"] == registry.name for row in rows)
+
+        eventually(resubscribed, "网关没有重新订阅", timeout=15)
+        self.assertEqual(set(self.hits(40)), both, "重连后丢失了仍在运行的实例")
+        registry.call("DELETE", INSTANCES, a, status=204)
+        self.expect_only(second)
+        self.expect_route(timeout=20)
         self.assertFalse(excluded.visited.is_set(), "请求命中了作用域外或不健康的实例")
         for server in (first, second, excluded):
             self.assertFalse(server.leaked.is_set(), "网关向业务实例发送了注册中心令牌")
