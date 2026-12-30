@@ -249,7 +249,7 @@
       "orbit.application": {
         "type": "Project",
         "dependencies": {
-          "Orbit.Domain": "[0.5.0, )"
+          "Orbit.Domain": "[0.0.1, )"
         }
       },
       "orbit.domain": {

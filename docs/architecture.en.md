@@ -1,4 +1,4 @@
-# Orbit 0.5.1 architecture and code guide
+# Orbit 0.0.1 architecture and code guide
 
 [简体中文](architecture.md) · **English**
 
@@ -8,7 +8,7 @@ Orbit runs service registration, configuration releases, account management, and
 
 To change the code, start with the [request flow index](#request-flow-index) to find the entry point, use case, and repository. To assess the impact of a failure, see [cluster and data boundaries](#cluster-and-data-boundaries) and [tables and recovery scope](#tables-and-recovery-scope).
 
-## Four request paths in 0.5
+## Four main request paths
 
 | Operation | Entry point and use case | Persistence and constraints |
 | --- | --- | --- |

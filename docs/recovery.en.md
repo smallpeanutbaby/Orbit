@@ -8,7 +8,7 @@ This guide covers two tasks. During normal operation, copy a server cluster’s 
 
 ## Snapshot format and consensus
 
-Orbit 0.5 writes format 2 snapshots and can import legacy format 1. Format 1 omits applications, quotas, and writer identities, leaving those tables empty after a restore. Never substitute an old snapshot that lacks the writer binding for a backup of a primary with consensus enabled.
+Orbit 0.0.1 writes format 2 snapshots and can import legacy format 1. Format 1 omits applications, quotas, and writer identities, leaving those tables empty after a restore. Never substitute an old snapshot that lacks the writer binding for a backup of a primary with consensus enabled.
 
 With [write consensus](consensus.en.md) enabled, the original etcd cluster must be online when the target runs `promote`. Supply the same connection settings. The standby requests a handoff using a candidate identity generated locally. Stop writes and isolate the old primary as described below. This prevents old entry nodes from serving stale reads or committing previously authorized transactions that are still in flight. If the local commit fails after the handoff, isolate both sides and retry promotion against the same standby directory or database.
 

@@ -12,7 +12,7 @@ namespace Orbit.UnitTests.Client;
 /// <summary>将离线读取和节点身份校验放在同一条真实序列化链路中，检查降级不会跨越查询边界。</summary>
 public sealed class SnapshotTests : IDisposable
 {
-    private const string Identity = """{"clusterId":"alpha","nodeId":"one","version":"0.4"}""";
+    private const string Identity = """{"clusterId":"alpha","nodeId":"one","version":"0.0.1"}""";
     private const string Content = """
         {"namespaceId":"public","group":"DEFAULT_GROUP","key":"config","format":"text",
          "content":"sensitive-value","revision":5,"modifiedAt":1000}

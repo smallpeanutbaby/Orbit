@@ -18,7 +18,7 @@
 
 Orbit 把一个应用的负责人、服务实例、配置和发布记录放在一起。排查订单服务时，可以从应用拓扑找到上游调用方，按可用区定位异常实例，再对照最近一次配置变更。
 
-**0.5.1**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+**0.0.1**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
 **NuGet 0.0.1**　应用用 [Orbit.Extensions](docs/hosting.md) 接入 `IConfiguration`、自动注册和按服务名调用，只需 SDK 时用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。四个包均采用 MIT 许可证。
 

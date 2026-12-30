@@ -198,6 +198,9 @@ class Gateways(unittest.TestCase):
 
         eventually(resubscribed, "网关没有重新订阅", timeout=15)
         self.assertEqual(set(self.hits(40)), both, "重连后丢失了仍在运行的实例")
+        # 订阅先登记，首份列表稍后才送达。网关按新权重转发，说明已收到含该实例的列表，此后注销才会立即生效。
+        registry.call("PATCH", INSTANCES, dict(a, weight=1000))
+        eventually(lambda: self.hits(30)[second.server_port] <= 3, "网关没有收到重连后的实例列表")
         registry.call("DELETE", INSTANCES, a, status=204)
         self.expect_only(second)
         self.expect_route(timeout=20)

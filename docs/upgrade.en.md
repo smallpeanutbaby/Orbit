@@ -1,14 +1,16 @@
-# Upgrade to Orbit 0.5
+# Upgrade from a development build to Orbit 0.0.1
 
 [简体中文](upgrade.md) · **English**
 
 **Rehearse the upgrade on a database copy first.** Older nodes cannot interpret approvals, accounts, and encrypted configuration content. Schedule a maintenance window to keep old and new nodes from writing to the same database at once. Replacing the executable alone cannot undo a data migration.
 
-## Update from 0.5.0 to 0.5.1
+> Version numbers have been reset. Versions 0.1 through 0.5.1 were development builds and are older than 0.0.1. Version 0.0.1 includes everything in 0.5.1 and uses the same database schema.
+
+## Update from development build 0.5
 
 This update adds no database tables. Upgrade all entry nodes in a cluster first, then update the clients and reestablish managed sessions. Before deploying, check that application metadata has not used the reserved key `orbit.registration`. Older servers may reuse an identifier on re-registration. During a mixed-version rollout, do not rely on renewal recovery after a weight change. With an older client, editing its managed instance can still interrupt renewals.
 
-The server includes the console. After restarting, expand the desktop sidebar and check for `v0.5.1` and the **Quick jump** control. If using a reverse proxy, update static files as well and verify that `i18n.js`, `messages.en.js`, `errors.en.js`, `navigation.js`, `navigation.css`, and `theme.css` are reachable. The bilingual build still reports 0.5.1. Look for **English** on the sign-in page or toolbar. When deploying the bilingual console, update `messages.en.js`, `errors.en.js`, and `i18n.js` together and test language switching in the toolbar. The console can recalculate request sizes and split older configuration exports before importing them.
+The server includes the console. After restarting, expand the desktop sidebar and check for `v0.0.1` and the **Quick jump** control. If using a reverse proxy, update static files as well and verify that `i18n.js`, `messages.en.js`, `errors.en.js`, `navigation.js`, `navigation.css`, and `theme.css` are reachable. Look for **English** on the sign-in page or toolbar. When deploying the bilingual console, update `messages.en.js`, `errors.en.js`, and `i18n.js` together and test language switching in the toolbar. The console can recalculate request sizes and split older configuration exports before importing them.
 
 Deleting a namespace now permanently removes its configuration history, recycle bin, and finished release requests, and keeps only audit entries. Export or back up anything you need first. Namespaces deleted before this update may still have old history, which the update does not clean up. To clear it, recreate the namespace with the same ID, confirm that nothing in it needs to be kept, and delete it again.
 
@@ -24,14 +26,14 @@ Deployments where a reverse proxy provides HTTPS must also set `Orbit__TrustedPr
 
 ## Assess the scope of the upgrade
 
-| Current version | Changes to plan for |
+| Current development build | Changes to plan for |
 | --- | --- |
 | 0.4 | Stop the service for the upgrade. New tables store applications, quotas, connection leases, and consensus state. Quotas and etcd are off by default. Existing services receive no automatic application assignments. Backups use format 2 and restores still accept format 1. Upgrade receivers first because older receivers cannot read the new format |
 | 0.3 | Application endpoints still use Orbit’s `/api/v1`. The overview returns only configuration metadata. Use `GET /api/v1/configs` to read the content. Only administrators see nodes and audit events in the overview. Orbit validates configuration format on publication |
 | 0.2 | Update clients, HTTP scripts, and the console together. Use Orbit’s JSON requests, `namespaceId`, `group`, `zone`, `key`, and revision-based watches. See the [HTTP guide](api.en.md) |
 | 0.1 standalone SQLite | Import `instances` and `revisions` on a copy of the same file. Both legacy tables must exist. Verify the target cluster ID before first startup. The import marker applies to the entire SQLite file |
 
-Orbit 0.5 strictly validates JSON request fields. Register instances with POST and modify them with PATCH. Edits, deregistration, and renewals accept `expectedState`. Use `expectedRevision: 0` to create a configuration and the revision you read for subsequent changes. Bulk import entries without a revision can only create new keys. Compare canary watch cursors for equality. Cursor values can decrease when the stable version becomes active again.
+Orbit 0.0.1 strictly validates JSON request fields. Register instances with POST and modify them with PATCH. Edits, deregistration, and renewals accept `expectedState`. Use `expectedRevision: 0` to create a configuration and the revision you read for subsequent changes. Bulk import entries without a revision can only create new keys. Compare canary watch cursors for equality. Cursor values can decrease when the stable version becomes active again.
 
 ## Before shutdown
 
@@ -42,7 +44,7 @@ Orbit 0.5 strictly validates JSON request fields. Register instances with POST a
 
 ## Perform the upgrade
 
-Stop incoming writes and the existing processes. Verify that the backup is complete. Start one 0.5 node using the current cluster and lease settings. Orbit creates and migrates tables before listening for requests. Check readiness and identity, start the remaining nodes one at a time, then reload the console in your browser.
+Stop incoming writes and the existing processes. Verify that the backup is complete. Start one 0.0.1 node using the current cluster and lease settings. Orbit creates and migrates tables before listening for requests. Check readiness and identity, start the remaining nodes one at a time, then reload the console in your browser.
 
 | Database step | Expected result |
 | --- | --- |

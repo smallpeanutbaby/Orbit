@@ -16,7 +16,7 @@ python3 -B tests/load.py --instances 80 --watchers 20 --rounds 5
 
 ## Measurements on 2026-12-30
 
-The test ran Orbit 0.4.0 in a shared Linux x86_64 environment using Python 3.12.16. The client and server shared one host. Samples exclude registration, initial discovery, initial configuration, and one warm-up watch. The **10.839-second** measurement window includes synchronization between rounds and metrics collection.
+The test ran development build 0.4.0 of Orbit in a shared Linux x86_64 environment using Python 3.12.16. The client and server shared one host. Samples exclude registration, initial discovery, initial configuration, and one warm-up watch. The **10.839-second** measurement window includes synchronization between rounds and metrics collection.
 
 - One namespace, one service, four availability zones, and 80 persistent instances. Every discovery request checked the number of instances returned.
 - Each round started 20 long polls, two readers, and one writer concurrently. Each reader alternated between 10 discovery requests and 10 configuration reads. The writer updated another configuration key 20 times in succession.

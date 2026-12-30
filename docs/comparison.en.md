@@ -1,10 +1,10 @@
-# Orbit 0.5.1 feature gap assessment
+# Orbit 0.0.1 feature gap assessment
 
 [简体中文](comparison.md) · **English**
 
 [Project home](../README.en.md) · [Engineering review and production readiness](review.en.md) · [Test matrix](testing.en.md) · [API reference](openapi.en.yaml)
 
-This comparison uses the [Nacos 3.3.1 open-source release](https://github.com/alibaba/nacos/releases/tag/3.3.1) and official 3.3 manuals. The Orbit review started from the [0.5.0 baseline](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8) and includes the fixes described below. Official documentation links marked `latest` may change with future releases.
+This comparison uses the [Nacos 3.3.1 open-source release](https://github.com/alibaba/nacos/releases/tag/3.3.1) and official 3.3 manuals. The Orbit review started from the [development build 0.5.0](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8) and includes the fixes described below. Official documentation links marked `latest` may change with future releases.
 
 The comparison focuses on user operations and preserves Orbit's own API, client, and database architecture. It excludes AI, MCP, plugins, and commercial editions. Ecosystem tools and experimental features are listed separately. Evidence includes public contracts, server code, clients, the console, automated tests, and targeted reproductions. The review did not run a Nacos comparison cluster or cover every parameter combination or production workload.
 
@@ -57,9 +57,9 @@ The table counts 39 selected scenarios. Each requires different effort and has a
 
 ### Reproduced conflict and fix
 
-On Orbit 0.5.0 baseline [8c4e75d](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8), the test used a temporary SQLite database and the real [DemoClient](../examples/DemoClient) in `--managed` mode. It changed only the weight of the registered `demo-orders` instance to 17, preserving the address and metadata. The next conditional heartbeat returned HTTP 409 and the demo exited with code 1. The discovery list was empty after the test's 4.5-second lease expired.
+On development build 0.5.0 [8c4e75d](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8), the test used a temporary SQLite database and the real [DemoClient](../examples/DemoClient) in `--managed` mode. It changed only the weight of the registered `demo-orders` instance to 17, preserving the address and metadata. The next conditional heartbeat returned HTTP 409 and the demo exited with code 1. The discovery list was empty after the test's 4.5-second lease expired.
 
-Version 0.5.1 assigns a server-generated identifier to new managed registrations. After an edit conflict, the [SDK](../src/Orbit.Client/Services/ServiceRegistration.cs) checks the instance key and registration identifier before renewing with the new state tag, preserving the administrator's edits. Deleting and recreating the same address changes the identifier and stops the old session. See the [two-node regression test](../tests/sdk.py) and [upgrade requirements](upgrade.en.md). Manual registrations lack this managed protection. After a lease expires, re-registration uses the original SDK settings. It does not reapply previous operator overrides.
+Version 0.0.1 assigns a server-generated identifier to new managed registrations. After an edit conflict, the [SDK](../src/Orbit.Client/Services/ServiceRegistration.cs) checks the instance key and registration identifier before renewing with the new state tag, preserving the administrator's edits. Deleting and recreating the same address changes the identifier and stops the old session. See the [two-node regression test](../tests/sdk.py) and [upgrade requirements](upgrade.en.md). Manual registrations lack this managed protection. After a lease expires, re-registration uses the original SDK settings. It does not reapply previous operator overrides.
 
 ### Service and client references
 
@@ -90,7 +90,7 @@ Version 0.5.1 assigns a server-generated identifier to new managed registrations
 
 ### Tested limits
 
-- The test wrote 5 text values of 220 KiB each to an isolated SQLite instance, exported them, and selected an empty target namespace. Importing everything in a single JSON request took about 1.07 MiB, exceeding the [host's 1 MiB request limit](../src/Orbit/Program.cs) and returning 413. The 0.5.1 [console](../src/Orbit/wwwroot/config-text.js) splits exports by actual JSON request size. Retesting produced two files. Importing each file separately restored all 5 values exactly. Direct HTTP requests retain the same size limit. Atomicity does not extend across files.
+- The test wrote 5 text values of 220 KiB each to an isolated SQLite instance, exported them, and selected an empty target namespace. Importing everything in a single JSON request took about 1.07 MiB, exceeding the [host's 1 MiB request limit](../src/Orbit/Program.cs) and returning 413. The 0.0.1 [console](../src/Orbit/wwwroot/config-text.js) splits exports by actual JSON request size. Retesting produced two files. Importing each file separately restored all 5 values exactly. Direct HTTP requests retain the same size limit. Atomicity does not extend across files.
 - A namespace with a 6-byte quota held two values of 2 and 4 bytes. Using current revisions, expanding the first to 4 bytes before reducing the second to 2 returned 409 and left the data unchanged. Shrinking first and then expanding returned 200. This follows the [per-item accounting rules](capacity.en.md).
 
 ### Configuration and permission references

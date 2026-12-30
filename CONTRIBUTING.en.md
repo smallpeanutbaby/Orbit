@@ -36,6 +36,22 @@ Review the [API contract](docs/openapi.en.yaml), [HTTP guide](docs/api.en.md), [
 3. Run `git diff --check` and `git diff --cached --check`. Check documentation links, versions, and commands from a clean directory.
 4. Describe user-visible changes, test coverage, and upgrade and rollback implications in the commit message. Mention any external dependency tests you skipped.
 
+## Website
+
+The home page source is in [site](site). Documentation pages are generated from the guides in `docs`. When the main branch changes, the [website workflow](.github/workflows/pages.yml) deploys to GitHub Pages.
+
+```bash
+cd site
+npm ci
+npm run build
+python3 -m http.server 8080 -d dist
+```
+
+- **The website is public, even while the repository is private.** The `groups` list in [build.mjs](site/build.mjs) decides which guides are published. A new guide stays off the site until you add it there.
+- While the repository is private, links to source files appear on the site as plain text. They return on the next deployment after the repository becomes public.
+- The build fails and lists each location if a site link, image, or heading anchor is broken.
+- Home page icons come from the console's `index.html`. Home page screenshots are in `site/images`, one set per language, taken in the dark theme at 1440×900 with 2x scaling. When the console changes, retake them and check the highlight positions in `shots` in [home.mjs](site/home.mjs).
+
 ## Publishing NuGet packages
 
 The four libraries are published under the MIT license. Their version comes from `OrbitPackageVersion` in [Directory.Build.props](Directory.Build.props). A version on nuget.org cannot be replaced or deleted, so raise the version whenever the contents change.

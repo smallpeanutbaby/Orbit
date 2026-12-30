@@ -36,6 +36,22 @@
 3. 使用 `git diff --check` 与 `git diff --cached --check` 检查改动。确保文档链接、版本和命令在干净目录中可用。
 4. 提交说明包含用户能观察到的变化、验证范围、升级与回退影响。注明未运行的外部依赖测试。
 
+## 官网
+
+首页源码在 [site](site)，文档页由 `docs` 中的指南生成。主分支更新后，[发布流程](.github/workflows/pages.yml)自动部署到 GitHub Pages。
+
+```bash
+cd site
+npm ci
+npm run build
+python3 -m http.server 8080 -d dist
+```
+
+- **官网对所有人公开，仓库私有时也一样。** 公开哪些指南由 [build.mjs](site/build.mjs) 的 `groups` 决定，新指南加入清单后才会发布。
+- 仓库私有时，指向源码的链接在官网上只保留文字。仓库公开后，下一次部署会自动恢复这些链接。
+- 站内链接、图片或标题锚点失效时，构建会失败并列出位置。
+- 首页图标取自控制台的 `index.html`。首页截图在 `site/images`，中英文各一套，使用深色主题、1440×900 窗口和 2 倍缩放。控制台界面变化后重新截图，并核对 [home.mjs](site/home.mjs) 中 `shots` 记录的高亮位置。
+
 ## 发布 NuGet 包
 
 四个类库以 MIT 许可证发布，版本号取自 [Directory.Build.props](Directory.Build.props) 的 `OrbitPackageVersion`。nuget.org 上的版本不能覆盖或删除，内容有变化时先提高版本号。

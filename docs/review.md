@@ -1,10 +1,10 @@
-# Orbit 0.5 工程复查
+# Orbit 0.0.1 工程复查
 
 **简体中文** · [English](review.en.md)
 
 [0.4 基线](https://github.com/smallpeanutbaby/Orbit/commit/8be8a2113518023bc518ed1c4e676caa8ed3a0b2) · [构建与测试](testing.md) · [本仓库的 CI 结果](https://github.com/smallpeanutbaby/Orbit/actions)
 
-本轮按应用归属、配置治理、长连接、写入共识和 SQL Server 五个方向验收。对接使用 Orbit 自己的 HTTP 和 .NET 接口。
+本轮按应用归属、配置治理、长连接、写入共识和 SQL Server 五个方向验收。对接使用 Orbit 自己的 HTTP 和 .NET 接口。文中的 0.3、0.4 和 0.5.0 是 0.0.1 之前的开发版编号。
 
 | 功能和复查点 | 如何复核 |
 | --- | --- |
@@ -16,7 +16,7 @@
 
 本轮还检查了 SQL Server 读取连接分页期间的并发新增，使用可串行化事务保持页与总数一致。移除空间会清除限额。读取旧快照时清空新表，避免保留前一份快照的应用或配额。多数派确认后的本地事务仍可能失败，重试前应查当前状态。
 
-## 0.5.1 回归记录
+## 0.0.1 回归记录
 
 完整能力差距见[功能对照](comparison.md)。以下问题在 0.5.0 基线复现。
 
@@ -26,7 +26,7 @@
 | 页内条数合规，序列化后的导入请求超过 1 MiB | 控制台按目标空间和请求编码重新计量，提示分批下载。每份文件单独提交。[边界测试](../tests/config-transfer.test.cjs) |
 | 概览只显示色条，同区多实例时无法直接读出可用数 | 各格显示可用数与总数，保留逐地址详情。空空间展示可访问的入口。[矩阵](../src/Orbit/wwwroot/overview.js) · [用例](../tests/frontend-overview.test.cjs) |
 
-以下问题在 0.5.1 的 [d7ab0bf](https://github.com/smallpeanutbaby/Orbit/commit/d7ab0bf) 复现。
+以下问题在 [d7ab0bf](https://github.com/smallpeanutbaby/Orbit/commit/d7ab0bf) 复现。
 
 | 场景 | 处理和复核 |
 | --- | --- |

@@ -1,0 +1,67 @@
+name: Website
+# 合并前只检查能否生成，主分支更新后才发布到 GitHub Pages。
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - site/**
+      - docs/**
+      - src/Orbit/wwwroot/index.html
+      - src/Orbit/wwwroot/mark.svg
+      - Directory.Build.props
+      - .github/workflows/pages.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read the Pages address
+        id: pages
+        if: github.ref == 'refs/heads/main'
+        uses: actions/configure-pages@v6
+      - name: Build the site and check its links
+        working-directory: site
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+          # 私有仓库的链接对访客无效，仓库公开后自动出现。
+          REPOSITORY_URL: ${{ !github.event.repository.private && github.event.repository.html_url || '' }}
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: site/dist
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
