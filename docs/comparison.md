@@ -1,10 +1,10 @@
-# Orbit 0.5.1 功能差距审查
+# Orbit 0.0.1 功能差距审查
 
 **简体中文** · [English](comparison.en.md)
 
 [项目首页](../README.md) · [工程复查与上线条件](review.md) · [测试矩阵](testing.md) · [接口清单](openapi.yaml)
 
-本次对比以 [Nacos 3.3.1 开源发行版](https://github.com/alibaba/nacos/releases/tag/3.3.1)和 3.3 系列官方手册为准。Orbit 从 [0.5.0 代码基线](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8)复查，表内包含本轮修正。官网 `latest` 链接会随版本变化。
+本次对比以 [Nacos 3.3.1 开源发行版](https://github.com/alibaba/nacos/releases/tag/3.3.1)和 3.3 系列官方手册为准。Orbit 从 [开发版 0.5.0 的代码](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8)复查，表内包含本轮修正。官网 `latest` 链接会随版本变化。
 
 按用户能完成的操作比对，保留 Orbit 的独立 API、客户端和数据库架构。排除 AI、MCP、插件体系和商业版。生态工具与实验功能单列。依据包括公开契约、服务端实现、客户端、控制台、自动化测试和针对性复现。未运行 Nacos 对照集群，未覆盖所有参数组合或生产负载。
 
@@ -57,9 +57,9 @@
 
 ### 已复现的运维冲突与修复
 
-在 Orbit 0.5.0 的 [8c4e75d](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8) 基线，使用临时 SQLite 库和真实 [DemoClient](../examples/DemoClient) 启动 `--managed`，对已注册的 `demo-orders` 保留地址与元数据，只把权重改为 17。下一次条件心跳返回 HTTP 409，演示程序退出码为 1。测试配置的 4.5 秒租期结束后，发现列表为空。
+在开发版 0.5.0 的 [8c4e75d](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8) 基线，使用临时 SQLite 库和真实 [DemoClient](../examples/DemoClient) 启动 `--managed`，对已注册的 `demo-orders` 保留地址与元数据，只把权重改为 17。下一次条件心跳返回 HTTP 409，演示程序退出码为 1。测试配置的 4.5 秒租期结束后，发现列表为空。
 
-0.5.1 为新托管注册分配服务端标识。遇到编辑冲突后，[SDK](../src/Orbit.Client/Services/ServiceRegistration.cs) 只在核对实例键和注册标识后使用新状态标记续约，不会覆盖管理员的修改。删除后在相同地址重建会更换标识，旧会话会停止。参见[双节点回归](../tests/sdk.py)与[升级条件](upgrade.md)。手工注册没有此项托管保障。租约过期后重新注册使用 SDK 初始设置，之前的运维覆盖不会自动恢复。
+0.0.1 为新托管注册分配服务端标识。遇到编辑冲突后，[SDK](../src/Orbit.Client/Services/ServiceRegistration.cs) 只在核对实例键和注册标识后使用新状态标记续约，不会覆盖管理员的修改。删除后在相同地址重建会更换标识，旧会话会停止。参见[双节点回归](../tests/sdk.py)与[升级条件](upgrade.md)。手工注册没有此项托管保障。租约过期后重新注册使用 SDK 初始设置，之前的运维覆盖不会自动恢复。
 
 ### 服务与客户端核对依据
 
@@ -90,7 +90,7 @@
 
 ### 实测边界
 
-- 在隔离的 SQLite 实例上写入 5 份各 220 KiB 的文本，导出后指定空的目标空间。一次回灌的 JSON 请求约 1.07 MiB，超过 [宿主的 1 MiB 请求上限](../src/Orbit/Program.cs)，返回 413。0.5.1 的[控制台](../src/Orbit/wwwroot/config-text.js)按实际 JSON 请求大小拆分，复测生成两份文件，逐份导入后 5 条正文均与源数据一致。直接 HTTP 提交仍有同样限制，跨文件不保证原子性。
+- 在隔离的 SQLite 实例上写入 5 份各 220 KiB 的文本，导出后指定空的目标空间。一次回灌的 JSON 请求约 1.07 MiB，超过 [宿主的 1 MiB 请求上限](../src/Orbit/Program.cs)，返回 413。0.0.1 的[控制台](../src/Orbit/wwwroot/config-text.js)按实际 JSON 请求大小拆分，复测生成两份文件，逐份导入后 5 条正文均与源数据一致。直接 HTTP 提交仍有同样限制，跨文件不保证原子性。
 - 设空间总量为 6 字节，两份现有配置分别为 2、4 字节。用当前修订号导入，先把第一份扩大至 4 字节再将第二份缩至 2 字节，返回 409 且未改变原数据。先缩后扩返回 200。该行为符合[逐项计量规则](capacity.md)。
 
 ### 配置与权限核对依据

@@ -113,7 +113,7 @@ Where direct writes are allowed, you can instead call `POST /restore` after dele
 
 ## Bulk import and export
 
-Starting in 0.5.1, the console measures the UTF-8 request size including the target namespace, metadata, escaped content, and revision preconditions. Each request can contain up to 100 entries and 1 MiB. The export preview splits oversized pages into multiple JSON files in the original order. A longer destination namespace name may require another split before import. Confirm each file separately. Each request has its own transaction. If a single escaped entry still exceeds the limit, keep the file for backup only.
+Starting in 0.0.1, the console measures the UTF-8 request size including the target namespace, metadata, escaped content, and revision preconditions. Each request can contain up to 100 entries and 1 MiB. The export preview splits oversized pages into multiple JSON files in the original order. A longer destination namespace name may require another split before import. Confirm each file separately. Each request has its own transaction. If a single escaped entry still exceeds the limit, keep the file for backup only.
 
 HTTP clients must manage batch sizes themselves. Imports check quota usage in submission order. When the namespace is near its limit, shrink existing values before expanding others.
 

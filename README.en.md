@@ -17,7 +17,7 @@
 
 Orbit brings application owners, service instances, configuration, and release history into one console. If your orders service starts failing, you can trace its callers, locate unhealthy instances by availability zone, and check what changed in the last configuration release.
 
-**0.5.1** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+**0.0.1** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
 **NuGet 0.0.1** · [Orbit.Extensions](docs/hosting.en.md) for `IConfiguration`, automatic registration, and calls by service name · [Orbit.Client](docs/client.en.md) for the SDK alone · [Orbit.Yarp or Orbit.Ocelot](docs/gateways.en.md) for gateways
 

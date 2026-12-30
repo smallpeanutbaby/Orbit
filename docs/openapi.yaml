@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Orbit 服务注册与配置中心
-  version: 0.5.1
+  version: 0.0.1
   description: 默认按启用认证的部署描述。未配置令牌的本机模式无需认证。部署角色按 reader、writer、admin 区分。动态账号逐空间、分组、类型和资源名检查授权。配置直写受审批策略限制。响应头 X-Trace-Id 用于关联请求和服务日志。请求体上限 1 MiB。JSON 不接受未知字段，数字与布尔值使用原生类型。
 servers:
   - {url: 'http://127.0.0.1:8848', description: 本机默认节点}

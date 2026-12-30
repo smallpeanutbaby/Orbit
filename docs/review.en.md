@@ -1,10 +1,10 @@
-# Orbit 0.5 engineering review
+# Orbit 0.0.1 engineering review
 
 [简体中文](review.md) · **English**
 
 [0.4 baseline](https://github.com/smallpeanutbaby/Orbit/commit/8be8a2113518023bc518ed1c4e676caa8ed3a0b2) · [Build and test](testing.en.md) · [CI results for this repository](https://github.com/smallpeanutbaby/Orbit/actions)
 
-This review covers application ownership, configuration management, long-lived connections, write consensus, and SQL Server. Integrations use Orbit's own HTTP and .NET interfaces.
+This review covers application ownership, configuration management, long-lived connections, write consensus, and SQL Server. Integrations use Orbit's own HTTP and .NET interfaces. The numbers 0.3, 0.4, and 0.5.0 below refer to development builds that came before 0.0.1.
 
 | Feature and review criteria | How to verify |
 | --- | --- |
@@ -16,7 +16,7 @@ This review covers application ownership, configuration management, long-lived c
 
 The review also checked concurrent inserts while SQL Server paged through connections. Serializable transactions keep page results and counts consistent. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
 
-## 0.5.1 regression tests
+## 0.0.1 regression tests
 
 See the [feature comparison](comparison.en.md) for the complete gap assessment. The following issues were reproduced on the 0.5.0 baseline.
 
@@ -26,7 +26,7 @@ See the [feature comparison](comparison.en.md) for the complete gap assessment. 
 | The page fits the item limit but the serialized import exceeds 1 MiB | The console recalculates size for the target namespace and request encoding and offers split downloads. Each file commits independently. [Boundary tests](../tests/config-transfer.test.cjs) |
 | The overview showed only color bars, obscuring availability counts for multiple instances in one zone | Each cell shows available and total counts with details for individual addresses. Empty namespaces display available actions. [Matrix](../src/Orbit/wwwroot/overview.js) · [Tests](../tests/frontend-overview.test.cjs) |
 
-The following issues were reproduced on 0.5.1 at [d7ab0bf](https://github.com/smallpeanutbaby/Orbit/commit/d7ab0bf).
+The following issues were reproduced at [d7ab0bf](https://github.com/smallpeanutbaby/Orbit/commit/d7ab0bf).
 
 | Scenario | Fix and verification |
 | --- | --- |
