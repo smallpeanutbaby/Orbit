@@ -181,4 +181,98 @@ public sealed class ManagedServiceTests
         Assert.Equal(HttpMethod.Get, handler.Calls[^1].Method);
         Assert.Equal("initial", lease.Current.StateTag);
     }
+
+    /// <summary>限流、停机与服务端内部错误只推迟续约。下一轮改用其他节点，并继续携带原状态标记。</summary>
+    [Theory]
+    [InlineData(408)]
+    [InlineData(429)]
+    [InlineData(499)]
+    [InlineData(500)]
+    public async Task KeepsRenewingOnAnotherNodeAfterServerErrors(int status)
+    {
+        var renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new RecordingHandler(i => i switch
+        {
+            2 => (HttpStatusCode)status,
+            4 => HttpStatusCode.NoContent,
+            _ => HttpStatusCode.OK
+        })
+        {
+            JsonBody = i =>
+            {
+                if (i == 3) renewed.TrySetResult();
+                return i == 3 ? """{"intervalMs":60000}""" : Host;
+            }
+        };
+        using var http = new HttpClient(handler);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var lease = await new OrbitClient(http, [Nodes[0], new("https://two.local")]).Services.MaintainAsync(Key, ct: stop.Token);
+        await renewed.Task.WaitAsync(stop.Token);
+        Assert.False(lease.Completion.IsCompleted);
+        await lease.DisposeAsync();
+        Assert.Equal(["one.local", "one.local", "two.local", "two.local"], handler.Calls.Select(c => c.Uri.Host));
+        Assert.Contains("tag-a", handler.Calls[2].Body);
+    }
+
+    /// <summary>授权被撤销不会自行恢复，续约必须立即停止并报告。</summary>
+    [Fact]
+    public async Task StopsRenewingWhenAccessIsDenied()
+    {
+        var handler = new RecordingHandler(i => i == 1 ? HttpStatusCode.Created : HttpStatusCode.Forbidden)
+        {
+            JsonBody = _ => Host
+        };
+        using var http = new HttpClient(handler);
+        var lease = await new OrbitClient(http, Nodes).Services.MaintainAsync(Key);
+        var error = await Assert.ThrowsAsync<OrbitException>(() => lease.Completion.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+        Assert.Equal(2, handler.Calls.Count);
+    }
+
+    /// <summary>崩溃前的租约仍在时只读等待，暂时错误不中断等待。确认过期后才发出第二次注册。</summary>
+    [Fact]
+    public async Task WaitsForTheCrashedLeaseBeforeRegisteringAgain()
+    {
+        var handler = new RecordingHandler(i => i switch
+        {
+            1 => HttpStatusCode.Conflict,
+            2 => HttpStatusCode.InternalServerError,
+            4 => HttpStatusCode.NotFound,
+            5 => HttpStatusCode.Created,
+            _ => HttpStatusCode.OK
+        })
+        {
+            JsonBody = i => i == 6 ? """{"intervalMs":60000}""" : i == 5 ? Host.Replace("tag-a", "tag-b") : Host
+        };
+        using var http = new HttpClient(handler);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var lease = await new OrbitClient(http, Nodes).Services.MaintainAsync(Key, null, TimeSpan.FromSeconds(10), stop.Token);
+        Assert.Equal("tag-b", lease.Current.StateTag);
+        Assert.Equal([HttpMethod.Post, HttpMethod.Get, HttpMethod.Get, HttpMethod.Get, HttpMethod.Post],
+            handler.Calls.Take(5).Select(c => c.Method));
+        Assert.Equal(handler.Calls[0].Body, handler.Calls[4].Body);
+        await lease.DisposeAsync();
+    }
+
+    /// <summary>未设时限时保持单次创建。持久实例不会过期，活跃实例超出时限，两者都返回原始冲突且不覆盖。</summary>
+    [Theory]
+    [InlineData("no-wait", 0, 1)]
+    [InlineData("persistent", 10_000, 2)]
+    [InlineData("alive", 300, 3)]
+    public async Task ReportsTheOriginalConflictWithoutTakingOver(string occupant, int waitMs, int calls)
+    {
+        var handler = new RecordingHandler(i => i == 1 ? HttpStatusCode.Conflict : HttpStatusCode.OK)
+        {
+            JsonBody = _ => occupant == "persistent" ? Host.Replace("\"ephemeral\":true", "\"ephemeral\":false") : Host
+        };
+        using var http = new HttpClient(handler);
+        var services = new OrbitClient(http, Nodes).Services;
+        var error = await Assert.ThrowsAsync<OrbitException>(() =>
+            services.MaintainAsync(Key, null, TimeSpan.FromMilliseconds(waitMs), CancellationToken.None));
+        Assert.Equal(HttpStatusCode.Conflict, error.StatusCode);
+        Assert.Equal(calls, handler.Calls.Count);
+        Assert.Single(handler.Calls, c => c.Method == HttpMethod.Post);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            services.MaintainAsync(Key, null, TimeSpan.FromMilliseconds(-1), CancellationToken.None));
+    }
 }

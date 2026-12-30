@@ -453,7 +453,7 @@ paths:
       operationId: deleteNamespace
       tags: [命名空间]
       summary: 删除空命名空间
-      description: 仅允许管理员操作。默认空间 public 及仍有生效配置、待审或灰度申请、未过期实例的空间不能删除。
+      description: 仅允许管理员操作。默认空间 public 及仍有生效配置、待审或灰度申请、未过期实例的空间不能删除。删除会永久清除配额、配置历史和已结束的发布申请，保留审计。
       parameters:
         - {$ref: '#/components/parameters/Console'}
         - name: namespaceId

@@ -255,7 +255,7 @@ const englishMessages = Object.freeze({
   "命名空间已更新": "Namespace updated",
   "已切换到 ": "Switched to ",
   "确认删除命名空间？": "Delete namespace?",
-  "只能删除空命名空间。请先确认其中没有需要保留的实例、配置或历史记录。": "Only empty namespaces can be deleted. Check for instances, configurations and history first.",
+  "只能删除空命名空间。配置历史、回收站和已结束的发布申请会一并永久删除，操作审计保留。": "Only empty namespaces can be deleted. Configuration history, the recycle bin and finished release requests are permanently deleted too. Audit entries are kept.",
   "命名空间已删除": "Namespace deleted",
   "元数据的 JSON 格式有误。": "Invalid metadata JSON.",
   "元数据必须是 JSON 对象，所有值都要使用双引号包围的字符串。": "Metadata must be a JSON object with double-quoted string values.",

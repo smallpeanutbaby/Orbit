@@ -10,6 +10,8 @@ This update adds no database tables. Upgrade all entry nodes in a cluster first,
 
 The server includes the console. After restarting, expand the desktop sidebar and check for `v0.5.1` and the **Quick jump** control. If using a reverse proxy, update static files as well and verify that `i18n.js`, `messages.en.js`, `errors.en.js`, `navigation.js`, `navigation.css`, and `theme.css` are reachable. The bilingual build still reports 0.5.1. Look for **English** on the sign-in page or toolbar. When deploying the bilingual console, update `messages.en.js`, `errors.en.js`, and `i18n.js` together and test language switching in the toolbar. The console can recalculate request sizes and split older configuration exports before importing them.
 
+Deleting a namespace now permanently removes its configuration history, recycle bin, and finished release requests, and keeps only audit entries. Export or back up anything you need first. Namespaces deleted before this update may still have old history, which the update does not clean up. To clear it, recreate the namespace with the same ID, confirm that nothing in it needs to be kept, and delete it again.
+
 ## Assess the scope of the upgrade
 
 | Current version | Changes to plan for |

@@ -7,7 +7,7 @@ namespace Orbit.Application.Namespaces;
 /// <summary>管理命名空间的生命周期。变更与所属应用、实例、配置使用同一命名空间的写入锁。</summary>
 public sealed class NamespaceService(IOrbitStore store)
 {
-    /// <summary>在目标空间写锁内检查和保存描述，或删除非默认的空空间。保留历史及操作记录。</summary>
+    /// <summary>在目标空间写锁内检查和保存描述，或删除非默认的空空间。删除时清除配置历史与已结束的申请，保留操作审计。</summary>
     public Task<bool> SetSpace(UserScope scope, Space space, bool remove, CancellationToken cancel) =>
         store.Write(scope.ClusterId, space.NamespaceId, async db =>
         {
