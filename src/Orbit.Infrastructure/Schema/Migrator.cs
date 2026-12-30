@@ -8,7 +8,7 @@ using Orbit.Infrastructure.Recovery;
 
 namespace Orbit.Infrastructure.Schema;
 
-/// <summary>启动时准备数据库结构，按需导入 0.1 版 SQLite 数据，并检查节点与集群策略是否相容。</summary>
+/// <summary>启动时准备数据库结构，按需导入最早开发版的 SQLite 数据，并检查节点与集群策略是否相容。</summary>
 internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtection protection)
 {
     /// <summary>在首次接受请求前串行执行建表、旧库检查和集群登记。失败时让启动流程退出。</summary>

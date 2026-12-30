@@ -49,7 +49,7 @@ public sealed class ConfigProtection
         finally { CryptographicOperations.ZeroMemory(plain); }
     }
 
-    /// <summary>识别 0.2 摘要和 0.3 空标记。其他未知格式或缺失密钥均中止操作，不回退为明文。</summary>
+    /// <summary>识别早期开发版留下的摘要和空标记。其他未知格式或缺失密钥均中止操作，不回退为明文。</summary>
     internal string Reveal(string content, string marker, byte[] binding, bool migration = false)
     {
         if (marker.Length == 0 || marker.Length == 32 && marker.All(char.IsAsciiHexDigit))

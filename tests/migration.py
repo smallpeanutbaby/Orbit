@@ -29,7 +29,7 @@ NOW = 1700000000000
 
 
 def seed(db):
-    # v0.1 Storage.cs 使用 PascalCase JSON 和全库自增的修订号，删除时写 NULL。
+    # 最早开发版的 Storage.cs 使用 PascalCase JSON 和全库自增的修订号，删除时写 NULL。
     db.executescript("""
         PRAGMA journal_mode=WAL;
         CREATE TABLE instances (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
