@@ -40,7 +40,7 @@ const text = {
     nav: [['trace', '排查'], ['canary', '灰度'], ['integrate', '接入'], ['deploy', '部署']] },
   en: { code: 'en', other: '简体中文', docs: 'Docs', menu: 'All guides', toc: 'On this page', copy: 'Copy', copied: 'Copied',
     skip: 'Skip to content', missing: 'Page not found', back: 'Go to the home page',
-    nav: [['trace', 'Tracing'], ['canary', 'Canary'], ['integrate', 'Integrate'], ['deploy', 'Deploy']] },
+    nav: [['trace', 'Troubleshoot'], ['canary', 'Canary'], ['integrate', 'Integrate'], ['deploy', 'Deploy']] },
 };
 
 const escape = value => value.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -60,6 +60,21 @@ function size(file) {
   return `width="${bytes.readUInt32BE(16)}" height="${bytes.readUInt32BE(20)}"`;
 }
 
+/** 沿用控制台的线性图标。 */
+const shell = readFileSync(path.join(root, 'src/Orbit/wwwroot/index.html'), 'utf8');
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${shell.match(new RegExp(`<symbol id="${name}"[^>]*>(.*?)</symbol>`))[1]}</svg>`;
+
+/** 首页的星空背景，可以平铺。固定种子，每次构建结果相同。 */
+function stars(size = 1100, count = 150) {
+  let seed = 20260;
+  const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  const dots = Array.from({ length: count }, () => {
+    const bright = random() ** 5;
+    return `<circle cx="${(random() * size).toFixed(1)}" cy="${(random() * size).toFixed(1)}" r="${(.5 + bright).toFixed(2)}" opacity="${(.22 + bright * .7).toFixed(2)}"/>`;
+  });
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" fill="#dbe8ff">${dots.join('')}</svg>`;
+}
+
 function layout({ lang, title, description, body, base, file, kind }) {
   const t = text[lang];
   const homeUrl = base + (lang === 'en' ? 'en/' : '');
@@ -67,7 +82,7 @@ function layout({ lang, title, description, body, base, file, kind }) {
   const absolute = prefix => `${siteUrl}/${prefix}${file}`.replace(/index\.html$/, '');
   const links = kind === 'home' ? t.nav.map(([id, label]) => `<a class="section" href="#${id}">${label}</a>`).join('') : '';
   return `<!doctype html>
-<html lang="${t.code}">
+<html lang="${t.code}" class="${kind}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
@@ -82,7 +97,7 @@ ${siteUrl ? `<meta property="og:image" content="${siteUrl}/images/overview${lang
 ` : ''}<link rel="icon" href="${base}mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="${base}style.css">
 </head>
-<body class="${kind}">
+<body>
 <a class="skip" href="#main">${t.skip}</a>
 <header class="top">
   <a class="brand" href="${homeUrl}index.html"><img src="${base}mark.svg" width="30" height="30" alt="">Orbit</a>
@@ -205,7 +220,8 @@ rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist);
 for (const file of ['style.css', 'site.js']) cpSync(path.join(here, file), path.join(dist, file));
 cpSync(path.join(root, 'src/Orbit/wwwroot/mark.svg'), path.join(dist, 'mark.svg'));
-cpSync(path.join(root, 'docs/images'), path.join(dist, 'images'), { recursive: true });
+for (const folder of ['docs/images', 'site/images']) cpSync(path.join(root, folder), path.join(dist, 'images'), { recursive: true });
+write('stars.svg', stars());
 for (const file of ['openapi.yaml', 'openapi.en.yaml']) {
   mkdirSync(path.join(dist, 'docs'), { recursive: true });
   cpSync(path.join(root, 'docs', file), path.join(dist, 'docs', file));
@@ -214,7 +230,7 @@ for (const lang of ['zh', 'en']) {
   const prefix = lang === 'en' ? 'en/' : '';
   const base = lang === 'en' ? '../' : './';
   write(prefix + 'index.html', layout({ lang, base, file: 'index.html', kind: 'home',
-    ...home(lang, { base, version, size, highlight, bucket }) }));
+    ...home(lang, { base, version, highlight, bucket, icon }) }));
   for (const name of pages) {
     write(`${prefix}docs/${output(name)}`, layout({ lang, base: base === './' ? '../' : '../../',
       file: 'docs/' + output(name), kind: 'docs', ...guide(name, lang) }));

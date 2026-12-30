@@ -11,20 +11,15 @@ const copy = {
     stack: '服务端 {version} · ASP.NET Core 10 · SQLite / PostgreSQL / MySQL / SQL\u00a0Server',
     art: '行星周围的轨道上有五个服务，其中 order-service 有一个实例异常',
     ready: '可用',
-    shot: '运行概览，按服务和可用区显示可用实例数、服务端节点和近期操作',
     trace: 'order-service 少了一个<wbr>可用实例，怎么查',
-    demo: '以下界面使用演示数据。',
+    demo: '界面截自 {version} 版控制台，使用演示数据。',
     steps: [
-      ['谁在调用它', '应用中心记录每个应用的负责人、团队和上下游依赖。打开订单中心，就能看到会员中心、商家工作台和在线商城可能受影响。'],
-      ['哪个可用区出了问题', '运行概览按服务和可用区汇总实例。order-service 在 cn-east-b 的实例没有通过健康检查，另外两个可用区正常。'],
-      ['最近改过什么', '每次发布都留下修订号、提交人、审批人和差异。cn-east-b 的实例命中了 10% 灰度，连接池上限变成了 2。撤销灰度后，它会读回原来的 20。'],
+      ['先看哪个可用区出了问题', '运行概览按服务和可用区汇总实例。order-service 在 cn-east-b 的可用数是 0\u00a0/\u00a01，另外两个可用区正常。', '运行概览，order-service 在 cn-east-b 没有可用实例'],
+      ['找到具体地址', '展开服务可以看到每个实例的健康状态。10.21.1.12:8080 显示不健康。', '服务发现，展开 order-service 后 10.21.1.12:8080 显示不健康'],
+      ['确认会影响谁', '订单中心的上游有会员中心、商家工作台和在线商城，可以先通知这三个应用的负责人。', '订单中心的依赖拓扑，左侧是三个上游应用'],
+      ['查最近改过什么', 'checkout.yaml 正在灰度 10%，连接池上限从 20 改成了 2。撤销灰度后，命中的客户端会读回 20。', '发布申请，差异显示 maxPoolSize 从 20 改为 2'],
     ],
-    callers: ['会员中心', '商家工作台', '在线商城'],
-    current: ['订单中心', '负责人 陈嘉 · 交易平台'],
-    dependencies: ['支付网关', '仓储中心', '消息中心'],
-    graph: ['上游应用', '当前应用', '下游依赖'],
-    service: '服务',
-    release: ['灰度中', '基线 v5 · 提交人 lin.chen · 审批人 admin · 灰度 10%', '删除', '新增'],
+    systems: ['稳定版', '候选版'],
     canary: '灰度时，哪些客户端<wbr>先拿到新配置',
     canaryText: '分桶由配置键和客户端标识算出，同一个标识在任何节点上结果都一样。下面的 60 个客户端使用与服务端相同的算法，拖动比例看看谁会命中。',
     percentage: '灰度比例',
@@ -49,14 +44,15 @@ const copy = {
       ['Ocelot 网关', 'Orbit.Ocelot', 'gateways'],
       ['其他语言', 'HTTP API', 'api'],
     ],
-    choiceHead: ['你的项目', '使用'],
+    choose: '按项目选择',
     deploy: '单机用 SQLite，<wbr>多台主机再换<wbr>共享数据库',
     modes: [
       ['单机', '一个进程加一个本地数据库文件，控制台随服务端启动。', 'settings', '服务端参数'],
       ['多节点', '节点共享 PostgreSQL、MySQL 或 SQL Server。需要第三方确认写入身份时，可以加一组 etcd。', 'consensus', '写入共识'],
       ['异地备库', '加密快照定时同步到独立的数据库。同步是异步的，提升备库前要隔离旧主并核对复制进度。', 'recovery', '备份与切主'],
     ],
-    boxes: { app: '业务应用', node: 'Orbit', a: 'Orbit A', b: 'Orbit B', sqlite: 'SQLite', shared: '共享数据库', primary: '主库', standby: '备库', etcd: 'etcd（可选）', snapshot: '加密快照' },
+    bodies: { shared: ['共享', '数据库'], primary: ['主库'], standby: ['备库'], etcd: 'etcd（可选）', snapshot: '加密快照' },
+    finish: ['先在自己电脑上跑起来', '准备好 .NET 10 SDK。快速入门会启动服务端，注册一个实例，再发布一条配置并监听它的变化。'],
     limits: '能力与限制',
     limitHead: ['模块', '可以做什么', '需要注意'],
     rows: [
@@ -78,20 +74,15 @@ const copy = {
     stack: 'Server {version} · ASP.NET Core 10 · SQLite / PostgreSQL / MySQL / SQL\u00a0Server',
     art: 'Five services orbit a planet. One instance of order-service is failing',
     ready: 'available',
-    shot: 'Dashboard with available instances by service and zone, server nodes and recent activity',
     trace: 'order-service has lost an instance. Where do you look?',
-    demo: 'These views use demo data.',
+    demo: 'Screens from the {version} console, with demo data.',
     steps: [
-      ['Who calls it', 'Applications records the owner, team and dependencies of each app. Open Orders and you can see that Customers, Merchant portal and Storefront may be affected.'],
-      ['Which zone is failing', 'The dashboard groups instances by service and zone. The order-service instance in cn-east-b is failing its health check. The other two zones are fine.'],
-      ['What changed last', 'Every release keeps its revision, author, reviewer and diff. The cn-east-b instance fell into a 10% canary that cut its connection pool to 2. Cancel the canary and it reads the original 20 again.'],
+      ['See which zone is failing', 'The overview groups instances by service and zone. order-service has 0\u00a0of\u00a01 instances available in cn-east-b. The other two zones are fine.', 'Overview, with no available order-service instance in cn-east-b'],
+      ['Find the address', 'Expand the service to see the health of each instance. 10.21.1.12:8080 is marked unhealthy.', 'Service discovery, with 10.21.1.12:8080 marked unhealthy under order-service'],
+      ['Check who is affected', 'Customers, Merchant portal and Storefront all call Orders, so you know which owners to contact first.', 'Dependency graph for Orders, with its three callers on the left'],
+      ['Look at the last change', 'checkout.yaml has a 10% canary that cuts the connection pool from 20 to 2. Cancel it and the included clients read 20 again.', 'Release request, with a diff that changes maxPoolSize from 20 to 2'],
     ],
-    callers: ['Customers', 'Merchant portal', 'Storefront'],
-    current: ['Orders', 'Owner Jia Chen · Commerce'],
-    dependencies: ['Payment gateway', 'Warehouse', 'Notifications'],
-    graph: ['Callers', 'This application', 'Dependencies'],
-    service: 'Service',
-    release: ['Canary', 'Baseline v5 · Author lin.chen · Reviewer admin · 10% of clients', 'Removed', 'Added'],
+    systems: ['Stable', 'Candidate'],
     canary: 'Which clients get the new configuration first',
     canaryText: 'The configuration key and client ID determine the bucket, so a client gets the same result from every node. These 60 clients use the same algorithm as the server. Drag the percentage to see who is included.',
     percentage: 'Canary percentage',
@@ -116,14 +107,15 @@ const copy = {
       ['Ocelot gateway', 'Orbit.Ocelot', 'gateways'],
       ['Another language', 'HTTP API', 'api'],
     ],
-    choiceHead: ['Your project', 'Use'],
+    choose: 'Pick what fits your project',
     deploy: 'Start with SQLite, then share a database across hosts',
     modes: [
       ['Single host', 'One process and one local database file. The console starts with the server.', 'settings', 'Server settings'],
       ['Multiple nodes', 'Nodes share PostgreSQL, MySQL or SQL Server. Add an etcd group if a third party must verify the active writer.', 'consensus', 'Write consensus'],
       ['Remote standby', 'Encrypted snapshots are copied to a separate database on a schedule. Copies are asynchronous, so isolate the old primary and check replication progress before you promote the standby.', 'recovery', 'Backups and failover'],
     ],
-    boxes: { app: 'Your apps', node: 'Orbit', a: 'Orbit A', b: 'Orbit B', sqlite: 'SQLite', shared: 'Shared database', primary: 'Primary', standby: 'Standby', etcd: 'etcd (optional)', snapshot: 'Encrypted snapshots' },
+    bodies: { shared: ['Shared', 'database'], primary: ['Primary'], standby: ['Standby'], etcd: 'etcd (optional)', snapshot: 'Encrypted snapshots' },
+    finish: ['Run it on your own machine first', 'You need the .NET 10 SDK. The quick start launches the server, registers an instance, then publishes a configuration and watches it change.'],
     limits: 'Features and limits',
     limitHead: ['Area', 'What you can do', 'Limits'],
     rows: [
@@ -151,107 +143,135 @@ builder.Services.Configure<OrderSettings>(
 builder.Services.AddHttpClient("inventory")
     .AddOrbitDiscovery("inventory");`;
 
+// 卫星依次为名称、可用数、总数、状态、轨道和相位。相位经过计算，公转一周内标签互不重叠。
+// 内圈会绕到行星背后，外圈始终在行星外侧。
+const orbits = [[35, 17], [46, 36]];
 const satellites = [
-  ['order-service', 2, 3, 'down', 470, 86, 'start'],
-  ['stock-service', 2, 3, 'pause', 48, 206, 'start'],
-  ['checkout-api', 3, 3, 'on', 548, 262, 'end'],
-  ['payment-gateway', 3, 3, 'on', 150, 474, 'start'],
-  ['user-center', 2, 2, 'on', 486, 452, 'start'],
+  ['order-service', 2, 3, 'down', 1, .812],
+  ['stock-service', 2, 3, 'pause', 0, .437],
+  ['checkout-api', 3, 3, 'on', 1, .258],
+  ['payment-gateway', 3, 3, 'on', 0, .999],
+  ['user-center', 2, 2, 'on', 1, .645],
 ];
 
-function planet(t) {
-  return `<svg class="planet" viewBox="0 0 680 580" role="img" aria-label="${t.art}">
-  <defs>
-    <radialGradient id="halo"><stop stop-color="#3f8cff" stop-opacity=".75"/><stop offset=".55" stop-color="#3f7dff" stop-opacity=".3"/><stop offset="1" stop-color="#3f7dff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="ball" cx=".74" cy=".84" r=".95"><stop stop-color="#06174c"/><stop offset=".46" stop-color="#0d267c"/><stop offset=".72" stop-color="#174ed1"/><stop offset=".88" stop-color="#368aff"/><stop offset=".97" stop-color="#7beeff"/><stop offset="1" stop-color="#e4fffe"/></radialGradient>
-    <linearGradient id="arc"><stop stop-color="#7fb4ff" stop-opacity=".1"/><stop offset=".55" stop-color="#b4e5ff"/><stop offset=".82" stop-color="#66deff"/><stop offset="1" stop-color="#cbdcff" stop-opacity=".25"/></linearGradient>
-    <clipPath id="disk"><circle r="142"/></clipPath>
-  </defs>
-  <g transform="translate(330 300) rotate(-20)" fill="none">
-    <circle r="300" fill="url(#halo)"/>
-    <g stroke="url(#arc)"><ellipse rx="420" ry="236" opacity=".45"/><ellipse rx="336" ry="176" stroke-dasharray="3 7" opacity=".7"/><ellipse rx="244" ry="92" stroke-width="1.6"/></g>
-    <circle r="142" fill="url(#ball)"/>
-    <g clip-path="url(#disk)" stroke="#91cdff" opacity=".25"><ellipse rx="82" ry="142"/><ellipse rx="124" ry="142"/><path d="M0-142V142M-142 0Q0 108 142 0M-124 70Q0 154 124 70M-124-70Q0 24 124-70M-82-116Q0-72 82-116"/></g>
-    <g stroke="url(#arc)"><path d="M-244 0a244 92 0 0 0 488 0" stroke-width="9" opacity=".18"/><path d="M-244 0a244 92 0 0 0 488 0" stroke-width="3"/></g>
-  </g>
-  ${satellites.map(([name, ready, total, state, x, y, anchor]) => `<g class="satellite ${state}" transform="translate(${x} ${y})">
-    <circle class="ring" r="19"/><circle class="dot" r="10"/>
-    <text x="${anchor === 'end' ? 0 : 30}" y="${anchor === 'end' ? 44 : -2}" ${anchor === 'end' ? 'text-anchor="middle"' : ''}>${name}<tspan x="${anchor === 'end' ? 0 : 30}" dy="23">${ready} / ${total} ${t.ready}</tspan></text></g>`).join('')}
-</svg>`;
+// 各图共用的渐变，在页面开头定义一次。
+const paints = `<svg class="paints" width="0" height="0" aria-hidden="true"><defs>
+  <radialGradient id="ball" cx=".84" cy=".1" r="1.08"><stop stop-color="#b5e7ff"/><stop offset=".12" stop-color="#6db6ff"/><stop offset=".3" stop-color="#3677f5"/><stop offset=".52" stop-color="#1c48cb"/><stop offset=".76" stop-color="#10267c"/><stop offset="1" stop-color="#080f3a"/></radialGradient>
+  <radialGradient id="teal" cx=".84" cy=".1" r="1.08"><stop stop-color="#c9fff0"/><stop offset=".12" stop-color="#7debd2"/><stop offset=".36" stop-color="#2bb8a4"/><stop offset=".7" stop-color="#0d5668"/><stop offset="1" stop-color="#082a48"/></radialGradient>
+  <radialGradient id="halo"><stop offset=".42" stop-color="#4b8dff" stop-opacity=".62"/><stop offset=".56" stop-color="#3a6dff" stop-opacity=".22"/><stop offset="1" stop-color="#3a6dff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="rim" x1=".95" y1=".05" x2=".3" y2=".8"><stop stop-color="#f1fdff"/><stop offset=".4" stop-color="#7cc4ff" stop-opacity=".7"/><stop offset=".75" stop-color="#7cc4ff" stop-opacity="0"/></linearGradient>
+  <linearGradient id="path"><stop stop-color="#86b4ff" stop-opacity=".12"/><stop offset=".5" stop-color="#b9dcff" stop-opacity=".85"/><stop offset="1" stop-color="#86b4ff" stop-opacity=".2"/></linearGradient>
+</defs></svg>`;
+
+function sky(t) {
+  const [near, far] = orbits.map(([rx, ry]) => [rx * 6.4, ry * 6]);
+  const r = 172;
+  const lines = Array.from({ length: 5 }, (_, i) => {
+    const y = -128 + i * 64, half = Math.sqrt(r * r - y * y);
+    return `M${-half} ${y}Q0 ${y + 50 - Math.abs(y) / 8} ${half} ${y}`;
+  }).join('');
+  return `<div class="sky" role="img" aria-label="${t.art}"><div class="plane">
+  <svg class="back" viewBox="-320 -300 640 600" aria-hidden="true"><circle r="360" fill="url(#halo)"/>
+    <g fill="none" stroke="url(#path)"><ellipse rx="${near[0]}" ry="${near[1]}" stroke-width="1.6"/><ellipse rx="${far[0]}" ry="${far[1]}" stroke-dasharray="2 7" stroke-linecap="round" stroke-width="1.8"/></g></svg>
+  <svg class="body" viewBox="-320 -300 640 600" aria-hidden="true"><clipPath id="disk"><circle r="${r}"/></clipPath>
+    <circle r="${r}" fill="url(#ball)"/>
+    <g clip-path="url(#disk)" fill="none"><path d="${lines}" stroke="#bfe2ff" stroke-opacity=".2"/><g stroke="#bfe2ff" stroke-opacity=".17"><ellipse rx="60" ry="${r}"/><ellipse rx="120" ry="${r}"/><path d="M0-${r}V${r}"/></g>
+      <circle r="${r}" stroke="url(#rim)" stroke-width="20" opacity=".16"/><circle r="${r}" stroke="url(#rim)" stroke-width="8" opacity=".28"/></g>
+    <circle r="${r - .8}" fill="none" stroke="url(#rim)" stroke-width="1.8"/>
+    <path d="M${near[0]} 0A${near[0]} ${near[1]} 0 0 1 ${-near[0]} 0" fill="none" stroke="url(#path)" stroke-width="2.4"/></svg>
+  ${satellites.map(([name, ready, total, state, orbit, phase]) => {
+    const [rx, ry] = orbits[orbit];
+    const angle = phase * 2 * Math.PI;
+    return `<span class="satellite ${state}${orbit ? '' : ' inner'}" style="--rx:${rx}%;--ry:${ry}%;--at:${phase};--x:${(50 + rx * Math.cos(angle)).toFixed(1)}%;--y:${(50 + ry * Math.sin(angle)).toFixed(1)}%;--z:${orbit || phase < .5 ? 3 : 1}"><span><i></i><b>${name}</b><small>${ready} / ${total} ${t.ready}</small></span></span>`;
+  }).join('')}
+</div></div>`;
 }
 
-const zones = [
-  ['order-service', ['on', 'down', 'on']],
-  ['stock-service', ['on', 'on', 'pause']],
-  ['checkout-api', ['on', 'on', 'on']],
-  ['payment-gateway', ['on', 'on', 'on']],
+// 截图上要看的位置，按截图宽高的百分比。mark 是高亮框，view 是窄屏上取景的起点和宽度。
+const shots = [
+  ['overview', { mark: [42.9, 48.4, 6.3, 4.7], view: [17.2, 35.4, 33.5] }],
+  ['services', { mark: [19, 72.2, 77.6, 7.9], view: [18.4, 51, 41] }],
+  ['topology', { mark: [21.3, 53.8, 18.4, 25.5], view: [19.4, 43.8, 33.5] }],
+  ['canary', { mark: [25.2, 58.8, 49.6, 8.3], view: [24.2, 41, 33.5] }],
 ];
 
-// 服务名和可用区名含连字符，窄屏上不从中间断开。
-const names = value => value.replace(/order-service|cn-east-b/g, '<span class="name">$&</span>');
+// 60 个客户端排成三圈，返回相对舞台的位置。稳定版和候选版用同一组位置。
+const seats = [[12, 11.2], [20, 15.8], [28, 20.4]].flatMap(([count, radius], ring) => Array.from({ length: count }, (_, i) => {
+  const angle = (i + ring / 3) / count * 2 * Math.PI;
+  return [25 + radius * Math.cos(angle), radius * Math.sin(angle)].map(value => value.toFixed(2));
+}));
 
-export function home(lang, { base, version, size, highlight, bucket }) {
+/** 部署示意图。行星是数据库，卫星是 Orbit 节点。 */
+function systems(t) {
+  const label = (x, y, lines, kind = '') => `<text class="${kind}" x="${x}" y="${y - (lines.length - 1) * 9}">${lines.map((line, i) => `<tspan x="${x}" dy="${i ? 18 : 0}">${line}</tspan>`).join('')}</text>`;
+  const planet = (x, y, r, lines, paint = 'ball') => `<circle cx="${x}" cy="${y}" r="${r * 1.9}" fill="url(#halo)" opacity=".55"/><circle cx="${x}" cy="${y}" r="${r}" fill="url(#${paint})"/><circle cx="${x}" cy="${y}" r="${r - .6}" fill="none" stroke="url(#rim)" stroke-width="1.4"/>${label(x, y + 5, lines, 'core')}`;
+  const orbit = (x, y, rx, ry, draw) => `<g transform="translate(${x} ${y}) rotate(-14)" class="orbit"><path d="M${-rx} 0A${rx} ${ry} 0 0 1 ${rx} 0"/></g>${draw}<g transform="translate(${x} ${y}) rotate(-14)" class="orbit"><path d="M${rx} 0A${rx} ${ry} 0 0 1 ${-rx} 0"/></g>`;
+  const moon = (x, y, name, kind = '') => `<g class="moon ${kind}"><circle cx="${x}" cy="${y}" r="9"/>${label(x, y + 29, [name])}</g>`;
+  const { shared, primary, standby, etcd, snapshot } = t.bodies;
+  return [
+    orbit(180, 104, 126, 44, planet(180, 104, 50, ['SQLite'])) + moon(103, 158, 'Orbit'),
+    orbit(180, 104, 142, 50, planet(180, 104, 50, shared)) + moon(76, 160, 'Orbit A') + moon(284, 122, 'Orbit B') + moon(186, 192, etcd, 'optional'),
+    `<path class="copy" d="M124 76C168 36 214 36 254 78m-13-3 13 3 2-13"/>${label(190, 32, [snapshot], 'note')}` + orbit(100, 116, 88, 32, planet(100, 116, 42, primary)) + moon(62, 158, 'Orbit') + planet(282, 116, 36, standby, 'teal'),
+  ].map(content => `<svg viewBox="0 0 360 232" aria-hidden="true">${content}</svg>`);
+}
+
+// 服务名、可用区名和地址不从中间断开。
+const names = value => value.replace(/order-service|cn-east-b|checkout\.yaml|10\.21\.1\.12:8080/g, '<span class="name">$&</span>');
+const areas = ['box-icon', 'network', 'publish', 'broadcast', 'layers', 'users-icon'];
+
+export function home(lang, { base, version, highlight, bucket, icon }) {
   const t = copy[lang];
-  const suffix = lang === 'en' ? '.en' : '';
   const doc = name => `docs/${name}.html`;
   const clients = Array.from({ length: 60 }, (_, i) => bucket(`shop-${String(i + 1).padStart(2, '0')}`));
   const initial = 20;
   const hits = clients.filter(value => value < initial).length;
-  const box = (key, kind = '') => `<span class="box ${kind}">${t.boxes[key]}</span>`;
-  const diagrams = [
-    `${box('app')}<i></i>${box('node', 'node')}<i></i>${box('sqlite', 'data')}`,
-    `${box('app')}<i class="split"></i><span class="pair">${box('a', 'node')}${box('b', 'node')}</span><i class="mesh"></i><span class="pair">${box('shared', 'data')}${box('etcd', 'optional')}</span>`,
-    `${box('node', 'node')}<i></i>${box('primary', 'data')}<i class="dashed"><small>${t.boxes.snapshot}</small></i>${box('standby', 'data')}`,
-  ];
-  const figures = [
-    `<div class="graph"><div><b>${t.graph[0]}</b>${t.callers.map(name => `<span>${name}</span>`).join('')}</div>
-      <svg viewBox="0 0 60 150" preserveAspectRatio="none" aria-hidden="true"><path d="M0 25C34 25 26 75 60 75M0 75H60M0 125C34 125 26 75 60 75"/></svg>
-      <div class="current"><b>${t.graph[1]}</b><span><strong>${t.current[0]}</strong><small>${t.current[1]}</small></span></div>
-      <svg viewBox="0 0 60 150" preserveAspectRatio="none" aria-hidden="true"><path d="M60 25C26 25 34 75 0 75M60 75H0M60 125C26 125 34 75 0 75"/></svg>
-      <div><b>${t.graph[2]}</b>${t.dependencies.map(name => `<span>${name}</span>`).join('')}</div></div>`,
-    `<table class="zones"><thead><tr><th>${t.service}</th><th>cn-east-a</th><th>cn-east-b</th><th>cn-east-c</th></tr></thead><tbody>${zones.map(([name, cells]) =>
-      `<tr><th>${name}</th>${cells.map(state => `<td><span class="${state}">${state === 'on' ? 1 : 0} / 1</span></td>`).join('')}</tr>`).join('')}</tbody></table>`,
-    `<div class="release"><p><strong>order-service.yaml</strong> <mark>${t.release[0]}</mark></p><p>${t.release[1]}</p>
-      <pre><span>  database:</span>
-<del aria-label="${t.release[2]}">-   maxPoolSize: 20</del>
-<ins aria-label="${t.release[3]}">+   maxPoolSize: 2</ins>
-<span>    timeoutMs: 1500</span></pre></div>`,
-  ];
+  const diagrams = systems(t);
   return {
     title: t.title,
     description: t.description,
-    body: `<main id="main">
+    body: `${paints}<main id="main">
 <section class="hero">
   <div class="intro"><h1>${t.headline}</h1><p>${t.lead}</p>
     <p class="actions"><a class="button" href="docs/index.html">${t.start}</a><a class="button quiet" href="#integrate">${t.code}</a></p>
     <p class="stack">${t.stack.replace('{version}', version)}</p></div>
-  ${planet(t)}
+  ${sky(t)}
 </section>
-<div class="screen"><picture><source media="(prefers-color-scheme: dark)" srcset="${base}images/dark${suffix}.png"><img src="${base}images/overview${suffix}.png" ${size(`overview${suffix}.png`)} alt="${t.shot}"></picture></div>
-<section class="band" id="trace"><h2>${t.trace}</h2><p class="note">${t.demo}</p>
-  <ol class="trace">${t.steps.map(([title, body], i) => `<li><div><h3>${title}</h3><p>${names(body)}</p></div><div class="figure">${figures[i]}</div></li>`).join('')}</ol>
+<section class="band" id="trace"><h2>${t.trace}</h2>
+  <ol class="trace">${t.steps.map(([title, body, alt], i) => {
+    const [name, { mark, view }] = shots[i];
+    const [left, top, width, height] = mark;
+    return `<li><input type="radio" name="step" id="step-${name}"${i ? '' : ' checked'}><div class="step"><h3><label for="step-${name}">${title}</label></h3><p>${names(body)}</p></div>
+    <figure><div class="view" style="--x:${view[0]}%;--y:${view[1]}%;--w:${view[2]}"><img src="${base}images/${name}.${lang}.webp" width="1440" height="900" alt="${alt}"${i ? ' loading="lazy"' : ''}><i style="left:${left}%;top:${top}%;width:${width}%;height:${height}%"></i></div></figure></li>`;
+  }).join('')}</ol>
+  <p class="note">${t.demo.replace('{version}', version)}</p>
 </section>
-<section class="band night" id="canary"><div class="canary">
+<section class="band" id="canary"><div class="canary">
   <div><h2>${t.canary}</h2><p>${t.canaryText}</p>
     <label for="percentage">${t.percentage} <output for="percentage" id="percentage-value">${initial}%</output></label>
-    <input type="range" id="percentage" min="1" max="99" value="${initial}">
+    <input type="range" id="percentage" min="1" max="99" value="${initial}" style="--p:${initial}">
     <p class="result" aria-live="polite">${t.hits[0]}<strong id="hits">${hits}</strong>${t.hits[1]}<code>limit: 20</code>${t.hits[2]}<code>limit: 10</code>${t.hits[3]}</p>
     <p class="fine">${t.canaryNote}</p></div>
-  <ul class="clients" aria-label="shop-01 … shop-60">${clients.map((value, i) => `<li data-bucket="${value}" class="${value < initial ? 'hit' : ''}" title="shop-${String(i + 1).padStart(2, '0')}">${String(i + 1).padStart(2, '0')}</li>`).join('')}</ul>
+  <div class="systems" aria-hidden="true">
+    ${t.systems.map((name, i) => `<div class="core"><strong ${i ? 'data-hits' : 'data-rest'}>${i ? hits : clients.length - hits}</strong></div>`).join('')}
+    ${clients.map((value, i) => `<i data-bucket="${value}" class="${value < initial ? 'hit' : ''}" style="--x:${seats[i][0]};--y:${seats[i][1]}" title="shop-${String(i + 1).padStart(2, '0')}"></i>`).join('')}
+    ${t.systems.map((name, i) => `<p>${name} <code>limit: ${i ? 20 : 10}</code></p>`).join('')}
+  </div>
 </div>
 <ol class="flow">${t.flow.map(([title, body]) => `<li><h3>${title}</h3><p>${body}</p></li>`).join('')}</ol>
 </section>
 <section class="band" id="integrate"><h2>${t.integrate}</h2>
-  <div class="integrate"><div class="code"><pre><code>${highlight(program, 'csharp')}</code></pre></div>
-  <dl>${t.calls.map(([name, body]) => `<dt><code>${name}</code></dt><dd>${body}</dd>`).join('')}</dl></div>
-  <table class="choices"><thead><tr>${t.choiceHead.map(name => `<th>${name}</th>`).join('')}</tr></thead><tbody>${t.choices.map(([when, name, page]) => `<tr><td>${when}</td><td><a href="${doc(page)}">${name}</a></td></tr>`).join('')}</tbody></table>
+  <div class="integrate"><div class="code"><p>Program.cs</p><pre><code>${highlight(program, 'csharp')}</code></pre></div>
+  <dl>${t.calls.map(([name, body]) => `<div><dt><code>${name}</code></dt><dd>${body}</dd></div>`).join('')}</dl></div>
+  <h3 class="choose">${t.choose}</h3>
+  <ul class="choices">${t.choices.map(([when, name, page]) => `<li><a href="${doc(page)}"><b>${name}</b><span>${when}</span></a></li>`).join('')}</ul>
 </section>
-<section class="band tint" id="deploy"><h2>${t.deploy}</h2>
-  <div class="modes">${t.modes.map(([title, body, page, label], i) => `<article><div class="diagram">${diagrams[i]}</div><h3>${title}</h3><p>${body}</p><p><a href="${doc(page)}">${label}</a></p></article>`).join('')}</div>
+<section class="band" id="deploy"><h2>${t.deploy}</h2>
+  <div class="modes">${t.modes.map(([title, body, page, label], i) => `<article>${diagrams[i]}<h3>${title}</h3><p>${body}</p><p><a href="${doc(page)}">${label}</a></p></article>`).join('')}</div>
 </section>
 <section class="band" id="limits"><h2>${t.limits}</h2>
-  <table class="limits"><thead><tr>${t.limitHead.map(name => `<th>${name}</th>`).join('')}</tr></thead><tbody>${t.rows.map(([page, name, can, limit]) => `<tr><th><a href="${doc(page)}">${name}</a></th><td>${can}</td><td>${limit}</td></tr>`).join('')}</tbody></table>
+  <table class="limits"><thead><tr>${t.limitHead.map(name => `<th>${name}</th>`).join('')}</tr></thead><tbody>${t.rows.map(([page, name, can, limit], i) => `<tr><th><a href="${doc(page)}">${icon(areas[i])}${name}</a></th><td>${can}</td><td>${limit}</td></tr>`).join('')}</tbody></table>
 </section>
+<section class="finish"><h2>${t.finish[0]}</h2><p>${t.finish[1]}</p><p class="actions"><a class="button" href="docs/index.html">${t.start}</a></p></section>
 </main>`,
   };
 }
