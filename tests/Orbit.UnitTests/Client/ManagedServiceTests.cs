@@ -256,10 +256,10 @@ public sealed class ManagedServiceTests
 
     /// <summary>未设时限时保持单次创建。持久实例不会过期，活跃实例超出时限，两者都返回原始冲突且不覆盖。</summary>
     [Theory]
-    [InlineData("no-wait", 0, 1)]
-    [InlineData("persistent", 10_000, 2)]
-    [InlineData("alive", 300, 3)]
-    public async Task ReportsTheOriginalConflictWithoutTakingOver(string occupant, int waitMs, int calls)
+    [InlineData("no-wait", 0, 1, 1)]
+    [InlineData("persistent", 10_000, 2, 2)]
+    [InlineData("alive", 300, 2, 3)]
+    public async Task ReportsTheOriginalConflictWithoutTakingOver(string occupant, int waitMs, int least, int most)
     {
         var handler = new RecordingHandler(i => i == 1 ? HttpStatusCode.Conflict : HttpStatusCode.OK)
         {
@@ -270,7 +270,8 @@ public sealed class ManagedServiceTests
         var error = await Assert.ThrowsAsync<OrbitException>(() =>
             services.MaintainAsync(Key, null, TimeSpan.FromMilliseconds(waitMs), CancellationToken.None));
         Assert.Equal(HttpStatusCode.Conflict, error.StatusCode);
-        Assert.Equal(calls, handler.Calls.Count);
+        // 时限将尽时只允许再查一次，不能因剩余时间不足 1 毫秒而连续请求。
+        Assert.InRange(handler.Calls.Count, least, most);
         Assert.Single(handler.Calls, c => c.Method == HttpMethod.Post);
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
             services.MaintainAsync(Key, null, TimeSpan.FromMilliseconds(-1), CancellationToken.None));

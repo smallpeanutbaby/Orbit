@@ -66,11 +66,13 @@ public sealed class ServiceClient
     private async Task<bool> WaitForVacancyAsync(InstanceKey key, long started, TimeSpan timeout, CancellationToken ct)
     {
         var delay = TimeSpan.FromMilliseconds(250);
-        while (true)
+        for (var last = false; !last;)
         {
             var remaining = timeout - Stopwatch.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero) return false;
-            await Task.Delay(remaining < delay ? remaining : delay, ct).ConfigureAwait(false);
+            // 剩余时间不足一个间隔时只再查一次。计时器按毫秒截断，不能靠剩余时间归零来结束循环。
+            last = remaining <= delay;
+            await Task.Delay(last ? remaining : delay, ct).ConfigureAwait(false);
             delay = TimeSpan.FromSeconds(1);
             try
             {
@@ -82,6 +84,7 @@ public sealed class ServiceClient
                 if (!OrbitTransport.IsTransient(ex)) PreferNext();
             }
         }
+        return false;
     }
 
     /// <summary>只更新明确提供的属性。传入读取时的状态标记可以检测并发编辑。</summary>
