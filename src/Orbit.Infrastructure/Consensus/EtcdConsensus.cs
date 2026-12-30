@@ -10,7 +10,9 @@ namespace Orbit.Infrastructure.Consensus;
 public sealed class EtcdConsensus : IWriteConsensus, IDisposable
 {
     private readonly EtcdGateway _gateway;
+    private readonly Lock _gate = new();
     private string[] _voters = [];
+    private Task? _recheck;
 
     /// <summary>地址列表以逗号分隔。关闭模式不建立网络连接。</summary>
     public EtcdConsensus(string? endpoints, string? token)
@@ -45,9 +47,24 @@ public sealed class EtcdConsensus : IWriteConsensus, IDisposable
         .Select(m => m.GetProperty("ID").GetString()!).Distinct().Order().ToArray();
 
     /// <inheritdoc />
+    public Task Ready(string cluster, CancellationToken ct)
+    {
+        if (Group is null || !_gateway.Stalled) return Task.CompletedTask;
+        // 并发写入共用一次探测，避免多数派恢复时被积压的请求冲击。单个调用方取消不影响其他等待者。
+        lock (_gate)
+        {
+            if (_recheck is null or { IsCompleted: true })
+                _recheck = _gateway.Request("v3/kv/range", new { key = Key(cluster) }, Group, CancellationToken.None);
+            return _recheck.WaitAsync(ct);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<WriteFence> Confirm(string cluster, WriteFence current, string owner, CancellationToken ct)
     {
         if (Group is null || Group != current.QuorumId) throw EtcdGateway.Unavailable();
+        // 排队等锁期间多数派已中断。立即释放锁，不再逐个等待超时。
+        if (_gateway.Stalled) throw EtcdGateway.Unavailable();
         var key = Key(cluster);
         // 首次登记可能在收到应答前断线。重试时也允许此前已成功登记的同一数据库继续写入。
         if (current.Confirmed == 0 && owner == current.OwnerId)

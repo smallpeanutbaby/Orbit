@@ -6,6 +6,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from urllib.request import Request, build_opener, ProxyHandler
 from urllib.error import URLError
@@ -123,7 +124,11 @@ class Consensus(unittest.TestCase):
         value = n.call("PUT", CONFIGS, dict(key, content="第二版", expectedRevision=item["revision"]))
         self.assertGreater(n.get(STATUS)["confirmed"], before["confirmed"])
         self.voters.stop((leader + 1) % 3)
-        n.call("PUT", CONFIGS, dict(key, content="禁止提交"), status=503, code="write_not_confirmed")
+        # 节点续约同时在争用写锁。连续写入都应及时收到确认失败，不能因排队等锁而超时。
+        for _ in range(8):
+            started = time.monotonic()
+            n.call("PUT", CONFIGS, dict(key, content="禁止提交"), status=503, code="write_not_confirmed")
+            self.assertLess(time.monotonic() - started, 6)
         self.assertFalse(n.get(STATUS)["writable"])
         self.assertEqual(n.get(CONFIGS, key), value)
         self.voters.start(leader)

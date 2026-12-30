@@ -74,6 +74,7 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
     public async Task Save(UserScope scope, Account account, string? expectedVersion, string? digest,
         string action, CancellationToken ct)
     {
+        await consensus.Ready(scope.ClusterId, ct);
         await using var db = database.Create();
         await db.OpenAsync(ct);
         await using var tx = await db.BeginTransactionAsync(ct);
