@@ -19,7 +19,7 @@ dotnet pack src/Orbit.Client -c Release -o ./artifacts/packages
 在仓库外的 .NET 10 应用目录中执行以下命令，将示例路径替换为刚才的输出目录。这里使用的是本地包源。
 
 ```sh
-dotnet add package Orbit.Client --version 0.6.0 --source /path/to/Orbit/artifacts/packages
+dotnet add package Orbit.Client --version 0.0.1 --source /path/to/Orbit/artifacts/packages
 ```
 
 同一解决方案内也可直接添加项目引用，见 [DemoClient](../examples/DemoClient/DemoClient.csproj)。两种引用方式选一种即可。

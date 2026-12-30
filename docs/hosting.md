@@ -16,7 +16,7 @@ dotnet pack Orbit.slnx -c Release -o ./artifacts/packages
 
 ```bash
 dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
-dotnet add package Orbit.Extensions --version 0.6.0
+dotnet add package Orbit.Extensions --version 0.0.1
 ```
 
 ## 最小接入

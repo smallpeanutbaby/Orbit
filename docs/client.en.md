@@ -19,7 +19,7 @@ dotnet pack src/Orbit.Client -c Release -o ./artifacts/packages
 From a .NET 10 application outside this repository, replace the example path with the output directory from the previous step. This command uses a local package source.
 
 ```sh
-dotnet add package Orbit.Client --version 0.6.0 --source /path/to/Orbit/artifacts/packages
+dotnet add package Orbit.Client --version 0.0.1 --source /path/to/Orbit/artifacts/packages
 ```
 
 Within the same solution, you can use a project reference instead, as shown in [DemoClient](../examples/DemoClient/DemoClient.csproj). Choose one reference method per application.

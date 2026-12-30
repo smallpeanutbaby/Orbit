@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>0.5.1</Version>
     <!-- 服务端与 SDK 独立发布，默认只允许打包面向调用方的四个类库。 -->
-    <OrbitPackageVersion>0.6.0</OrbitPackageVersion>
+    <OrbitPackageVersion>0.0.1</OrbitPackageVersion>
     <IsPackable>false</IsPackable>
     <WarnOnPackingNonPackableProject Condition="'$(BuildingSolutionFile)' == 'true'">false</WarnOnPackingNonPackableProject>
     <Deterministic>true</Deterministic>
