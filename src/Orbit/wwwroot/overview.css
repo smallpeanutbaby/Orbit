@@ -26,7 +26,7 @@
 .service-matrix tr>:first-child{padding-left:22px;width:30%;text-align:left}
 .service-matrix tr>:last-child{padding-right:22px;width:19%;text-align:right}
 .service-matrix thead th{background:#f8f9fc;color:#596880;font-size:12px;height:56px;border-block:1px solid var(--soft)}
-.service-matrix thead small{display:block;margin-top:1px;font-size:11px;color:#75839c;font-weight:400}
+.service-matrix thead small{display:block;margin-top:1px;font-size:11px;color:var(--muted);font-weight:400}
 .service-matrix tbody th{font-weight:550}
 .service-matrix tbody th small{display:block;font-size:11px;overflow-wrap:anywhere;font-weight:400}
 .service-matrix th .ratio-label{display:inline}
@@ -46,8 +46,8 @@
   .zone-value{min-width:0;letter-spacing:-.4px}
   .zone-value svg{display:none}
 }
-.zone-none{color:#b8c3d6}
-.service-ratio{font-variant-numeric:tabular-nums;color:#7b899e}
+.zone-none{color:var(--muted)}
+.service-ratio{font-variant-numeric:tabular-nums;color:var(--muted)}
 .service-ratio strong{font-weight:600;color:var(--ink)}
 .service-ratio.paused strong{color:#9a6400}
 .service-ratio.failed strong{color:#c6393c}
@@ -106,12 +106,11 @@
   .readiness{padding-inline:16px;gap:5%;grid-template-columns:1fr 1.23fr}
   .service-matrix table{font-size:12px}
   .service-matrix td,.service-matrix th{padding-inline:3px}
-  .service-matrix tr>:first-child{width:33%;padding-left:10px}
-  .service-matrix tr>:last-child{width:16%;padding-right:10px}
-  .service-matrix thead th{font-size:10px;line-height:1.4}
-  .service-matrix thead small{font-size:10px}
+  .service-matrix tr>:first-child{width:30%;padding-left:10px}
+  .service-matrix tr>:last-child{width:18%;padding-right:10px}
+  .service-matrix thead th{font-size:11px;line-height:1.4;padding-inline:1px}
   .service-matrix th .ratio-label{display:none}
-  .service-matrix tbody th span{white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+  .service-matrix th span{white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
   .matrix-foot{padding-inline:12px}
 }
 
