@@ -75,12 +75,17 @@ The test ran Orbit 0.5.1 with Python 3.13, PostgreSQL 16, and MySQL 8.0. The loa
 | MySQL | 5000 / 500 / 5000 | 181 | 11 / 93 / 363 | 192 / 483 / 722 | 1794 | 603 MiB |
 | SQLite | 1000 / 100 / 1000 | 681 | 2 / 4 / 9 | 61 / 77 / 98 | 1717 | 254 MiB |
 | SQLite | 5000 / 500 / 5000 | 605 | 3 / 1019 / 1237 | 83 / 141 / 191 | 1994 | 652 MiB |
+| SQL Server | 1000 / 100 / 1000 | 96 | 9 / 27 / 39 | 37 / 117 / 284 | 561 | 274 MiB |
+| SQL Server | 1000 / 1 / 1000 | 126 | 8 / 16 / 27 | 79 / 166 / 385 | 630 | 301 MiB |
+| SQL Server | 2000 / 200 / 2000 | 106 | 15 / 119 / 330 | 944 / 1400 / 1613 | 679 | 324 MiB |
+| SQL Server | 3000 / 300 / 3000 | 111 | 170 / 2155 / 2387 | 2648 / 3737 / 3947 | 801 | 439 MiB |
 
-The results for 10000 instances predate incremental updates, when every change pushed the complete list. The MySQL run with 5000 instances almost fully used the processor and varied between runs. The p95 of its rolling deployment notifications ranged from 349 to 1369 milliseconds. The steady phase of the SQLite run with 5000 instances includes heartbeats that were delayed while the subscribers connected. In another run, leaving out the first 3 seconds of that phase gave 2 / 19 / 60 milliseconds.
+The results for 10000 instances predate incremental updates, when every change pushed the complete list. The MySQL run with 5000 instances almost fully used the processor and varied between runs. The p95 of its rolling deployment notifications ranged from 349 to 1369 milliseconds. The SQL Server runs used version 2022 in a Linux container limited to 4 GB of memory, with Orbit 0.0.1. The steady phase of the SQLite run with 5000 instances includes heartbeats that were delayed while the subscribers connected. In another run, leaving out the first 3 seconds of that phase gave 2 / 19 / 60 milliseconds.
 
 No run had a failed request, dropped a subscription, missed a change, or marked a running instance as unhealthy. In a separate run, 10% of 1000 instances stopped sending heartbeats. After 34 seconds, discovery had removed only those instances.
 
 - **Scale.** This machine still had headroom at 5000 instances. At 10000 the processor was almost fully used and the heartbeat p95 was about 2 seconds. That is well below the 15-second unhealthy threshold, and no instance was misjudged.
+- **SQL Server.** On the same machine it handled about 560 to 800 heartbeats per second, roughly a third of PostgreSQL. Up to 2000 instances ran well. At 3000 the heartbeat p95 exceeded 2 seconds, and the run with 5000 did not finish within 5 minutes. For more instances, give SQL Server its own machine and benchmark it first, or use PostgreSQL.
 - **Two nodes.** With 5000 instances spread over two nodes, rolling deployment notifications took 81 / 222 / 321 milliseconds. Both nodes shared the same machine, so this run shows only that several nodes work, not how well they scale.
 
 ### Known limits
@@ -136,7 +141,42 @@ PostgreSQL previously looked up instances, configurations, tokens, and subscript
 | 20,000 historical revisions, p50 to read one configuration | 3.46 | 2.44 |
 | 20,000 historical revisions, p50 to publish one configuration | 17.80 | 10.50 |
 
-MySQL uses these indexes and is not affected. SQL Server was not benchmarked.
+MySQL and SQL Server use these indexes and are not affected.
+
+## Power loss and network partitions
+
+On 2026-12-30, separate network namespaces on one 4-core Linux machine stood in for several servers in three datacenters. A power loss dropped every packet to and from the server and killed its processes, so nothing answered.
+
+- **Datacenter 1.** One database, one Orbit node, two backend instances, and one caller.
+- **Datacenter 2.** One database, one Orbit node, one backend instance, and one caller.
+- **Datacenter 3.** One etcd member only.
+
+The database was a PostgreSQL 16 primary with a standby, set up as described in [Fail over the database automatically](operations.en.md#fail-over-the-database-automatically). Every second, each caller made 20 calls through `HttpClient` and 20 through YARP, with an 8-second timeout. Each of the two Orbit nodes kept releasing its own configuration.
+
+| Failure | Service calls | Releases interrupted | Recovery |
+| --- | --- | --- | --- |
+| The primary database server loses power | All 7850 succeeded | About 23 seconds | The standby became the primary. No acknowledged release was lost |
+| Datacenter 1 is cut off for 60 seconds | 15 of 8204 failed | About 23 seconds in datacenter 2. Until the network returned in datacenter 1 | The old primary stopped accepting writes, so there were never two primaries. Every application had the latest configuration after the network returned |
+| An Orbit server loses power | All succeeded | The other node was not affected | Applications connected to it received new configuration from the other node after about 11 seconds |
+| A backend server loses power | 7 failed | Not affected | Removed from the instance list after about 12 seconds |
+
+- The failed calls used connections opened before the failure. They got no response and waited until the caller timed out. New connections wait at most 3 seconds, so they did not cause failures.
+- Right after a failure, some calls waited 3 seconds before moving to another instance. During the partition a call could meet two unreachable instances in a row and wait up to 6 seconds.
+- While datacenter 1 was cut off, its applications could still call each other but could not release configuration or register instances.
+
+All servers shared one physical machine. The times depend mainly on timeout settings and do not represent the latency or throughput of real datacenters.
+
+### Distance between nodes and the database
+
+One Orbit node connected to PostgreSQL through a proxy with a fixed delay. The 100 instances belonged to 10 services. Latencies are in milliseconds and list p50, p95, and p99.
+
+| Measured round trip | Registrations per second | Steady heartbeat | Rolling deployment notification | Maximum heartbeats per second |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 105 | 9 / 12 / 17 | 59 / 64 / 64 | 1576 |
+| 7 | 17 | 48 / 50 / 52 | 138 / 146 / 146 | 590 |
+| 32 | 4 | 199 / 204 / 208 | 589 / 754 / 754 | 153 |
+
+With a 32-millisecond round trip, 4 of the simultaneous registrations waited too long and returned 503. All succeeded when retried.
 
 ## Legacy SQLite migration sample
 

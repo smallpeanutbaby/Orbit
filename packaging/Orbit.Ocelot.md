@@ -112,7 +112,7 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 
 ## 与 Orbit 断线时
 
-- 沿用最后收到的地址，业务流量不中断，重连后自动更新。
+- 沿用最后收到的地址，业务流量不中断，重连后自动更新。重连后的 30 秒内保留尚未重新注册的原有实例。
 - 令牌的读取权限被撤销后，下游地址会清空。
 
 ## 不使用 Orbit.Extensions
@@ -244,7 +244,7 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 
 ## When Orbit is unreachable
 
-- The gateway keeps the last addresses, so traffic continues. It updates again after reconnecting.
+- The gateway keeps the last addresses, so traffic continues. It updates again after reconnecting, and keeps instances that have not registered again for 30 seconds.
 - Downstream addresses are cleared when the token loses read access.
 
 ## Without Orbit.Extensions

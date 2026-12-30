@@ -93,12 +93,12 @@ builder.Services.AddReverseProxy()
 
 - 实例崩溃后，Orbit 要等租约到期才会摘除，默认 15 秒内仍会列为可用。在此期间连接失败的请求自动换一个实例，最多尝试三个，并在 10 秒内避开故障实例。此时请求还没有发出，POST 也可以安全重试。
 - 崩溃瞬间已经发出的请求仍会失败，由调用方决定是否重试。
-- 机器断电时，YARP 默认等待连接 15 秒，可在 `AddReverseProxy()` 之后用 `ConfigureHttpClient` 缩短 `ConnectTimeout`。
+- 机器断电时连接没有响应，等待 3 秒后换实例。用 `ConfigureHttpClient` 定制过连接时以应用的设置为准，请同时设置 `ConnectTimeout`，否则 YARP 会等待 15 秒。
 - 设置 `HealthCheck.Passive` 可改用自己的摘除策略。会话保持的 `FailurePolicy` 为 `Return503Error` 时不换实例。
 
 ## 与 Orbit 断线时
 
-- 沿用最后收到的地址，业务流量不中断，重连后自动更新。
+- 沿用最后收到的地址，业务流量不中断，重连后自动更新。重连后的 30 秒内保留尚未重新注册的原有实例。
 - 启动后还没有取得实例列表时，没有可转发的目标，返回 503。
 - 令牌的读取权限被撤销后，目标地址会清空。
 
@@ -213,12 +213,12 @@ builder.Services.AddReverseProxy()
 
 - After an instance crashes, Orbit keeps listing it as available until its lease lapses, 15 seconds by default. Until then, a request that cannot connect moves to another instance, up to three in total, and the failed instance is avoided for 10 seconds. The request has not been sent at that point, so POST is safe to retry too.
 - Requests already sent at the moment of the crash still fail. The caller decides whether to retry.
-- If a machine loses power, YARP waits 15 seconds for the connection by default. Shorten `ConnectTimeout` with `ConfigureHttpClient` after `AddReverseProxy()`.
+- If a machine loses power, connections get no response, and the request moves to another instance after 3 seconds. If you customize connections with `ConfigureHttpClient`, your settings apply. Set `ConnectTimeout` there too, or YARP waits 15 seconds.
 - Set `HealthCheck.Passive` to use your own exclusion policy. With session affinity and a `FailurePolicy` of `Return503Error`, requests stay on their instance.
 
 ## When Orbit is unreachable
 
-- The gateway keeps the last addresses, so traffic continues. It updates again after reconnecting.
+- The gateway keeps the last addresses, so traffic continues. It updates again after reconnecting, and keeps instances that have not registered again for 30 seconds.
 - Until the first instance list arrives there are no destinations, and requests return 503.
 - Destinations are cleared when the token loses read access.
 

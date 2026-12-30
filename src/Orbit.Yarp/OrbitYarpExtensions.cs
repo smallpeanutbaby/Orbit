@@ -24,7 +24,8 @@ public static class OrbitYarpExtensions
         builder.AddOrbitCluster(new ClusterConfig { ClusterId = clusterId }, target, scheme);
 
     /// <summary>保留调用方的 YARP 集群策略，用 Orbit 订阅结果管理全部目标地址。</summary>
-    /// <remarks>实例无法连接时最多换两个实例重试，并在 10 秒内避开故障实例。设置 HealthCheck.Passive 可改用其他摘除策略。</remarks>
+    /// <remarks>实例无法连接时最多换两个实例重试，并在 10 秒内避开故障实例。设置 HealthCheck.Passive 可改用其他摘除策略。
+    /// 建立连接最多等待 3 秒，可用 ConfigureHttpClient 改为其他时限。</remarks>
     /// <param name="builder">反向代理构建器。</param>
     /// <param name="cluster">可指定负载均衡、健康检查等策略。目标地址必须留空。</param>
     /// <param name="target">要订阅的服务。</param>
@@ -53,6 +54,10 @@ public static class OrbitYarpExtensions
             builder.Services.AddSingleton<IHttpForwarder>(services => ActivatorUtilities.CreateInstance<FailoverForwarder>(services,
                 inner.ImplementationInstance ?? inner.ImplementationFactory?.Invoke(services) ??
                 ActivatorUtilities.CreateInstance(services, inner.ImplementationType!)));
+            // 应用已经用 ConfigureHttpClient 或自己的工厂定制连接时，保留应用的设置。
+            if (builder.Services.Last(entry => entry.ServiceType == typeof(IForwarderHttpClientFactory))
+                    .ImplementationType == typeof(ForwarderHttpClientFactory))
+                builder.Services.AddSingleton<IForwarderHttpClientFactory, OrbitHttpClientFactory>();
         }
 
         // 通过工厂保证每个宿主拥有自己的快照和变更令牌，工作进程只注册一次。

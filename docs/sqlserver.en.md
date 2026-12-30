@@ -57,10 +57,11 @@ For a second node on the same host, reuse the connection string and cluster ID. 
 | Concurrent startup | The [migrator](../src/Orbit.Infrastructure/Schema/Migrator.cs) uses `sp_getapplock` inside a transaction to serialize table and index creation. If the migration lock times out, check for other processes starting up and for lock waits in the database |
 | Identifiers and encoding | The [SQL dialect](../src/Orbit.Infrastructure/Database/SqlDialect.cs) uses Unicode text columns with the `Latin1_General_100_BIN2` collation. Group names, service names, and configuration keys are case-sensitive |
 | Cross-node writes | `UPDLOCK` and `HOLDLOCK` protect critical rows. Business changes and audit records share a transaction. Monitor wait times for busy namespaces under load |
+| Capacity | On one 4-core machine, up to 2000 instances ran well, and heartbeats slowed down clearly at 3000. See the [benchmark](performance.en.md#benchmark-with-thousands-of-instances) |
 | Standby restore | The [standby importer](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs) uses `IDENTITY_INSERT` to preserve revision, approval, and audit IDs. The restore identity must own the tables or hold [ALTER permission](https://learn.microsoft.com/sql/t-sql/statements/set-identity-insert-transact-sql) |
 | Migrating existing data | Changing the connection string only redirects connections. Follow the [recovery guide](recovery.en.md) to import an encrypted snapshot into a new, dedicated target database. Verify its state and isolate the old primary before promotion |
 
-Orbit’s node redundancy depends on the availability of the shared database. Rehearse database backup, failover, and recovery against the SQL Server instance you will use before planning production traffic cutover.
+Orbit’s node redundancy depends on the availability of the shared database. Automatic failover with SQL Server has not been tested. Rehearse backup, failover, and recovery with the instance you will use before planning production traffic cutover.
 
 ## Reproduce CI on Windows
 

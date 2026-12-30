@@ -45,8 +45,14 @@ public sealed class DatabaseOptions
             }.ToString();
             _writes = new(TimeSpan.FromSeconds(LockSeconds));
         }
-        else _connection = !string.IsNullOrWhiteSpace(connectionString) ? connectionString :
-            throw new ArgumentException("请设置 Orbit__ConnectionString。");
+        else
+        {
+            _connection = !string.IsNullOrWhiteSpace(connectionString) ? connectionString :
+                throw new ArgumentException("请设置 Orbit__ConnectionString。");
+            // Npgsql 默认先尝试 Kerberos 加密，需要查询 DNS。DNS 不可用时每条新连接要多等十几秒。
+            // 相同的参数以后出现的为准，连接字符串中的设置仍然优先。
+            if (Engine == Engine.PostgreSQL) _connection = "GSS Encryption Mode=Disable;" + _connection;
+        }
     }
 
     /// <summary>

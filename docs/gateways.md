@@ -166,9 +166,9 @@ curl -i "$url"
 
 - [OrbitServiceTarget](../src/Orbit.Client/Services/OrbitServiceTarget.cs) 提供单次解析 `ResolveAsync` 和 SSE 订阅 `WatchAsync`。两个网关在后台接收完整列表，请求转发时读取内存中的地址。
 - 只有启用、健康且权重大于零的实例可以接收请求。相同 IP 和端口只保留一份。使用 `OrbitWeighted` 策略时按权重分配流量，使用其他策略时正权重只用于筛选。
-- 与 Orbit 断线时沿用最后收到的地址，业务流量不中断，重连后自动更新。重连后的 10 秒内，尚未重新注册的原有实例继续保留，避免 Orbit 重启时流量中断。
+- 与 Orbit 断线时沿用最后收到的地址，业务流量不中断，重连后自动更新。重连后的 30 秒内，尚未重新注册的原有实例继续保留，避免 Orbit 重启或数据库主备切换时流量中断。
 - 实例崩溃后，Orbit 要等租约到期才会摘除。在此期间连接失败的请求自动换一个实例，最多尝试三个，并在 10 秒内避开故障实例。此时请求尚未发出，POST 也能安全重试。崩溃瞬间已经发出的请求仍会失败。
-- 机器断电时连接没有响应。Ocelot 等待 3 秒后换实例，YARP 默认等待 15 秒，可用 `ConfigureHttpClient((_, handler) => handler.ConnectTimeout = TimeSpan.FromSeconds(3))` 缩短。
+- 机器断电时连接没有响应，两个网关都等待 3 秒后换实例。YARP 使用 `ConfigureHttpClient` 或自定义的 `IForwarderHttpClientFactory` 时以应用的设置为准，没有设置 `ConnectTimeout` 则等待 15 秒。断电前已经建立的连接不会立即报错，要等到调用方超时。
 - YARP 集群没有设置 `HealthCheck.Passive` 时才使用上述 10 秒摘除，自行设置后以设置为准。会话保持的 `FailurePolicy` 为 `Return503Error` 时不换实例。
 - 首次快照到达前和读取权限被撤销后，目标列表为空。`OrbitClient` 启用[加密快照](client.md)后，网关在 Orbit 不可用时重启也能使用有效期内的上次地址。
 - 生产环境要为网关配置独立的访问控制，并限制谁能注册后端地址。
