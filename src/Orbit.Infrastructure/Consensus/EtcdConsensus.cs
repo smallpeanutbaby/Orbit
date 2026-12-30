@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Orbit.Application.Clusters;
@@ -12,7 +13,7 @@ public sealed class EtcdConsensus : IWriteConsensus, IDisposable
     private readonly EtcdGateway _gateway;
     private readonly Lock _gate = new();
     private string[] _voters = [];
-    private Task? _recheck;
+    private (long Started, Task Reply) _recheck = (0, Task.CompletedTask);
 
     /// <summary>地址列表以逗号分隔。关闭模式不建立网络连接。</summary>
     public EtcdConsensus(string? endpoints, string? token)
@@ -47,24 +48,42 @@ public sealed class EtcdConsensus : IWriteConsensus, IDisposable
         .Select(m => m.GetProperty("ID").GetString()!).Distinct().Order().ToArray();
 
     /// <inheritdoc />
-    public Task Ready(string cluster, CancellationToken ct)
+    public async Task<long> Ready(string cluster, CancellationToken ct)
     {
-        if (Group is null || !_gateway.Stalled) return Task.CompletedTask;
-        // 并发写入共用一次探测，避免多数派恢复时被积压的请求冲击。单个调用方取消不影响其他等待者。
-        lock (_gate)
+        if (Group is not null && _gateway.Stalled()) await Recheck(cluster, Stopwatch.GetTimestamp(), ct);
+        return Stopwatch.GetTimestamp();
+    }
+
+    // 并发写入共用一次探测，避免多数派恢复时被积压的请求冲击。单个调用方取消不影响其他等待者。
+    private async Task Recheck(string cluster, long arrived, CancellationToken ct)
+    {
+        while (true)
         {
-            if (_recheck is null or { IsCompleted: true })
-                _recheck = _gateway.Request("v3/kv/range", new { key = Key(cluster) }, Group, CancellationToken.None);
-            return _recheck.WaitAsync(ct);
+            (long Started, Task Reply) recheck;
+            lock (_gate)
+            {
+                if (_recheck.Reply.IsCompleted)
+                    _recheck = (Stopwatch.GetTimestamp(), _gateway.Request("v3/kv/range", new { key = Key(cluster) },
+                        Group, CancellationToken.None));
+                recheck = _recheck;
+            }
+            try
+            {
+                await recheck.Reply.WaitAsync(ct);
+                return;
+            }
+            // 到达之前开始的探测失败时再查一次，它可能错过刚恢复的多数派。
+            catch (Fault) when (recheck.Started < arrived) { }
         }
     }
 
     /// <inheritdoc />
-    public async Task<WriteFence> Confirm(string cluster, WriteFence current, string owner, CancellationToken ct)
+    public async Task<WriteFence> Confirm(string cluster, WriteFence current, string owner, CancellationToken ct,
+        long ready = long.MaxValue)
     {
         if (Group is null || Group != current.QuorumId) throw EtcdGateway.Unavailable();
         // 排队等锁期间多数派已中断。立即释放锁，不再逐个等待超时。
-        if (_gateway.Stalled) throw EtcdGateway.Unavailable();
+        if (_gateway.Stalled(ready)) throw EtcdGateway.Unavailable();
         var key = Key(cluster);
         // 首次登记可能在收到应答前断线。重试时也允许此前已成功登记的同一数据库继续写入。
         if (current.Confirmed == 0 && owner == current.OwnerId)
