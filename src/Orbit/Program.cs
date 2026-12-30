@@ -50,6 +50,9 @@ var app = builder.Build();
 // 先完成建表和升级，后台节点加入集群后才开始接受请求。
 await store.Initialize((error, delay) => app.Logger.LogWarning(
     "暂时无法连接数据库，{Seconds} 秒后重试。{Reason}", delay.TotalSeconds, error.Message), app.Lifetime.ApplicationStopping);
+if (settings.Database.ReadsBlockWrites)
+    app.Logger.LogWarning("数据库没有开启快照隔离，读取和写入会互相等待。建议由管理员执行 {Statement}，再重启节点。",
+        "ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON");
 
 // 先还原代理之前的来源，后续校验、限流和 Cookie 才能使用浏览器实际访问的地址。
 app.UseTrustedProxies(settings.TrustedProxies);

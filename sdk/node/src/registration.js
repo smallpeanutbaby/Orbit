@@ -66,12 +66,14 @@ export class Registration {
   }
 
   async #run() {
-    let delay = 0,retry = 250;
+    // 租约较短时，恢复后也要赶在失联之前续约，因此重试间隔不超过正常的续约间隔。
+    let delay = 0,retry = 250,longest = 5000;
     while (!this.#stop.signal.aborted) {
       try { await sleep(delay,undefined,{signal:this.#stop.signal}); } catch { return; }
       try {
         delay = await this.#renew();
         retry = 250;
+        longest = Math.min(5000,Math.max(1000,delay));
       } catch (error) {
         if (!(error instanceof OrbitError) || !error.retryable) {
           this.error = error;
@@ -80,7 +82,7 @@ export class Registration {
         }
         this.#transport.preferNext();
         delay = retry / 2 + Math.random() * retry / 2;
-        retry = Math.min(5000,retry * 2);
+        retry = Math.min(longest,retry * 2);
       }
     }
   }

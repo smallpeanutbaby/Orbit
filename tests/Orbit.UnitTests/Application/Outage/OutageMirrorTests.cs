@@ -94,6 +94,25 @@ public sealed class OutageMirrorTests
         Assert.Equal("blue", (await hung).Value.Content);
     }
 
+    /// <summary>取消查询本身也可能卡住，例如驱动要另建连接通知数据库。到时限后仍须立即返回副本。</summary>
+    [Fact]
+    public async Task BlockedCancellationDoesNotDelayTheCopy()
+    {
+        Publish(Key, "blue", 1);
+        var mirror = Mirror();
+        await mirror.RefreshAsync(default);
+        using var release = new ManualResetEventSlim();
+        var pending = new TaskCompletionSource<ConfigVersion>();
+        var read = mirror.Config(Scope, Key, ConfigReader.Anonymous, ct =>
+        {
+            ct.Register(() => release.Wait(TimeSpan.FromSeconds(30)));
+            return pending.Task;
+        }, default);
+        _clock.Advance(TimeSpan.FromSeconds(4));
+        try { Assert.Equal("blue", (await read.WaitAsync(TimeSpan.FromSeconds(10))).Value.Content); }
+        finally { release.Set(); pending.SetCanceled(); }
+    }
+
     /// <summary>没有变更的命名空间不重新读取。删除的配置移出副本，未留下审计的修改在定期核对时补上。</summary>
     [Fact]
     public async Task RefreshReadsOnlyWhatChanged()

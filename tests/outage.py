@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
 from cluster import ADMIN, Node, READER, RUN, WRITER, eventually
-from orbit_http import API, CONFIGS, WATCH
+from orbit_http import API, CONFIGS, DISCOVERY, HEARTBEAT, INSTANCES, WATCH
 
 ACCOUNTS = API + "/accounts"
 PORTS = dict(postgresql=5432, mysql=3306, sqlserver=1433)
@@ -221,6 +221,54 @@ class Outage(unittest.TestCase):
         self.assertEqual(read(plain, self.key, READER)[0], 503)
         # 副本只在期限内有效，进程重启后需要重新建立。
         self.assertEqual(self.probe("/health/read"), 200)
+
+    def instance(self, service, port):
+        return dict(namespaceId=self.ns, service=service, ip="127.0.0.1", port=port)
+
+    def ports(self, node):
+        """返回健康的实例端口。数据库尚未恢复时返回空值。"""
+        query = dict(namespaceId=self.ns, service="orders", availableOnly="true")
+        if node.call("GET", DISCOVERY, query, status=None) != 200:
+            return None
+        return [item["port"] for item in node.get(DISCOVERY, query)["items"]]
+
+    def test_leases_pause_while_nobody_can_renew(self):
+        """中断超过租约时间，恢复后的第一次查询仍返回中断前健康的实例，之后照常过期。早已失联的实例不会因此复活。"""
+        for state in ("down", "hung"):
+            with self.subTest(state=state):
+                self.node.call("POST", INSTANCES, self.instance("orders", 8001), status=201)
+                time.sleep(3)
+                self.node.call("POST", INSTANCES, self.instance("orders", 8002), status=201)
+                self.assertEqual(self.ports(self.node), [8002])
+                self.link.switch(state)
+                time.sleep(6)
+                self.link.switch("up")
+                eventually(lambda: self.ports(self.node) is not None, "数据库没有恢复", timeout=20)
+                self.assertEqual(self.ports(self.node), [8002])
+                self.node.call("POST", HEARTBEAT, self.instance("orders", 8001), status=404)
+                eventually(lambda: self.ports(self.node) == [], "恢复后没有继续计时", timeout=6)
+                eventually(lambda: not self.node.get(DISCOVERY, dict(namespaceId=self.ns, service="orders"))["items"], "没有过期", timeout=6)
+
+    def test_leases_continue_while_another_node_works(self):
+        """只有一个节点连不上数据库时，应用可以改用其他节点，租约照常到期。"""
+        peer = Node(self.data.name, self.cluster, "outage-c")
+        self.addCleanup(peer.stop)
+        peer.start()
+        self.node.call("POST", INSTANCES, self.instance("orders", 8003), status=201)
+        self.link.switch("down")
+        eventually(lambda: self.ports(peer) == [], "租约没有到期", timeout=6)
+        self.link.switch("up")
+        eventually(lambda: self.ports(self.node) is not None, "数据库没有恢复", timeout=20)
+        self.assertEqual(self.ports(self.node), [])
+
+    def test_leases_survive_a_crash_of_the_only_node(self):
+        """唯一的节点崩溃后重新启动，停机期间不计入租约。"""
+        self.node.call("POST", INSTANCES, self.instance("orders", 8004), status=201)
+        time.sleep(0.7)
+        self.node.stop(crash=True)
+        time.sleep(5)
+        self.node.start(url=self.node.base, **self.settings)
+        self.assertEqual(self.ports(self.node), [8004])
 
 
 if __name__ == "__main__":

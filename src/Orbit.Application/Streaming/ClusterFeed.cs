@@ -95,7 +95,7 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
                     failing = null;
                 }
                 catch (Exception) when (!ct.IsCancellationRequested &&
-                                        Stopwatch.GetElapsedTime(failing ??= started) < Tolerance) { }
+                                        Stopwatch.GetElapsedTime(failing ??= Stopwatch.GetTimestamp()) < Tolerance) { }
                 await _wake.WaitAsync(Interval, ct);
                 if (Spacing - Stopwatch.GetElapsedTime(started) is { Ticks: > 0 } rest) await Task.Delay(rest, ct);
             }

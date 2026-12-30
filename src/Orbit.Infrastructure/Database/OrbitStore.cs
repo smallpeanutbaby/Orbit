@@ -28,6 +28,11 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     private static readonly TimeSpan ConnectLimit = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan LongestDelay = TimeSpan.FromSeconds(5);
 
+    private const int ReadAttempts = 3;
+
+    // 本节点最近一次续约成功的时刻，零表示尚未加入集群。
+    private long _renewed;
+
     // 独占性取决于打开的文件句柄。进程退出后即使 server.lock 仍在，也可以重新取得锁。
     private FileStream? _exclusive;
 
@@ -45,6 +50,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         }
         await using var db = await Connect(waiting, cancel);
         await new Migrator(_dialect, server, protection).Run(db, cancel, quorum: consensus.Group);
+        await options.DetectSnapshot(db, cancel);
     }
 
     // 只重试建立连接。迁移一旦开始，任何错误都直接结束启动。
@@ -72,11 +78,20 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     }
 
     /// <summary>让一次查询中的多次读取使用同一事务快照和租约判断时刻。</summary>
-    public Task<T> Read<T>(string cluster, Func<IReadSession, Task<T>> query, CancellationToken cancel) =>
-        Run(cluster, false, null, query, cancel);
+    public async Task<T> Read<T>(string cluster, Func<IReadSession, Task<T>> query, CancellationToken cancel)
+    {
+        // 没有开启快照隔离的 SQL Server 用锁保证读取一致，可能与写入互相等待。读取没有副作用，可以直接重来。
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await Run(cluster, false, null, query, cancel); }
+            catch (DbException error) when (attempt < ReadAttempts && ConnectionFailure.IsDeadlock(error)) { }
+        }
+    }
 
     /// <inheritdoc />
-    public bool IsUnavailable(Exception error) => error is DbException;
+    // 连接中途断开时，MySqlConnector 会直接抛出 EndOfStreamException。
+    public bool IsUnavailable(Exception error) =>
+        error is EndOfStreamException || error is DbException && !ConnectionFailure.IsDeadlock(error);
 
     /// <summary>
     /// 在同一事务中执行变更与审计。guard 为命名空间名时串行化该空间的写入，
@@ -117,8 +132,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         // 让等锁结束后的业务查询可以读到前一个写入者已提交的结果。
         await using var tx = db is SqliteConnection sqlite
             ? sqlite.BeginTransaction(deferred: !write)
-            : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted :
-                options.Engine == Engine.SqlServer ? IsolationLevel.Serializable : IsolationLevel.RepeatableRead, cancel);
+            : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted : options.ReadIsolation, cancel);
 
         var context = new SqlSessionContext(db, tx, _dialect, cluster, write, cancel, protection);
         if (guard is not null)
@@ -127,10 +141,14 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
             await ClusterProfile.VerifyWrite(context, server);
         }
         // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
-        var session = await SqlSession.Open(context, server);
+        var own = cluster == server.ClusterId;
+        var renewed = Interlocked.Read(ref _renewed);
+        var session = await SqlSession.Open(context, server, own &&
+            (renewed == 0 || Stopwatch.GetElapsedTime(renewed).TotalMilliseconds >= server.OutageAfterMs));
         var result = await work(session);
         if (write) await ConsensusRepository.Confirm(context, consensus, cancel, ready: ready);
         await tx.CommitAsync(cancel);
+        if (own && session.NodeSaved) Interlocked.Exchange(ref _renewed, started);
         if (write && !string.IsNullOrEmpty(guard)) Streams.Notify(cluster, guard);
         return result;
     }

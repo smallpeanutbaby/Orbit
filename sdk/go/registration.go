@@ -165,7 +165,8 @@ func (r *Registration) waitVacant(ctx context.Context, deadline time.Time) (bool
 
 func (r *Registration) run(ctx context.Context) {
 	defer close(r.done)
-	delay, retry := time.Duration(0), 250*time.Millisecond
+	// 租约较短时，恢复后也要赶在失联之前续约，因此重试间隔不超过正常的续约间隔。
+	delay, retry, longest := time.Duration(0), 250*time.Millisecond, 5*time.Second
 	for sleep(ctx, delay) == nil {
 		next, err := r.renew(ctx)
 		if ctx.Err() != nil {
@@ -173,6 +174,7 @@ func (r *Registration) run(ctx context.Context) {
 		}
 		if err == nil {
 			delay, retry = next, 250*time.Millisecond
+			longest = min(5*time.Second, max(time.Second, next))
 			continue
 		}
 		if !retryable(err) {
@@ -183,7 +185,7 @@ func (r *Registration) run(ctx context.Context) {
 		}
 		r.transport.preferNext()
 		delay = retry/2 + time.Duration(random.Int63n(int64(retry)/2))
-		retry = min(5*time.Second, retry*2)
+		retry = min(longest, retry*2)
 	}
 }
 

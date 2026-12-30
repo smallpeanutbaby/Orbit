@@ -86,10 +86,13 @@ public final class Registration implements AutoCloseable {
     private void run() {
         long delay = 0;
         long retry = 250;
+        // 租约较短时，恢复后也要赶在失联之前续约，因此重试间隔不超过正常的续约间隔。
+        long longest = 5000;
         while (pause(delay)) {
             try {
                 delay = renew();
                 retry = 250;
+                longest = Math.min(5000, Math.max(1000, delay));
             } catch (RuntimeException failure) {
                 if (!(failure instanceof OrbitException problem && problem.retryable())) {
                     error = failure;
@@ -99,7 +102,7 @@ public final class Registration implements AutoCloseable {
                 }
                 transport.preferNext();
                 delay = retry / 2 + ThreadLocalRandom.current().nextLong(retry / 2);
-                retry = Math.min(5000, retry * 2);
+                retry = Math.min(longest, retry * 2);
             }
         }
     }

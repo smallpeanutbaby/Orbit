@@ -100,8 +100,9 @@ public sealed class OutageMirror(IOrbitStore store, IIdentityStore identities, D
         try { return await task.WaitAsync(Patience, _clock, ct); }
         finally
         {
-            if (!task.IsCompleted) await stop.CancelAsync();
-            _ = task.ContinueWith(done =>
+            // 取消回调可能需要另建连接通知数据库，同样不能等待。
+            var cancelled = task.IsCompleted ? Task.CompletedTask : stop.CancelAsync();
+            _ = Task.WhenAll(task, cancelled).ContinueWith(done =>
             {
                 _ = done.Exception;
                 stop.Dispose();

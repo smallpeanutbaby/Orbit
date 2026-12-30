@@ -28,8 +28,7 @@ public sealed class SnapshotWriter(DatabaseOptions database, string cluster)
         await using var db = database.Create();
         await db.OpenAsync(ct);
         await using var tx = db is SqliteConnection sqlite ? sqlite.BeginTransaction(deferred: true)
-            : await db.BeginTransactionAsync(database.Engine == Engine.SqlServer
-                ? IsolationLevel.Serializable : IsolationLevel.RepeatableRead, ct);
+            : await db.BeginTransactionAsync(database.ReadIsolation, ct);
         var clock = new SqlDialect(database.Engine).Clock;
         var args = new { cluster };
         var stamp = await db.ExecuteScalarAsync<long>(clock, transaction: tx);

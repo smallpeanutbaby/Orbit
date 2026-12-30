@@ -46,6 +46,10 @@ internal sealed class NodeRepository(SqlSessionContext context)
         return new LeasePolicy(row.Unhealthy, row.Expiry);
     }
 
+    /// <summary>集群中最近一次节点续约的时间。没有记录，或所有节点都已正常退出时为零。</summary>
+    internal Task<long> LastSeen() => context.Scalar<long>(
+        "SELECT COALESCE(MAX(last_seen),0) FROM orbit_nodes WHERE cluster_id=@cluster", new { cluster = context.Cluster });
+
     /// <summary>锁内按联合主键查找目标，避免节点数增加时心跳成本线性上升。</summary>
     internal Task<Member?> Find(string nodeId) => context.One<Member>("""
         SELECT cluster_id AS ClusterId, node_id AS NodeId, address, version_text AS Version,

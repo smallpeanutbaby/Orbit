@@ -66,10 +66,12 @@ class Registration:
         return Instance.parse(self._transport.request("GET", INSTANCES, self._address)[0])
 
     def _run(self) -> None:
-        delay, retry = 0.0, 0.25
+        # 租约较短时，恢复后也要赶在失联之前续约，因此重试间隔不超过正常的续约间隔。
+        delay, retry, longest = 0.0, 0.25, 5.0
         while not self._stop.wait(delay):
             try:
                 delay, retry = self._renew(), 0.25
+                longest = min(5.0, max(1.0, delay))
             except Exception as error:  # noqa: BLE001 后台线程不能无声退出
                 if not (isinstance(error, OrbitError) and error.retryable):
                     self.error = error
@@ -80,7 +82,7 @@ class Registration:
                     return
                 self._transport.prefer_next()
                 delay = random.uniform(retry / 2, retry)
-                retry = min(5.0, retry * 2)
+                retry = min(longest, retry * 2)
 
     def _renew(self) -> float:
         body = dict(self._address, expectedState=self.instance.state_tag)

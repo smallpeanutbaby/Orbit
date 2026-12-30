@@ -56,7 +56,7 @@ try {
     $created = $true
     & $localdb start $instance
     if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed' }
-    & $sqlcmd -S $server -E -C -b -l 30 -d master -Q "CREATE DATABASE [$instance]"
+    & $sqlcmd -S $server -E -C -b -l 30 -d master -Q "CREATE DATABASE [$instance]; ALTER DATABASE [$instance] SET ALLOW_SNAPSHOT_ISOLATION ON"
     if ($LASTEXITCODE -ne 0) { throw 'Cannot create empty database for SQL Server verification' }
     $databaseCreated = $true
 
