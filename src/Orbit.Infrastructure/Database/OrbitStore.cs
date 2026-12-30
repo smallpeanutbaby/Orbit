@@ -1,6 +1,8 @@
 using System.Data;
+using System.Data.Common;
 using System.Diagnostics;
 using Orbit.Application.Operations;
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Orbit.Application.Abstractions;
 using Orbit.Application.Clusters;
@@ -22,11 +24,17 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
 
     private readonly SqlDialect _dialect = new(options.Engine);
 
+    // 主机重启后数据库可能晚于本进程就绪。超过此时限仍连不上时退出，由部署平台决定是否重启。
+    private static readonly TimeSpan ConnectLimit = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan LongestDelay = TimeSpan.FromSeconds(5);
+
     // 独占性取决于打开的文件句柄。进程退出后即使 server.lock 仍在，也可以重新取得锁。
     private FileStream? _exclusive;
 
-    /// <summary>在节点加入集群之前创建本地目录、取得单机锁并执行数据库迁移。</summary>
-    public async Task Initialize(CancellationToken cancel)
+    /// <summary>在节点加入集群之前创建本地目录、取得单机锁并执行数据库迁移。数据库尚未就绪时先等待。</summary>
+    /// <param name="waiting">每次准备重试前调用，参数为失败原因和重试间隔。</param>
+    /// <param name="cancel">取消等待和尚未完成的迁移。</param>
+    public async Task Initialize(Action<Exception, TimeSpan> waiting, CancellationToken cancel)
     {
         if (options.Engine == Engine.SQLite)
         {
@@ -35,9 +43,32 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
                 _exclusive = new FileStream(Path.Combine(options.DirectoryPath, "server.lock"),
                     FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
-        await using var db = options.Create();
-        await db.OpenAsync(cancel);
+        await using var db = await Connect(waiting, cancel);
         await new Migrator(_dialect, server, protection).Run(db, cancel, quorum: consensus.Group);
+    }
+
+    // 只重试建立连接。迁移一旦开始，任何错误都直接结束启动。
+    private async Task<DbConnection> Connect(Action<Exception, TimeSpan> waiting, CancellationToken cancel)
+    {
+        var started = Stopwatch.GetTimestamp();
+        for (var delay = TimeSpan.FromMilliseconds(500); ; delay = delay * 2 < LongestDelay ? delay * 2 : LongestDelay)
+        {
+            var db = options.Create();
+            try
+            {
+                await db.OpenAsync(cancel);
+                return db;
+            }
+            catch (Exception error)
+            {
+                // SqlClient 的连接池会在失败后的一段时间内直接返回上次的错误，清空后才会真正重连。
+                if (db is SqlConnection pooled) SqlConnection.ClearPool(pooled);
+                await db.DisposeAsync();
+                if (!ConnectionFailure.IsTemporary(error) || Stopwatch.GetElapsedTime(started) + delay > ConnectLimit) throw;
+                waiting(error, delay);
+            }
+            await Task.Delay(delay, cancel);
+        }
     }
 
     /// <summary>让一次查询中的多次读取使用同一事务快照和租约判断时刻。</summary>

@@ -22,6 +22,8 @@ Error responses now include a [`code` field](errors.en.md). Existing fields and 
 
 When you publish YAML, the server now rejects aliases to undefined anchors, including anchors defined later in the document. You can still read configurations that are already published, but correct them before you publish them again. The new `Orbit.Extensions` rejects this content too, so check YAML configurations that use aliases before you upgrade applications.
 
+If the server cannot reach the database at startup, it now [retries for about one minute](settings.en.md#storage-and-operating-mode) before exiting. It previously exited after the first failure. If your deployment relies on that exit to detect failures, check `/health` or the startup logs instead.
+
 Deployments where a reverse proxy provides HTTPS must also set `Orbit__TrustedProxies` after the upgrade before console sign-in works. Deployments without a proxy need no change. See the [operations guide](operations.en.md#access-through-an-https-reverse-proxy).
 
 ## Assess the scope of the upgrade

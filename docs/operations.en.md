@@ -152,7 +152,8 @@ The command refuses to proceed while any node in the cluster remains online. Whe
 
 | Symptom | Check first | Action |
 | --- | --- | --- |
-| Node exits during startup | Duplicate node name, runtime mode, column types, migration version, standby role | Locate the conflicting node or verify the schema version. Avoid dropping tables manually. Promote a standby using the documented procedure |
+| Startup logs repeat that the database cannot be reached (`暂时无法连接数据库`) | Whether the database is running, its address and port, and the firewall. For SQL Server, also check the database name | Startup continues once the database is ready. The process exits after about one minute, so correct the cause and start it again |
+| Node exits during startup | Database account, password, and certificate, duplicate node name, runtime mode, column types, migration version, standby role | Locate the conflicting node or verify the schema version. Avoid dropping tables manually. Promote a standby using the documented procedure |
 | 401 or 403 | Account validity, target cluster, namespace, resource grants, request origin | Verify the signed-in identity and grant version. Service accounts use Bearer tokens |
 | 409 | `expectedRevision`, `expectedState`, approval or canary state, target cluster release policy | Read and compare the current state before resubmitting. Bulk imports without a revision can only create keys |
 | Readiness returns 503 | Primary database reads and writes, [connection limit](#set-the-database-connection-pool), node clock, session replacement | Stop routing traffic to the affected node. After recovery, check its identity and verify reads and writes |

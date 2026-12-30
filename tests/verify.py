@@ -17,7 +17,7 @@ for cmd in [
     [dotnet, "test", "tests/Orbit.UnitTests", "--no-build", "-c", "Release", "-m:1"],
     [dotnet, "test", "tests/Orbit.GatewayTests", "--no-build", "-c", "Release", "-m:1"],
     *[[sys.executable, "-B", f"tests/{name}.py"] for name in
-      ("architecture", "openapi_contract", "documentation", "packages", "integration", "migration", "cluster",
+      ("architecture", "openapi_contract", "documentation", "packages", "integration", "migration", "startup", "cluster",
        "identity", "proxy", "releases", "operations", "applications", "quota", "streams", "recovery", "replication", "failover", "sdk", "hosting", "gateways")],
 ]:
     print("+", *cmd, flush=True)
