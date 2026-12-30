@@ -25,7 +25,23 @@ function field(label, name, value, options = {}) {
   const input = el(options.tag || 'input', options.css);
   if (options.choices) choose(input, options.choices.map(v => [v,v]), value);
   Object.assign(input, { name, value, required:true, autocomplete:'off', spellcheck:false }, options.attrs);
-  return el('label','field',el('span','',label),input);
+  return el('label','field',el('span','',label),options.css === 'content' ? numbered(input) : input);
+}
+// 配置正文不折行，行号可与内容逐行对应。只在行数变化时重建行号，滚动位置跟随文本框。
+function numbered(input) {
+  const gutter = el('span','line-numbers');
+  gutter.setAttribute('aria-hidden','true');
+  let count = 0;
+  const follow = () => { gutter.scrollTop = input.scrollTop; };
+  const update = () => {
+    const next = input.value.split('\n').length;
+    if (next !== count) gutter.textContent = Array.from({length:count = next},(_,i) => i + 1).join('\n');
+    follow();
+  };
+  input.addEventListener('input',update);
+  input.addEventListener('scroll',follow);
+  update();
+  return el('span','numbered',gutter,input);
 }
 // 标签显示中文，提交时保持协议要求的原始值。
 function optionField(label,name,entries,value,disabled = false) {
@@ -246,13 +262,14 @@ async function historyDialog(c, deleted = false) {
     // 选择当前版本时隐藏差异和恢复操作。只读角色也可以切换历史查看差异。
     selector.onchange = () => {
       preview.value = selected().content;
+      preview.dispatchEvent(new Event('input'));
       const current = selected().revision === revision;
       byId('submit').hidden = current || !canRestore;
       diff.hidden = current;
       if (!current) diff.replaceChildren(el('span','',tr('内容差异 · 当前版本 → 所选版本')), lineDiff(active?.content || '', selected().content));
     };
     dialog(tr('配置历史'), [el('strong','',key),hint(namespaceId + ' / ' + group),
-      el('label','field',el('span','',tr('历史版本')),selector), el('label','field',el('span','',tr('版本内容')),preview),
+      el('label','field',el('span','',tr('历史版本')),selector), el('label','field',el('span','',tr('版本内容')),numbered(preview)),
       diff, hint(canRestore ? tr('恢复时将所选内容与格式重新发布为新版本。') : tr('只读成员可以查看差异。'))],
       data.requireApproval ? tr('申请恢复') : tr('恢复此版本'), async () => {
       // 恢复直接重新发布历史格式和原始内容，保留现有历史顺序，不回写旧版本号。

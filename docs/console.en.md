@@ -93,7 +93,7 @@ Use two browser sessions to practice approval. Sign in as `writer` or a user wit
 4. **Observe the candidate.** Canary assignment uses a stable `clientId`. The console shows the live revision when you open a configuration. Verify actual responses with the [SDK](client.en.md) and a client ID. The percentage controls how IDs map to buckets. Small client populations can see a different proportion.
 5. **Promote or cancel.** An administrator can choose **Promote to all**. The author or original reviewer can cancel an unfinished request. After cancellation, clients read the stable revision again. If the baseline changed, cancel or reject the old request and submit a new one based on the latest content.
 
-The configuration list loads 15 metadata entries per page. Key names support substring search. Group names require exact matches. About 250 milliseconds after typing stops, the server filters before paginating. It reads content only for viewing, editing, comparing, reviewing, or exporting. If you see **Metadata only**, grant read access to the relevant namespace, group, and key.
+The configuration list loads 15 metadata entries per page. Key names support substring search. Group names require exact matches. About 250 milliseconds after typing stops, the server filters before paginating. It reads content only for viewing, editing, comparing, reviewing, or exporting. Line numbers beside the content help you locate reported syntax errors. If you see **Metadata only**, grant read access to the relevant namespace, group, and key.
 
 ### Compare revisions and recover deleted configuration
 
