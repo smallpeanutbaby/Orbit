@@ -40,7 +40,7 @@ function readinessChart(summary) {
   return panel('实例状态',hint(summary.total + ' 个实例'),el('div','readiness',dial,legend));
 }
 
-// 同一区域可能部署多个实例。条带的各段长度表示该状态在单元格内的占比，
+// 同一区域可能部署多个实例。每格直接显示可用实例数与总数，
 // 点击时始终展开真实地址，不将实例总数或地区名称当作唯一定位依据。
 function zoneCell(service, zone, hosts) {
   if (!hosts?.length) return el('td','zone-none','—');
@@ -58,15 +58,11 @@ function zoneCell(service, zone, hosts) {
   const cell = button('',open,'zone-cell');
   cell.title = title + ' · ' + description;
   cell.setAttribute('aria-label',cell.title);
-  const strip = svgNode('svg',{viewBox:'0 0 100 8',preserveAspectRatio:'none','aria-hidden':'true'});
-  let x = 0;
-  for (const [key] of availabilityStates) {
-    if (!totals[key]) continue;
-    const width = 100 * totals[key] / totals.total;
-    strip.append(svgNode('rect',{class:key,x,width,height:8}));
-    x += width;
-  }
-  cell.append(strip);
+  // 同时提供数字和状态图标，无法分辨颜色时也能看出每个区域的可用比例。
+  const state = totals.failed ? 'failed' : totals.paused ? 'paused' : 'ready';
+  cell.classList.add(state);
+  const count = totals.ready + ' / ' + totals.total;
+  cell.append(el('span','zone-value',icon(state + '-symbol'),count));
   return el('td','',cell);
 }
 
@@ -153,8 +149,26 @@ function serviceMatrix(items) {
   return panel('服务分布',target,matrix);
 }
 
+// 初始空间没有服务和配置，展示可用入口，不把演示数据混入实际快照。
+// 即使只有应用资料、尚未部署实例，也允许直接进入应用中心。
+function startPanel() {
+  const links = el('div','start-links');
+  for (const [key,symbol,description] of [
+    ['applications','apps','维护负责人、关联服务与依赖'],
+    ['services','network','注册实例，查看可用区与端点'],
+    ['configs','config','发布配置，跟踪版本与变更']
+  ]) {
+    if (!pageVisible(data,key)) continue;
+    const row = el('a','start-link',el('i','',icon(symbol)),
+      el('div','',el('strong','',pages[key][0]),hint(description)),icon('chevron'));
+    row.href = '#' + key;
+    links.append(row);
+  }
+  return panel('工作区入口',null,links);
+}
+
 function dashboard(board) {
-  const matrix = serviceMatrix(services);
+  const matrix = !services.length && !data.configs.length ? startPanel() : serviceMatrix(services);
   const health = readinessChart(availability(data.instances));
   const left = el('div','overview-column',matrix);
   const right = el('div','overview-column',health);

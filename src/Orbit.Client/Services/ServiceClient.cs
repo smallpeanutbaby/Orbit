@@ -20,7 +20,7 @@ public sealed class ServiceClient
 
     /// <summary>注册并托管临时租约。调用方负责异步释放返回的会话，并检查其 Completion。</summary>
     /// <param name="key">该进程独占的实例地址。</param>
-    /// <param name="settings">注册设置。元数据键 orbit.registration 由 SDK 写入，用于标识本次托管。</param>
+    /// <param name="settings">注册设置。SDK 用保留键 orbit.registration 请求服务端分配本次注册代次。</param>
     /// <param name="ct">取消首次注册或停止后台续约。释放时使用独立超时进行条件注销。</param>
     public async Task<ServiceRegistration> MaintainAsync(InstanceKey key, InstanceSettings? settings = null,
         CancellationToken ct = default)

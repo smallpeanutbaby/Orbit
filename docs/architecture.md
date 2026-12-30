@@ -1,4 +1,4 @@
-# Orbit 0.5.0 架构与代码导航
+# Orbit 0.5.1 架构与代码导航
 
 [首页](../README.md) · [HTTP 契约](api.md) · [部署参数](settings.md) · [测试](testing.md) · [代码审查](review.md)
 
@@ -180,8 +180,10 @@ PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式�
 
 [控制台目录](../src/Orbit/wwwroot) 随宿主发布。`api.js` 负责 HTTP 调用，`app.js` 管理会话和刷新，`views.js` 与 `editor.js` 负责列表和编辑。服务分布和可用率在 [overview.js](../src/Orbit/wwwroot/overview.js) 内使用同一份实例快照计算，服务列表的可用性筛选使用相同的判断规则。[applications.js](../src/Orbit/wwwroot/applications.js) 负责目录、拓扑和资源页签，关联编辑由 [relations.js](../src/Orbit/wwwroot/relations.js) 处理。
 
-账号、发布和运维操作分别放在 `accounts.js`、`releases.js`、`operations.js` 中。自动刷新开启时每 5 秒检查一次，后台标签、弹窗和未完成的请求会暂停刷新。前端权限用于控制可见操作，服务端仍独立校验。
+[概览](../src/Orbit/wwwroot/overview.js) 只展示当前身份可见的数据。空空间提供操作入口。
 
-[OrbitTransport](../src/Orbit.Client/Http/OrbitTransport.cs) 可在发出业务请求前核对入口集群。普通 GET 和实例续约遇到暂时故障时可切换入口，已发出的普通写入不会自动重放。[托管注册](../src/Orbit.Client/Services/ServiceRegistration.cs) 按返回间隔续约，确认租约丢失后重新注册。服务订阅通过轮询发现结果报告变化。启用[本地快照](../src/Orbit.Client/Snapshots)时，降级读取返回 `IsStale` 和 `CapturedAt`，由调用者判断能否使用。
+[navigation.js](../src/Orbit/wwwroot/navigation.js) 读取当前可见导航，负责快速跳转与主题切换。浏览器只持久化布局和主题偏好。账号、发布和运维操作分别放在 `accounts.js`、`releases.js`、`operations.js` 中。自动刷新开启时每 5 秒检查一次，后台标签、弹窗和未完成的请求会暂停刷新。前端权限用于控制可见操作，服务端仍独立校验。
+
+[OrbitTransport](../src/Orbit.Client/Http/OrbitTransport.cs) 可在发出业务请求前核对入口集群。普通 GET 和实例续约遇到暂时故障时可切换入口，已发出的普通写入不会自动重放。[托管注册](../src/Orbit.Client/Services/ServiceRegistration.cs) 按返回间隔续约，确认租约丢失后重新注册。服务订阅有两条路径。`SubscribeAsync` 定期查询发现结果，`StreamAsync` 通过 SSE 接收最新快照并在断线后重连。启用[本地快照](../src/Orbit.Client/Snapshots)时，降级读取返回 `IsStale` 和 `CapturedAt`，由调用者判断能否使用。
 
 `/health` 同时检查本进程最近一次成功续约的时效、数据库中的节点会话归属和租约有效期。[RuntimeMetrics](../src/Orbit.Application/Operations/RuntimeMetrics.cs) 提供进程内计数、耗时分布和名为 `Orbit` 的 ActivitySource。[Prometheus 输出](../src/Orbit/Http/Management/Prometheus.cs)及当前告警只面向管理员。采集和排障步骤见[运行维护](operations.md)。

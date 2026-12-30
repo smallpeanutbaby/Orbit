@@ -5,6 +5,6 @@ namespace Orbit.Client.Services;
 /// <param name="Enabled">是否允许发现为可用实例。</param>
 /// <param name="Healthy">健康状态。</param>
 /// <param name="Ephemeral">是否使用心跳租约，新建默认开启。</param>
-/// <param name="Metadata">整组元数据，传空字典清空原值。</param>
+/// <param name="Metadata">整组业务元数据，空字典只清空业务字段，不影响托管租约代次。</param>
 public sealed record InstanceSettings(double? Weight = null, bool? Enabled = null, bool? Healthy = null,
     bool? Ephemeral = null, IReadOnlyDictionary<string, string>? Metadata = null);

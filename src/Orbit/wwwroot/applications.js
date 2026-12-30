@@ -1,9 +1,9 @@
 'use strict';
 
 // 页面只保留显示偏好。切换空间或导航时清空，避免将上一空间的筛选套在新资源上。
-let applicationSearch = '', applicationTeam = '', applicationTab = 'services';
+let applicationSearch = '', applicationTeam = '', applicationOrder = '', applicationTab = 'services';
 function resetApplications() {
-  applicationSearch = applicationTeam = '';
+  applicationSearch = applicationTeam = applicationOrder = '';
   applicationTab = 'services';
 }
 
@@ -94,6 +94,13 @@ function layoutControl(grid) {
   return control;
 }
 
+// 排序作用于查询结果的副本。同分时用应用编码保证两轮自动刷新之间的顺序稳定。
+function orderedApplications(items, order) {
+  if (!order) return items;
+  const score = app => order === 'recent' ? app.updatedAt : app.services.length;
+  return [...items].sort((a,b) => score(b) - score(a) || a.code.localeCompare(b.code));
+}
+
 function appCatalog(items) {
   const input = el('input');
   Object.assign(input,{type:'search',value:applicationSearch,placeholder:'搜索应用、负责人、服务或配置键'});
@@ -102,23 +109,27 @@ function appCatalog(items) {
   teams.setAttribute('aria-label','按团队筛选');
   fillFilter(teams,'所有团队',items.map(app => app.team).filter(Boolean));
   if ([...teams.options].some(option => option.value === applicationTeam)) teams.value = applicationTeam;
+  const order = el('select');
+  order.setAttribute('aria-label','应用排序');
+  choose(order,[['按编码排序',''],['最近更新','recent'],['服务数从多到少','services']],applicationOrder);
   const total = el('span','muted');
   total.setAttribute('aria-live','polite');
   const grid = el('div','app-catalog');
   function filter() {
     applicationSearch = input.value;
     applicationTeam = teams.value;
-    const filtered = matchingApplications(items,applicationSearch,applicationTeam);
+    applicationOrder = order.value;
+    const filtered = orderedApplications(matchingApplications(items,applicationSearch,applicationTeam),applicationOrder);
     total.textContent = '共 ' + filtered.length + ' 个应用';
     grid.replaceChildren(...filtered.map(appCard));
     if (!filtered.length)
       grid.append(el('div','panel',items.length ? smallEmpty('没有匹配的应用','请更换团队或搜索词。') :
         smallEmpty('暂无可见应用',isAdmin() ? '点击“新建应用”，选择本空间内的服务和配置。' : '请联系管理员确认应用关联和资源授权。')));
   }
-  input.oninput = teams.onchange = filter;
+  input.oninput = teams.onchange = order.onchange = filter;
   filter();
-  return el('div','app-browser',el('div','filters panel',el('div','search',icon('search-icon'),input),teams,
-    button('重置',() => { input.value = teams.value = ''; filter(); }),total,layoutControl(grid)),grid);
+  return el('div','app-browser',el('div','filters panel',el('div','search',icon('search-icon'),input),teams,order,
+    button('重置',() => { input.value = teams.value = order.value = ''; filter(); }),total,layoutControl(grid)),grid);
 }
 
 // 左右列使用相同的行高并垂直居中。坐标按行数归一，容器改变宽度时无需重新测量 DOM。
@@ -246,4 +257,4 @@ async function renderApplications(board) {
 }
 
 if (typeof module !== 'undefined' && module.exports)
-  module.exports = {applicationNeighbors,matchingApplications,badgeStyle};
+  module.exports = {applicationNeighbors,matchingApplications,badgeStyle,orderedApplications};

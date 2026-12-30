@@ -13,8 +13,9 @@ public sealed class ServiceRegistration : IAsyncDisposable
     private readonly CancellationTokenSource _stop;
     private readonly Lazy<Task> _dispose;
     private ServiceInstance _current;
+    private string? _generation;
 
-    /// <summary>最近一次成功注册的响应。重建租约后会更新，普通心跳不会修改该快照。</summary>
+    /// <summary>最近一次注册或冲突核对时的实例。普通心跳不会修改该快照。</summary>
     public ServiceInstance Current => Volatile.Read(ref _current);
 
     /// <summary>取消后正常完成。权限、并发冲突或协议错误会终止续约并通过此任务报告。</summary>
@@ -27,9 +28,33 @@ public sealed class ServiceRegistration : IAsyncDisposable
         _key = key;
         _settings = settings;
         _current = initial;
+        _generation = IssuedGeneration(initial);
         _stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _dispose = new(StopAsync);
         Completion = RunAsync(_stop.Token);
+    }
+
+    // 旧服务端原样回显请求值，无法保证删除后重建会换代。此时维持遇到冲突立即停止的行为。
+    // 从注册响应中单独留存代次，不依赖调用方可访问的 Current.Metadata 字典。
+    private string? IssuedGeneration(ServiceInstance instance)
+    {
+        var value = instance.Metadata.GetValueOrDefault(OwnerKey);
+        return instance.Ephemeral && Guid.TryParseExact(value, "N", out _) &&
+            value != _settings.Metadata?[OwnerKey] ? value : null;
+    }
+
+    // 仅在写入冲突后核对原注册代次。下一次写入仍携带最新 StateTag，防止核对和写入之间被接管。
+    private async Task<bool> RefreshOwnedStateAsync(CancellationToken ct)
+    {
+        if (_generation is null) return false;
+        var latest = await _services.GetAsync(_key, ct).ConfigureAwait(false);
+        var current = Current;
+        if (!latest.Ephemeral || latest.Metadata.GetValueOrDefault(OwnerKey) != _generation ||
+            latest.NamespaceId != current.NamespaceId || latest.Group != current.Group || latest.Service != current.Service ||
+            latest.Zone != current.Zone || latest.Ip != current.Ip || latest.Port != current.Port ||
+            string.IsNullOrEmpty(latest.StateTag) || latest.StateTag == current.StateTag) return false;
+        Volatile.Write(ref _current, latest);
+        return true;
     }
 
     private async Task RunAsync(CancellationToken ct)
@@ -67,8 +92,15 @@ public sealed class ServiceRegistration : IAsyncDisposable
         {
             // 仅在服务端确认租约缺失后重建。若已由其他进程占用，409 必须结束托管。
             var next = await _services.RegisterAsync(_key, _settings, ct).ConfigureAwait(false);
+            _generation = IssuedGeneration(next);
             Volatile.Write(ref _current, next);
             return 100;
+        }
+        catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+        {
+            if (!await RefreshOwnedStateAsync(ct).ConfigureAwait(false)) throw;
+            // 同代次的运维修改不应被客户端覆盖。尽快带更新后的标记续约，无须重新注册。
+            return 50;
         }
     }
 
@@ -82,14 +114,23 @@ public sealed class ServiceRegistration : IAsyncDisposable
             await _stop.CancelAsync().ConfigureAwait(false);
             await Completion.ConfigureAwait(false);
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            try
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                await _services.UnregisterAsync(_key, Current.StateTag, limit.Token).ConfigureAwait(false);
+                try
+                {
+                    await _services.UnregisterAsync(_key, Current.StateTag, limit.Token).ConfigureAwait(false);
+                    break;
+                }
+                catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+                {
+                    // 退出前可能刚被调权。只允许对持有的代次再尝试一次条件注销。
+                    if (attempt != 0 || !await RefreshOwnedStateAsync(limit.Token).ConfigureAwait(false)) break;
+                }
             }
-            catch (OrbitException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict)
-            {
-                // 租约已过期或不属于本会话，不能无条件删除。
-            }
+        }
+        catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound && Completion.IsCompletedSuccessfully)
+        {
+            // 条件注销或冲突核对时实例已经过期。
         }
         finally { _stop.Dispose(); }
     }

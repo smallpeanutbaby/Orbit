@@ -14,6 +14,16 @@
 
 本轮还检查了 SQL Server 读取连接分页期间的并发新增，使用可串行化事务保持页与总数一致。移除空间会清除限额。读取旧快照时清空新表，避免保留前一份快照的应用或配额。多数派确认后的本地事务仍可能失败，重试前应查当前状态。
 
+## 0.5.1 回归记录
+
+完整能力差距见[功能对照](comparison.md)。以下问题在 0.5.0 基线复现。
+
+| 场景 | 处理和复核 |
+| --- | --- |
+| 运维调权改变状态标记，托管实例续约冲突后过期 | 注册时由服务端分配托管标识。冲突后复查持有关系并使用条件更新，旧进程不能续约或注销同地址的新实例。[域规则](../src/Orbit.Domain/Naming/InstancePatch.cs) · [双节点用例](../tests/sdk.py) |
+| 页内条数合规，序列化后的导入请求超过 1 MiB | 控制台按目标空间和请求编码重新计量，提示分批下载。每份文件单独提交。[边界测试](../tests/config-transfer.test.cjs) |
+| 概览只显示色条，同区多实例时无法直接读出可用数 | 各格显示可用数与总数，保留逐地址详情。空空间展示可访问的入口。[矩阵](../src/Orbit/wwwroot/overview.js) · [用例](../tests/frontend-overview.test.cjs) |
+
 ## 0.4 基线的修复记录
 
 [0.3 基线](https://github.com/smallpeanutbaby/Orbit/commit/e72c97ec941aeabe7db82f185d1fa1c43800626a) · [原始缺口](https://github.com/smallpeanutbaby/Orbit/blob/e72c97ec941aeabe7db82f185d1fa1c43800626a/docs/review.md) · [验证命令](testing.md)

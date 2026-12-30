@@ -1,11 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 238" fill="none">
-  <!-- 侧栏底部的轨道呼应品牌图形，明度低于前景文字。 -->
-  <g transform="rotate(-32 120 134)" stroke="#97afff">
-    <ellipse cx="100" cy="134" rx="206" ry="44" stroke-opacity=".13"/>
-    <ellipse cx="100" cy="134" rx="216" ry="61" stroke-opacity=".08"/>
-    <ellipse cx="100" cy="134" rx="237" ry="81" stroke-opacity=".05"/>
-    <circle cx="156" cy="92" r="3.5" fill="#8caeff" fill-opacity=".55" stroke-opacity=".26"/>
-    <circle cx="156" cy="92" r="8" stroke-opacity=".11"/>
-    <circle cx="39" cy="192" r="2.5" fill="#7c98ff" fill-opacity=".38" stroke="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 246" fill="none">
+  <title>Orbit</title>
+  <!-- 纯装饰的行星与轨道，避免将背景当成服务分布或监控数据。 -->
+  <defs>
+    <radialGradient id="halo">
+      <stop stop-color="#33a6ff" stop-opacity=".9"/><stop offset=".55" stop-color="#498dff" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#467fff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="planet" cx=".77" cy=".85" r=".92">
+      <stop stop-color="#06174c"/><stop offset=".46" stop-color="#0d267c"/><stop offset=".72" stop-color="#174ed1"/>
+      <stop offset=".88" stop-color="#368aff"/><stop offset=".97" stop-color="#7beeff"/><stop offset="1" stop-color="#e4fffe"/>
+    </radialGradient>
+    <linearGradient id="arc" x1="0" x2="1">
+      <stop stop-color="#63a9ff" stop-opacity="0"/><stop offset=".55" stop-color="#b4e5ff"/><stop offset=".8" stop-color="#66deff"/><stop offset="1" stop-color="#cbdcff" stop-opacity=".2"/>
+    </linearGradient>
+    <radialGradient id="moon" cx=".28" cy=".2" r=".86">
+      <stop stop-color="white"/><stop offset=".24" stop-color="#9df9fe"/><stop offset=".7" stop-color="#3f91ff"/><stop offset="1" stop-color="#2249c0"/>
+    </radialGradient>
+    <pattern id="dust" width="137" height="93" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="40" r=".7" fill="#fff"/><circle cx="48" cy="9" r="1" fill="#b4daff"/>
+      <circle cx="96" cy="78" r=".7" fill="#aee3ff"/><circle cx="124" cy="21" r=".6" fill="white"/>
+    </pattern>
+    <clipPath id="disk"><circle r="78"/></clipPath>
+    <path id="star" d="M0-8 1.5-1.5 8 0 1.5 1.5 0 8-1.5 1.5-8 0-1.5-1.5Z" fill="#cbfaff"/>
+  </defs>
+  <path fill="url(#dust)" opacity=".62" d="M0 0h560v246H0z"/>
+  <g transform="translate(350 124) rotate(-21)">
+    <ellipse rx="215" ry="184" fill="url(#halo)" opacity=".84"/>
+    <g stroke="url(#arc)">
+      <ellipse rx="352" ry="112" opacity=".52"/><ellipse rx="301" ry="100" stroke-dasharray="3 5" opacity=".58"/>
+      <ellipse rx="236" ry="89" opacity=".56"/><ellipse rx="184" ry="66" stroke-width="1.5" opacity=".68"/>
+      <ellipse rx="146" ry="47" opacity=".92"/>
+    </g>
+    <circle r="78" fill="url(#planet)"/>
+    <g clip-path="url(#disk)" stroke="#91cdff" stroke-width=".65" opacity=".28">
+      <ellipse rx="45" ry="78"/><ellipse rx="68" ry="78"/>
+      <path d="M0-78V78M-78 0Q0 60 78 0M-68 39Q0 85 68 39M-68-39Q0 13 68-39M-45-64Q0-40 45-64"/>
+    </g>
+    <g stroke="url(#arc)">
+      <path d="M-146 0a146 47 0 0 0 292 0" stroke-width="6" opacity=".18"/>
+      <path d="M-146 0a146 47 0 0 0 292 0" stroke-width="2.2"/>
+      <path d="M-184 0a184 66 0 0 0 368 0" stroke-width="1.5"/>
+    </g>
+    <circle cx="144" cy="-10" r="14" fill="url(#moon)"/>
+    <circle cx="-121" cy="26" r="8" fill="url(#moon)"/>
+    <circle cx="-222" cy="-30" r="4.5" fill="#72f6ee"/>
+    <circle cx="94" cy="76" r="5" fill="#74faea"/>
+    <circle cx="94" cy="76" r="11" stroke="#95fffb" opacity=".34"/>
+    <circle cx="-57" cy="65" r="3" fill="#e1faff"/>
   </g>
+  <use href="#star" x="205" y="70"/><use href="#star" x="505" y="174"/>
 </svg>

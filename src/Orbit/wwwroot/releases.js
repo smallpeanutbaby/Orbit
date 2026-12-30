@@ -82,57 +82,100 @@ function archiveRow(item) {
     readable(item) ? button('查看历史',() => historyDialog(item,true)) : hint('仅元数据'));
 }
 
-// 一次只导出一页，输出结构可以直接导入空空间。文件含可读正文，不在浏览器存储中留副本。
-function exportDialog() {
+// 文件只在点击下载时生成。每份保持原顺序和版本条件，下载本身不会改写目标空间。
+function downloadConfigFile(namespaceId, items, suffix) {
+  const payload = JSON.stringify({namespaceId,items});
+  const url = URL.createObjectURL(new Blob([payload],{type:'application/json'}));
+  const a = el('a');
+  a.href = url;
+  a.download = 'orbit-' + namespaceId + '-' + suffix + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url),30000);
+}
+
+// 超限时只提供按大小拆分的下载，绝不把一次提交静默改成多个独立事务。
+function transferSummary(plan, suffix, importing) {
+  const bytes = value => value.toLocaleString('zh-CN') + ' 字节';
+  const summary = el('div','clone-preview',
+    hint('导入请求 · ' + bytes(plan.bytes) + ' / ' + bytes(configImportLimit)));
+  const split = plan.bytes > configImportLimit;
+  if (importing && !split) return summary;
+  if (split) summary.append(hint('超过 1 MiB。请按顺序下载并逐份导入。每份单独提交，后续失败不会撤销已导入的文件。'));
+  plan.parts.forEach(({items,bytes:size},index) => {
+    const order = index + 1;
+    const label = (split ? '第 ' + order + ' 份 · ' : '') + items.length + ' 条 · ' + bytes(size);
+    const download = button('下载 JSON',() => downloadConfigFile(plan.namespaceId,items,
+      split ? suffix + '-part-' + order : suffix),'');
+    summary.append(el('div','between',hint(label),download));
+    // 单条正文如果包含大量需转义字符，转成 JSON 后也可能超限。仍允许下载以留存数据。
+    if (size > configImportLimit)
+      summary.append(hint('这一条单独提交也超过 1 MiB。请先缩小正文，此文件只能用于备份。'));
+  });
+  return summary;
+}
+
+function exportDialog(page = 1, pageSize = 100) {
+  const namespaceId = ns.value;
   dialog('导出配置',[
-    el('strong','',ns.value),
-    hint('每页最多 100 条，仅导出有权读取正文的配置。文件含明文配置，请妥善保管。'),
-    field('导出页码','page','1',{attrs:{type:'number',min:1,max:1000000}})
-  ],'下载 JSON',async values => {
-    const result = await api.exportPage(ns.value,Number(values.page));
+    el('strong','',namespaceId),
+    hint('只导出有权读取的正式版本。文件包含明文配置，请妥善保管。'),
+    pair(field('页码','page',page,{attrs:{type:'number',min:1,max:1000000}}),
+      field('每页条数','pageSize',pageSize,{attrs:{type:'number',min:1,max:100}})),
+    hint('连续导出时请保持每页条数不变。预览会按 1 MiB 请求上限划分文件。')
+  ],'预览导出',async values => {
+    const number = Number(values.page), size = Number(values.pageSize);
+    const result = await api.exportPage(namespaceId,number,size);
     if (!result.items.length) throw new Error('此页没有可导出的配置。');
-    const payload = JSON.stringify({namespaceId:result.namespaceId,items:result.items}, null, 2);
-    const url = URL.createObjectURL(new Blob([payload],{type:'application/json'}));
-    const a = el('a');
-    a.href = url;
-    a.download = 'orbit-' + ns.value + '-' + values.page + '.json';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url),30000);
-    return '已导出 ' + result.items.length + ' 条，共 ' + result.total + ' 条';
+    const plan = planConfigTransfer(namespaceId,result.items);
+    const pages = Math.ceil(result.total / size);
+    const actions = el('div','actions',button('修改分页',() => exportDialog(number,size)));
+    if (number < pages) actions.append(button('下一页',() => exportDialog(number + 1,size)));
+    return () => dialog('导出预览',[
+      el('strong','',namespaceId + ' · 第 ' + number + ' / ' + pages + ' 页，共 ' + result.total + ' 条'),
+      hint('大小按当前命名空间计算，导入时会按目标空间重新核对。'),
+      transferSummary(plan,'page-' + number,false),actions
+    ]);
   });
 }
 
-// 选择文件时显示来源和目标。只提交允许的字段，缺少版本时默认仅创建，避免意外覆盖。
+// 切换文件时使旧计划立即失效，避免在异步读取新文件期间提交上一份内容。
 function importDialog() {
+  const namespaceId = ns.value;
   const file = field('选择 JSON 文件','bundle','',{attrs:{type:'file',accept:'.json,application/json'}});
   const input = file.querySelector('input');
-  const summary = hint('每批最多 100 条。默认仅新建，覆盖已有配置需在文件中指定对应的正修订号。');
+  const preview = el('div','clone-preview');
+  preview.setAttribute('aria-live','polite');
   let items;
   input.onchange = async () => {
     const selected = input.files[0];
     items = undefined;
+    byId('submit').hidden = byId('form-error').hidden = true;
+    preview.replaceChildren();
     if (!selected) return;
+    preview.append(hint('正在核对配置与请求大小…'));
+    const current = () => modal.open && input.isConnected && input.files[0] === selected;
     try {
-      const document = JSON.parse(await selected.text());
-      if (input.files[0] !== selected) return;
-      if (!Array.isArray(document.items) || document.items.length < 1 || document.items.length > 100)
-        throw new Error('条目数必须在 1 到 100 之间。');
-      const parsed = document.items.map(({group,key,format,content,expectedRevision = 0}) => {
-        if (![group,key,format,content].every(v => typeof v === 'string') ||
-            !Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
-          throw new Error('请检查配置键、分组、格式、正文和修订号。');
-        return {group,key,format,content,expectedRevision};
-      });
-      items = parsed;
-      summary.textContent = '来源 ' + (document.namespaceId || '未指定') + ' · 共 ' + items.length +
-        ' 条，含 ' + items.filter(item => item.expectedRevision > 0).length + ' 条覆盖操作。';
+      const source = JSON.parse(await selected.text());
+      if (!current()) return;
+      const plan = planConfigTransfer(namespaceId,source?.items);
+      const overrides = source.items.filter(item => item.expectedRevision > 0).length;
+      preview.replaceChildren(
+        hint('来源 ' + (source.namespaceId || '未指定') + ' · ' + source.items.length + ' 条，含 ' + overrides + ' 条覆盖操作。'),
+        transferSummary(plan,'import',true));
+      if (plan.bytes <= configImportLimit) {
+        items = plan.parts[0].items;
+        byId('submit').hidden = false;
+      }
     } catch (error) {
-      summary.textContent = error instanceof SyntaxError ? 'JSON 格式不正确。' : error.message;
+      if (current()) preview.replaceChildren(hint(error instanceof SyntaxError ? 'JSON 格式不正确。' : error.message));
     }
   };
-  dialog('导入配置',[el('strong','','目标命名空间 · ' + ns.value),file,summary],'确认导入',async () => {
-    if (!items) throw new Error('请先选择有效的配置文件。');
-    const result = await api.importConfigs(ns.value,items);
-    return '已导入 ' + result.imported + ' 条配置';
-  });
+  dialog('导入配置',[el('strong','','目标命名空间 · ' + namespaceId),file,
+    hint('每批最多 100 条。默认仅新建，覆盖时需在文件中填写目标的当前修订号。'),preview],
+    '确认导入',async () => {
+      if (!items) throw new Error('请先选择有效的配置文件。');
+      const result = await api.importConfigs(namespaceId,items);
+      return '已导入 ' + result.imported + ' 条配置';
+    });
+  byId('submit').hidden = true;
 }

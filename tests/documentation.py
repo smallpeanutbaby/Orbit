@@ -1,4 +1,5 @@
 """在 CI 检查仓库内文档链接、图片、版本号和脚本示例，外部网址不发请求。"""
+from collections import Counter
 from pathlib import Path
 import re
 import unittest
@@ -23,6 +24,36 @@ class Documentation(unittest.TestCase):
                         continue
                     local = (path.parent / link).resolve()
                     self.assertTrue(local.is_relative_to(ROOT) and local.exists(), link)
+
+    def test_feature_review_totals(self):
+        """复核表中的每一项只能归入一种状态，避免扩充清单后仍引用旧统计。"""
+        review = (ROOT / "docs/comparison.md").read_text(encoding="utf-8")
+        labels = ["已实现", "部分", "未实现", "设计差异"]
+        sections = {block.splitlines()[0]: block for block in re.split(r"^## ", review, flags=re.M)[1:]}
+        counts = Counter()
+        for title, expected in re.findall(r"^\| \[([^\]]+)\]\(#[^)]+\) \| ([\d |]+)\|$", sections["复查结果"], re.M):
+            rows = [line.split("|")[2].strip().split("。")[0]
+                    for line in sections[title].splitlines() if line.startswith("| ")][2:]
+            self.assertTrue(rows)
+            self.assertLessEqual(set(rows), set(labels))
+            actual = Counter(rows)
+            self.assertEqual([actual[k] for k in labels], [int(x) for x in expected.split("|")], title)
+            counts.update(actual)
+        self.assertTrue(counts)
+        self.assertIn(f"{sum(counts.values())} 个操作场景", sections["复查结果"])
+        self.assertIn("| 合计 | " + " | ".join(str(counts[k]) for k in labels) + " |", sections["复查结果"])
+
+    def test_console_assets(self):
+        """静态入口随宿主分发，页面引用和 CSS 背景必须能从同一目录读取。"""
+        root = ROOT / "src/Orbit/wwwroot"
+        page = (root / "index.html").read_text(encoding="utf-8")
+        files = re.findall(r'(?:src|href)="([^"#]+\.(?:js|css|svg))"', page)
+        for filename in files:
+            self.assertTrue((root / filename).is_file(), filename)
+            if filename.endswith(".css"):
+                css = (root / filename).read_text(encoding="utf-8")
+                for asset in re.findall(r"""url\(['"]?([^'")]+)['"]?\)""", css):
+                    self.assertTrue((root / asset).is_file(), asset)
 
     def test_homepage_tracks_release(self):
         version = ElementTree.parse(ROOT / "Directory.Build.props").findtext(".//Version")

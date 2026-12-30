@@ -170,3 +170,20 @@
   .app-tabs button{font-size:12px;gap:3px}
   .app-tabs span{padding-inline:4px}
 }
+
+/* 目录统计在卡片模式内形成独立信息行。列表模式保持紧凑的单行横向排列。 */
+.app-catalog:not(.as-list) .app-card{padding:0;gap:16px;background:linear-gradient(130deg,var(--surface) 64%,var(--sub))}
+.app-catalog:not(.as-list) .app-heading{padding:21px 21px 0}
+.app-catalog:not(.as-list) .between{padding:0 21px}
+.app-catalog:not(.as-list) .app-stats{background:var(--sub);border-top:1px solid var(--edge);
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:13px 7px;gap:0}
+.app-catalog:not(.as-list) .app-stats span{justify-content:center;flex-wrap:wrap}
+.app-catalog:not(.as-list) .app-stats span+span{border-left:1px solid var(--edge)}
+.app-catalog:not(.as-list) .app-stats b{font-size:15px}
+.app-browser select{max-width:168px}
+@media(max-width:760px){
+  .app-browser .filters select{max-width:none;flex:1 1 42%;min-width:0}
+  .app-browser .filters>button{order:3}
+  .app-browser .filters>.muted{order:2;margin:0 auto 0 0}
+  .catalog-layout{order:4}
+}

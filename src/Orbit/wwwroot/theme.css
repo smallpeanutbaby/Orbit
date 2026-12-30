@@ -1,0 +1,38 @@
+/* 原生控件随 color-scheme 变化。集中管理深色表面与状态语义，品牌图保留原色。 */
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --ink:#e8efff;--muted:#a6b7d0;--accent:#8aaeff;--edge:#293953;--outline:#374a69;
+  --red:#ff99a7;--teal:#60e2c9;--canvas:#0a1222;--surface:#121e33;--sub:#1a2a43;--selected:#203968;
+  --soft-alert:#421f31;--soft-ok:#10393a
+}
+[data-theme=dark] :is(nav a,.titles,.app-owner,.app-stats,.app-description,.flow-axis,
+  .readiness-legend div,.compact .event-target,.service-matrix thead th){color:#c7d4ec}
+[data-theme=dark] nav a:is(:hover,[aria-current]){color:var(--accent)}
+[data-theme=dark] :is(.more:hover,button:not(.primary):hover,.row button.service-name:hover){color:#a6c4ff}
+[data-theme=dark] :is(button:not(.link,.primary,.service-name):hover,.catalog-layout,.tag,.status,.app-tabs span,
+  .overview-board .node-list .titles,.service-matrix thead th,.service-matrix tbody tr:hover,.row:hover,
+  .cluster-card[aria-pressed=true]){background:var(--sub);color:var(--muted)}
+[data-theme=dark] .catalog-layout button[aria-pressed=true]{color:var(--accent);background:var(--selected)}
+[data-theme=dark] .overview-board{--soft:var(--edge);--on:#38d1b2;--pause:#f8b24e;--down:#fb7d89}
+[data-theme=dark] :is(.overview-board .panel,.flow-point:not(.current),.login-box){background:var(--surface);border-color:var(--edge)}
+[data-theme=dark] .readiness-dial circle:not([class]){stroke:var(--sub)}
+[data-theme=dark] :is(.service-matrix thead small,.service-ratio,.zone-none){color:var(--muted)}
+[data-theme=dark] .service-ratio.failed strong{color:var(--down)}
+[data-theme=dark] .service-ratio.paused strong{color:var(--pause)}
+[data-theme=dark] .zone-cell:hover{background:var(--selected)}
+[data-theme=dark] .overview-board .event-icon.config,[data-theme=dark] .event-icon,[data-theme=dark] .stats i{color:#b9cbff;background:#283862}
+[data-theme=dark] :is(.overview-board .event-icon.network,.status.ok,.status.published,.added,.row.configs [data-format=json]){
+  background:var(--soft-ok);color:var(--teal)}
+[data-theme=dark] :is(.status.bad,.status.rejected,.removed,.error,#connection){background:var(--soft-alert);color:var(--red)}
+[data-theme=dark] :is(.status.pending,.row.configs [data-format=properties]){background:#47321f;color:#ffd48b}
+[data-theme=dark] :is(.status.canary,.node-name .tag,.cluster-card .tag,.policy-note,.app-heading .tag,
+  .app-tabs button[aria-pressed=true] span,.row.configs [data-format]:not([data-format=json],[data-format=properties])){
+  background:var(--selected);color:#c1d6ff}
+[data-theme=dark] .stats span{color:#c6d2e8}
+[data-theme=dark] .app-stats{border-color:var(--edge)}
+[data-theme=dark] .flow-scroll{background-color:#0d192d;
+  background-image:radial-gradient(#2b4464 .8px,transparent .8px),radial-gradient(ellipse at center,#192c4c,transparent 70%)}
+[data-theme=dark] :is(.app-card:hover,a.flow-point:hover){border-color:var(--accent)}
+[data-theme=dark] #login{background:radial-gradient(ellipse at 15% 20%,#142954,transparent 55%),var(--canvas)}
+[data-theme=dark] #auto:not(:checked){background:#465976}
+[data-theme=dark] #shell .app-tabs button[aria-pressed=true]{color:var(--accent)}

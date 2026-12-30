@@ -59,7 +59,7 @@ curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
 | --- | --- | --- |
 | POST `/instances` | 实例键与设置 | 201，返回完整实例。键重复返回 409 |
 | GET `/instances` | 实例键 | 200，返回实例。已过期或不存在返回 404 |
-| PATCH `/instances` | 实例键、待修改字段和可选 `expectedState` | 200，返回新设置。提交 `metadata` 将替换整个字典 |
+| PATCH `/instances` | 实例键、待修改字段和可选 `expectedState` | 200，返回新设置。提交 `metadata` 将替换业务元数据 |
 | DELETE `/instances` | 实例键及可选 `expectedState` | 204，无正文 |
 | POST `/instances/heartbeat` | 实例键及可选 `expectedState` | 200，返回 `intervalMs`。过期返回 404，设置不匹配返回 409 |
 | GET `/services/instances` | 服务名、空间、分组，可选 `zones`、`availableOnly` | 200，返回 `items` 数组，无匹配项时为空 |
@@ -67,7 +67,9 @@ curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
 
 **可用性。** `weight` 取 0 到 10000，默认 1。`enabled`、`healthy`、`ephemeral` 默认 true。`metadata` 是字符串字典，规范化 JSON 最大 16 KiB。`availableOnly=true` 筛选启用、健康且权重大于零的实例。默认排除过期实例，保留未过期但不健康的实例。可用区列表用逗号分隔。
 
-**续约。** 临时实例按响应的 `intervalMs` 安排下次续约。默认每 5 秒续约，失联满 15 秒变为不健康，满 30 秒过期。404 时先核对入口集群和实例键，再决定是否重新注册。持久实例设置 `ephemeral:false`，可由管理员配置[主动探活](settings.md)。心跳时间和临时健康变化不会改变 `stateTag`。删除后以完全相同的设置重建可能得到相同标记。
+**续约。** 临时实例按响应的 `intervalMs` 安排下次续约。默认每 5 秒续约，失联满 15 秒变为不健康，满 30 秒过期。404 时先核对入口集群和实例键，再决定是否重新注册。持久实例设置 `ephemeral:false`，可由管理员配置[主动探活](settings.md)。心跳时间和临时健康变化不会改变 `stateTag`。手动注册删除后以完全相同的设置重建可能得到相同标记。
+
+**托管实例**使用 `metadata` 内的保留键 `orbit.registration`。从 0.5.1 开始，临时注册请求带此键时服务端分配新的注册标识，客户端不能指定最终值。业务字段与保留键合计仍受 16 KiB 限制。PATCH 省略、清空或整体替换业务元数据时，保留同一临时实例的标识。修改该标识会返回 409，转为持久实例会移除标识。建议业务调用方直接使用 [MaintainAsync](client.md)，不要在自定义元数据中加入此键。
 
 ## 配置与修订
 

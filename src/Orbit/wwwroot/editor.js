@@ -86,6 +86,7 @@ function parseMetadata(text) {
       Object.values(value).some(v => typeof v !== 'string')) {
     throw new Error('元数据必须是 JSON 对象，所有值都要使用双引号包围的字符串。');
   }
+  if (Object.hasOwn(value,'orbit.registration')) throw new Error('orbit.registration 由托管客户端与服务端维护，请移除该字段。');
   return value;
 }
 
@@ -117,13 +118,16 @@ function register(s) {
 function editHost(h) {
   const {service,group,zone} = h;
   const namespaceId = ns.value;
+  // 保留字段在实例详情中可见。编辑器只提交业务键，避免直接改动托管状态。
+  const {'orbit.registration':registration,...business} = h.metadata;
   dialog('编辑实例', [
     el('strong','',service + ' · ' + address(h)),
     hint([namespaceId,group,zone].join(' / ')),
     pair(field('权重','weight',h.weight,{attrs:{type:'number',min:0,max:10000,step:'any'}}),
          check('启用实例','enabled',h.enabled)),
-    field('元数据 · JSON 字符串字典','metadata',JSON.stringify(h.metadata,null,2),
+    field('业务元数据 · JSON 字符串字典','metadata',JSON.stringify(business,null,2),
           {tag:'textarea',attrs:{rows:5}}),
+    ...(registration ? [hint('托管标识由服务端保留，清空业务元数据不会影响标识。')] : []),
     h.ephemeral ? hint('临时实例的健康状态由心跳决定。') : check('标记为健康','healthy',h.healthy)
   ], '保存修改', async values => {
     const patch = {

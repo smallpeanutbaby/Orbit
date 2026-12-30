@@ -111,4 +111,74 @@ public sealed class ManagedServiceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => watch.MoveNextAsync().AsTask());
         Assert.Equal(5, handler.Calls.Count);
     }
+
+    private const string Generation = "7ee9c3ae293848dc8150e2a64736bfe8";
+    private static string ManagedHost(string state, string generation = Generation) =>
+        Host.Replace("tag-a", state).Replace("{}", "{\"orbit.registration\":\"" + generation + "\"}");
+
+    /// <summary>续约和注销之间管理端可能多次调权，两步都要在原代次上重新取得状态标记并执行条件写入。</summary>
+    [Fact]
+    public async Task RefreshesOnlyTheOwnedGenerationForRenewalAndDisposal()
+    {
+        var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new RecordingHandler(i => i switch
+        {
+            1 => HttpStatusCode.Created,
+            2 or 5 => HttpStatusCode.Conflict,
+            7 => HttpStatusCode.NoContent,
+            _ => HttpStatusCode.OK
+        })
+        {
+            JsonBody = i =>
+            {
+                if (i == 4) accepted.TrySetResult();
+                return i switch
+                {
+                    1 => ManagedHost("initial"),
+                    3 => ManagedHost("edited"),
+                    4 => """{"intervalMs":60000}""",
+                    6 => ManagedHost("disabled"),
+                    _ => "{}"
+                };
+            }
+        };
+        using var http = new HttpClient(handler);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var lease = await new OrbitClient(http, Nodes).Services.MaintainAsync(Key, ct: stop.Token);
+        await accepted.Task.WaitAsync(stop.Token);
+        Assert.Equal("edited", lease.Current.StateTag);
+        await lease.DisposeAsync();
+        Assert.Equal(7, handler.Calls.Count);
+        Assert.Equal(HttpMethod.Get, handler.Calls[2].Method);
+        Assert.Contains("edited", handler.Calls[3].Body);
+        Assert.Contains("expectedState=edited", handler.Calls[4].Uri.Query);
+        Assert.Equal(HttpMethod.Get, handler.Calls[5].Method);
+        Assert.Contains("expectedState=disabled", handler.Calls[6].Uri.Query);
+    }
+
+    /// <summary>同名换代、手工重注册和持久实例都不属于旧客户端。读取后不再续约或删除。</summary>
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("new-owner")]
+    [InlineData("persistent")]
+    public async Task NeverAdoptsAReplacementAfterConflict(string replacement)
+    {
+        var next = replacement switch
+        {
+            "manual" => Host,
+            "new-owner" => ManagedHost("next", "9124addb8bbc474d99685785144d5479"),
+            _ => ManagedHost("next").Replace("\"ephemeral\":true", "\"ephemeral\":false")
+        };
+        var handler = new RecordingHandler(i => i == 2 ? HttpStatusCode.Conflict : HttpStatusCode.OK)
+        {
+            JsonBody = i => i == 1 ? ManagedHost("initial") : next
+        };
+        using var http = new HttpClient(handler);
+        var lease = await new OrbitClient(http, Nodes).Services.MaintainAsync(Key);
+        await Assert.ThrowsAsync<OrbitException>(() => lease.Completion);
+        await Assert.ThrowsAsync<OrbitException>(() => lease.DisposeAsync().AsTask());
+        Assert.Equal(3, handler.Calls.Count);
+        Assert.Equal(HttpMethod.Get, handler.Calls[^1].Method);
+        Assert.Equal("initial", lease.Current.StateTag);
+    }
 }

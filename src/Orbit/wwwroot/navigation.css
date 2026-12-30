@@ -1,0 +1,27 @@
+/* 快捷入口与页面切换器共用按钮语义，折叠侧栏只隐去文本。 */
+#jump{justify-content:flex-start;padding:8px 10px;background:var(--sub);color:var(--muted);border-color:var(--edge);
+  font-size:13px;white-space:nowrap;margin:0 1px 11px}
+#jump:hover{color:var(--accent);border-color:var(--accent)}
+#jump svg{width:16px}
+#jump kbd{background:var(--surface);border:1px solid var(--edge);line-height:1.6;font-family:inherit;
+  margin-left:auto;padding:0 5px;border-radius:5px;font-size:11px}
+#switcher{background:var(--surface);color:var(--ink);width:min(500px,94vw);border:1px solid var(--edge);margin:12vh auto auto}
+.switch-search,.jump-option{display:flex;align-items:center;gap:12px}
+.switch-search{padding:10px 15px;border-bottom:1px solid var(--edge);color:var(--muted)}
+.switch-search #jump-query{border:0;box-shadow:none;background:transparent;flex:1;padding-inline:0;color:var(--ink)}
+#jump-close{border:0;padding:6px}
+#jump-options{padding:8px;max-height:55dvh;overflow:auto}
+.jump-option{padding:10px;border-radius:8px;font-weight:500}
+.jump-option svg{color:var(--muted)}
+.jump-option svg:last-child{margin-left:auto;visibility:hidden}
+.jump-option:is(:hover,:focus),#switcher:has(input:focus) .jump-option:first-child{background:var(--selected);color:var(--accent)}
+.jump-option:is(:hover,:focus) svg{color:inherit;visibility:visible}
+#switcher .muted{padding:12px 18px}
+#switcher>.muted{background:var(--sub);border-top:1px solid var(--edge);font-size:12px}
+@media(min-width:961px){
+  .compact-rail #jump{justify-content:center}
+  .compact-rail #jump :is(span,kbd){display:none}
+}
+@media(max-height:800px){
+  #jump{margin-bottom:2px}
+}

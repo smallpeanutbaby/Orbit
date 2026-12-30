@@ -99,6 +99,7 @@ function resetData() {
 }
 // 退出或会话失效时关闭表单，丢弃编辑内容与作用域，等待下一次登录。
 function showLogin(message = '') {
+  if (byId('switcher').open) byId('switcher').close();
   if (modal.open) modal.close();
   modal.returnValue = '';
   fields.replaceChildren();
@@ -277,7 +278,7 @@ function switchNamespace(name) {
   resetData();
   return refresh(true);
 }
-// 仅持久化两个视图偏好，不记录身份或资源名称。隐私模式禁用存储时保持当前页可用。
+// 仅持久化界面偏好，不记录身份或资源名称。隐私模式禁用存储时保持当前页可用。
 function viewPreference(key, value) {
   try {
     if (value === undefined) return localStorage.getItem('orbit.ui.' + key);
@@ -324,6 +325,7 @@ function changePage() {
   const key = location.hash.slice(1).split('?')[0];
   page = Object.hasOwn(pages, key) && (!data || pageVisible(data,key)) ? key : 'overview';
   resetRemotePage();
+  byId('shell').dataset.page = page;
   const [title,subtitle] = pages[page];
   document.title = 'Orbit · ' + title;
   byId('heading').textContent = title;
@@ -384,6 +386,6 @@ window.addEventListener('DOMContentLoaded', () => {
   changePage();
   refresh();
   setInterval(() => {
-    if (byId('auto').checked && !document.hidden && !modal.open && !pending) refresh();
+    if (byId('auto').checked && !document.hidden && !document.querySelector('dialog[open]') && !pending) refresh();
   }, 5000);
 });

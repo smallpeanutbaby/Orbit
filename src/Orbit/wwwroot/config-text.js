@@ -54,7 +54,43 @@ function compareConfigLines(before, after) {
   return {lines};
 }
 
+// 与 Program.cs 的请求体上限一致。计量对象是 api.importConfigs 发送的紧凑 JSON，
+// 包括目标命名空间、缺省修订号和转义符，与源文件大小和正文配额分别计算。
+const configImportLimit = 1024 * 1024;
+
+function planConfigTransfer(namespaceId, rows) {
+  if (!Array.isArray(rows) || !rows.length || rows.length > 100)
+    throw new Error('每次请选择 1 到 100 条配置。');
+  const encoder = new TextEncoder();
+  const size = value => encoder.encode(JSON.stringify(value)).byteLength;
+  const envelope = size({namespaceId,items:[]});
+  const keys = new Set();
+  const parts = [];
+  let total = envelope;
+  let part;
+  for (const row of rows) {
+    const {group,key,format,content,expectedRevision = 0} = row ?? {};
+    if (![group,key,format,content].every(value => typeof value === 'string') ||
+        !Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
+      throw new Error('请检查配置键、分组、格式、正文和修订号。');
+    const id = JSON.stringify([group,key]);
+    if (keys.has(id)) throw new Error('同一批次内不能重复配置分组和键的组合。');
+    keys.add(id);
+    // 每项只序列化一次。数组内相邻项之间的英文逗号占 1 字节，空数组的括号已计入外层。
+    const item = {group,key,format,content,expectedRevision};
+    const bytes = size(item);
+    total += bytes + (keys.size > 1 ? 1 : 0);
+    if (!part || part.bytes + 1 + bytes > configImportLimit) {
+      part = {items:[],bytes:envelope};
+      parts.push(part);
+    }
+    part.bytes += bytes + (part.items.length ? 1 : 0);
+    part.items.push(item);
+  }
+  return {namespaceId,bytes:total,parts};
+}
+
 // 浏览器使用同页脚本，Node 内置测试直接加载同一份实现，无需前端构建或转译。
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {configTextForPublish, compareConfigLines};
+  module.exports = {configTextForPublish, compareConfigLines, planConfigTransfer, configImportLimit};
 }

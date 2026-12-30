@@ -10,7 +10,7 @@ import unittest
 
 from cluster import Node, WRITER, RUN, eventually
 from failover import DEMO
-from orbit_http import API, DISCOVERY
+from orbit_http import API, DISCOVERY, HEARTBEAT, INSTANCES
 
 
 @unittest.skipIf(os.name == "nt", "此进程测试依赖 POSIX SIGSTOP 和 SIGCONT")
@@ -73,6 +73,68 @@ class ManagedClient(unittest.TestCase):
                 first.stop()
                 peer.stop()
 
+    def test_adjusting_a_lease_and_replacing_its_owner(self):
+        """运维调权、停用与替换元数据均保留活跃租约。跨节点重新注册后，旧持有者必须停止。"""
+        with tempfile.TemporaryDirectory() as data:
+            first = Node(data, "lease-" + RUN, "first")
+            peer = Node(data, first.cluster, "peer")
+            try:
+                first.start()
+                peer.start()
+                self.exercise_ownership(first, peer)
+            finally:
+                first.stop()
+                peer.stop()
+
+    def exercise_ownership(self, first, peer):
+        env = dict(os.environ, ORBIT_URL=first.base, ORBIT_CLUSTER_ID=first.cluster, ORBIT_TOKEN=WRITER)
+        with subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DEMO), "--managed"],
+                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8") as demo:
+            lines = queue.Queue()
+
+            def receive():
+                for line in demo.stdout:
+                    lines.put(line.strip())
+
+            threading.Thread(target=receive, daemon=True).start()
+            try:
+                ns = lines.get(timeout=12).split()[-1]
+                self.assertIn("已托管", lines.get(timeout=12))
+                self.assertIn("在线列表 1", lines.get(timeout=12))
+                initial = peer.get(DISCOVERY, dict(namespaceId=ns, service="demo-orders"))["items"][0]
+                key = {k: initial[k] for k in ("namespaceId", "group", "service", "zone", "ip", "port")}
+                owner = initial["metadata"]["orbit.registration"]
+                current = initial
+                # 覆盖省略元数据、控制台回传完整字典、仅写业务字段三个输入。
+                for values in (dict(weight=17), dict(enabled=False, metadata=initial["metadata"]),
+                               dict(metadata={"release": "blue"})):
+                    edit = dict(key, expectedState=current["stateTag"], **values)
+                    edited = peer.call("PATCH", INSTANCES, edit)
+                    self.assertEqual(edited["metadata"]["orbit.registration"], owner)
+                    peer.call("POST", HEARTBEAT, dict(key, expectedState=current["stateTag"]), status=409)
+                    eventually(lambda: peer.get(INSTANCES, key)["lastBeat"] > edited["lastBeat"], "运维编辑后续约中断")
+                    current = peer.get(INSTANCES, key)
+                    self.assertEqual(current["stateTag"], edited["stateTag"])
+                    self.assertEqual(current["weight"], 17)
+                self.assertFalse(current["enabled"])
+                self.assertEqual(current["metadata"]["release"], "blue")
+                # 暂停生产进程，防止它在删除和重新注册之间因 404 发起合法的自动重建。
+                demo.send_signal(signal.SIGSTOP)
+                try:
+                    os.waitpid(demo.pid, os.WUNTRACED)
+                    peer.call("DELETE", INSTANCES, dict(key, expectedState=current["stateTag"]), status=204)
+                    replacement = peer.call("POST", INSTANCES,
+                                            dict(key, weight=17, enabled=False, metadata=current["metadata"]), status=201)
+                    self.assertNotEqual(replacement["metadata"]["orbit.registration"], owner)
+                finally:
+                    demo.send_signal(signal.SIGCONT)
+                self.assertEqual(demo.wait(timeout=10), 1)
+                # 调用方退出清理也不得触碰接管后的租约。
+                self.assertEqual(peer.get(INSTANCES, key)["lastBeat"], replacement["lastBeat"])
+            finally:
+                if demo.poll() is None:
+                    demo.kill()
+
     def run_demo(self, foreign, target):
         env = dict(os.environ, ORBIT_URL=f"{foreign.base},{target.base}",
                    ORBIT_CLUSTER_ID=target.cluster, ORBIT_TOKEN=WRITER)
@@ -108,7 +170,10 @@ class ManagedClient(unittest.TestCase):
                 eventually(lambda: bool(discover()), "断线后没有重建租约", timeout=15)
                 restored = discover()[0]
                 self.assertGreater(restored["lastBeat"], first["lastBeat"])
-                self.assertEqual(first["metadata"], restored["metadata"])
+                # 重建必须分配新代次。除保留字段外，业务元数据沿用原始注册设置。
+                before, after = dict(first["metadata"]), dict(restored["metadata"])
+                self.assertNotEqual(before.pop("orbit.registration"), after.pop("orbit.registration"))
+                self.assertEqual(before, after)
                 eventually(lambda: any(row["lastBeat"] > restored["lastBeat"] for row in discover()),
                            "重建后未继续续约")
                 demo.send_signal(signal.SIGINT)

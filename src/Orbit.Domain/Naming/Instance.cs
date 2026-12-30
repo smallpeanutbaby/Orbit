@@ -63,7 +63,7 @@ public sealed record Instance(
             throw Fault.Invalid("权重必须在 0 到 10000 之间。");
         return new(key.Service.NamespaceId, key.Service.GroupName, key.Service.ServiceName,
             key.ClusterName, key.Ip, key.Port, weight, patch.Enabled ?? prior?.Enabled ?? true,
-            patch.Healthy ?? prior?.Healthy ?? true, ephemeral, patch.Metadata ?? prior?.Metadata ?? [],
+            patch.Healthy ?? prior?.Healthy ?? true, ephemeral, patch.ResolveMetadata(prior, ephemeral),
             // 普通编辑不能替代心跳，只有首次注册或切换持久性时才重新开始计时。
             prior?.Ephemeral == ephemeral ? prior.LastBeat : now);
     }

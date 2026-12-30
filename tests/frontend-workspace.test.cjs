@@ -135,3 +135,12 @@ test('应用图标只匹配完整的编码片段，未知类型使用稳定的�
   assert.deepEqual(badgeStyle(code),badgeStyle(code));
   assert.ok(badgeStyle(code).tint >= 0 && badgeStyle(code).tint < 6);
 });
+
+test('应用排序不改变原目录，更新时间与服务数相同时按编码稳定排序', () => {
+  const {orderedApplications} = require('../src/Orbit/wwwroot/applications.js');
+  const rows = [{code:'c',updatedAt:3,services:[]},{code:'a',updatedAt:3,services:[1]},{code:'b',updatedAt:1,services:[1,2]}];
+  const codes = order => orderedApplications(rows,order).map(row => row.code);
+  assert.deepEqual(codes('recent'),['a','c','b']);
+  assert.deepEqual(codes('services'),['b','a','c']);
+  assert.deepEqual(codes(''),['c','a','b']);
+});

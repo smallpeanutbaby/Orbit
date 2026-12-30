@@ -112,4 +112,44 @@ public sealed class InstanceTests
         Assert.Equal(now, updated.LastBeat);
         Assert.NotNull(updated.At(now, Policy));
     }
+
+    /// <summary>代次不由外部元数据决定。管理编辑可以清空业务字段，但不能换成另一份托管租约。</summary>
+    [Fact]
+    public void RegistrationGenerationIsStableAcrossEditsAndRotatesOnRecreation()
+    {
+        const string key = "orbit.registration";
+        var patch = Defaults with { Metadata = new() { [key] = "seed", ["version"] = "1" } };
+        var host = Instance.Apply(Key, null, patch, RegisteredAt);
+        var generation = host.Metadata[key];
+        Assert.NotEqual("seed", generation);
+        Assert.Equal("seed", patch.Metadata[key]);
+        var edited = Instance.Apply(Key, host, Defaults with { Metadata = [], Weight = 9 }, RegisteredAt + 1);
+        Assert.Equal(generation, Assert.Single(edited.Metadata).Value);
+        Assert.NotEqual(host.StateTag, edited.StateTag);
+        Assert.Equal(RegisteredAt, edited.LastBeat);
+        Assert.Throws<Fault>(() => Instance.Apply(Key, edited, patch, RegisteredAt + 2));
+        var copy = Defaults with { Metadata = host.Metadata };
+        Assert.Equal(host.StateTag, Instance.Apply(Key, host, copy, RegisteredAt + 3).StateTag);
+        var replacement = Instance.Apply(Key, null, copy, RegisteredAt + 4);
+        Assert.NotEqual(generation, replacement.Metadata[key]);
+        Assert.NotEqual(host.StateTag, replacement.StateTag);
+        var ordinary = Instance.Apply(Key, null, Defaults, RegisteredAt);
+        Assert.Throws<Fault>(() => Instance.Apply(Key, ordinary, copy, RegisteredAt + 5));
+        var persisted = Instance.Apply(Key, host, Defaults with { Ephemeral = false }, RegisteredAt + 6);
+        Assert.False(persisted.Metadata.ContainsKey(key));
+        Assert.False(Instance.Apply(Key, persisted, Defaults with { Ephemeral = true }, RegisteredAt + 7)
+            .Metadata.ContainsKey(key));
+    }
+
+    /// <summary>托管字段补回后仍须符合业务规定的元数据容量上限。</summary>
+    [Fact]
+    public void ManagedMetadataLimitIncludesTheRetainedGeneration()
+    {
+        var initial = Defaults with { Metadata = new() { ["orbit.registration"] = "seed" } };
+        var host = Instance.Apply(Key, null, initial, RegisteredAt);
+        var nearLimit = Defaults with { Metadata = new() { ["x"] = new string('a', 16370) } };
+        Assert.NotNull(Instance.Apply(Key, null, nearLimit, RegisteredAt));
+        var error = Assert.Throws<Fault>(() => Instance.Apply(Key, host, nearLimit, RegisteredAt + 1));
+        Assert.Equal(Failure.TooLarge, error.Kind);
+    }
 }

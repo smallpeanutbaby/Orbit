@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Orbit 服务注册与配置中心
-  version: 0.5.0
+  version: 0.5.1
   description: 默认按启用认证的部署描述。未配置令牌的本机模式无需认证。部署角色按 reader、writer、admin 区分。动态账号逐空间、分组、类型和资源名检查授权。配置直写受审批策略限制。响应头 X-Trace-Id 用于关联请求和服务日志。请求体上限 1 MiB。JSON 不接受未知字段，数字与布尔值使用原生类型。
 servers:
   - {url: 'http://127.0.0.1:8848', description: 本机默认节点}
@@ -1401,7 +1401,7 @@ components:
         metadata:
           type: object
           additionalProperties: {type: string}
-          description: 字符串字典，规范化 JSON 编码后最多 16 KiB。
+          description: 元数据，规范化 JSON 编码后最多 16 KiB。托管客户端使用保留键 orbit.registration 请求分配新注册标识。
       description: 默认权重为 1，启用、健康、临时均为 true，元数据为空字典。
     InstancePatch:
       type: object
@@ -1421,9 +1421,9 @@ components:
         metadata:
           type: object
           additionalProperties: {type: string}
-          description: 字符串字典，规范化 JSON 编码后最多 16 KiB。
+          description: 元数据，规范化 JSON 编码后最多 16 KiB。提交后整体替换业务字段，临时实例的 orbit.registration 由服务端保留。
         expectedState: {type: string, description: 实例设置标记，更新或注销时可作为 expectedState 提交。}
-      description: 定位字段和原实例一致。省略的可变属性保持原值，提供 metadata 会替换整个字典。
+      description: 定位字段和原实例一致。省略的可变属性保持原值，提供 metadata 会替换业务字段。
     Instance:
       type: object
       required: [namespaceId, group, service, zone, ip, port, weight, enabled, healthy, ephemeral, metadata, lastBeat, stateTag]
@@ -1441,7 +1441,7 @@ components:
         metadata:
           type: object
           additionalProperties: {type: string}
-          description: 字符串字典，规范化 JSON 编码后最多 16 KiB。
+          description: 元数据，规范化 JSON 编码后最多 16 KiB。orbit.registration 标识本次托管注册，不用于授权。
         lastBeat: {type: integer, format: int64, minimum: 0, description: Unix 毫秒时间}
         stateTag: {type: string, description: 实例设置标记，更新或注销时可作为 expectedState 提交。}
     Heartbeat:

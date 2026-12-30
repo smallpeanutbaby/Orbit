@@ -104,7 +104,8 @@ function createOrbitApi({ getCluster, onUnauthorized, send = globalThis.fetch.bi
     archive: (namespaceId,page) => request('GET', '/configs/list', {namespaceId,deleted:true,page,pageSize:50}),
     restore: (c,revision,expectedRevision) => request('POST', '/configs/restore',
       {...configTarget(c),revision,expectedRevision}),
-    exportPage: (namespaceId,page) => request('GET', '/configs/export', {namespaceId,page,pageSize:100}, {exportPage:true}),
+    exportPage: (namespaceId,page,pageSize = 100) => request('GET', '/configs/export',
+      {namespaceId,page,pageSize}, {exportPage:true}),
     importConfigs: (namespaceId,items) => request('POST', '/configs/import', {namespaceId,items}),
     propose: (c,expectedRevision,percentage,remove = false) => request('POST', '/configs/releases', {
       ...configTarget(c),format:c.format,content:remove ? undefined : c.content,expectedRevision,percentage,delete:remove
