@@ -1,0 +1,92 @@
+using System.Net;
+using System.Runtime.CompilerServices;
+
+namespace Orbit.Client.Services;
+
+/// <summary>固定发现范围，供网关和普通调用方将 Orbit 实例解析为可连接的 IP 端点。</summary>
+/// <remarks>不推断协议、路由路径或负载均衡策略。业务元数据不能改变目标主机或端口。</remarks>
+public sealed class OrbitServiceTarget
+{
+    private readonly HashSet<string> _zones;
+
+    /// <summary>服务名，按原始大小写匹配。</summary>
+    public string Service { get; }
+
+    /// <summary>服务所在的命名空间。</summary>
+    public string NamespaceId { get; }
+
+    /// <summary>服务分组。</summary>
+    public string Group { get; }
+
+    /// <summary>允许的可用区，空列表表示全部。构造时复制，后续修改输入列表不影响订阅。</summary>
+    public IReadOnlyList<string> Zones { get; }
+
+    /// <summary>绑定一个服务。可用区名称不能含逗号，因为发现接口使用逗号分隔多个区域。</summary>
+    public OrbitServiceTarget(string service, string namespaceId = "public", string group = "DEFAULT_GROUP",
+        IEnumerable<string>? zones = null)
+    {
+        Service = Validate(service, nameof(service));
+        if (Service.Contains("@@")) throw new ArgumentException("服务名与分组必须分别指定。", nameof(service));
+        NamespaceId = Validate(namespaceId, nameof(namespaceId));
+        Group = Validate(group, nameof(group));
+        _zones = new(StringComparer.Ordinal);
+        foreach (var zone in zones ?? [])
+        {
+            var name = Validate(zone, nameof(zones));
+            if (name.Contains(',')) throw new ArgumentException("每项只能指定一个可用区。", nameof(zones));
+            _zones.Add(name);
+        }
+        Zones = Array.AsReadOnly(_zones.Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>从注册中心读取当前可用端点。查询失败时将异常交给调用方。</summary>
+    public async Task<IReadOnlyList<IPEndPoint>> ResolveAsync(OrbitClient client, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        var rows = await client.Services.DiscoverAsync(Service, NamespaceId, Group,
+            Zones.Count == 0 ? null : Zones, availableOnly: true, ct: ct).ConfigureAwait(false);
+        return Endpoints(rows);
+    }
+
+    /// <summary>通过 SSE 接收完整端点列表。断线时返回空列表，重连后交付新快照。权限失效时抛出异常。</summary>
+    public async IAsyncEnumerable<IReadOnlyList<IPEndPoint>> WatchAsync(OrbitClient client,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        var stream = client.Services.StreamAsync(Service, NamespaceId, Group,
+            Zones.Count == 0 ? null : Zones, availableOnly: true, ct: ct);
+        await foreach (var update in stream.ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            yield return update.IsStale ? [] : Endpoints(update.Value);
+        }
+    }
+
+    private static string Validate(string value, string parameter)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value, parameter);
+        if (value.Length > 200 || value != value.Trim() || value.Any(char.IsControl))
+            throw new ArgumentException("名称不能有首尾空白或控制字符，最多 200 个字符。", parameter);
+        return value;
+    }
+
+    private IReadOnlyList<IPEndPoint> Endpoints(IReadOnlyList<ServiceInstance> rows)
+    {
+        // 相同 IP 和端口跨可用区出现时只加入一次，避免重复记录影响网关负载分配。
+        var endpoints = new HashSet<IPEndPoint>();
+        foreach (var row in rows)
+        {
+            if (row.NamespaceId != NamespaceId || row.Group != Group || row.Service != Service)
+                throw new InvalidDataException("注册中心返回了其他服务范围的实例。");
+            if (_zones.Count > 0 && !_zones.Contains(row.Zone)) continue;
+            if (!row.Healthy || !row.Enabled || !double.IsFinite(row.Weight) || row.Weight <= 0) continue;
+            if (row.Port is < 1 or > 65535 || !IPAddress.TryParse(row.Ip, out var ip) ||
+                (!row.Ip.Contains(':') && row.Ip != ip.ToString()))
+                throw new InvalidDataException("注册中心返回的实例地址无效。");
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            endpoints.Add(new IPEndPoint(ip, row.Port));
+        }
+        // 排序稳定，纯心跳或数据源重排不会触发无意义的网关配置变更。
+        return endpoints.OrderBy(endpoint => endpoint.ToString(), StringComparer.Ordinal).ToArray();
+    }
+}

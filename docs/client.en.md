@@ -6,6 +6,8 @@
 
 [Orbit.Client](../src/Orbit.Client/OrbitClient.cs) uses only the HTTP, JSON, and file APIs built into .NET 10. It manages lease renewals and subscriptions. Your application selects traffic destinations, decides how to handle network outages, and manages credentials.
 
+For gateways, choose [Orbit.Yarp or Orbit.Ocelot](gateways.en.md). Each adapter brings in Orbit.Client and subscribes to available endpoints in the background.
+
 ## Use the SDK independently
 
 `Orbit.Client` is a standalone library in this repository. Your application references just the client package. Deploy the server separately. From the repository root, build a local NuGet package.
@@ -17,7 +19,7 @@ dotnet pack src/Orbit.Client -c Release -o ./artifacts/packages
 From a .NET 10 application outside this repository, replace the example path with the output directory from the previous step. This command uses a local package source.
 
 ```sh
-dotnet add package Orbit.Client --version 0.5.1 --source /path/to/Orbit/artifacts/packages
+dotnet add package Orbit.Client --version 0.6.0 --source /path/to/Orbit/artifacts/packages
 ```
 
 Within the same solution, you can use a project reference instead, as shown in [DemoClient](../examples/DemoClient/DemoClient.csproj). Choose one reference method per application.

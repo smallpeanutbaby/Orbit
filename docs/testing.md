@@ -26,6 +26,7 @@ node --test tests/*.test.cjs
 | 身份与配置治理 | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | 票据撤销、授权分页、审批竞态、加密轮换、导入回滚 |
 | 运行保障 | [operations.py](../tests/operations.py) | 精简概览、审计游标、探活切换、告警、退役、跨集群策略和跟踪 |
 | C# 接入 | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | 冷启动、重连、实例重建和保留用户编辑。暂停进程的测试依赖 POSIX 信号 |
+| NuGet 与网关 | [packages.py](../tests/packages.py) · [Orbit.GatewayTests](../tests/Orbit.GatewayTests) · [gateways.py](../tests/gateways.py) | 在仓库外只使用 NuGet 包编译示例，检查服务范围、真实转发和断线摘除 |
 
 单独运行时先构建 `dotnet build Orbit.slnx -c Release`。例如 `python3 tests/operations.py` 或 `dotnet test tests/Orbit.UnitTests -c Release --no-build --filter FullyQualifiedName~Configuration`。进程测试使用真实时钟，机器负载过高时先检查节点是否在超时预算内启动，避免通过放宽断言掩盖业务故障。
 

@@ -4,6 +4,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>0.5.1</Version>
+    <!-- 服务端与 SDK 独立发布，默认只允许打包面向调用方的三个类库。 -->
+    <OrbitPackageVersion>0.6.0</OrbitPackageVersion>
+    <IsPackable>false</IsPackable>
+    <WarnOnPackingNonPackableProject Condition="'$(BuildingSolutionFile)' == 'true'">false</WarnOnPackingNonPackableProject>
     <Deterministic>true</Deterministic>
     <!-- 公开 API 缺少 XML 文档时由编译器报告，测试和演示程序无须生成发布文档。 -->
     <GenerateDocumentationFile Condition="'$(MSBuildProjectName)' != 'Orbit.UnitTests' and '$(MSBuildProjectName)' != 'DemoClient'">true</GenerateDocumentationFile>
@@ -11,4 +15,21 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Orbit.Client' or '$(MSBuildProjectName)' == 'Orbit.Yarp' or '$(MSBuildProjectName)' == 'Orbit.Ocelot'">
+    <Version>$(OrbitPackageVersion)</Version>
+    <IsPackable>true</IsPackable>
+    <PackageId>$(MSBuildProjectName)</PackageId>
+    <Authors>Orbit</Authors>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/smallpeanutbaby/Orbit</RepositoryUrl>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>Orbit;service-discovery;configuration;$(MSBuildProjectName)</PackageTags>
+    <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Client'">Standalone .NET SDK for Orbit service registration, discovery, live configuration and application management.</Description>
+    <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Yarp'">Live Orbit service discovery for YARP clusters. Keep routes and policies in the gateway.</Description>
+    <Description Condition="'$(MSBuildProjectName)' == 'Orbit.Ocelot'">Ocelot service discovery backed by Orbit subscriptions, with explicit service bindings.</Description>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsPackable)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)packaging/$(MSBuildProjectName).md" Pack="true" PackagePath="README.md" />
+  </ItemGroup>
 </Project>

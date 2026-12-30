@@ -195,10 +195,17 @@ class ClusterTests(unittest.TestCase):
             rows = node.get(DISCOVERY, dict(service, **options))["items"]
             return sorted(row["port"] for row in rows)
 
+        # 先用持久实例验证过滤和集群隔离，避免把首次查询及其他集群的耗时计入临时租约。
+        self.assertEqual(ports(self.peer), [9101, 9102])
+        self.assertEqual(ports(self.peer, zones="east", availableOnly="true"), [])
+        self.assertEqual(ports(self.peer, zones="west", availableOnly="true"), [9102])
+        self.assertEqual(ports(self.b), [])
+
+        # 注册后立即从另一节点检查健康实例。后续验证不续约时的摘除、心跳恢复和注销。
         self.a.call("POST", INSTANCES, dict(host, ephemeral=True), status=201)
+        self.assertEqual(ports(self.peer, zones="east", availableOnly="true"), [9100])
         self.assertEqual(ports(self.peer), [9100, 9101, 9102])
         self.assertEqual(ports(self.b), [])
-        self.assertEqual(ports(self.peer, zones="east", availableOnly="true"), [9100])
         self.assertEqual(ports(self.peer, zones="west", availableOnly="true"), [9102])
         eventually(lambda: ports(self.peer, availableOnly="true") == [9102],
                    "节点未根据租约过滤失去心跳的实例")

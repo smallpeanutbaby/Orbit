@@ -9,6 +9,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/console.en.md">Console</a> ·
   <a href="docs/client.en.md">C# SDK</a> ·
+  <a href="docs/gateways.en.md">Gateways</a> ·
   <a href="docs/openapi.en.yaml">OpenAPI</a> ·
   <a href="docs/architecture.en.md">Architecture</a> ·
   <a href="docs/comparison.en.md">Feature comparison</a>
@@ -17,6 +18,8 @@
 Orbit brings application owners, service instances, configuration, and release history into one console. If your orders service starts failing, you can trace its callers, locate unhealthy instances by availability zone, and check what changed in the last configuration release.
 
 **0.5.1** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+
+**NuGet 0.6.0** · [Orbit.Client](docs/client.en.md) for services · [Orbit.Yarp or Orbit.Ocelot](docs/gateways.en.md) for gateways
 
 ![Orbit dashboard with available instances by service and zone, server nodes, and recent activity](docs/images/overview.en.png)
 

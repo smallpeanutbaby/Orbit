@@ -1,0 +1,144 @@
+# Connect YARP or Ocelot to Orbit with NuGet
+
+[简体中文](gateways.md) · **English**
+
+[Home](../README.en.md) · [Client](client.en.md) · [Test matrix](testing.en.md)
+
+The gateway owns routes, authentication, protocols and load balancing. Orbit supplies a live list of available IP addresses and ports for each selected service. Start with YARP if you prefer to define routes in ASP.NET Core using C#. If you already use Ocelot, keep your existing routes and add the Ocelot adapter.
+
+## Choose one package
+
+These packages were tested with .NET 10 and Orbit server 0.5.1. All three use client version 0.6.0. The server has its own release cycle.
+
+| Application | Direct reference | Dependencies installed by NuGet | Example |
+| --- | --- | --- | --- |
+| Service or client | `Orbit.Client` | No third-party dependencies | [DemoClient](../examples/DemoClient) |
+| YARP gateway | `Orbit.Yarp` | Orbit.Client, Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
+| Ocelot gateway | `Orbit.Ocelot` | Orbit.Client, Ocelot 25.0.3, MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
+
+Open a successful push to `main` in [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) and extract the `orbit-nuget` artifact. If you have the `.nupkg` files, put `Orbit.Client` and the chosen adapter in the same directory. You can also build all three packages from the repository root.
+
+```bash
+dotnet restore Orbit.slnx --locked-mode
+dotnet pack Orbit.slnx -c Release --no-restore -o ./artifacts/packages
+```
+
+In your ASP.NET Core project, add the local package directory as a NuGet source. Keep a source for third-party dependencies enabled. The following example installs YARP. For Ocelot, replace the package name with `Orbit.Ocelot`. Add the source only once. This setup works without publishing Orbit to a public feed.
+
+```bash
+dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
+dotnet add package Orbit.Yarp --version 0.6.0
+```
+
+## Connect to the registry
+
+Both examples use a separate HTTP connection pool for discovery. The host disposes of the pool at shutdown. This minimal setup binds a single service name. Move the `using` directives for your chosen gateway to the top of the file and register its services before `builder.Build()`.
+
+```csharp
+using Orbit.Client;
+using Orbit.Client.Services;
+
+var builder = WebApplication.CreateBuilder(args);
+var config = builder.Configuration;
+builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+{
+    Timeout = TimeSpan.FromSeconds(5)
+});
+builder.Services.AddSingleton(sp => new OrbitClient(sp.GetRequiredService<HttpClient>(),
+    [new Uri(config["ORBIT_URL"] ?? "http://127.0.0.1:8848")],
+    config["ORBIT_TOKEN"], expectedClusterId: config["ORBIT_CLUSTER_ID"] ?? "default"));
+var target = new OrbitServiceTarget("orders");
+```
+
+The examples also read `ORBIT_NAMESPACE`, `ORBIT_GROUP` and `ORBIT_ZONES`. Defaults are `public`, `DEFAULT_GROUP` and all zones. Separate zones with commas, such as `east,west`. Set `ORBIT_URL` to one trusted root address. For multiple endpoints in the same cluster, pass an array as described in the [client guide](client.en.md). When authentication is enabled, inject an `ORBIT_TOKEN` with read access to the target service. The gateway keeps the registry token separate from downstream requests.
+
+### YARP
+
+```csharp
+using Orbit.Yarp;
+using Yarp.ReverseProxy.Configuration;
+
+builder.Services.AddReverseProxy()
+    .LoadFromMemory([new RouteConfig
+    {
+        RouteId = "orders",
+        ClusterId = "sales",
+        Match = new RouteMatch { Path = "/orders/{**rest}" }
+    }], [])
+    .AddOrbitCluster("sales", target);
+
+var app = builder.Build();
+app.MapReverseProxy();
+await app.RunAsync();
+```
+
+`sales` is the YARP cluster ID and `orders` is the Orbit service. Bind each cluster only once. To supply proxy policies, pass a `ClusterConfig` and leave `Destinations` empty. For HTTPS backends, specify `scheme: "https"` and ensure the certificate covers the instance address.
+
+### Ocelot
+
+```csharp
+using Ocelot.DependencyInjection;
+using Ocelot.Middleware;
+using Orbit.Ocelot;
+
+builder.Configuration.AddJsonFile("ocelot.json", optional: false, reloadOnChange: false);
+builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(target);
+
+var app = builder.Build();
+await app.UseOcelot();
+await app.RunAsync();
+```
+
+Copy [ocelot.json](../examples/OcelotGateway/ocelot.json) to the project root. Set `GlobalConfiguration.ServiceDiscoveryProvider.Type` to `OrbitDiscoveryProvider`. Set the route's `ServiceName` to `orders` and choose the protocol with `DownstreamScheme`. Pass all targets in one call to `AddOrbitDiscovery`. Each service name maps to exactly one scope. Undeclared services receive no traffic.
+
+## Verify forwarding and removal locally
+
+Use a fresh local test environment with default settings. Open four terminals in the repository root. The commands below use Bash, Python 3 and curl.
+
+**1. Start the registry.** Keep this terminal running.
+
+```bash
+dotnet run --project src/Orbit --no-launch-profile
+```
+
+**2. Start the orders backend.** Serve the test file from a temporary directory on loopback.
+
+```bash
+demo=$(mktemp -d)
+mkdir "$demo/orders"
+printf 'orders OK\n' > "$demo/orders/ping"
+python3 -m http.server 18080 --bind 127.0.0.1 --directory "$demo"
+```
+
+**3. Run one gateway.** Choose one command.
+
+```bash
+ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/YarpGateway --no-launch-profile
+```
+
+```bash
+ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/OcelotGateway --no-launch-profile
+```
+
+**4. Register, request and deregister.** The persistent instance needs no heartbeats. Expect `orders OK` after the first subscription update. Run the delete command only if this registration succeeded.
+
+```bash
+api=http://127.0.0.1:8848/api/v1/instances
+url='http://127.0.0.1:5081/orders/ping?foo=bar'
+curl -fsS "$api" -H 'Content-Type: application/json' \
+  -d '{"service":"orders","ip":"127.0.0.1","port":18080,"ephemeral":false}'
+curl -fsS --retry 10 --retry-all-errors --retry-delay 1 "$url"
+```
+
+```bash
+curl -fsS -X DELETE "$api?service=orders&ip=127.0.0.1&port=18080"
+curl -i "$url"
+```
+
+Updates arrive asynchronously. Retry the last request after deregistration if necessary. With the backend still running, the YARP example returns 503 and the Ocelot RoundRobin example returns 404. If these responses persist after registration, check the service scope, cluster, read permissions and gateway logs.
+
+## Runtime behavior
+
+- [OrbitServiceTarget](../src/Orbit.Client/Services/OrbitServiceTarget.cs) supports a single lookup with `ResolveAsync` or an SSE subscription with `WatchAsync`. Both adapters receive full lists in the background and read the current addresses from memory when forwarding.
+- Only healthy, enabled instances with a positive weight qualify. Each IP and port appears once. Positive weights affect eligibility. The gateway's load balancer determines the share of traffic.
+- Destinations are empty before the first snapshot, when a disconnect is detected or when access is denied. Traffic resumes after reconnection and a fresh snapshot. Configure separate access controls for the gateway and restrict who can register backend addresses in production.
