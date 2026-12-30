@@ -19,7 +19,7 @@ Orbit answers two questions for .NET teams: which instances of a service are ava
 
 Orbit also links each application’s owner, dependencies, instances, configuration, and release history. If your orders service starts failing, you can see which callers are affected in the dependency graph, locate the unhealthy instances by availability zone, and check what changed in the last configuration release.
 
-**Server 0.0.2** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+**Server 0.0.1** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
 **NuGet 0.0.1** · Orbit.Extensions · Orbit.Client · Orbit.Yarp · Orbit.Ocelot, all under the MIT license
 

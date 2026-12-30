@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: "Orbit service registry and configuration center"
-  version: 0.0.2
+  version: 0.0.1
   description: "This specification assumes authentication is enabled. Local mode without configured tokens requires no authentication. Deployment roles are reader, writer, and admin. For dynamic accounts, Orbit checks grants by namespace, group, resource type, and resource name. The approval policy governs direct configuration writes. Use the X-Trace-Id response header to correlate requests with server logs. Request bodies are limited to 1 MiB. JSON rejects unknown fields and requires native numbers and booleans."
 servers:
   - {url: 'http://127.0.0.1:8848', description: "Default local node"}

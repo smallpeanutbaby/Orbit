@@ -1,4 +1,4 @@
-# Orbit 0.0.2 架构与代码导航
+# Orbit 0.0.1 架构与代码导航
 
 **简体中文** · [English](architecture.en.md)
 
