@@ -58,7 +58,7 @@ python3 -m http.server 8080 -d dist
 
 The four libraries are published under the MIT license. Their version comes from `OrbitPackageVersion` in [Directory.Build.props](Directory.Build.props). A version on nuget.org cannot be replaced or deleted, so raise the version whenever the contents change.
 
-The readmes in [packaging](packaging) ship inside the packages and cannot be changed after publication either. This repository is private, so keep links to it out of the readmes and package metadata.
+The readmes in [packaging](packaging) ship inside the packages and cannot be changed after publication either. This repository is private, so keep links to it out of the readmes and package metadata. Each readme has the full Chinese guide first and the English one second. Their code samples must match, which the [documentation tests](tests/documentation.py) check.
 
 1. Before the first release, sign in to nuget.org and add a policy under Trusted Publishing in the user menu. Use `smallpeanutbaby` as the repository owner, `Orbit` as the repository, and `publish.yml` as the workflow file. Leave the environment empty. For a private repository the policy is active for 7 days at first and becomes permanent after a successful release.
 2. Wait for verification to pass on the latest commit to `main`.
