@@ -17,17 +17,9 @@ These packages were tested with .NET 10 and Orbit server 0.5.1. All packages use
 | YARP gateway | `Orbit.Yarp` | Orbit.Client, Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
 | Ocelot gateway | `Orbit.Ocelot` | Orbit.Client, Ocelot 25.0.3, MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
 
-Open a successful push to `main` in [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) and extract the `orbit-nuget` artifact. If you have the `.nupkg` files, put `Orbit.Client` and the chosen adapter in the same directory. You can also build all packages from the repository root.
+Once a version is published to nuget.org, install it in your ASP.NET Core project. The following example installs YARP. For Ocelot, replace the package name with `Orbit.Ocelot`. For versions that are not yet published, first [add a local package source](client.en.md#use-local-packages).
 
 ```bash
-dotnet restore Orbit.slnx --locked-mode
-dotnet pack Orbit.slnx -c Release --no-restore -o ./artifacts/packages
-```
-
-In your ASP.NET Core project, add the local package directory as a NuGet source. Keep a source for third-party dependencies enabled. The following example installs YARP. For Ocelot, replace the package name with `Orbit.Ocelot`. Add the source only once. This setup works without publishing Orbit to a public feed.
-
-```bash
-dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
 dotnet add package Orbit.Yarp --version 0.0.1
 ```
 

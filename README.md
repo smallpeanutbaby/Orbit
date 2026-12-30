@@ -7,6 +7,7 @@
 </p>
 <p align="center">
   <a href="#快速启动">快速启动</a> ·
+  <a href="#接入-net-应用">接入应用</a> ·
   <a href="docs/console.md">控制台</a> ·
   <a href="docs/client.md">C# SDK</a> ·
   <a href="docs/gateways.md">网关接入</a> ·
@@ -19,7 +20,7 @@ Orbit 把一个应用的负责人、服务实例、配置和发布记录放在�
 
 **0.5.1**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.0.1**　应用用 [Orbit.Extensions](docs/hosting.md) 接入 `IConfiguration`、自动注册和按服务名调用，只需 SDK 时用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。
+**NuGet 0.0.1**　应用用 [Orbit.Extensions](docs/hosting.md) 接入 `IConfiguration`、自动注册和按服务名调用，只需 SDK 时用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。四个包均采用 MIT 许可证。
 
 ![Orbit 控制台，按服务和可用区显示实例可用数、服务端节点和近期操作](docs/images/overview.png)
 
@@ -63,7 +64,57 @@ dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 
 服务注册与应用资料分开管理。要记录负责人、团队和上下游依赖，请在 **应用中心** 创建应用。
 
-> 默认本机请求具有管理权限。共享部署前请先[启用认证](docs/identity.md)、配置 TLS，并按需启用[配置正文加密](docs/releases.md)。
+> 默认本机请求具有管理权限。共享部署前请先[启用认证](docs/identity.md)、配置 TLS，并按需启用[配置正文加密](docs/releases.md)。由反向代理提供 HTTPS 时，还要[登记代理地址](docs/operations.md#通过-https-反向代理访问)，否则无法登录控制台。
+
+## 接入 .NET 应用
+
+以 ASP.NET Core 应用为例，把配置和注册都交给 Orbit。
+
+1. 在控制台的 `public` 空间新建配置 `orders.json`，格式选 `json`，内容填 `{ "MaxItems": 20 }`。这项配置默认必需，不存在时应用不会启动。
+2. 在自己的 .NET 10 Web 项目中安装包。0.0.1 发布到 nuget.org 之前，先按[本地包说明](docs/client.md#使用本地包)添加包源。
+
+```bash
+dotnet add package Orbit.Extensions --version 0.0.1
+```
+
+3. 在 `appsettings.json` 中加入连接信息。服务端启用认证后，用环境变量 `OrbitClient__Token` 提供令牌。
+
+```json
+{
+  "OrbitClient": {
+    "Endpoints": [ "http://127.0.0.1:8848" ],
+    "ClusterId": "default",
+    "AppId": "orders-api"
+  }
+}
+```
+
+4. 将 `Program.cs` 改为以下内容并运行。
+
+```csharp
+using Microsoft.Extensions.Options;
+using Orbit.Extensions;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.UseUrls("http://*:8080");
+builder.AddOrbit()
+    .AddConfig("orders.json", section: "Orders")
+    .AddRegistration("orders", port: 8080);
+builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orders"));
+
+var app = builder.Build();
+app.MapGet("/settings", (IOptionsMonitor<OrderSettings> settings) => settings.CurrentValue);
+await app.RunAsync();
+
+public sealed class OrderSettings
+{
+    public int MaxItems { get; set; } = 10;
+}
+```
+
+打开 [/settings](http://127.0.0.1:8080/settings) 会看到 `{"maxItems":20}`，**服务发现** 中出现 `orders`。在控制台修改 `MaxItems` 并提交，刷新页面即可看到新值，无需重启应用。
+
+按服务名调用、断网启动和多实例注册见[宿主接入指南](docs/hosting.md)。
 
 ## 能力与边界
 
