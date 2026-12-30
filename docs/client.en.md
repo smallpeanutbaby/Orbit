@@ -6,7 +6,7 @@
 
 [Orbit.Client](../src/Orbit.Client/OrbitClient.cs) uses only the HTTP, JSON, and file APIs built into .NET 10. It manages lease renewals and subscriptions. Your application selects traffic destinations, decides how to handle network outages, and manages credentials.
 
-For gateways, choose [Orbit.Yarp or Orbit.Ocelot](gateways.en.md). Each adapter brings in Orbit.Client and subscribes to available endpoints in the background.
+For ASP.NET Core and Worker applications, start with [Orbit.Extensions](hosting.en.md). It connects configuration to `IConfiguration` and manages registration with the host. For gateways, choose [Orbit.Yarp or Orbit.Ocelot](gateways.en.md). Each adapter brings in Orbit.Client and subscribes to available endpoints in the background.
 
 ## Use the SDK independently
 

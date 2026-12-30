@@ -36,11 +36,13 @@ class Node:
         self.data = data
         self.proc = None
 
-    # 隔离应用环境并为每个节点选择回环端口，显式测试库配置优先。
-    def start(self, **settings):
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            self.base = f"http://127.0.0.1:{sock.getsockname()[1]}"
+    # 隔离应用环境并为每个节点选择回环端口，显式测试库配置优先。指定 url 时在原地址重启。
+    def start(self, url=None, **settings):
+        if url is None:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        self.base = url
         base = {k: v for k, v in os.environ.items() if not k.lower().startswith("orbit__")}
         if os.environ.get("ORBIT_TEST_PROVIDER"):
             base["Orbit__Provider"] = os.environ["ORBIT_TEST_PROVIDER"]

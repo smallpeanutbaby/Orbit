@@ -1,0 +1,71 @@
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Orbit.Client;
+using Orbit.Client.Services;
+
+namespace Orbit.Extensions.Registration;
+
+/// <summary>按宿主生命周期注册一个临时实例。只在端口可用期间对外公布地址。</summary>
+internal sealed class RegistrationWorker(OrbitClient client, IReadOnlyList<Uri> endpoints, InstanceKey key,
+    InstanceSettings? settings, ILogger<RegistrationWorker> logger) : IHostedLifecycleService
+{
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
+    private readonly CancellationTokenSource _stop = new();
+    private Task _run = Task.CompletedTask;
+
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>所有托管服务均已启动，Kestrel 已开始监听。</summary>
+    public Task StartedAsync(CancellationToken cancellationToken)
+    {
+        _run = RunAsync(_stop.Token);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>先于其他托管服务停止，注销完成后 Kestrel 才关闭端口。</summary>
+    public async Task StoppingAsync(CancellationToken cancellationToken)
+    {
+        await _stop.CancelAsync().ConfigureAwait(false);
+        await _run.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        for (var attempt = 0; !ct.IsCancellationRequested; attempt++)
+        {
+            try
+            {
+                var target = key.Ip.Length != 0 ? key : key with
+                {
+                    Ip = await LocalAddressAsync(endpoints[attempt % endpoints.Count], ct).ConfigureAwait(false)
+                };
+                await using var lease = await client.Services.MaintainAsync(target, settings, ct).ConfigureAwait(false);
+                logger.LogInformation("已注册服务 {Service}，地址 {Ip}:{Port}", target.Service, target.Ip, target.Port);
+                await lease.Completion.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex)
+            {
+                // 上次异常退出留下的租约会返回 409，到期后下一轮即可注册。响应详情不写入日志。
+                logger.LogWarning("服务 {Service} 的注册中断，错误类型 {Error}，状态码 {Status}",
+                    key.Service, ex.GetType().Name, (int?)(ex as HttpRequestException)?.StatusCode);
+            }
+            await Task.Delay(RetryDelay, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    // UDP 的连接操作只查询本机路由表，不会发出数据包。
+    private static async Task<string> LocalAddressAsync(Uri registry, CancellationToken ct)
+    {
+        using var socket = new Socket(SocketType.Dgram, ProtocolType.Udp);
+        await socket.ConnectAsync(registry.IdnHost, registry.Port, ct).ConfigureAwait(false);
+        var address = ((IPEndPoint)socket.LocalEndPoint!).Address;
+        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+    }
+}

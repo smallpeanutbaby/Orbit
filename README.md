@@ -19,7 +19,7 @@ Orbit 把一个应用的负责人、服务实例、配置和发布记录放在�
 
 **0.5.1**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.6.0**　业务服务使用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。
+**NuGet 0.6.0**　应用用 [Orbit.Extensions](docs/hosting.md) 接入 `IConfiguration` 和自动注册，只需 SDK 时用 [Orbit.Client](docs/client.md)，网关按需选择 [Orbit.Yarp 或 Orbit.Ocelot](docs/gateways.md)。
 
 ![Orbit 控制台，按服务和可用区显示实例可用数、服务端节点和近期操作](docs/images/overview.png)
 
@@ -110,5 +110,5 @@ node --test tests/*.test.cjs
 | 接入 | 运维 | 维护 |
 | --- | --- | --- |
 | [注册与发布示例](docs/quickstart.md) | [参数参考](docs/settings.md) | [源码与调用链](docs/architecture.md) |
-| [C# 客户端](docs/client.md) | [监控与告警](docs/operations.md) | [升级清单](docs/upgrade.md) |
+| [IConfiguration 与依赖注入](docs/hosting.md) · [C# 客户端](docs/client.md) | [监控与告警](docs/operations.md) | [升级清单](docs/upgrade.md) |
 | [API 请求示例](docs/api.md) | [性能记录](docs/performance.md) | [复查记录](docs/review.md) · [贡献指南](CONTRIBUTING.md) |

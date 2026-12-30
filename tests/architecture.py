@@ -14,6 +14,7 @@ ALLOWED = {
     INFRA: {DOMAIN, APP},
     HOST: {DOMAIN, APP, INFRA},
     "Orbit.Client": set(),
+    "Orbit.Extensions": {"Orbit.Client"},
     "Orbit.Yarp": {"Orbit.Client"},
     "Orbit.Ocelot": {"Orbit.Client"},
 }
@@ -100,7 +101,7 @@ class Architecture(unittest.TestCase):
                 actual = set(references(project, "ProjectReference", "Include"))
                 allowed = {PROJECTS[other] for other in ALLOWED[name]}
                 self.assertFalse(actual - allowed, f"不允许的项目引用 {actual - allowed}")
-                if name in ("Orbit.Yarp", "Orbit.Ocelot"):
+                if name in ("Orbit.Extensions", "Orbit.Yarp", "Orbit.Ocelot"):
                     self.assertEqual(actual, {PROJECTS["Orbit.Client"]})
                 elif name == APP:
                     self.assertIn(PROJECTS[DOMAIN], actual)
@@ -123,8 +124,8 @@ class Architecture(unittest.TestCase):
             self.assertNotIn(excluded, packages)
 
     def test_dependency_boundaries(self):
-        # 除项目引用外，还检查直接包引用和 using，避免把 SQL 驱动引入领域层。
-        for name in (DOMAIN, APP, HOST, "Orbit.Client"):
+        # 除项目引用外，还检查直接包引用和 using，避免把 SQL 驱动引入领域层。宿主扩展也用于不含 ASP.NET Core 的后台程序。
+        for name in (DOMAIN, APP, HOST, "Orbit.Client", "Orbit.Extensions"):
             forbidden = ("Dapper",) + (CORE_EXCLUDES if name != HOST else ())
             for path, dependency in dependencies(PROJECTS[name]):
                 for prefix in forbidden:

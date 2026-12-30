@@ -19,7 +19,7 @@ Orbit brings application owners, service instances, configuration, and release h
 
 **0.5.1** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.6.0** · [Orbit.Client](docs/client.en.md) for services · [Orbit.Yarp or Orbit.Ocelot](docs/gateways.en.md) for gateways
+**NuGet 0.6.0** · [Orbit.Extensions](docs/hosting.en.md) for `IConfiguration` and automatic registration · [Orbit.Client](docs/client.en.md) for the SDK alone · [Orbit.Yarp or Orbit.Ocelot](docs/gateways.en.md) for gateways
 
 ![Orbit dashboard with available instances by service and zone, server nodes, and recent activity](docs/images/overview.en.png)
 
@@ -110,5 +110,5 @@ Tests require Python 3.10+, Node.js 22+, and the .NET 10 SDK. The [test matrix](
 | Integration | Operations | Maintenance |
 | --- | --- | --- |
 | [Registration and publishing](docs/quickstart.en.md) | [Server settings](docs/settings.en.md) | [Architecture and request flow](docs/architecture.en.md) |
-| [C# client](docs/client.en.md) | [Monitoring and alerts](docs/operations.en.md) | [Upgrade checklist](docs/upgrade.en.md) |
+| [IConfiguration and DI](docs/hosting.en.md) · [C# client](docs/client.en.md) | [Monitoring and alerts](docs/operations.en.md) | [Upgrade checklist](docs/upgrade.en.md) |
 | [HTTP examples](docs/api.en.md) | [Performance results](docs/performance.en.md) | [Engineering review](docs/review.en.md) · [Contributing](CONTRIBUTING.en.md) |

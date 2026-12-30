@@ -8,15 +8,16 @@ The gateway owns routes, authentication, protocols and load balancing. Orbit sup
 
 ## Choose one package
 
-These packages were tested with .NET 10 and Orbit server 0.5.1. All three use client version 0.6.0. The server has its own release cycle.
+These packages were tested with .NET 10 and Orbit server 0.5.1. All packages use client version 0.6.0. The server has its own release cycle.
 
 | Application | Direct reference | Dependencies installed by NuGet | Example |
 | --- | --- | --- | --- |
 | Service or client | `Orbit.Client` | No third-party dependencies | [DemoClient](../examples/DemoClient) |
+| [Generic host application](hosting.en.md) | `Orbit.Extensions` | Orbit.Client, Microsoft.Extensions 10.0.16, YamlDotNet 18.1.2 | [OrdersApi](../examples/OrdersApi/Program.cs) |
 | YARP gateway | `Orbit.Yarp` | Orbit.Client, Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
 | Ocelot gateway | `Orbit.Ocelot` | Orbit.Client, Ocelot 25.0.3, MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
 
-Open a successful push to `main` in [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) and extract the `orbit-nuget` artifact. If you have the `.nupkg` files, put `Orbit.Client` and the chosen adapter in the same directory. You can also build all three packages from the repository root.
+Open a successful push to `main` in [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) and extract the `orbit-nuget` artifact. If you have the `.nupkg` files, put `Orbit.Client` and the chosen adapter in the same directory. You can also build all packages from the repository root.
 
 ```bash
 dotnet restore Orbit.slnx --locked-mode

@@ -8,15 +8,16 @@
 
 ## 选择一个包
 
-以下组合通过 .NET 10 和 Orbit 服务端 0.5.1 验证。三个包使用同一客户端版本 0.6.0，可与服务端独立升级。
+以下组合通过 .NET 10 和 Orbit 服务端 0.5.1 验证。所有包使用同一客户端版本 0.6.0，可与服务端独立升级。
 
 | 项目 | 直接引用 | 由 NuGet 带入 | 示例 |
 | --- | --- | --- | --- |
 | 普通应用 | `Orbit.Client` | 无第三方依赖 | [DemoClient](../examples/DemoClient) |
+| [通用宿主应用](hosting.md) | `Orbit.Extensions` | Orbit.Client、Microsoft.Extensions 10.0.16、YamlDotNet 18.1.2 | [OrdersApi](../examples/OrdersApi/Program.cs) |
 | YARP 网关 | `Orbit.Yarp` | Orbit.Client、Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
 | Ocelot 网关 | `Orbit.Ocelot` | Orbit.Client、Ocelot 25.0.3、MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
 
-在 [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) 中打开主分支通过验证的推送记录，下载并解压 `orbit-nuget` 构建产物。已有包时，将 `Orbit.Client` 和所选适配包的 `.nupkg` 放在同一个目录。也可以从仓库根目录生成全部三个包。
+在 [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) 中打开主分支通过验证的推送记录，下载并解压 `orbit-nuget` 构建产物。已有包时，将 `Orbit.Client` 和所选适配包的 `.nupkg` 放在同一个目录。也可以从仓库根目录生成全部包。
 
 ```bash
 dotnet restore Orbit.slnx --locked-mode

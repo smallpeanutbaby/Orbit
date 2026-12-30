@@ -6,7 +6,7 @@
 
 [Orbit.Client](../src/Orbit.Client/OrbitClient.cs) 仅依赖 .NET 10 自带的 HTTP、JSON 和文件接口。它负责续约和订阅，应用负责选择流量目标、处理断网策略和管理凭据。
 
-网关项目可直接选用 [Orbit.Yarp 或 Orbit.Ocelot](gateways.md)。两个适配包都会引入 Orbit.Client，在后台订阅可用实例。
+ASP.NET Core 和 Worker 应用推荐从 [Orbit.Extensions](hosting.md) 开始，它把配置接入 `IConfiguration`，并随宿主管理注册。网关项目可直接选用 [Orbit.Yarp 或 Orbit.Ocelot](gateways.md)。两个适配包都会引入 Orbit.Client，在后台订阅可用实例。
 
 ## 独立使用 SDK
 
