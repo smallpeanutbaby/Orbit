@@ -64,7 +64,7 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | Release format | How it is expanded |
 | --- | --- |
 | `json`, `xml` | Same rules as the built-in .NET configuration sources |
-| `yaml` | A single document with a mapping at the root. Anchors and `<<` merge keys are supported |
+| `yaml` | A single document with a mapping at the root and scalar keys. `<<` merge keys are supported. Aliases must refer to anchors defined earlier |
 | `properties` | Dots become levels, so `Db.Host` is read as `Db:Host`. Write `\.` to keep a dot in a key |
 | `text`, `html` | The entire content is one value, read by the configuration key's name |
 

@@ -52,6 +52,7 @@ test('服务端错误在控制台本地化，服务端状态码和业务正文�
   setLanguage('en');
   assert.equal(englishProblem('账号或口令不正确。',401),'Incorrect username or password.');
   assert.equal(englishProblem('JSON 格式错误，行 4。',400),'Invalid JSON at line 4.');
+  assert.equal(englishProblem('YAML 引用了未定义的锚点，行 2。',400),'YAML refers to an undefined anchor at line 2.');
   assert.match(englishProblem('新的冲突原因',409),/conflict/);
   const api = createOrbitApi({getCluster:()=>'',tr,problemText:englishProblem,
     send:async (path,options) => {
