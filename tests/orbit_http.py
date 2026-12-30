@@ -1,6 +1,8 @@
 """Orbit 黑盒测试共用的 HTTP 请求和响应校验。只向用例提供的本机地址发送请求。"""
 
 import json
+from pathlib import Path
+import re
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
@@ -18,11 +20,14 @@ OVERVIEW = API + "/overview"
 CLUSTERS = API + "/clusters"
 NAMESPACES = API + "/namespaces"
 SESSION = API + "/session"
+# 以文档为准校验每个错误响应，未登记的错误码或不一致的状态码都会使用例失败。
+ERROR_CODES = {code: int(status) for code, status in re.findall(
+    r"^\| `(\w+)` \| (\d{3}) \|", (Path(__file__).resolve().parents[1] / "docs" / "errors.md").read_text(encoding="utf-8"), re.M)}
 
 
 def request(base, method, path, values=None, *, status=200, token=None, cookies=None,
-            headers=None, raw=None):
-    """查询和删除通过 URL 传参。写入使用 JSON，raw 仅用于测试损坏的请求。"""
+            headers=None, raw=None, code=None):
+    """查询和删除通过 URL 传参。写入使用 JSON，raw 仅用于测试损坏的请求，code 是预期的错误码。"""
     fields = {"Accept": "application/json, application/problem+json"}
     handlers = [ProxyHandler({})]
     if cookies is not None:
@@ -62,5 +67,9 @@ def request(base, method, path, values=None, *, status=200, token=None, cookies=
         result = json.loads(content)
         if actual >= 400 and (result.get("status") != actual or not result.get("detail")):
             raise AssertionError(f"{label} 的错误响应缺少正确的 status 或 detail")
+        if actual >= 400 and ERROR_CODES.get(result.get("code")) != actual:
+            raise AssertionError(f"{label} 的错误码 {result.get('code')} 与状态码 {actual} 不符合 docs/errors.md")
+        if code is not None and result.get("code") != code:
+            raise AssertionError(f"{label} 预期错误码 {code}，收到 {result.get('code')}")
     # 并发用例事先不知道哪次写入会成功，先验证响应，再由调用方比较两次状态。
     return actual if status is None else result

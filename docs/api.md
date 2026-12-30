@@ -192,7 +192,7 @@ curl -fsS -X POST "$base/configs/releases/$cleanup/approve" -H "$admin"
 
 ## 错误处理
 
-响应头 `X-Trace-Id` 可用于关联请求与服务日志。业务失败返回 `application/problem+json`，程序应按 HTTP 状态码处理。`detail` 提供给操作人阅读。成功的 204 响应不包含 JSON。若写请求超时，先核对服务端状态，避免重复提交。
+响应头 `X-Trace-Id` 可用于关联请求与服务日志。错误响应使用 `application/problem+json`，程序按其中的 `code` 判断具体原因，取值见[错误码](errors.md)。遇到不认识的错误码时按 HTTP 状态码处理。`detail` 提供给操作人阅读。成功的 204 响应不包含 JSON。若写请求超时，先核对服务端状态，避免重复提交。
 
 | 状态 | 下一步 |
 | --- | --- |

@@ -37,14 +37,14 @@ public sealed record InstancePatch(
         {
             var previous = prior.Metadata.GetValueOrDefault(RegistrationKey);
             if (result.TryGetValue(RegistrationKey, out var supplied) && supplied != previous)
-                throw Fault.Conflict("不能修改实例的托管租约代次。");
+                throw new Fault(ErrorCode.InstanceRegistrationLocked, "不能修改实例的托管租约代次。");
             // 显式清空元数据只清除业务字段。转换持久性会终结原租约，切回临时也不能恢复旧代次。
             if (prior.Ephemeral && ephemeral && previous is not null) result[RegistrationKey] = previous;
             else result.Remove(RegistrationKey);
         }
         // 验证最终写入的字典，避免省略保留字段后合并结果超限。
         if (JsonSerializer.SerializeToUtf8Bytes(result, SizeOptions).Length > 16 * 1024)
-            throw new Fault(Failure.TooLarge, "元数据不能超过 16 KiB。");
+            throw new Fault(ErrorCode.MetadataTooLarge, "元数据不能超过 16 KiB。");
         return result;
     }
 }

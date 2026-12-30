@@ -18,19 +18,19 @@ internal sealed class ScopeMiddleware(RequestDelegate next, ServerOptions option
         var request = ctx.Request;
         var access = options.Access;
         var identity = access.Enabled
-            ? await Authenticate(ctx) ?? throw new ApiError(401, "请先登录。")
+            ? await Authenticate(ctx) ?? throw new ApiError(ApiErrorCode.AuthenticationRequired, "请先登录。")
             : new AuthenticatedAccount("admin", Permissions.BuiltIn("admin"), "");
         var role = identity.Permissions.Role;
         if (role != "admin" && endpoint.Metadata.GetMetadata<AdminOnly>() is not null)
-            throw new ApiError(403, "当前操作需要管理员角色。");
+            throw new ApiError(ApiErrorCode.AdminRequired, "当前操作需要管理员角色。");
         if (role == "reader" && !HttpMethods.IsGet(request.Method) &&
             endpoint.Metadata.GetMetadata<ReadOperation>() is null)
-            throw new ApiError(403, "只读用户不能执行此操作。");
+            throw new ApiError(ApiErrorCode.PermissionDenied, "只读用户不能执行此操作。");
 
         var cluster = options.Server.ClusterId;
         if (request.Headers.TryGetValue("X-Orbit-Cluster", out var selected) && selected.ToString() != cluster)
         {
-            if (role != "admin" || !access.Enabled) throw new ApiError(403, "跨集群管理需要管理员登录。");
+            if (role != "admin" || !access.Enabled) throw new ApiError(ApiErrorCode.AdminRequired, "跨集群管理需要管理员登录。");
             cluster = ServerOptions.CheckId(selected.ToString());
         }
         ctx.Items[typeof(UserScope)] = new UserScope(cluster, identity.Username);
@@ -50,7 +50,7 @@ internal sealed class ScopeMiddleware(RequestDelegate next, ServerOptions option
         }
         var identity = await auth.Session(ctx);
         if (identity is not null && !HttpMethods.IsGet(request.Method) && request.Headers["X-Orbit"] != "console")
-            throw new ApiError(403, "控制台请求缺少必要的标识。");
+            throw new ApiError(ApiErrorCode.CrossSiteRequest, "控制台请求缺少必要的标识。");
         return identity;
     }
 }

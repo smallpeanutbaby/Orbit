@@ -133,13 +133,7 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
                 var response = await _http.SendAsync(request, completion, ct).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
-                    using (response)
-                    {
-                        // SSE 路径不等待错误正文，代理未结束响应时也能及时切换。
-                        var detail = stream ? null :
-                            JsonProtocol.ErrorDetail(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
-                        throw new OrbitException(response.StatusCode, detail);
-                    }
+                    using (response) throw await ErrorAsync(response, stream, ct).ConfigureAwait(false);
                 }
                 Volatile.Write(ref _preferred, index);
                 return response;
@@ -162,8 +156,34 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
         if (response.StatusCode == HttpStatusCode.NotFound)
             throw new InvalidDataException("服务端不支持节点身份校验。");
         if (!response.IsSuccessStatusCode)
-            throw new OrbitException(response.StatusCode, JsonProtocol.ErrorDetail(bytes));
+        {
+            var (code, detail) = JsonProtocol.DecodeError(bytes);
+            throw new OrbitException(response.StatusCode, code, detail);
+        }
         return JsonProtocol.Decode<NodeIdentity>(bytes);
+    }
+
+    private static async Task<OrbitException> ErrorAsync(HttpResponseMessage response, bool stream, CancellationToken ct)
+    {
+        if (!stream)
+        {
+            var (code, detail) = JsonProtocol.DecodeError(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
+            return new(response.StatusCode, code, detail);
+        }
+        // SSE 的临时故障不等待错误正文，代理未结束响应时也能及时切换。
+        var error = new OrbitException(response.StatusCode, null, null);
+        if (IsRetryable(error)) return error;
+        // 其他错误会结束订阅。短暂等待正文以取得原因，读取失败时仍按状态码报告。
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            await response.Content.LoadIntoBufferAsync(64 * 1024, limit.Token).ConfigureAwait(false);
+            var (code, detail) = JsonProtocol.DecodeError(await response.Content.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false));
+            return new(response.StatusCode, code, detail);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is OperationCanceledException or HttpRequestException or IOException) { return error; }
     }
 
     // 调用方取消已在异常过滤器中排除。HttpClient 的单次超时也可能表现为取消异常。

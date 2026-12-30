@@ -14,6 +14,8 @@ Deleting a namespace now permanently removes its configuration history, recycle 
 
 In the new SDK, heartbeats, `StreamAsync`, and `SubscribeAsync` keep retrying after 408, 429, 499, and 5xx responses instead of throwing. If your alerts rely on that exception, check `IsStale` on service subscriptions and monitor server readiness instead. Applications that use offline snapshots should read configurations with `ReadAsync` instead of `GetAsync`, and read once before subscribing.
 
+Error responses now include a [`code` field](errors.en.md). Existing fields and status codes stay the same. If a client rejects unknown JSON fields, relax that check before upgrading the server.
+
 Deployments where a reverse proxy provides HTTPS must also set `Orbit__TrustedProxies` after the upgrade before console sign-in works. Deployments without a proxy need no change. See the [operations guide](operations.en.md#access-through-an-https-reverse-proxy).
 
 ## Assess the scope of the upgrade

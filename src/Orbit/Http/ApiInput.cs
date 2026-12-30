@@ -6,7 +6,7 @@ internal static class ApiInput
     /// <summary>写操作只接收 JSON 对象。客户端必须发送数字和布尔值本身。</summary>
     internal static async Task<T> Body<T>(this HttpRequest request) where T : class
     {
-        if (!request.HasJsonContentType()) throw new ApiError(415, "请使用 application/json 请求体。");
+        if (!request.HasJsonContentType()) throw new ApiError(ApiErrorCode.UnsupportedMediaType, "请使用 application/json 请求体。");
         return await request.ReadFromJsonAsync<T>(request.HttpContext.RequestAborted)
             ?? throw Fault.Invalid("缺少 JSON 请求体。");
     }

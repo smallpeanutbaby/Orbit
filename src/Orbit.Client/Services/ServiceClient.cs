@@ -54,7 +54,9 @@ public sealed class ServiceClient
                 var initial = await RegisterAsync(key, owned, ct).ConfigureAwait(false);
                 return new(this, key, owned, initial, ct);
             }
-            catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.Conflict && takeoverTimeout > TimeSpan.Zero)
+            // 旧版服务端没有错误码。其他原因的冲突不会随旧租约到期而消失，直接交给调用方。
+            catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.Conflict &&
+                ex.Code is null or OrbitErrorCodes.InstanceExists && takeoverTimeout > TimeSpan.Zero)
             {
                 // 仅在确认地址已空出后再次创建。期间被其他进程抢先注册时继续等待，直到用完时限。
                 if (!await WaitForVacancyAsync(key, started, takeoverTimeout, ct).ConfigureAwait(false)) throw;

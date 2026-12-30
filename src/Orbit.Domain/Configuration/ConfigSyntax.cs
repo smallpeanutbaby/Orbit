@@ -35,9 +35,9 @@ internal static class ConfigSyntax
                     throw Fault.Invalid("不支持此配置类型。");
             }
         }
-        catch (JsonException ex) { throw Fault.Invalid($"JSON 格式错误，行 {(ex.LineNumber ?? 0) + 1}。"); }
-        catch (XmlException ex) { throw Fault.Invalid($"XML 格式错误，行 {ex.LineNumber}。"); }
-        catch (YamlException ex) { throw Fault.Invalid($"YAML 格式错误，行 {ex.Start.Line}。"); }
+        catch (JsonException ex) { throw new Fault(ErrorCode.ConfigContentInvalid, $"JSON 格式错误，行 {(ex.LineNumber ?? 0) + 1}。"); }
+        catch (XmlException ex) { throw new Fault(ErrorCode.ConfigContentInvalid, $"XML 格式错误，行 {ex.LineNumber}。"); }
+        catch (YamlException ex) { throw new Fault(ErrorCode.ConfigContentInvalid, $"YAML 格式错误，行 {ex.Start.Line}。"); }
     }
 
     // 迭代事件流，不展开别名。限制集合深度，避免消费者收到异常深的文档。
@@ -49,7 +49,7 @@ internal static class ConfigSyntax
         {
             if (parser.Current is MappingStart or SequenceStart) depth++;
             if (parser.Current is MappingEnd or SequenceEnd) depth--;
-            if (depth > 64) throw Fault.Invalid("YAML 嵌套超过 64 层。");
+            if (depth > 64) throw new Fault(ErrorCode.ConfigContentInvalid, "YAML 嵌套超过 64 层。");
         }
     }
 
@@ -67,7 +67,7 @@ internal static class ConfigSyntax
                 if (line[i] != '\\' || ++i == line.Length || line[i] != 'u') continue;
                 for (var j = 0; j < 4; j++)
                     if (++i == line.Length || !char.IsAsciiHexDigit(line[i]))
-                        throw Fault.Invalid($"Properties Unicode 转义错误，行 {number}。");
+                        throw new Fault(ErrorCode.ConfigContentInvalid, $"Properties Unicode 转义错误，行 {number}。");
             }
         }
     }

@@ -9,7 +9,7 @@ public sealed record WriteFence(string QuorumId, string OwnerId, long Confirmed)
     public WriteFence Advance(string quorumId, string owner, long revision)
     {
         if (quorumId != QuorumId || revision <= Confirmed || string.IsNullOrEmpty(owner))
-            throw new Fault(Failure.Unavailable, "写入确认已过期或来自其他共识组。");
+            throw new Fault(ErrorCode.WriteNotConfirmed, "写入确认已过期或来自其他共识组。");
         return new(QuorumId, owner, revision);
     }
 }

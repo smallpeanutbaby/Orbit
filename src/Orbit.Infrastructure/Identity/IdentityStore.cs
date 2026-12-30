@@ -92,7 +92,7 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
         {
             if (await context.Scalar<int>(
                     "SELECT COUNT(*) FROM orbit_accounts WHERE cluster_id=@cluster AND username=@Username", args) > 0)
-                throw Fault.Conflict("该账号已存在。");
+                throw new Fault(ErrorCode.AccountExists, "该账号已存在。");
             await context.Execute("""
                 INSERT INTO orbit_accounts(cluster_id,username,token_hash,stamp,profile)
                 VALUES(@cluster,@Username,@digest,@stamp,@profile)
@@ -104,7 +104,7 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
                 UPDATE orbit_accounts SET profile=@profile, stamp=@stamp, token_hash=COALESCE(@digest,token_hash)
                 WHERE cluster_id=@cluster AND username=@Username AND stamp=@expectedVersion
                 """, args);
-            if (changed != 1) throw Fault.Conflict("账号已更新，请刷新后再操作。");
+            if (changed != 1) throw new Fault(ErrorCode.AccountChanged, "账号已更新，请刷新后再操作。");
         }
         // 账号属于集群，管理事件统一落在 public。审计只记录账号名，不记录凭据。
         var now = await context.Scalar<long>(_sql.Clock);

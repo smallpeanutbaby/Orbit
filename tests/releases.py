@@ -44,27 +44,27 @@ class ReleaseTests(unittest.TestCase):
         body = dict(self.key, content=value, expectedRevision=baseline, percentage=percentage, **options)
         return self.primary.call("POST", RELEASES, body, token=token)
 
-    def decide(self, row, action, node=None, token=ADMIN, status=200):
+    def decide(self, row, action, node=None, token=ADMIN, status=200, **options):
         path = f"{RELEASES}/{row['id']}/{action}?namespaceId={self.ns['namespaceId']}"
-        return (node or self.primary).call("POST", path, token=token, status=status)
+        return (node or self.primary).call("POST", path, token=token, status=status, **options)
 
     def test_approval_across_nodes(self):
         """不允许直接写、自己审核、重复审核。监听与单键查询跨节点选择相同灰度版本。"""
         settings = dict(Orbit__RequireApproval="true", Orbit__ConfigKeys=new_key())
         self.primary.start(**settings)
         self.peer.start(**settings)
-        self.primary.call("PUT", CONFIGS, dict(self.key, content="bad"), status=409)
-        self.primary.call("DELETE", CONFIGS, self.key, status=409)
-        self.peer.call("POST", RESTORE, dict(self.key, revision=1, expectedRevision=0), status=409)
-        self.peer.call("POST", IMPORT, dict(self.ns, items=[dict(self.key, content="bad")]), status=409)
+        self.primary.call("PUT", CONFIGS, dict(self.key, content="bad"), status=409, code="approval_required")
+        self.primary.call("DELETE", CONFIGS, self.key, status=409, code="approval_required")
+        self.peer.call("POST", RESTORE, dict(self.key, revision=1, expectedRevision=0), status=409, code="approval_required")
+        self.peer.call("POST", IMPORT, dict(self.ns, items=[dict(self.key, content="bad")]), status=409, code="approval_required")
 
         mine = self.propose("draft", token=ADMIN)
-        self.decide(mine, "approve", status=409)
+        self.decide(mine, "approve", status=409, code="release_actor_not_allowed")
         self.decide(mine, "cancel")
         pending = self.propose("blue")
-        self.primary.call("DELETE", NAMESPACES, self.ns, status=409)
+        self.primary.call("DELETE", NAMESPACES, self.ns, status=409, code="namespace_not_empty")
         self.peer.get(CONFIGS, self.key, status=404)
-        self.decide(pending, "approve", token=WRITER, status=403)
+        self.decide(pending, "approve", token=WRITER, status=403, code="admin_required")
         with ThreadPoolExecutor(max_workers=2) as pool:
             statuses = list(pool.map(lambda node: self.decide(pending, "approve", node=node, status=None),
                                      (self.primary, self.peer)))
@@ -75,7 +75,7 @@ class ReleaseTests(unittest.TestCase):
         pending = self.propose("green", revision, 50)
         other = self.propose("another", revision)
         self.assertEqual(self.decide(pending, "approve", self.peer)["status"], "canary")
-        self.decide(other, "approve", status=409)
+        self.decide(other, "approve", status=409, code="config_canary_active")
         self.assertEqual(self.primary.get(CONFIGS, self.key), stable)
         clients = {}
         for number in range(60):
@@ -97,14 +97,14 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(watch(cursor))
         self.decide(pending, "cancel", token=WRITER)
         self.assertEqual(watch(cursor)[0]["revision"], revision)
-        self.decide(pending, "promote", status=409)
+        self.decide(pending, "promote", status=409, code="release_state_conflict")
         repeat = self.propose("green", revision, 50)
         self.decide(repeat, "approve")
         self.assertEqual(self.peer.get(CONFIGS, dict(self.key, clientId=client))["content"], "green")
         self.assertEqual(self.decide(repeat, "promote", self.peer)["status"], "published")
         published = self.primary.get(CONFIGS, self.key)
         self.assertEqual(published["content"], "green")
-        self.decide(other, "approve", status=409)
+        self.decide(other, "approve", status=409, code="config_changed")
         self.decide(other, "reject")
         deletion = self.propose(None, published["revision"], delete=True)
         self.decide(deletion, "approve")
@@ -115,13 +115,13 @@ class ReleaseTests(unittest.TestCase):
         self.primary.start()
         fields = dict(group="team", key="color", content="green", expectedRevision=0)
         broken = dict(group="team", key="prices", format="json", content="{")
-        self.primary.call("POST", IMPORT, dict(self.ns, items=[fields, broken]), status=400)
+        self.primary.call("POST", IMPORT, dict(self.ns, items=[fields, broken]), status=400, code="config_content_invalid")
         self.primary.get(CONFIGS, self.key, status=404)
-        self.primary.call("POST", IMPORT, dict(self.ns, items=[fields, fields]), status=400)
+        self.primary.call("POST", IMPORT, dict(self.ns, items=[fields, fields]), status=400, code="invalid_request")
         items = [fields, dict(broken, content="{}"), dict(fields, key="hidden")]
         self.assertEqual(self.primary.call("POST", IMPORT, dict(self.ns, items=items)), {"imported": 3})
         # 即使文件没有版本条件，批量导入也只能新建。
-        self.primary.call("POST", IMPORT, dict(self.ns, items=[dict(self.key, content="ignored")]), status=409)
+        self.primary.call("POST", IMPORT, dict(self.ns, items=[dict(self.key, content="ignored")]), status=409, code="config_changed")
         exported = self.primary.get(EXPORT, self.ns)
         self.assertEqual(len(exported["items"]), 3)
         self.primary.call("POST", IMPORT, exported, status=409)
@@ -147,7 +147,7 @@ class ReleaseTests(unittest.TestCase):
         new = self.primary.call("POST", RESTORE, restore, token=token)
         self.assertEqual(new["content"], value["content"])
         self.assertGreater(new["revision"], value["revision"])
-        self.primary.call("POST", RESTORE, restore, status=409)
+        self.primary.call("POST", RESTORE, restore, status=409, code="config_changed")
         self.assertFalse(self.primary.get(CATALOG, removed)["items"])
 
     @unittest.skipIf(os.environ.get("ORBIT_TEST_PROVIDER"), "需读取测试专用 SQLite 文件")

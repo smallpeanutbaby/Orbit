@@ -192,7 +192,7 @@ Grants combine namespace, group, resource type, and name. Service accounts use B
 
 ## Error handling
 
-Use the `X-Trace-Id` response header to correlate requests with server logs. Application errors use `application/problem+json`. Branch on the HTTP status code in client code. The `detail` field is for operators. Successful 204 responses have no JSON body. After a write timeout, check server state before retrying to avoid duplicate submissions.
+Use the `X-Trace-Id` response header to correlate requests with server logs. Errors use `application/problem+json`. Branch on `code`, listed in [error codes](errors.en.md), and fall back to the HTTP status for unfamiliar values. The `detail` field is for operators. Successful 204 responses have no JSON body. After a write timeout, check server state before retrying to avoid duplicate submissions.
 
 | Status | Next step |
 | --- | --- |

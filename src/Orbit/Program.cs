@@ -65,7 +65,7 @@ app.UseStatusCodePages(async page =>
         503 => "节点尚未就绪。",
         _ => "请求未完成。"
     };
-    await Results.Problem(detail: detail, statusCode: status).ExecuteAsync(page.HttpContext);
+    await ApiProblem.Write(page.HttpContext, status, ApiErrorCode.ForStatus(status), detail);
 });
 app.UseDefaultFiles();
 app.UseStaticFiles();

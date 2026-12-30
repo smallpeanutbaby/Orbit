@@ -1,4 +1,3 @@
-using System.Net;
 using Orbit.Client;
 using Orbit.Client.Configuration;
 
@@ -26,7 +25,7 @@ internal sealed class DemoConfiguration(OrbitClient client, string namespaceId)
             await client.Configs.DeleteAsync(_key, expectedRevision: revision);
             Console.WriteLine("已删除演示配置");
         }
-        catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+        catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigChanged)
         {
             Console.WriteLine("演示配置已变更，保留当前配置。");
         }

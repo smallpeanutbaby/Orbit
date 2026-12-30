@@ -175,7 +175,7 @@ try
     }
     else if (updates.Count != 0) Console.WriteLine("Configuration deleted.");
 }
-catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
 {
     Console.WriteLine("Configuration missing. Check the namespace or wait for creation.");
 }
@@ -184,7 +184,7 @@ catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
 - `GetAsync` and `WatchAsync` automatically use the same `clientId`. Omit it for stable versions. Revision numbers can decrease after canary promotion or cancellation. Compare only for equality. A watch timeout returns an empty collection. Deletion resets the corresponding cursor to 0. Advance the cursor only after successfully applying the new configuration.
 - When direct publication is allowed, use `PutAsync(key, content, "json", expectedRevision: 0)` to create a key only if absent. Supply the stable revision when updating or deleting. After a conflict, read the current value and compare changes to avoid overwriting someone else's work. Get history through `HistoryAsync`. See the [HTTP guide](api.en.md) for approvals, import, and export.
 - GET requests and heartbeats switch nodes on connection errors, DNS errors, interrupted transfers, timeouts, and HTTP 502, 503, or 504. Each pass tries each distinct address once. Subsequent calls prefer the last successful node. The SDK never automatically replays writes or a single watch request once sent. If the write outcome is uncertain, query the actual state first.
-- An unsuccessful response throws [OrbitException](../src/Orbit.Client/OrbitException.cs). Use `StatusCode` to distinguish authentication failures, access denial, missing resources, and conflicts. Keep tokens, content, and full error details out of logs.
+- An unsuccessful response throws [OrbitException](../src/Orbit.Client/OrbitException.cs). Use `Code` to identify the cause, for example `OrbitErrorCodes.ConfigChanged`. See [error codes](errors.en.md) for all values. Errors from older servers and proxies have no `Code`, so fall back to `StatusCode`. The exception message contains only the status and error code and is safe to log. Keep tokens, content, and `Detail` out of logs.
 
 ## Clone configurations, manage quotas, and inspect subscriptions
 

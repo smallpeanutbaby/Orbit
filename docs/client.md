@@ -175,7 +175,7 @@ try
     }
     else if (updates.Count != 0) Console.WriteLine("配置已删除。");
 }
-catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
 {
     Console.WriteLine("配置不存在，请核对空间或等待创建。");
 }
@@ -184,7 +184,7 @@ catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
 - `GetAsync` 和 `WatchAsync` 自动使用同一个 `clientId`。省略时读取正式版。灰度转正式或撤销时修订号可能减小，只比较相等性。监听超时返回空集合，删除时对应游标重置为 0。应用成功切换配置后再推进游标。
 - 直接发布允许时，使用 `PutAsync(key, content, "json", expectedRevision: 0)` 仅创建。更新或删除时传入正式版修订号。冲突后重新读取并比较，避免覆盖别人的修改。历史通过 `HistoryAsync` 获取。审批、导入导出入口见 [HTTP 文档](api.md)。
 - GET 和心跳遇到连接、DNS、传输中断、超时或 502、503、504 时切换节点。每个不同地址单轮只尝试一次，后续优先上次成功的节点。写入和单次监听发送后不自动重放。遇到不确定的写入结果先查询实际状态。
-- 非成功响应抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)。按 `StatusCode` 区分认证、权限、缺失和冲突。避免记录令牌、正文或完整错误详情。
+- 非成功响应抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)。按 `Code` 判断具体原因，例如 `OrbitErrorCodes.ConfigChanged`，取值见[错误码](errors.md)。旧版服务端和代理返回的错误没有 `Code`，此时按 `StatusCode` 处理。异常消息只含状态码和错误码，可以写入日志。避免记录令牌、正文或 `Detail`。
 
 ## 克隆配置、管理容量与查询在线订阅
 

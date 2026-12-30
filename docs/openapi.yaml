@@ -1345,12 +1345,15 @@ components:
   schemas:
     Problem:
       type: object
-      required: [status, detail]
+      required: [status, detail, code]
       properties:
         type: {type: string}
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
+        code:
+          type: string
+          description: 稳定错误码，例如 config_changed。取值见 docs/errors.md，新版本可能增加。
         instance: {type: string}
     Health:
       type: object

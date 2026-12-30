@@ -61,7 +61,7 @@ internal static class EventStream
         {
             ct.ThrowIfCancellationRequested();
             if (frame.EventType == "denied")
-                throw new OrbitException(HttpStatusCode.Forbidden, "订阅授权已失效。");
+                throw new OrbitException(HttpStatusCode.Forbidden, OrbitErrorCodes.PermissionDenied, "订阅授权已失效。");
             if (frame.EventType == kind)
             {
                 // 消费者处理上一帧的时间不占用网络读取超时。

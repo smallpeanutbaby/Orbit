@@ -22,7 +22,7 @@ public sealed class ApplicationCatalog(IOrbitStore store)
         {
             var queries = db.Applications;
             var graph = ApplicationGraph.Visible(await queries.List(ns), permissions);
-            var app = graph.Items.SingleOrDefault(x => x.Code == code) ?? throw Fault.Missing("未找到可见应用。");
+            var app = graph.Items.SingleOrDefault(x => x.Code == code) ?? throw new Fault(ErrorCode.ApplicationNotFound, "未找到可见应用。");
             var hosts = Registry.Active(await queries.Instances(ns, app.Services), db)
                 .OrderBy(h => h.GroupName, StringComparer.Ordinal).ThenBy(h => h.ServiceName, StringComparer.Ordinal)
                 .ThenBy(h => h.Ip, StringComparer.Ordinal).ThenBy(h => h.Port).ToArray();
@@ -43,7 +43,7 @@ public sealed class ApplicationCatalog(IOrbitStore store)
             var apps = await db.Applications.List(draft.NamespaceId);
             var current = apps.SingleOrDefault(a => a.Code == draft.Code);
             if (current?.StateTag != expectedState)
-                throw Fault.Conflict("应用已存在、已更新或已删除，请刷新后再保存。");
+                throw new Fault(ErrorCode.ApplicationChanged, "应用已存在、已更新或已删除，请刷新后再保存。");
             draft.CheckRelations(apps);
             if ((await db.Applications.Accounts(draft.Accounts)).Count != draft.Accounts.Count)
                 throw Fault.Invalid("只允许绑定当前集群已有的服务账号。");
@@ -63,9 +63,10 @@ public sealed class ApplicationCatalog(IOrbitStore store)
         return store.Write(scope.ClusterId, ns, async db =>
         {
             var apps = await db.Applications.List(ns);
-            var current = apps.SingleOrDefault(x => x.Code == code) ?? throw Fault.Missing("应用不存在。");
-            if (current.StateTag != expectedState) throw Fault.Conflict("应用已变更，请刷新后再删除。");
-            if (apps.Any(a => a.DependsOn.Contains(code))) throw Fault.Conflict("请先解除其他应用对此应用的依赖。");
+            var current = apps.SingleOrDefault(x => x.Code == code) ?? throw new Fault(ErrorCode.ApplicationNotFound, "应用不存在。");
+            if (current.StateTag != expectedState) throw new Fault(ErrorCode.ApplicationChanged, "应用已变更，请刷新后再删除。");
+            if (apps.Any(a => a.DependsOn.Contains(code)))
+                throw new Fault(ErrorCode.ApplicationInUse, "请先解除其他应用对此应用的依赖。");
             await db.ApplicationCommands.Delete(ns, code);
             await db.Audit(ns, "application.delete", code, scope.Actor);
             return true;

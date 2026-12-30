@@ -1345,12 +1345,15 @@ components:
   schemas:
     Problem:
       type: object
-      required: [status, detail]
+      required: [status, detail, code]
       properties:
         type: {type: string}
         title: {type: string}
         status: {type: integer}
         detail: {type: string}
+        code:
+          type: string
+          description: Stable error code such as config_changed. See docs/errors.en.md for values. New versions may add codes.
         instance: {type: string}
     Health:
       type: object

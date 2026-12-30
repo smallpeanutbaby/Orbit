@@ -14,8 +14,8 @@ public sealed class Registry(IOrbitStore store)
         {
             // 先排除尚未被后台移除的过期记录，以免旧实例挡住重新注册。
             var old = (await db.Host(key))?.At(db.Now, db.Lease);
-            if (update && old is null) throw Fault.Missing("实例不存在。");
-            if (!update && old is not null) throw Fault.Conflict("该实例已存在，请直接编辑。");
+            if (update && old is null) throw new Fault(ErrorCode.InstanceNotFound, "实例不存在。");
+            if (!update && old is not null) throw new Fault(ErrorCode.InstanceExists, "该实例已存在，请直接编辑。");
             CheckState(old, expectedState);
             var host = Instance.Apply(key, update ? old : null, patch, db.Now);
             await db.SaveInstance(host);
@@ -51,7 +51,7 @@ public sealed class Registry(IOrbitStore store)
     /// <summary>查询单一端点。过期与从未注册使用相同的缺失语义。</summary>
     public Task<Instance> Get(UserScope scope, InstanceKey key, CancellationToken cancel) =>
         store.Read(scope.ClusterId, async db => (await db.Host(key))?.At(db.Now, db.Lease)
-            ?? throw Fault.Missing("实例不存在或已过期。"), cancel);
+            ?? throw new Fault(ErrorCode.InstanceNotFound, "实例不存在或已过期。"), cancel);
 
     /// <summary>先剔除过期端点，再按服务集群和可用性过滤，最终按地址和端口排序。</summary>
     public Task<List<Instance>> Discover(UserScope scope, ServiceKey key, HashSet<string> clusters,
@@ -72,7 +72,7 @@ public sealed class Registry(IOrbitStore store)
     private static void CheckState(Instance? current, string? expectedState)
     {
         if (expectedState is not null && expectedState != current?.StateTag)
-            throw Fault.Conflict("实例设置已变化，请刷新后再提交。");
+            throw new Fault(ErrorCode.InstanceChanged, "实例设置已变化，请刷新后再提交。");
     }
 
     /// <summary>拼出便于阅读的审计目标。存储定位仍用结构化实例键。</summary>

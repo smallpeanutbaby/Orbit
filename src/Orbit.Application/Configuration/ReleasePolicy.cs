@@ -8,6 +8,6 @@ public sealed record ReleasePolicy(bool RequireApproval)
     /// <summary>审批模式下即使是管理员也须使用申请流程。</summary>
     public void EnsureDirectWrite()
     {
-        if (RequireApproval) throw Fault.Conflict("已开启强制审批，请提交发布申请。");
+        if (RequireApproval) throw new Fault(ErrorCode.ApprovalRequired, "已开启强制审批，请提交发布申请。");
     }
 }

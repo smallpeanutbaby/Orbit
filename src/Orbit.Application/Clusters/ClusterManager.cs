@@ -65,8 +65,8 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
     public Task Retire(UserScope scope, string nodeId, CancellationToken cancel) =>
         store.Write(scope.ClusterId, ClusterGuard, async db =>
         {
-            var node = await db.Node(nodeId) ?? throw Fault.Missing("节点不存在。");
-            if (node.Alive(db.Now)) throw Fault.Conflict("请先停止节点，等待其离线。");
+            var node = await db.Node(nodeId) ?? throw new Fault(ErrorCode.NodeNotFound, "节点不存在。");
+            if (node.Alive(db.Now)) throw new Fault(ErrorCode.NodeOnline, "请先停止节点，等待其离线。");
             await db.DropNode(nodeId);
             await db.Audit("public", "node.retire", nodeId, scope.Actor);
             return true;

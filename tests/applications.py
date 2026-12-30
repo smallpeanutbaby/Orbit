@@ -37,7 +37,7 @@ class Applications(unittest.TestCase):
         for token in (READER, WRITER):
             self.a.call("PUT", APPS, profile, token=token, status=403)
         stock = self.a.call("PUT", APPS, profile)
-        self.b.call("DELETE", NAMESPACES, ns, status=409)
+        self.b.call("DELETE", NAMESPACES, ns, status=409, code="namespace_not_empty")
         self.assertIn(ns["namespaceId"], self.b.get(OVERVIEW)["namespaces"])
         self.assertEqual(self.other.get(APPS, ns)["items"], [])
         self.assertEqual(self.other.get(APPS, ns, headers={"X-Orbit-Cluster": self.a.cluster})["items"], [stock])
@@ -48,7 +48,7 @@ class Applications(unittest.TestCase):
         edges = [dict(source="cart", target="stock")]
         self.assertEqual(self.a.get(APPS, ns, token=READER), dict(items=[cart, stock], edges=edges))
         self.assertEqual(self.a.get(APPS + "/stock", ns)["dependents"], ["cart"])
-        self.a.call("DELETE", APPS + "/stock", dict(ns, expectedState=stock["stateTag"]), status=409)
+        self.a.call("DELETE", APPS + "/stock", dict(ns, expectedState=stock["stateTag"]), status=409, code="application_in_use")
         host = dict(ns, **service, ip="127.0.0.1", port=9100)
         self.a.call("POST", INSTANCES, dict(host, ephemeral=False), status=201)
         current = self.b.call("PUT", CONFIGS, dict(ns, **cfg, content="{}"))
@@ -100,7 +100,7 @@ class Applications(unittest.TestCase):
         self.assertEqual(limited["application"]["configs"], configs[:1])
         self.assertEqual([r["group"] for r in limited["configs"]], ["blue"])
         self.assertEqual([r["group"] for r in limited["instances"]], ["blue"])
-        self.b.get(APPS + "/billing", ns, token=token, status=404)
+        self.b.get(APPS + "/billing", ns, token=token, status=404, code="application_not_found")
         self.b.get(CONFIGS, dict(ns, **configs[0]), token=token, status=403)
         self.b.get(APPS, dict(namespaceId="unrelated"), token=token, status=403)
         self.a.call("POST", ACCOUNTS + "/shop-api/revoke", dict(version=issued["account"]["version"]))
@@ -127,7 +127,7 @@ class Applications(unittest.TestCase):
         app, = self.a.get(APPS, ns)["items"]
         edit = dict(profile, code=app["code"], expectedState=app["stateTag"])
         race(dict(edit, version="v1"), dict(edit, version="v2"))
-        self.b.call("DELETE", APPS + "/" + app["code"], dict(ns, expectedState=app["stateTag"]), status=409)
+        self.b.call("DELETE", APPS + "/" + app["code"], dict(ns, expectedState=app["stateTag"]), status=409, code="application_changed")
         self.assertEqual([row["action"] for row in self.a.get(OVERVIEW, ns)["events"]],
                          ["application.update", "application.create"])
 
@@ -142,7 +142,7 @@ class Applications(unittest.TestCase):
                         dict(configs=[dict(group="orders", key="")]), dict(updatedAt=123)):
             self.a.call("PUT", APPS, {**profile, **changes}, status=400)
         self.a.call("PUT", APPS, dict(profile, namespaceId="other", code="dependency"))
-        self.a.call("PUT", APPS, dict(profile, dependsOn=["dependency"]), status=409)
+        self.a.call("PUT", APPS, dict(profile, dependsOn=["dependency"]), status=409, code="application_dependency_missing")
         self.assertEqual(self.b.get(APPS, ns), dict(items=[], edges=[]))
         self.assertNotIn(ns["namespaceId"], self.b.get(OVERVIEW)["namespaces"])
         self.assertIn("other", self.b.get(OVERVIEW)["namespaces"])

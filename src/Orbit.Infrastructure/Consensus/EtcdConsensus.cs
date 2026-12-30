@@ -86,7 +86,7 @@ public sealed class EtcdConsensus : IWriteConsensus, IDisposable
     public async Task<ConsensusStatus> Status(string cluster, string node, WriteFence? fence, CancellationToken ct)
     {
         if (fence is null) return new(false, cluster, node, null, 0, 0, [], true, 0);
-        if (Group != fence.QuorumId) throw Fault.Conflict("请通过连接目标共识组的入口查询。");
+        if (Group != fence.QuorumId) throw new Fault(ErrorCode.ClusterMismatch, "请通过连接目标共识组的入口查询。");
         var replies = (await Probe(ct)).Where(r => r.GetProperty("header").GetProperty("cluster_id").GetString() == Group)
             .OrderByDescending(r => Term(r)).ToArray();
         var online = replies.Select(r => r.GetProperty("header").GetProperty("member_id").GetString()).ToHashSet();

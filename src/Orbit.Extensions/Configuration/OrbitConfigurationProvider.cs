@@ -65,8 +65,9 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
             catch (Exception ex)
             {
                 // 权限撤销或协议错误会结束订阅，读取失败也从这里重试。响应详情不写入日志。
-                source.Logger.LogWarning("配置 {Key} 的更新中断，保留当前值并稍后重试，错误类型 {Error}，状态码 {Status}",
-                    source.Key, ex.GetType().Name, (int?)(ex as HttpRequestException)?.StatusCode);
+                source.Logger.LogWarning("配置 {Key} 的更新中断，保留当前值并稍后重试，错误类型 {Error}，状态码 {Status}，错误码 {Code}",
+                    source.Key, ex.GetType().Name, (int?)(ex as HttpRequestException)?.StatusCode,
+                    (ex as OrbitException)?.Code);
             }
             await Task.Delay(RetryDelay, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }

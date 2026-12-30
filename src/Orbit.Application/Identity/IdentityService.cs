@@ -75,8 +75,8 @@ public sealed class IdentityService(IIdentityStore store)
     {
         Account.ValidateName(username);
         if (!Guid.TryParseExact(version, "N", out _)) throw Fault.Invalid("须提交账号当前的 version。");
-        var account = await store.Find(scope.ClusterId, username, ct) ?? throw Fault.Missing("账号不存在。");
-        if (account.Version != version) throw Fault.Conflict("账号已更新，请刷新后再操作。");
+        var account = await store.Find(scope.ClusterId, username, ct) ?? throw new Fault(ErrorCode.AccountNotFound, "账号不存在。");
+        if (account.Version != version) throw new Fault(ErrorCode.AccountChanged, "账号已更新，请刷新后再操作。");
         return account;
     }
 }

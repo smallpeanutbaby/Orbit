@@ -42,7 +42,7 @@ internal sealed class NodeRepository(SqlSessionContext context)
     {
         var row = await context.One<PolicyRow>(
             "SELECT unhealthy_ms AS Unhealthy,expire_ms AS Expiry FROM orbit_clusters WHERE cluster_id=@cluster",
-            new { cluster = context.Cluster }) ?? throw Fault.Missing("服务端集群不存在。");
+            new { cluster = context.Cluster }) ?? throw new Fault(ErrorCode.ClusterNotFound, "服务端集群不存在。");
         return new LeasePolicy(row.Unhealthy, row.Expiry);
     }
 

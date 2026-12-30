@@ -38,8 +38,8 @@ internal static class ClusterProfile
     {
         var signature = await context.Scalar<string>("SELECT release_policy FROM orbit_profiles WHERE cluster_id=@cluster",
             new { cluster = context.Cluster });
-        if (signature is null) throw Fault.Missing("目标集群尚未登记发布策略。");
+        if (signature is null) throw new Fault(ErrorCode.ClusterNotFound, "目标集群尚未登记发布策略。");
         if (signature != Signature(server.RequireApproval, context.Protection))
-            throw Fault.Conflict("目标集群的发布策略或活动密钥不同，请通过匹配的节点操作。");
+            throw new Fault(ErrorCode.ClusterMismatch, "目标集群的发布策略或活动密钥不同，请通过匹配的节点操作。");
     }
 }

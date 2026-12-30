@@ -27,7 +27,7 @@ Keep each change traceable from the HTTP request through the use case and transa
 
 When adding an editable instance field, define its default value and what happens when a PATCH request omits it. In the domain layer, decide whether the field affects availability and `stateTag`. Check how registration, updates, discovery, and heartbeats project the field. For persistent fields, update the schema and read/write mappings for all four databases. Provide an upgrade path for existing installations. Changes to table creation statements only affect new tables.
 
-Review the [API contract](docs/openapi.en.yaml), [HTTP guide](docs/api.en.md), [SDK](src/Orbit.Client), [console](src/Orbit/wwwroot), and examples together. For each new endpoint, document the minimum role, target cluster, failure responses, and whether a retry is safe. Record behavior changes in the [upgrade guide](docs/upgrade.en.md).
+Review the [API contract](docs/openapi.en.yaml), [HTTP guide](docs/api.en.md), [SDK](src/Orbit.Client), [console](src/Orbit/wwwroot), and examples together. For each new endpoint, document the minimum role, target cluster, failure responses, and whether a retry is safe. Register each new failure cause in [ErrorCode](src/Orbit.Domain/Common/ErrorCode.cs) or [ApiErrorCode](src/Orbit/Http/ApiErrorCode.cs), then update the SDK constants and [error code guide](docs/errors.en.md). Never rename a released code. Record behavior changes in the [upgrade guide](docs/upgrade.en.md).
 
 ## Before committing
 

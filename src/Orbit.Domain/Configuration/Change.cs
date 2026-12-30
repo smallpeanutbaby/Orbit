@@ -16,12 +16,12 @@ public sealed record Change(
         if (ExpectedRevision < 0) throw Fault.Invalid("expectedRevision 须为非负整数。");
         // 缺少当前版本时按 0 比较，以便区分“只允许创建”和未指定条件的覆盖写。
         if (ExpectedRevision.HasValue && ExpectedRevision.Value != (current?.Revision ?? 0))
-            throw Fault.Conflict("配置已变化，请刷新后再提交。");
+            throw new Fault(ErrorCode.ConfigChanged, "配置已变化，请刷新后再提交。");
         if (Content is null) return current is not null;
-        if (Content.Contains('\0')) throw Fault.Invalid("配置不能含空字符。");
+        if (Content.Contains('\0')) throw new Fault(ErrorCode.ConfigContentInvalid, "配置不能含空字符。");
         // 按编码后的字节计数，同样的字符数在不同语言下占用的存储空间不同。
         if (Encoding.UTF8.GetByteCount(Content) > 262144)
-            throw new Fault(Failure.TooLarge, "配置不能超过 256 KiB。");
+            throw new Fault(ErrorCode.ConfigTooLarge, "配置不能超过 256 KiB。");
         ConfigSyntax.Validate(Format, Content);
         return current?.Content != Content || current.Format != Format;
     }

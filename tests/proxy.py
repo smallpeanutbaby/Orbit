@@ -17,14 +17,14 @@ HOST = urlsplit(SITE).netloc
 
 
 def send(node, method, path, values, headers):
-    """完整控制 Host 与转发头，返回状态、Set-Cookie 和错误说明。"""
+    """完整控制 Host 与转发头，返回状态、Set-Cookie 和响应正文。"""
     connection = HTTPConnection(urlsplit(node.base).netloc, timeout=10)
     try:
         connection.request(method, path, json.dumps(values),
                            {"Host": HOST, "Content-Type": "application/json", **headers})
         response = connection.getresponse()
         body = json.loads(response.read() or b"{}")
-        return response.status, response.getheader("Set-Cookie") or "", body.get("detail")
+        return response.status, response.getheader("Set-Cookie") or "", body
     finally:
         connection.close()
 
@@ -62,17 +62,19 @@ class ReverseProxy(unittest.TestCase):
 
         for origin in ("https://evil.example.com", "http://orbit.example.com", SITE + ":8443", "null"):
             with self.subTest(origin=origin):
-                self.assertEqual(login(node, "198.51.100.3", Origin=origin)[::2], (403, "不接受跨站请求。"))
-        status, _, detail = login(node, "198.51.100.3", X_Forwarded_Proto="http")
-        self.assertEqual(status, 403)
-        self.assertIn("Orbit__TrustedProxies", detail)
+                status, _, problem = login(node, "198.51.100.3", Origin=origin)
+                self.assertEqual((status, problem["code"]), (403, "cross_site_request"))
+        status, _, problem = login(node, "198.51.100.3", X_Forwarded_Proto="http")
+        self.assertEqual((status, problem["code"]), (403, "proxy_not_trusted"))
+        self.assertIn("Orbit__TrustedProxies", problem["detail"])
 
     def test_login_limit_follows_the_real_client(self):
         node = self.start(Orbit__TrustedProxies="127.0.0.1,192.0.2.10")
         attempts = [login(node, "198.51.100.7", "wrong")[0] for _ in range(13)]
         self.assertEqual(attempts, [401] * 12 + [429])
         # 客户端自行填写的地址位于左侧，不能换取新的额度。经过两级代理时仍识别同一来源。
-        self.assertEqual(login(node, "203.0.113.5, 198.51.100.7")[0], 429)
+        status, _, problem = login(node, "203.0.113.5, 198.51.100.7")
+        self.assertEqual((status, problem["code"]), (429, "rate_limited"))
         self.assertEqual(login(node, "198.51.100.7, 192.0.2.10")[0], 429)
         self.assertEqual(login(node, "198.51.100.8, 192.0.2.10")[0], 200)
 
@@ -80,9 +82,9 @@ class ReverseProxy(unittest.TestCase):
         for settings in ({}, dict(Orbit__TrustedProxies="192.0.2.0/24")):
             with self.subTest(**settings):
                 node = self.start(**settings)
-                status, cookie, detail = login(node, "198.51.100.1")
-                self.assertEqual((status, cookie), (403, ""))
-                self.assertIn("Orbit__TrustedProxies", detail)
+                status, cookie, problem = login(node, "198.51.100.1")
+                self.assertEqual((status, cookie, problem["code"]), (403, "", "proxy_not_trusted"))
+                self.assertIn("Orbit__TrustedProxies", problem["detail"])
                 # 直接访问仍可登录，每次更换伪造的来源地址也共用同一份额度。
                 plain = dict(Origin="http://" + HOST)
                 self.assertNotIn("secure", login(node, "198.51.100.1", **plain)[1].lower())

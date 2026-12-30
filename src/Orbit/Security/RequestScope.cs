@@ -33,6 +33,6 @@ public static class RequestScope
 
     private static void Require(bool granted)
     {
-        if (!granted) throw new ApiError(403, "没有该资源的访问权限。");
+        if (!granted) throw new ApiError(ApiErrorCode.PermissionDenied, "没有该资源的访问权限。");
     }
 }

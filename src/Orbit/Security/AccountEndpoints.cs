@@ -51,11 +51,11 @@ public static class AccountEndpoints
         api.MapAccountManagement();
         api.MapPost("/session", async (HttpContext ctx, RequestAuthenticator auth) =>
         {
-            if (!access.Enabled) throw new ApiError(400, "本地模式无需登录。");
+            if (!access.Enabled) throw new ApiError(ApiErrorCode.AuthenticationDisabled, "本地模式无需登录。");
             var login = await ctx.Request.Body<LoginRequest>();
             var identity = await auth.Token(login.Password ?? "", true, ctx.RequestAborted);
             if (identity is null || identity.Username != login.Username)
-                throw new ApiError(401, "账号或口令不正确。");
+                throw new ApiError(ApiErrorCode.InvalidCredentials, "账号或口令不正确。");
             var principal = new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim(ClaimTypes.Name, identity.Username),
                 new Claim(RequestAuthenticator.VersionClaim, identity.Version)

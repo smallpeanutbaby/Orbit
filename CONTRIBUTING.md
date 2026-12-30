@@ -27,7 +27,7 @@
 
 给实例增加可编辑字段时，先约定缺省值及 PATCH 未提供字段时的行为。在领域层决定该字段是否影响可用性和 `stateTag`，再检查注册、更新、发现和心跳的投影。需要持久化时，为四种数据库同时更新结构和读写映射，已有库必须配套升级路径。仅改建表语句不能改变旧表。
 
-同步检查 [接口约定](docs/openapi.yaml)、[调用文档](docs/api.md)、[SDK](src/Orbit.Client)、[控制台](src/Orbit/wwwroot) 和示例。新接口需确定最低角色、目标集群、失败状态以及是否能安全重试。行为变化写入[升级说明](docs/upgrade.md)。
+同步检查 [接口约定](docs/openapi.yaml)、[调用文档](docs/api.md)、[SDK](src/Orbit.Client)、[控制台](src/Orbit/wwwroot) 和示例。新接口需确定最低角色、目标集群、失败状态以及是否能安全重试。新的失败原因先登记到 [ErrorCode](src/Orbit.Domain/Common/ErrorCode.cs) 或 [ApiErrorCode](src/Orbit/Http/ApiErrorCode.cs)，再同步 SDK 常量和[错误码文档](docs/errors.md)。已发布的错误码不能改名。行为变化写入[升级说明](docs/upgrade.md)。
 
 ## 提交前检查
 

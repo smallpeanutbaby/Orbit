@@ -18,9 +18,10 @@ public sealed class NamespaceService(IOrbitStore store)
             var exists = (await db.Spaces()).Any(s => s.NamespaceId == ns);
             if (remove)
             {
-                if (ns == "public") throw Fault.Conflict("不能删除默认命名空间。");
-                if (!exists) throw Fault.Missing("命名空间不存在。");
-                if (await db.ContainsData(ns)) throw Fault.Conflict("请先清空该命名空间中的应用、服务、配置与活动申请。");
+                if (ns == "public") throw new Fault(ErrorCode.NamespaceProtected, "不能删除默认命名空间。");
+                if (!exists) throw new Fault(ErrorCode.NamespaceNotFound, "命名空间不存在。");
+                if (await db.ContainsData(ns))
+                    throw new Fault(ErrorCode.NamespaceNotEmpty, "请先清空该命名空间中的应用、服务、配置与活动申请。");
                 await db.DropSpace(ns);
             }
             else await db.PutSpace(space);
