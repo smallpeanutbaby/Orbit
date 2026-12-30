@@ -1,3 +1,4 @@
+using System.Net;
 using Orbit.Infrastructure.Database;
 using Orbit.Application.Clusters;
 using Orbit.Domain.Naming;
@@ -19,6 +20,9 @@ public sealed class ServerOptions
     /// <summary>显式开启远端访问后仍须启用认证。</summary>
     public required bool AllowRemote { get; init; }
 
+    /// <summary>可以提交来源地址和协议的反向代理。为空时忽略全部转发头。</summary>
+    public required IReadOnlyList<IPNetwork> TrustedProxies { get; init; }
+
     /// <summary>启动时构建的角色与令牌映射。</summary>
     public required Access Access { get; init; }
 
@@ -39,6 +43,10 @@ public sealed class ServerOptions
         if (urls.Length == 0 || urls.Any(url => !Uri.TryCreate(url, UriKind.Absolute, out var u) ||
             !string.IsNullOrEmpty(u.UserInfo) || u.Scheme is not ("http" or "https") || (!u.IsLoopback && !remote)))
             throw new InvalidOperationException("监听地址不符合要求。远程访问需设置 Orbit__AllowRemote=true 并启用认证。");
+
+        var proxies = ReadProxies(section["TrustedProxies"]);
+        if (proxies.Length > 0 && !remote)
+            throw new InvalidOperationException("设置 Orbit__TrustedProxies 时须同时设置 Orbit__AllowRemote=true 并启用认证。");
 
         // 相对路径统一以内容根目录为基准，避免数据库和密钥落在静态文件目录内。
         string SafeDirectory(string path)
@@ -73,12 +81,28 @@ public sealed class ServerOptions
         var version = typeof(ServerOptions).Assembly.GetName().Version!.ToString(3);
         return new()
         {
-            Database = db, Urls = urls, Access = access, AllowRemote = remote,
+            Database = db, Urls = urls, Access = access, AllowRemote = remote, TrustedProxies = proxies,
             KeyDirectory = section["KeyDirectory"] is { Length: > 0 } path ? SafeDirectory(path) : null,
             Server = new(cluster, node, address, version, db.Engine.ToString(), mode == "standalone", lease, beat, timeout)
             { RequireApproval = section.GetValue<bool>("RequireApproval") }
         };
     }
+
+    // 拒绝全网段、10.1 一类的缩写地址和 10.0.0.5/8 一类的主机地址，避免信任范围超出管理员的本意。
+    private static IPNetwork[] ReadProxies(string? value) => (value ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(item =>
+        {
+            var parts = item.Split('/', 2);
+            if (IPAddress.TryParse(parts[0], out var ip) && (parts[0].Contains(':') || parts[0] == ip.ToString()))
+            {
+                if (parts.Length == 1) return new IPNetwork(ip, ip.GetAddressBytes().Length * 8);
+                // 框架会把主机地址归整为网段起点，须与原值比较。
+                if (IPNetwork.TryParse(item, out var network) && network.PrefixLength > 0 &&
+                    network.BaseAddress.Equals(ip)) return network;
+            }
+            throw new InvalidOperationException("Orbit__TrustedProxies 须为逗号分隔的 IP 地址或 CIDR 网段，网段须从首个地址开始且不能覆盖全部地址。");
+        }).ToArray();
 
     /// <summary>节点配置和请求中的服务端集群选择使用相同的标识规则。</summary>
     public static string CheckId(string id) => id.Length is > 0 and <= 100 &&

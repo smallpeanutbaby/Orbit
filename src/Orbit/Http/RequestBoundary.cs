@@ -9,6 +9,22 @@ namespace Orbit.Http;
 /// <summary>在路由、登录和静态资源之前统一设置响应头、执行来源检查并映射错误。</summary>
 internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settings, ILogger<RequestBoundary> log, RuntimeMetrics metrics)
 {
+    // 按 URI 规则比较协议、主机和端口。部分代理会在 Host 中附带默认端口，仍属于同一来源。
+    private static void CheckOrigin(string value, HttpRequest req)
+    {
+        if (Uri.TryCreate(value, UriKind.Absolute, out var origin) &&
+            Uri.TryCreate($"{req.Scheme}://{req.Host}", UriKind.Absolute, out var target))
+        {
+            if (Uri.Compare(origin, target, UriComponents.SchemeAndServer, UriFormat.UriEscaped,
+                    StringComparison.OrdinalIgnoreCase) == 0) return;
+            // 主机相同而只有协议降级，通常是 HTTPS 代理尚未登记。仍然拒绝，但指出需要修改的设置。
+            if (origin.Scheme == Uri.UriSchemeHttps && target.Scheme == Uri.UriSchemeHttp &&
+                origin.IdnHost.Equals(target.IdnHost, StringComparison.OrdinalIgnoreCase))
+                throw new ApiError(403, "浏览器使用 HTTPS，但服务端收到的是 HTTP。请在服务端设置 Orbit__TrustedProxies，并让代理传递 X-Forwarded-Proto。");
+        }
+        throw new ApiError(403, "不接受跨站请求。");
+    }
+
     /// <summary>按实际请求来源判断本机与同源约束。未发送响应头时才可改写错误结果。</summary>
     public async Task InvokeAsync(HttpContext context, IHostApplicationLifetime lifetime)
     {
@@ -30,9 +46,7 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
                 (!host.Equals("localhost", StringComparison.OrdinalIgnoreCase) &&
                  !(IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address)))))
                 throw new ApiError(403, "仅允许本机访问。");
-            if (req.Headers.TryGetValue("Origin", out var origin) &&
-                !string.Equals(origin.ToString(), $"{req.Scheme}://{req.Host}", StringComparison.OrdinalIgnoreCase))
-                throw new ApiError(403, "不接受跨站请求。");
+            if (req.Headers.TryGetValue("Origin", out var origin)) CheckOrigin(origin.ToString(), req);
             if (req.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site")
                 throw new ApiError(403, "请直接打开控制台。");
             await next(context);

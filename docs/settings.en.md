@@ -32,11 +32,12 @@ All three examples below set the node name to `alpha-1`. In environment variable
 | --- | --- | --- |
 | `ASPNETCORE_URLS` | `http://127.0.0.1:8848` | Uses the host's `urls` setting. Separate absolute HTTP(S) URLs with semicolons. Omit user information |
 | `Orbit__AllowRemote` | `false` | When disabled, listeners and clients must use loopback addresses. Host must be localhost or a loopback IP. Enabling remote access requires an administrator token |
+| `Orbit__TrustedProxies` | Not set | Proxies allowed to submit `X-Forwarded-For` and `X-Forwarded-Proto`, as comma-separated IPs or CIDR ranges. When not set, all forwarded headers are ignored. Requires `Orbit__AllowRemote`. Does not accept `/0` or hostnames |
 | `Orbit__ClusterId` | `default` | Scopes data within a database. Use 1 to 100 ASCII letters, digits, periods, underscores, or hyphens |
 | `Orbit__NodeId` | Machine name, a hyphen, and the first listening port | Same character rules as the cluster ID. Must be unique among live nodes in the cluster |
 | `Orbit__AdvertisedAddress` | First listening address | Address displayed in the node list. Use an absolute HTTP(S) URL up to 512 characters without user information, a query string, or a fragment |
 
-To accept connections from other machines, explicitly configure a non-loopback listener as well. For HTTPS, provide a certificate to the host or gateway. If the browser sends an `Origin` header, its scheme, host, and port must match the request as received by the application. When deploying a proxy, verify login, writes, and cookie forwarding first.
+To accept connections from other machines, explicitly configure a non-loopback listener as well. For HTTPS, provide a certificate to the host or gateway. If the browser sends an `Origin` header, its scheme, host, and port must match the request as received by the application. When a proxy provides HTTPS, [register its address](operations.en.md#access-through-an-https-reverse-proxy), then verify login, writes, and cookie forwarding first.
 
 The [Dockerfile](../Dockerfile) sets the listener to `http://0.0.0.0:8848`, the data directory to `/var/lib/orbit/data`, and the ticket key directory to `/var/lib/orbit/keys`. For this listener, explicitly supply `Orbit__AllowRemote=true` and an administrator token. The [Compose example](../deploy/compose.yaml) sets both and publishes the port only on the host's loopback interface.
 
@@ -109,7 +110,7 @@ All nodes in a cluster must share the operating mode and application instance le
 
 The three deployment tokens must be distinct. Each must contain 24 to 512 printable, non-whitespace ASCII characters. Any configured role requires an administrator token. Leaving all tokens empty disables authentication. In local mode you cannot manage dynamic accounts or switch to other clusters in the database. To isolate teams, retain the administrator token and create [personal and service accounts](identity.en.md). Avoid distributing shared tokens with cluster-wide access to application teams.
 
-The console cookie is `orbit.<ClusterId>` with HttpOnly and SameSite=Strict. Secure depends on whether the application receives the request over HTTPS. Sessions expire after four hours with no sliding renewal. Multiple nodes must share the key directory, cluster ID, and deployment tokens. After rotating deployment tokens and restarting, updated nodes reject tickets issued with the old tokens. When grants change or a dynamic account is revoked, other nodes recheck the account version on the next request.
+The console cookie is `orbit.<ClusterId>` with HttpOnly and SameSite=Strict. Secure is set when the application receives the request over HTTPS directly or a registered proxy reports HTTPS. Sessions expire after four hours with no sliding renewal. Multiple nodes must share the key directory, cluster ID, and deployment tokens. After rotating deployment tokens and restarting, updated nodes reject tickets issued with the old tokens. When grants change or a dynamic account is revoked, other nodes recheck the account version on the next request.
 
 **Content keys.** `Orbit__ConfigKeys` accepts comma-separated Base64 strings. Each must decode to a distinct 32-byte key. The first key encrypts new writes with AES-256-GCM. The other keys read earlier versions. At startup the node rewrites configuration and request bodies in its own cluster in batches when they still use an older key. Revision numbers stay unchanged. Supply the corresponding keys for all existing ciphertext. Protect legacy SQLite import tables, metadata, audit records, console exports, and other backups separately.
 
@@ -180,7 +181,7 @@ The following values are set in code and have no startup switches. For request f
 
 | Item | Limit |
 | --- | --- |
-| Login | At most 12 attempts per node per source IP per minute. Excess attempts return 429 |
+| Login | At most 12 attempts per node per source IP per minute. Excess attempts return 429. Users behind an unregistered proxy share one allowance |
 | Requests and identifiers | Request body up to 1 MiB, resource identifiers generally 1 to 200 characters, namespace descriptions up to 400 characters |
 | Instances | Weight 0 to 10000, serialized string metadata up to 16 KiB |
 | Configuration | UTF-8 content up to 256 KiB, last 30 revisions per key including deletions |

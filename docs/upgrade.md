@@ -14,6 +14,8 @@
 
 新版 SDK 的心跳、`StreamAsync` 和 `SubscribeAsync` 遇到 408、429、499 和 5xx 会持续重试，不再抛出异常。依赖该异常告警的应用，请改为检查服务订阅的 `IsStale`，并监控服务端就绪状态。使用离线快照的应用，请把配置读取从 `GetAsync` 改为 `ReadAsync`，并在订阅前先读取一次。
 
+由反向代理提供 HTTPS 的部署，升级后还须设置 `Orbit__TrustedProxies`，控制台才能登录。直接访问的部署无需改动。配置方法见[运维手册](operations.md#通过-https-反向代理访问)。
+
 ## 判断改动范围
 
 | 现有版本 | 需要处理的变化 |
