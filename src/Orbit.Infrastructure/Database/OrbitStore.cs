@@ -72,6 +72,8 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     private async Task<T> Execute<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work,
         CancellationToken cancel)
     {
+        var prepared = write ? await consensus.Prepare(cluster, cancel) : 0;
+        using var turn = write ? await options.EnterWrite(cancel) : null;
         await using var db = options.Create();
         var started = Stopwatch.GetTimestamp();
         try { await db.OpenAsync(cancel); }
@@ -92,7 +94,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
         var session = await SqlSession.Open(context, server);
         var result = await work(session);
-        if (write) await ConsensusRepository.Confirm(context, consensus, cancel);
+        if (write) await ConsensusRepository.Confirm(context, consensus, cancel, prepared: prepared);
         await tx.CommitAsync(cancel);
         if (write && !string.IsNullOrEmpty(guard)) Streams.Notify(cluster, guard);
         return result;

@@ -1,11 +1,13 @@
 """在临时目录启动三台独立 etcd，实测领导者故障、丢失多数派和主库写入权交接。"""
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from urllib.request import Request, build_opener, ProxyHandler
 from urllib.error import URLError
@@ -125,6 +127,15 @@ class Consensus(unittest.TestCase):
         self.voters.stop((leader + 1) % 3)
         n.call("PUT", CONFIGS, dict(key, content="禁止提交"), status=503, code="write_not_confirmed")
         self.assertFalse(n.get(STATUS)["writable"])
+
+        # 确认耗时超过心跳间隔。心跳和其他写入不能一直占住写锁，否则请求会等到数据库超时。
+        def rejected(i):
+            started = time.monotonic()
+            n.call("PUT", CONFIGS, dict(key=f"queued-{i}", content="禁止提交"), status=503, code="write_not_confirmed")
+            return time.monotonic() - started
+
+        with ThreadPoolExecutor(8) as pool:
+            self.assertLess(max(pool.map(rejected, range(24))), 5)
         self.assertEqual(n.get(CONFIGS, key), value)
         self.voters.start(leader)
         eventually(lambda: n.get(STATUS)["writable"], "多数派恢复后仍不可写", 35)

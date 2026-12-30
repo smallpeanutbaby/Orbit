@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Orbit.Application.Clusters;
@@ -11,6 +13,10 @@ public sealed class EtcdConsensus : IWriteConsensus, IDisposable
 {
     private readonly EtcdGateway _gateway;
     private string[] _voters = [];
+
+    // 各集群最近一次失败的确认是何时开始的，确认成功后移除。
+    private readonly ConcurrentDictionary<string, long> _failed = new(StringComparer.Ordinal);
+    private (long Started, Task Reply) _check = (0, Task.CompletedTask);
 
     /// <summary>地址列表以逗号分隔。关闭模式不建立网络连接。</summary>
     public EtcdConsensus(string? endpoints, string? token)
@@ -45,7 +51,56 @@ public sealed class EtcdConsensus : IWriteConsensus, IDisposable
         .Select(m => m.GetProperty("ID").GetString()!).Distinct().Order().ToArray();
 
     /// <inheritdoc />
-    public async Task<WriteFence> Confirm(string cluster, WriteFence current, string owner, CancellationToken ct)
+    public async Task<long> Prepare(string cluster, CancellationToken ct)
+    {
+        if (_failed.ContainsKey(cluster)) await Reach(cluster, ct);
+        return Stopwatch.GetTimestamp();
+    }
+
+    // 线性化读取需要多数派应答。同时到达的写入共用一次查询，避免压垮正在恢复的成员，因此查询不随单个请求取消。
+    private async Task Reach(string cluster, CancellationToken ct)
+    {
+        var arrived = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            (long Started, Task Reply) check;
+            lock (_failed)
+            {
+                if (_check.Reply.IsCompleted)
+                    _check = (Stopwatch.GetTimestamp(), _gateway.Request("v3/kv/range", new { key = Key(cluster) },
+                        Group, CancellationToken.None));
+                check = _check;
+            }
+            try
+            {
+                await check.Reply.WaitAsync(ct);
+                return;
+            }
+            // 到达之前开始的查询可能错过刚恢复的多数派，它的失败不能作为依据，再查一次。
+            catch (Fault) when (check.Started < arrived) { }
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<WriteFence> Confirm(string cluster, WriteFence current, string owner, CancellationToken ct,
+        long prepared = long.MaxValue)
+    {
+        if (_failed.TryGetValue(cluster, out var failed) && failed > prepared) throw EtcdGateway.Unavailable();
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            var next = await Advance(cluster, current, owner, ct);
+            _failed.TryRemove(cluster, out _);
+            return next;
+        }
+        catch (Fault error) when (error.Kind == Failure.Unavailable)
+        {
+            _failed[cluster] = started;
+            throw;
+        }
+    }
+
+    private async Task<WriteFence> Advance(string cluster, WriteFence current, string owner, CancellationToken ct)
     {
         if (Group is null || Group != current.QuorumId) throw EtcdGateway.Unavailable();
         var key = Key(cluster);
