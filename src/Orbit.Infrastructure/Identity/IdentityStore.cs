@@ -75,7 +75,8 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
     public async Task Save(UserScope scope, Account account, string? expectedVersion, string? digest,
         string action, CancellationToken ct)
     {
-        using var turn = await database.EnterWriteAsync(ct);
+        var ready = await consensus.Ready(scope.ClusterId, ct);
+        using var turn = await database.EnterWrite(ct);
         await using var db = database.Create();
         await db.OpenAsync(ct);
         await using var tx = await db.BeginTransactionAsync(ct);
@@ -111,7 +112,7 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
         // 账号属于集群，管理事件统一落在 public。审计只记录账号名，不记录凭据。
         var now = await context.Scalar<long>(_sql.Clock);
         await new AuditRepository(context, server.NodeId).Append("public", action, account.Username, scope.Actor, now);
-        await ConsensusRepository.Confirm(context, consensus, ct);
+        await ConsensusRepository.Confirm(context, consensus, ct, ready: ready);
         await tx.CommitAsync(ct);
     }
 }

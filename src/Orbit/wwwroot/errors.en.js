@@ -161,6 +161,7 @@ function englishProblem(message, status) {
     [/^(.+) 最多允许 64 项，不能包含 null 或重复项。$/, '$1 allows up to 64 entries, with no nulls or duplicates.'],
     [/^服务已归属应用 (.+)，请先解除原有关联。$/, 'This service belongs to application $1. Unlink it there first.'],
     [/^(JSON|XML|YAML) 格式错误，行 (\d+)。$/, 'Invalid $1 at line $2.'],
+    [/^YAML 引用了未定义的锚点，行 (\d+)。$/, 'YAML refers to an undefined anchor at line $1.'],
     [/^Properties Unicode 转义错误，行 (\d+)。$/, 'Invalid Unicode escape in properties at line $1.'],
     [/^持久实例探活失败 · (.+)$/, 'Persistent instance health check failed · $1']
   ];

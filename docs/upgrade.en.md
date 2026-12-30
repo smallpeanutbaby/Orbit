@@ -18,6 +18,8 @@ The new SDK [receives only the instances that changed](streams.en.md#receive-onl
 
 Error responses now include a [`code` field](errors.en.md). Existing fields and status codes stay the same. If a client rejects unknown JSON fields, relax that check before upgrading the server.
 
+When you publish YAML, the server now rejects aliases to undefined anchors, including anchors defined later in the document. You can still read configurations that are already published, but correct them before you publish them again. The new `Orbit.Extensions` rejects this content too, so check YAML configurations that use aliases before you upgrade applications.
+
 Deployments where a reverse proxy provides HTTPS must also set `Orbit__TrustedProxies` after the upgrade before console sign-in works. Deployments without a proxy need no change. See the [operations guide](operations.en.md#access-through-an-https-reverse-proxy).
 
 ## Assess the scope of the upgrade

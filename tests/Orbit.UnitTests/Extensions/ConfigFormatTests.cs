@@ -109,6 +109,11 @@ public sealed class ConfigFormatTests
     [InlineData("yaml", "a: secret-7\nA: 2")]
     [InlineData("yaml", "a: 1\n---\nb: secret-7")]
     [InlineData("yaml", "a: &a\n  secret-7: *a")]
+    [InlineData("yaml", "a: *secret-7")]
+    [InlineData("yaml", "*b : secret-7\nx: &b\n  y: 2")]
+    [InlineData("yaml", "x: &b 1\n---\n*b : secret-7")]
+    [InlineData("yaml", "x: &b [secret-7]\n*b : 1")]
+    [InlineData("yaml", "x: { [secret-7]: 1 }")]
     [InlineData("yaml", "a: &a [secret-7,x,x,x,x,x,x,x,x,x]\nb: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]\n" +
         "c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b,*b]\nd: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c,*c]\n" +
         "e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d,*d]\nf: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e,*e]")]
@@ -119,5 +124,24 @@ public sealed class ConfigFormatTests
         var error = Assert.Throws<InvalidOperationException>(() => Read(format, content));
         Assert.IsType<FormatException>(error.InnerException);
         Assert.DoesNotContain("secret-7", error.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>集合别名用作键时，解析库的比较次数随层数成倍增长。须在加载前拒绝，不能让应用卡住。</summary>
+    [Fact]
+    public void RejectsNestedAliasKeysImmediately()
+    {
+        var levels = Enumerable.Range(1, 60).Select(i => $"k{i}: &k{i} [*k{i - 1}, *k{i - 1}]\n");
+        var content = "k0: &k0 [1]\n" + string.Concat(levels) + "? *k60\n: 1\n";
+        Assert.Throws<InvalidOperationException>(() => Read("yaml", content));
+    }
+
+    /// <summary>引用标量的别名仍可用作键，值可以引用任意前文锚点。</summary>
+    [Fact]
+    public void AcceptsScalarAliasesAsYamlKeys()
+    {
+        using var config = (ConfigurationRoot)Read("yaml", "name: &n web\nlist: &l [a, { b: c }]\n*n : { ports: *l, *n : 3 }\n");
+        Assert.Equal("a", config["web:ports:0"]);
+        Assert.Equal("c", config["web:ports:1:b"]);
+        Assert.Equal("3", config["web:web"]);
     }
 }

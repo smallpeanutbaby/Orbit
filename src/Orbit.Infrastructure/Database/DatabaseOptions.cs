@@ -5,7 +5,7 @@ using Npgsql;
 
 namespace Orbit.Infrastructure.Database;
 
-/// <summary>校验数据库参数，保存连接信息，按需创建连接并安排 SQLite 的写入顺序。构造时不会访问数据库。</summary>
+/// <summary>校验数据库参数，保存连接信息并按需创建连接。构造时不会访问数据库。</summary>
 public sealed class DatabaseOptions
 {
     /// <summary>解析提供程序名称及别名后得到的驱动类型。</summary>
@@ -17,9 +17,7 @@ public sealed class DatabaseOptions
     // 连接字符串可能含凭据，不对外公开，也不把它写入诊断信息。
     private readonly string _connection;
 
-    private const int SqliteWaitSeconds = 12;
-
-    // 外部数据库自行处理并发写入，不需要排队。
+    private const int LockSeconds = 12;
     private readonly WriteQueue? _writes;
 
     /// <summary>SQLite 由数据目录确定文件位置，外部数据库要求提供连接字符串。</summary>
@@ -43,13 +41,18 @@ public sealed class DatabaseOptions
             _connection = new SqliteConnectionStringBuilder
             {
                 DataSource = Path.Combine(directory, "orbit.db"),
-                Pooling = true, DefaultTimeout = SqliteWaitSeconds
+                Pooling = true, DefaultTimeout = LockSeconds
             }.ToString();
-            _writes = new(TimeSpan.FromSeconds(SqliteWaitSeconds));
+            _writes = new(TimeSpan.FromSeconds(LockSeconds));
         }
         else _connection = !string.IsNullOrWhiteSpace(connectionString) ? connectionString :
             throw new ArgumentException("请设置 Orbit__ConnectionString。");
     }
+
+    /// <summary>
+    /// 在打开写事务之前调用，并在事务释放之后释放返回值。SQLite 按顺序排队，外部数据库由行锁协调，直接返回空值。
+    /// </summary>
+    internal async Task<IDisposable?> EnterWrite(CancellationToken ct) => _writes is null ? null : await _writes.Enter(ct);
 
     /// <summary>返回未打开的连接。调用方负责打开和释放，不能在并发的事务间共享。</summary>
     internal DbConnection Create() => Engine switch
@@ -59,11 +62,4 @@ public sealed class DatabaseOptions
         Engine.SqlServer => new Microsoft.Data.SqlClient.SqlConnection(_connection),
         _ => new SqliteConnection(_connection)
     };
-
-    /// <summary>
-    /// 服务运行期间的写入在打开连接前调用。使用 SQLite 时等待本进程的其他写入结束，其他数据库立即返回空值。
-    /// 返回值要在连接之前声明，确保最后释放。
-    /// </summary>
-    internal async ValueTask<IDisposable?> EnterWriteAsync(CancellationToken ct) =>
-        _writes is null ? null : await _writes.EnterAsync(ct);
 }

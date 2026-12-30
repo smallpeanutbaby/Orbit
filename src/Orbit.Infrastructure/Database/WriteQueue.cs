@@ -3,28 +3,23 @@ using Microsoft.Data.Sqlite;
 namespace Orbit.Infrastructure.Database;
 
 /// <summary>
-/// 让本进程的 SQLite 写入依次执行。SQLite 同一时刻只允许一个写事务，驱动抢不到锁时会占用线程并每隔 150 毫秒重试，
-/// 等待时长取决于运气。先在此处异步排队，等待期间不占用线程，前一个写入结束后立即轮到下一个。
-/// 其他进程持有的锁仍由驱动等待。
+/// 让本进程的 SQLite 写入按到达顺序异步排队。驱动等待写锁时会占住线程，同时到达的写入会把线程耗尽，
+/// 持锁的写入收到共识应答后也没有线程继续提交。跨进程的竞争仍由数据库文件锁处理。
 /// </summary>
-internal sealed class WriteQueue(TimeSpan patience)
+internal sealed class WriteQueue(TimeSpan limit)
 {
-    // SQLITE_BUSY。排队超时与驱动等锁超时使用同一错误码，上层统一按存储暂不可用处理。
     private const int Busy = 5;
     private readonly SemaphoreSlim _turn = new(1, 1);
 
-    /// <summary>等待轮到自己。释放返回值后下一个写入才能开始，因此必须晚于事务和连接释放。</summary>
-    /// <exception cref="SqliteException">在限定时间内没有轮到。</exception>
-    internal async Task<IDisposable> EnterAsync(CancellationToken ct)
+    /// <summary>轮到后返回，释放返回值即让出。等待超时与数据库锁超时使用相同的异常。</summary>
+    public async Task<IDisposable> Enter(CancellationToken ct)
     {
-        if (!await _turn.WaitAsync(patience, ct)) throw new SqliteException("等待其他写入完成超时。", Busy);
+        if (!await _turn.WaitAsync(limit, ct)) throw new SqliteException("等待写入超时。", Busy);
         return new Turn(_turn);
     }
 
     private sealed class Turn(SemaphoreSlim turn) : IDisposable
     {
-        private SemaphoreSlim? _turn = turn;
-
-        public void Dispose() => Interlocked.Exchange(ref _turn, null)?.Release();
+        public void Dispose() => turn.Release();
     }
 }

@@ -29,7 +29,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
     /// <inheritdoc />
     public async Task Register(StreamLease lease, CancellationToken ct)
     {
-        using var turn = await options.EnterWriteAsync(ct);
+        using var turn = await options.EnterWrite(ct);
         await using var db = options.Create();
         await db.OpenAsync(ct);
         var now = await Clock(db, ct);
@@ -49,7 +49,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
     /// <inheritdoc />
     public async Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, CancellationToken ct)
     {
-        using var turn = await options.EnterWriteAsync(ct);
+        using var turn = await options.EnterWrite(ct);
         await using var db = options.Create();
         await db.OpenAsync(ct);
         var now = await Clock(db, ct);
@@ -72,7 +72,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
     /// <inheritdoc />
     public async Task Remove(StreamLease lease, CancellationToken ct)
     {
-        using var turn = await options.EnterWriteAsync(ct);
+        using var turn = await options.EnterWrite(ct);
         await using var db = options.Create();
         await db.OpenAsync(ct);
         await Write(db, $"DELETE FROM orbit_streams WHERE cluster_id=@ClusterId AND lease_id={_dialect.Key("@Id", 32)}",

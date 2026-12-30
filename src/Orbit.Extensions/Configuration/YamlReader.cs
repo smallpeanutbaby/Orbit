@@ -16,7 +16,7 @@ internal sealed class YamlReader
     internal static IDictionary<string, string?> Parse(string content)
     {
         var stream = new YamlStream();
-        stream.Load(new StringReader(content));
+        stream.Load(new YamlGuard(new Parser(new StringReader(content))));
         var reader = new YamlReader();
         if (stream.Documents.Count == 0) return reader._data;
         if (stream.Documents.Count > 1 || stream.Documents[0].RootNode is not YamlMappingNode root)

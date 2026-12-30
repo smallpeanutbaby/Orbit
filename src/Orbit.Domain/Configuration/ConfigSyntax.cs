@@ -37,19 +37,35 @@ internal static class ConfigSyntax
         }
         catch (JsonException ex) { throw new Fault(ErrorCode.ConfigContentInvalid, $"JSON 格式错误，行 {(ex.LineNumber ?? 0) + 1}。"); }
         catch (XmlException ex) { throw new Fault(ErrorCode.ConfigContentInvalid, $"XML 格式错误，行 {ex.LineNumber}。"); }
-        catch (YamlException ex) { throw new Fault(ErrorCode.ConfigContentInvalid, $"YAML 格式错误，行 {ex.Start.Line}。"); }
     }
 
-    // 迭代事件流，不展开别名。限制集合深度，避免消费者收到异常深的文档。
+    // 迭代事件流，不展开别名。限制集合深度，并要求别名引用前文的锚点，部分消费者加载这类文档时会崩溃。
     private static void ReadYaml(string content)
     {
-        var parser = new Parser(new StringReader(content));
+        var scanner = new Scanner(new StringReader(content));
+        var parser = new Parser(scanner);
+        var anchors = new HashSet<AnchorName>();
         var depth = 0;
-        while (parser.MoveNext())
+        try
         {
-            if (parser.Current is MappingStart or SequenceStart) depth++;
-            if (parser.Current is MappingEnd or SequenceEnd) depth--;
-            if (depth > 64) throw new Fault(ErrorCode.ConfigContentInvalid, "YAML 嵌套超过 64 层。");
+            while (parser.MoveNext())
+            {
+                if (parser.Current is MappingStart or SequenceStart) depth++;
+                if (parser.Current is MappingEnd or SequenceEnd) depth--;
+                if (depth > 64) throw new Fault(ErrorCode.ConfigContentInvalid, "YAML 嵌套超过 64 层。");
+                if (parser.Current is DocumentStart) anchors.Clear();
+                if (parser.Current is NodeEvent { Anchor.IsEmpty: false } node) anchors.Add(node.Anchor);
+                if (parser.Current is AnchorAlias alias && !anchors.Contains(alias.Value))
+                    throw new Fault(ErrorCode.ConfigContentInvalid, $"YAML 引用了未定义的锚点，行 {alias.Start.Line}。");
+            }
+        }
+        // 括号未闭合、标签无效等错误由解析库以通用异常抛出，不带位置，改用扫描器停下的位置。
+        catch (Exception ex) when (ex is YamlException or InvalidOperationException or ArgumentException)
+        {
+            // 正文意外结束时，解析库报告的行号可能比实际行数多一行。
+            var lines = content.ReplaceLineEndings("\n").Count(c => c == '\n') + 1;
+            var line = Math.Min(ex is YamlException yaml ? yaml.Start.Line : scanner.CurrentPosition.Line, lines);
+            throw new Fault(ErrorCode.ConfigContentInvalid, $"YAML 格式错误，行 {line}。");
         }
     }
 
