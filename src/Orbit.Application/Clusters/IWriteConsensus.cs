@@ -9,17 +9,13 @@ public interface IWriteConsensus
     string? Group { get; }
 
     /// <summary>
-    /// 在占用数据库写锁之前调用。上次确认失败时先核实能否取得多数派，不能则直接拒绝，避免持锁等待挡住其他写入。
-    /// 返回值须交给 Confirm，用来识别等锁期间的失败。
+    /// 在取得数据库锁之前调用。最近一次请求未获多数派应答时先重新探测，仍不可用则直接拒绝写入。
+    /// 通过不代表取得写入权，提交前仍须调用 <see cref="Confirm"/>。
     /// </summary>
-    Task<long> Prepare(string cluster, CancellationToken ct);
+    Task Ready(string cluster, CancellationToken ct);
 
-    /// <summary>
-    /// 校验持有者并推进写入序号。只有显式提升可交接给新数据库。在 prepared 之后开始的另一次确认已经失败时立即拒绝，
-    /// 使排队的写入一起返回，不再逐个持锁等待。
-    /// </summary>
-    Task<WriteFence> Confirm(string cluster, WriteFence current, string owner, CancellationToken ct,
-        long prepared = long.MaxValue);
+    /// <summary>校验持有者并推进写入序号。只有显式提升可交接给新数据库。</summary>
+    Task<WriteFence> Confirm(string cluster, WriteFence current, string owner, CancellationToken ct);
 
     /// <summary>管理员可观察当前共识组的状态和最后一次本地提交水位。</summary>
     Task<ConsensusStatus> Status(string cluster, string node, WriteFence? fence, CancellationToken ct);

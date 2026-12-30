@@ -37,7 +37,7 @@ internal static class ConsensusRepository
 
     // 任何入口都要检查目标库的绑定，包含跨集群管理、服务账号、实例心跳和节点维护。
     internal static async Task Confirm(SqlSessionContext context, IWriteConsensus consensus, CancellationToken ct,
-        string? successor = null, long prepared = long.MaxValue)
+        string? successor = null)
     {
         // 未配置共识的普通入口也需核对目标集群。没有绑定时避免 SQL Server 在空表上持有全范围更新锁。
         if (consensus.Group is null)
@@ -49,7 +49,7 @@ internal static class ConsensusRepository
         }
         var current = await Read(context);
         if (current is null) return;
-        var next = await consensus.Confirm(context.Cluster, current, successor ?? current.OwnerId, ct, prepared);
+        var next = await consensus.Confirm(context.Cluster, current, successor ?? current.OwnerId, ct);
         var changed = await context.Execute("""
             UPDATE orbit_fences SET owner_id=@OwnerId, confirmed=@Confirmed
             WHERE cluster_id=@cluster AND confirmed=@previous AND owner_id=@holder

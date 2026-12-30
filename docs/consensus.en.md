@@ -48,6 +48,8 @@ sequenceDiagram
 
 Every application write transaction, instance heartbeat, node renewal, and account change requires confirmation. Short-lived connection directory leases and maintenance tasks such as table creation run independently. Reads still use the relational database. Consensus adds network overhead and serializes commit confirmations within a cluster. Run load tests at the intended traffic level. A single gateway request has an 850 millisecond budget. One round takes at most 3 seconds. Elections can briefly cause 503 responses.
 
+After a confirmation gets no majority response, later writes probe the voting group before taking a database lock. If it is still unavailable, they return 503 with `write_not_confirmed` and never hold the lock while waiting. Writes resume automatically once a probe succeeds. Each commit still needs the confirmation shown above.
+
 The etcd key holds only a random primary database identifier. Configuration, accounts, and content stay out of the voting group. Every successful confirmation produces a new etcd revision even when the writer identifier stays the same. A failed SQL commit can leave an unused confirmation number. After a timeout, reread the target and revision before deciding whether to retry a write with an uncertain outcome.
 
 ## Handling failures
@@ -55,7 +57,7 @@ The etcd key holds only a random primary database identifier. Configuration, acc
 | Failure | Expected behavior and response |
 | --- | --- |
 | One voting member goes offline | The other two members of a three-member group can still form a majority. If the leader goes offline, wait for automatic re-election and check the term and actual writes |
-| Loss of quorum | Writes requiring confirmation roll back and return `write_not_confirmed` within seconds. Later writes check for a majority before they take the database write lock, so they do not block each other. Restore a majority before retrying. The health check also returns 503 when failed node renewals exceed the timeout |
+| Loss of quorum | Writes requiring confirmation roll back. Restore a majority before retrying. The health check also returns 503 when failed node renewals exceed the timeout |
 | Primary database failure | Isolate the old primary, wait for in-flight writes to finish, verify the snapshot timestamp, and manually promote the standby using the [switchover steps](recovery.en.md). The standby performs a compare-and-swap against the previous holder using its own candidate ID. After handoff, the old primary's next confirmation fails |
 | Handoff confirmed but target commit fails | Keep both sides isolated and repeat promotion on the same standby with the same settings. The candidate ID remains in the target database. Do not recreate it |
 | Old endpoint still serves reads | Remove it from the load balancer immediately to prevent stale reads. Operators must still stop writes, drain transactions, and isolate the old primary because previously confirmed transactions may still be waiting for local commit |

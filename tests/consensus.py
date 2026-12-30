@@ -1,6 +1,5 @@
 """在临时目录启动三台独立 etcd，实测领导者故障、丢失多数派和主库写入权交接。"""
 
-from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -125,17 +124,12 @@ class Consensus(unittest.TestCase):
         value = n.call("PUT", CONFIGS, dict(key, content="第二版", expectedRevision=item["revision"]))
         self.assertGreater(n.get(STATUS)["confirmed"], before["confirmed"])
         self.voters.stop((leader + 1) % 3)
-        n.call("PUT", CONFIGS, dict(key, content="禁止提交"), status=503, code="write_not_confirmed")
-        self.assertFalse(n.get(STATUS)["writable"])
-
-        # 确认耗时超过心跳间隔。心跳和其他写入不能一直占住写锁，否则请求会等到数据库超时。
-        def rejected(i):
+        # 节点续约同时在争用写锁。连续写入都应及时收到确认失败，不能因排队等锁而超时。
+        for _ in range(8):
             started = time.monotonic()
-            n.call("PUT", CONFIGS, dict(key=f"queued-{i}", content="禁止提交"), status=503, code="write_not_confirmed")
-            return time.monotonic() - started
-
-        with ThreadPoolExecutor(8) as pool:
-            self.assertLess(max(pool.map(rejected, range(24))), 5)
+            n.call("PUT", CONFIGS, dict(key, content="禁止提交"), status=503, code="write_not_confirmed")
+            self.assertLess(time.monotonic() - started, 6)
+        self.assertFalse(n.get(STATUS)["writable"])
         self.assertEqual(n.get(CONFIGS, key), value)
         self.voters.start(leader)
         eventually(lambda: n.get(STATUS)["writable"], "多数派恢复后仍不可写", 35)

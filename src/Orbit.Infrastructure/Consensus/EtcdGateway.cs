@@ -46,6 +46,10 @@ internal sealed class EtcdGateway : IDisposable
     }
 
     private int _preferred;
+    private volatile bool _stalled;
+
+    /// <summary>最近一次请求没有得到多数派应答。任意一次请求成功后恢复。</summary>
+    internal bool Stalled => _stalled;
 
     internal async Task<JsonElement> Request(string path, object payload, string? group, CancellationToken ct)
     {
@@ -61,10 +65,12 @@ internal sealed class EtcdGateway : IDisposable
                 if (result is not { } reply || !reply.TryGetProperty("header", out var header)) continue;
                 if (group is not null && header.GetProperty("cluster_id").GetString() != group) throw Unavailable();
                 Volatile.Write(ref _preferred, index);
+                _stalled = false;
                 return reply;
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        _stalled = true;
         throw Unavailable();
     }
 
