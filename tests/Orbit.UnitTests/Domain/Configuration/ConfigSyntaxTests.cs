@@ -24,6 +24,20 @@ public sealed class ConfigSyntaxTests
         Assert.DoesNotContain("password", error.Message);
     }
 
+    /// <summary>解析库对部分错误只抛通用异常，或报告超出正文的行号。每种情况都须返回正文内的行号。</summary>
+    [Theory]
+    [InlineData("a: 1\nb: [1, 2\nc: 3\n", 3)]
+    [InlineData("a: 1\r\nb: {x: 1\r\nc: 3\r\n", 3)]
+    [InlineData("a: 1\nb: [1, 2", 2)]
+    [InlineData("a: 1\nb: !!] x\nc: 3\n", 2)]
+    [InlineData("a: 1\nb: c: d\ne: 3\n", 2)]
+    public void YamlFailuresPointToALineInTheDocument(string content, int line)
+    {
+        var error = Assert.Throws<Fault>(() => new Change(Key, "yaml", content, 0).ShouldApply(null));
+        Assert.Equal(ErrorCode.ConfigContentInvalid, error.Code);
+        Assert.Equal($"YAML 格式错误，行 {line}。", error.Message);
+    }
+
     /// <summary>通过校验后写入原始字符串，避免解析器重排键、换行或转义。</summary>
     [Theory]
     [InlineData("json", "{ \"lang\": \"中文\" }\r\n")]
