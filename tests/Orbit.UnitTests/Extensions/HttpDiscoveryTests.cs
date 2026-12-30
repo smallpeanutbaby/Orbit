@@ -118,6 +118,7 @@ public sealed class HttpDiscoveryTests
     {
         _server.Publish(("10.0.0.1", 1), ("10.0.0.2", 1));
         var attempts = new ConcurrentQueue<string>();
+        using var stop = new CancellationTokenSource();
         using var host = Start(new SocketsHttpHandler
         {
             UseProxy = false,
@@ -125,6 +126,8 @@ public sealed class HttpDiscoveryTests
             ConnectCallback = async (context, ct) =>
             {
                 attempts.Enqueue(context.DnsEndPoint.Host);
+                // 第三次连接属于调用方取消的请求。连接开始后才取消，结果不受机器快慢影响。
+                if (attempts.Count == 3) stop.Cancel();
                 await Task.Delay(Timeout.Infinite, ct);
                 throw new InvalidOperationException();
             }
@@ -133,7 +136,6 @@ public sealed class HttpDiscoveryTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetAsync("/"));
         Assert.Equal(new[] { "10.0.0.1", "10.0.0.2" }, attempts.Order());
 
-        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetAsync("/", stop.Token));
         Assert.Equal(3, attempts.Count);
     }
