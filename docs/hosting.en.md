@@ -98,7 +98,7 @@ builder.AddOrbit(options => options.Snapshots = new SnapshotOptions(
 ## Instance registration
 
 - Registration starts after every hosted service has started, when Kestrel is already listening. On a normal shutdown, the instance is deregistered before the port closes. After a crash, the server removes it when the lease expires.
-- Registration runs in the background. If Orbit is unavailable, the application still starts and retries every 5 seconds. An immediate restart after a crash may receive a 409 first. It registers once the old lease expires.
+- Registration runs in the background. If Orbit is unavailable, the application still starts and retries every 5 seconds after a failure. After a crash, a restart at the same address waits for the old lease to expire before registering, about 30 seconds at most by default. It never replaces a process that is still renewing its lease.
 - If you omit `ip`, the instance uses the outbound address of its connection to Orbit. This suits container networks and Kubernetes pods. Behind NAT or port mapping, specify an `ip` and `port` that other services can reach.
 - You can call `AddRegistration` more than once per process, for example to publish separate HTTP and gRPC ports.
 

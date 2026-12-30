@@ -12,6 +12,8 @@ internal sealed class RegistrationWorker(OrbitClient client, IReadOnlyList<Uri> 
     InstanceSettings? settings, ILogger<RegistrationWorker> logger) : IHostedLifecycleService
 {
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
+    // 覆盖服务端默认的 30 秒租期。租期更长时由外层循环继续等待。
+    private static readonly TimeSpan TakeoverTimeout = TimeSpan.FromMinutes(1);
     private readonly CancellationTokenSource _stop = new();
     private Task _run = Task.CompletedTask;
 
@@ -45,14 +47,16 @@ internal sealed class RegistrationWorker(OrbitClient client, IReadOnlyList<Uri> 
                 {
                     Ip = await LocalAddressAsync(endpoints[attempt % endpoints.Count], ct).ConfigureAwait(false)
                 };
-                await using var lease = await client.Services.MaintainAsync(target, settings, ct).ConfigureAwait(false);
+                // 上次异常退出留下的租约到期后再注册，不会覆盖仍在续约的进程。
+                await using var lease = await client.Services.MaintainAsync(target, settings, TakeoverTimeout, ct)
+                    .ConfigureAwait(false);
                 logger.LogInformation("已注册服务 {Service}，地址 {Ip}:{Port}", target.Service, target.Ip, target.Port);
                 await lease.Completion.ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
-                // 上次异常退出留下的租约会返回 409，到期后下一轮即可注册。响应详情不写入日志。
+                // 权限错误或地址仍被占用时稍后重试。响应详情不写入日志。
                 logger.LogWarning("服务 {Service} 的注册中断，错误类型 {Error}，状态码 {Status}",
                     key.Service, ex.GetType().Name, (int?)(ex as HttpRequestException)?.StatusCode);
             }

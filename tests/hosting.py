@@ -27,15 +27,14 @@ class HostedApplication(unittest.TestCase):
         self.addCleanup(data.cleanup)
         self.server = Node(data.name, "hosting-" + RUN, "registry")
         self.addCleanup(self.server.stop)
-        self.start_server()
         self.scope = dict(namespaceId="shop-" + RUN)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.port = sock.getsockname()[1]
 
-    def start_server(self, url=None):
-        # 租期远长于用例，实例提前消失只能来自主动注销。
-        self.server.start(url, Orbit__UnhealthyAfterMs="60000", Orbit__ExpireAfterMs="120000",
+    def start_server(self, url=None, expire="120000"):
+        # 默认租期远长于用例，实例提前消失只能来自主动注销。
+        self.server.start(url, Orbit__UnhealthyAfterMs=str(int(expire) // 2), Orbit__ExpireAfterMs=expire,
                           Orbit__NodeTimeoutMs="30000")
 
     def start(self):
@@ -71,6 +70,7 @@ class HostedApplication(unittest.TestCase):
         eventually(lambda: self.settings() == values, f"应用没有读到 {values}", timeout=15)
 
     def test_updates_config_and_follows_host_lifetime(self):
+        self.start_server()
         self.publish('{"PageSize": 20}')
         app = self.start()
         self.expect(pageSize=20, notice=None)
@@ -92,7 +92,24 @@ class HostedApplication(unittest.TestCase):
         self.assertEqual(self.instances(), [], "正常退出后实例仍在列表中")
         eventually(lambda: watchers() == 0, "退出后仍有配置订阅")
 
+    def test_registers_again_after_crash(self):
+        """强制结束后在原地址立即重启。旧租约到期后须换成新的注册，期间应用正常提供服务。"""
+        self.start_server(expire="6000")
+        crashed = self.start()
+        eventually(lambda: len(self.instances()) == 1, "应用启动后没有注册", timeout=15)
+
+        def owner():
+            return [row["metadata"]["orbit.registration"] for row in self.instances()]
+
+        previous = owner()
+        self.kill(crashed)
+        self.assertEqual(owner(), previous, "异常退出后旧租约应保留到过期")
+        self.start()
+        self.expect(pageSize=10, notice=None)
+        eventually(lambda: owner() and owner() != previous, "旧租约到期后没有重新注册", timeout=20)
+
     def test_starts_before_registry_and_recovers(self):
+        self.start_server()
         base = self.server.base
         self.server.stop()
         app = self.start()

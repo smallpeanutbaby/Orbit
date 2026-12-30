@@ -78,7 +78,7 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            // 收到通知时 SDK 已作废本地快照。修订号没有变化也要读取，才能为下次启动留下快照。
+            // 收到通知时 SDK 可能已作废本地快照。修订号没有变化也要读取，才能为下次启动留下最新快照。
             var current = (await source.Client.Configs.ReadAsync(source.Key, ct).ConfigureAwait(false)).Value;
             if (current.Revision == _revision) return false;
             try { Apply(current); }
