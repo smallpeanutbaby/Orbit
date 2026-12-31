@@ -1,10 +1,18 @@
 using Orbit.Application.Clusters;
+using Orbit.Application.Outage;
 
 namespace Orbit.Hosting;
 
 /// <summary>负载均衡器使用短时就绪检查。失败仅返回状态，避免暴露集群和数据库详情。</summary>
 internal static class Readiness
 {
+    /// <summary>进程存活检查。数据库中断时重启节点会丢失内存副本，因此不能用就绪检查决定是否重启。</summary>
+    internal static IResult Live() => Results.Json(new { status = "UP", application = "Orbit" });
+
+    /// <summary>能否读取配置。数据库中断但内存副本仍然有效时，节点还可以接收读取配置的请求。</summary>
+    internal static async Task<IResult> CheckReads(NodeWorker worker, ClusterManager manager, OutageMirror mirror, CancellationToken ct) =>
+        mirror.IsAvailable ? Live() : await Check(worker, manager, ct);
+
     internal static async Task<IResult> Check(NodeWorker worker, ClusterManager manager, CancellationToken ct)
     {
         if (!worker.Ready) return Results.StatusCode(503);
@@ -13,7 +21,7 @@ internal static class Readiness
         try
         {
             return await manager.OwnsLease(deadline.Token).WaitAsync(deadline.Token) && worker.Ready
-                ? Results.Json(new { status = "UP", application = "Orbit" }) : Results.StatusCode(503);
+                ? Live() : Results.StatusCode(503);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return Results.StatusCode(503); }
     }

@@ -22,20 +22,35 @@ function releaseFields(canary, remove = false) {
   if (canary) options.push([tr('灰度审批'),'canary']);
   const method = optionField(tr('发布方式'),'method',options,options[0][1]);
   if (!canary) return method;
-  const percent = field(tr('灰度比例（%）'),'percentage','10',{attrs:{type:'number',min:1,max:99}});
+  const percent = field(tr('灰度比例（%）'),'percentage','10',{attrs:{type:'number',min:0,max:99}});
+  const ips = field(tr('指定 IP 或网段'),'targetIps','',{attrs:{required:false,placeholder:'10.0.1.8, 10.0.3.0/24'}});
+  const labels = field(tr('指定标签'),'targetLabels','',{attrs:{required:false,placeholder:'region=hz|sh, env=test'}});
+  const scope = el('div','canary-scope',pair(ips,labels),
+    hint(tr('指定的客户端直接生效，比例再从其余客户端中选取。应用须设置 clientId 或标签才参与灰度。')));
   const select = method.querySelector('select');
   select.onchange = () => {
-    percent.hidden = percent.querySelector('input').disabled = select.value !== 'canary';
+    const off = select.value !== 'canary';
+    percent.hidden = scope.hidden = off;
+    for (const input of [percent,ips,labels].map(item => item.querySelector('input'))) input.disabled = off;
   };
   select.onchange();
-  return pair(method,percent);
+  return el('div','release-fields',pair(method,percent),scope);
+}
+
+// 列表只显示数量，详情列出全部指定的地址和标签。
+function canarySummary({percentage,targets}) {
+  const parts = [];
+  if (targets?.ips.length) parts.push(tr('{0} 个地址',targets.ips.length));
+  if (targets && Object.keys(targets.labels).length) parts.push(tr('{0} 个标签',Object.keys(targets.labels).length));
+  if (percentage) parts.push(percentage + '%');
+  return tr('灰度 ') + parts.join(' + ');
 }
 
 const statusNames = localized(() => ({pending:tr('待审批'),canary:tr('灰度中'),published:tr('已发布'),rejected:tr('已驳回'),cancelled:tr('已撤销')}));
 const actionTitles = localized(() => ({approve:tr('批准申请'),reject:tr('驳回申请'),cancel:tr('撤销申请'),promote:tr('全量发布')}));
 
 function releaseRow(item) {
-  const summary = item.delete ? tr('删除') : item.percentage === 100 ? tr('全量') : tr('灰度 ') + item.percentage + '%';
+  const summary = item.delete ? tr('删除') : item.percentage === 100 ? tr('全量') : canarySummary(item);
   return el('article','resource-row',
     el('div','resource-title',el('strong','',item.key),hint('#' + item.id + ' · ' + item.group + ' · ' + summary)),
     el('div','resource-info',el('span','status ' + item.status,statusNames()[item.status] || item.status),
@@ -57,8 +72,9 @@ async function reviewDialog(item) {
       hint([detail.namespaceId,detail.group,tr('基线 v') + detail.expectedRevision,tr('提交人 ') + detail.author,
         tr('审批人 ') + (detail.reviewer || tr('待定'))].join(' / '))];
     if (detail.delete) nodes.push(el('strong','danger',tr('此申请将删除当前配置。')));
-    else nodes.push(field(tr('候选内容 · ') + detail.format + ' · ' + detail.percentage + '%','content',
+    else nodes.push(field(tr('候选内容 · ') + detail.format + ' · ' + (detail.percentage === 100 ? tr('全量') : canarySummary(detail)),'content',
       detail.content,{tag:'textarea',css:'content',attrs:{readOnly:true}}));
+    if (detail.targets) nodes.push(hint(tr('指定客户端 · ') + describeTargets(detail.targets)));
     if (current) nodes.push(hint(tr('当前正式版 v{0} 与候选版的差异',current.revision)),
       lineDiff(current.content, detail.content || ''));
     const choices = writable('config',detail) ? releaseActions(data,detail)

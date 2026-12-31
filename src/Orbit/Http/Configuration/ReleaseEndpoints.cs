@@ -49,7 +49,7 @@ internal static class ReleaseEndpoints
         var command = await request.Body<ReleaseRequest>();
         var change = command.ToChange();
         request.Demand(change.Key, write: true);
-        return Detail(await service.Submit(request.Scope(), change, command.Percentage, ct));
+        return Detail(await service.Submit(request.Scope(), change, command.Percentage, command.Targets?.ToTargets(), ct));
     }
 
     private static async Task<IResult> Decide(long id, string action, HttpRequest request, ReleaseService service,
@@ -68,7 +68,8 @@ internal static class ReleaseEndpoints
         return Results.Ok(new
         {
             row.Id, row.NamespaceId, row.Group, row.Key, row.Format, row.Delete, release.Change.Content,
-            row.ExpectedRevision, row.Percentage, row.Status, row.Author, row.Reviewer, row.CreatedAt, row.UpdatedAt
+            row.ExpectedRevision, row.Percentage, row.Status, row.Author, row.Reviewer, row.CreatedAt, row.UpdatedAt,
+            row.Targets
         });
     }
 }

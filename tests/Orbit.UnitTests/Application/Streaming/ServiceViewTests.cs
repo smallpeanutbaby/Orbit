@@ -57,4 +57,27 @@ public sealed class ServiceViewTests
         Assert.Equal("west", Assert.Single(moved.Updated).Host.ClusterName);
         Assert.Equal("east", Assert.Single(moved.Removed).ClusterName);
     }
+
+    /// <summary>保护生效时失联的实例继续留在列表中，状态变化会推送给订阅者。占比按订阅的可用区计算。</summary>
+    [Fact]
+    public void KeepsUnhealthyInstancesWhileProtected()
+    {
+        var settings = ServiceSettings.Create(new("dev", "shop", "orders"), 0.5, null);
+        var healthy = new StreamSnapshot([Host(1), Host(2), Host(3), Host(4, "west")], Settings: settings);
+        var failing = new StreamSnapshot([Host(1), Host(2) with { Healthy = false }, Host(3) with { Healthy = false }, Host(4, "west")],
+            Settings: settings);
+        InstanceFilter east = new(["east"], true);
+
+        Assert.False(healthy.View(east).Protected);
+        Assert.True(failing.View(east).Protected);
+        Assert.Equal(3, failing.View(east).Items.Count);
+        Assert.False(failing.View(Available).Protected);
+        Assert.Equal(2, failing.View(Available).Items.Count);
+
+        var changes = failing.View(east).ChangesSince(healthy.View(east));
+        Assert.True(changes.Protected);
+        Assert.Empty(changes.Removed);
+        Assert.Equal(["10.0.0.2", "10.0.0.3"], changes.Updated.Select(item => item.Host.Ip));
+        Assert.Equal(3, changes.Total);
+    }
 }

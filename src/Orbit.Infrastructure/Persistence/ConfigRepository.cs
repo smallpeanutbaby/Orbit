@@ -86,6 +86,19 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         (await context.One<VersionRow>(Versions + $" AND record_key={context.Dialect.Key("@id")} AND live=1" + context.RowLock,
             new { cluster = context.Cluster, id = RecordKey.Config(context.Cluster, key) })) is { } row ? Read(row) : null;
 
+    /// <summary>批量读取生效的版本。只用于只读事务，不加行锁。</summary>
+    public async Task<List<ConfigVersion>> Current(ConfigKey[] keys)
+    {
+        var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
+        return (await context.Query<VersionRow>(Versions + " AND live=1 AND record_key" + context.Dialect.AnyKey("@ids"),
+            new { cluster = context.Cluster, ids })).Select(Read).ToList();
+    }
+
+    /// <summary>列出仍有生效版本的命名空间。</summary>
+    public Task<List<string>> Namespaces() =>
+        context.Query<string>("SELECT DISTINCT ns FROM orbit_versions WHERE cluster_id=@cluster AND live=1",
+            new { cluster = context.Cluster });
+
     /// <summary>返回保留下来的正文版本，包括当前版本和删除前的内容，跳过删除标记。</summary>
     public async Task<List<ConfigVersion>> History(ConfigKey key) =>
         (await context.Query<VersionRow>(Versions +

@@ -31,11 +31,12 @@ public sealed class ReleaseServiceTests
     [InlineData("promote", "new", 8)]
     public async Task ReadAndWatchFollowTheSameCandidate(string action, string final, long revision)
     {
-        var release = await _service.Submit(Author, Edit, 50, default);
+        var release = await _service.Submit(Author, Edit, 50, null, default);
         Assert.Equal("prod", _db.Guard);
         await _service.Decide(Reviewer, "prod", release.Id, "approve", default);
         var canary = Assert.Single(await _db.Releases.Canaries([Key]));
-        var client = Enumerable.Range(0, 100).Select(i => $"device-{i}").First(id => canary.Matches(id, 7));
+        var client = Enumerable.Range(0, 100).Select(i => new ConfigReader($"device-{i}", null, ClientLabels.None))
+            .First(reader => canary.Matches(reader, 7));
 
         var current = await _center.Get(Author, Key, default, client);
         Assert.Equal(("new", canary.Revision), (current.Content, current.Revision));
@@ -57,7 +58,7 @@ public sealed class ReleaseServiceTests
     [Fact]
     public async Task ConcurrentChangeInvalidatesPendingRelease()
     {
-        var release = await _service.Submit(Author, Edit, 100, default);
+        var release = await _service.Submit(Author, Edit, 100, null, default);
         await _center.Publish(Author, Edit with { Content = "other" }, default);
         await Assert.ThrowsAsync<Fault>(() => _service.Decide(Reviewer, "prod", release.Id, "approve", default));
         Assert.Equal("pending", (await _service.Get(Author, "prod", release.Id, default)).Status);
@@ -75,7 +76,7 @@ public sealed class ReleaseServiceTests
         await Assert.ThrowsAsync<Fault>(() => locked.Import(Author, "prod", [Edit], default));
         await Assert.ThrowsAsync<Fault>(() => locked.Restore(Author, Key, 7, 7, default));
         Assert.Empty(_db.Changes);
-        var release = await _service.Submit(Author, Edit, 100, default);
+        var release = await _service.Submit(Author, Edit, 100, null, default);
         await _service.Decide(Reviewer, "prod", release.Id, "approve", default);
         Assert.Single(_db.Changes);
         Assert.Equal("new", _db.Versions[Key].Content);

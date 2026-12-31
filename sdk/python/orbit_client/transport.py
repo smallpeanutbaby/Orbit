@@ -1,0 +1,125 @@
+"""HTTP 请求、节点切换和事件流。"""
+
+import http.client
+import json
+import socket
+from typing import Iterator, List, Optional, Tuple
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from .models import OrbitError
+
+API = "/api/v1"
+HEARTBEAT = API + "/instances/heartbeat"
+# 服务端每隔几秒发送一次 ping，超过这个时间没有任何数据说明连接已经失效。
+STREAM_TIMEOUT = 18
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    """不跟随重定向，避免把令牌带到其他地址。"""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Transport:
+    """按顺序尝试各节点，并记住最近成功的一个。"""
+
+    def __init__(self, nodes: List[str], token: Optional[str], timeout: float):
+        self.nodes = list(dict.fromkeys(node.rstrip("/") for node in nodes))
+        for node in self.nodes:
+            parts = urlsplit(node)
+            if parts.scheme not in ("http", "https") or not parts.hostname or parts.path or parts.query or parts.username:
+                raise ValueError(f"节点地址须为 HTTP(S) 根地址：{node}")
+        if not self.nodes:
+            raise ValueError("至少需要一个节点地址。")
+        self._headers = {"Authorization": "Bearer " + token} if token else {}
+        self._timeout = timeout
+        self._preferred = 0
+        self._opener = build_opener(_NoRedirect)
+
+    def prefer_next(self) -> None:
+        self._preferred = (self._preferred + 1) % len(self.nodes)
+
+    def request(self, method: str, path: str, query: Optional[dict] = None, body: Optional[dict] = None) -> Tuple[dict, Optional[int]]:
+        """返回响应正文和服务端副本的时间。"""
+        def read(response):
+            with response:
+                data = response.read()
+                captured = response.headers.get("X-Orbit-Captured-At")
+                return json.loads(data) if data else {}, int(captured) if captured and captured.isdigit() else None
+
+        return self._open(method, path, query, body, self._timeout, read)
+
+    def events(self, path: str, query: dict) -> Iterator[Tuple[str, dict]]:
+        """逐个返回事件，包括 ping。连接断开时抛出可以重试的错误。"""
+        with self._open("GET", path, query, None, STREAM_TIMEOUT, lambda opened: opened) as response:
+            name, data = "", []
+            while True:
+                try:
+                    line = response.readline()
+                except (OSError, http.client.HTTPException) as error:
+                    raise OrbitError(0, None, f"订阅连接已断开：{error}") from error
+                if not line:
+                    raise OrbitError(0, None, "订阅连接已断开。")
+                text = line.decode("utf-8").rstrip("\r\n")
+                if text.startswith("event:"):
+                    name = text[6:].strip()
+                elif text.startswith("data:"):
+                    data.append(text[5:].lstrip(" "))
+                elif not text and data:
+                    if name == "denied":
+                        raise OrbitError(403, "permission_denied", "订阅授权已失效。")
+                    yield name, _decode("\n".join(data))
+                    name, data = "", []
+
+    def _open(self, method, path, query, body, timeout, read):
+        suffix = "?" + urlencode({k: v for k, v in query.items() if v is not None}) if query else ""
+        payload = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers = dict(self._headers, **({"Content-Type": "application/json"} if payload is not None else {}))
+        # 只重发读取和续约。其他写入可能已经生效，由调用方核对后再决定。
+        repeat = method == "GET" or path == HEARTBEAT
+        start = self._preferred
+        failure = None
+        for attempt in range(len(self.nodes)):
+            index = (start + attempt) % len(self.nodes)
+            try:
+                request = Request(self.nodes[index] + path + suffix, data=payload, headers=headers, method=method)
+                result = read(self._opener.open(request, timeout=timeout))
+                self._preferred = index
+                return result
+            except HTTPError as error:
+                failure = _problem(error)
+                if not repeat or error.code not in (502, 503, 504):
+                    raise failure from None
+            except (OSError, http.client.HTTPException, ValueError) as error:
+                # 代理可能用 200 返回登录页，内容不是 JSON 时同样换一个节点。
+                failure = OrbitError(0, None, f"节点 {self.nodes[index]} 没有返回有效响应：{getattr(error, 'reason', error)}")
+                if not repeat and not _never_sent(error):
+                    raise failure from error
+        raise failure
+
+
+def _decode(text: str) -> dict:
+    try:
+        return json.loads(text)
+    except ValueError as error:
+        raise OrbitError(0, None, "订阅收到了无法识别的内容。") from error
+
+
+def _never_sent(error: Exception) -> bool:
+    """连接都没有建立时，写入一定没有生效，可以换一个节点。"""
+    reason = error.reason if isinstance(error, URLError) else error
+    return isinstance(reason, (ConnectionRefusedError, socket.gaierror))
+
+
+def _problem(error: HTTPError) -> OrbitError:
+    code = detail = None
+    try:
+        with error:
+            body = json.loads(error.read(65536))
+        code, detail = body.get("code"), body.get("detail")
+    except (ValueError, AttributeError, OSError, http.client.HTTPException):
+        pass
+    return OrbitError(error.code, code, detail or "请求未完成。")

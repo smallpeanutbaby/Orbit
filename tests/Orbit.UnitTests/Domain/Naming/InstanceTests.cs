@@ -42,18 +42,18 @@ public sealed class InstanceTests
     public void BeatIntervalIsOneThirdOfTimeoutCappedAtFiveSeconds(int timeout, int expected) =>
         Assert.Equal(expected, new LeasePolicy(timeout, 60_000).BeatIntervalMs);
 
-    /// <summary>验证健康、启用、权重三个条件独立生效，零权重合法但不接收流量。</summary>
+    /// <summary>启用和权重两个条件独立生效，健康状态不影响。零权重合法但不接收流量。</summary>
     [Theory]
     [InlineData(false, true, 1, false)]
-    [InlineData(true, false, 1, false)]
+    [InlineData(true, false, 1, true)]
     [InlineData(true, true, 0, false)]
     [InlineData(true, true, 0.25, true)]
     [InlineData(true, true, 10_000, true)]
-    public void AvailabilityRequiresHealthEnabledAndPositiveWeight(
+    public void ServingRequiresEnabledAndPositiveWeight(
         bool enabled, bool healthy, double weight, bool expected)
     {
         var patch = Defaults with { Enabled = enabled, Healthy = healthy, Weight = weight };
-        Assert.Equal(expected, Instance.Apply(Key, null, patch, RegisteredAt).IsAvailable());
+        Assert.Equal(expected, Instance.Apply(Key, null, patch, RegisteredAt).IsServing);
     }
 
     /// <summary>覆盖数值上下界之外的权重及无法用普通范围比较完整排除的非有限值。</summary>
@@ -79,7 +79,7 @@ public sealed class InstanceTests
         Assert.Equal(Key, host.Identity());
         Assert.Equal(RegisteredAt, host.LastBeat);
         Assert.True(host.Ephemeral);
-        Assert.True(host.IsAvailable());
+        Assert.True(host.IsServing && host.Healthy);
         Assert.Equal(1d, host.Weight);
         Assert.Empty(host.Metadata);
     }

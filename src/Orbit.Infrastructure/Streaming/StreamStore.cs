@@ -87,8 +87,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         var cutoff = await Clock(db, ct) - LifetimeMs;
         await using var tx = db is SqliteConnection sqlite
             ? sqlite.BeginTransaction(deferred: true)
-            : await db.BeginTransactionAsync(_dialect.Engine == Engine.SqlServer
-                ? IsolationLevel.Serializable : IsolationLevel.RepeatableRead, ct);
+            : await db.BeginTransactionAsync(options.ReadIsolation, ct);
         var where = " FROM orbit_streams WHERE cluster_id=@cluster AND ns=@NamespaceId AND last_seen>@cutoff";
         if (filter.Kind is not null) where += " AND kind=@Kind";
         if (filter.Group is not null) where += " AND grp=@Group";

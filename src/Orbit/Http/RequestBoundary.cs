@@ -69,7 +69,7 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
                 }, f.Code.Name, f.Message),
                 BadHttpRequestException ex => (ex.StatusCode, ApiErrorCode.ForStatus(ex.StatusCode), "请求格式或大小不符合要求。"),
                 JsonException => (400, ErrorCode.InvalidRequest.Name, "JSON 格式不正确。"),
-                DbException => (503, ApiErrorCode.StorageUnavailable.Name, "数据存储暂不可用，请稍后重试。"),
+                DbException or EndOfStreamException or StorageUnavailableException => (503, ApiErrorCode.StorageUnavailable.Name, "数据存储暂不可用，请稍后重试。"),
                 _ => (500, ApiErrorCode.InternalError.Name, "内部错误，请检查服务端日志。")
             };
             if (status >= 500)

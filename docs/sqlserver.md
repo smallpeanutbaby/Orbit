@@ -10,7 +10,13 @@ Orbit 通过 Dapper 和 `Microsoft.Data.SqlClient` 连接 SQL Server。选择 `O
 
 1. 预建独立数据库，例如 `orbit`。节点启动时会创建业务表、索引并登记版本，连接账号需要相应权限和业务表读写权限。所有节点应使用相同默认架构，通常为 `dbo`。
 2. 使用支持 [DATEDIFF_BIG](https://learn.microsoft.com/sql/t-sql/functions/datediff-big-transact-sql) 的 SQL Server 2016 或更新引擎。上线前请在计划使用的版本、兼容级别、身份和网络环境中执行下面的验收。
-3. 确认节点可以连接目标数据库并验证证书。使用 Windows 集成身份时，连接串格式可参考下例。替换主机名、端口和数据库名。若使用 SQL 登录，请由部署平台注入含凭据的完整连接串，避免提交到代码库。
+3. 在目标数据库中开启快照隔离。Orbit 用它读取数据，读取和写入不会互相等待。没有开启时 Orbit 仍能运行，但并发写入较多时会出现死锁和明显的延迟，启动日志中也会提示。已经在运行的节点需要重启后才会使用。Azure SQL 默认已开启。
+
+   ```sql
+   ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON;
+   ```
+
+4. 确认节点可以连接目标数据库并验证证书。使用 Windows 集成身份时，连接串格式可参考下例。替换主机名、端口和数据库名。若使用 SQL 登录，请由部署平台注入含凭据的完整连接串，避免提交到代码库。
 
 ```text
 Server=tcp:db.example.internal,1433;Database=orbit;Integrated Security=true;Encrypt=true;TrustServerCertificate=false
@@ -57,6 +63,8 @@ Invoke-RestMethod "$base/api/v1/overview?compact=true" -Headers $headers |
 | 启动并发 | [迁移器](../src/Orbit.Infrastructure/Schema/Migrator.cs)在事务内通过 `sp_getapplock` 串行化表和索引创建。发生迁移锁超时时检查其他启动进程和数据库锁等待 |
 | 标识与编码 | [SQL 方言](../src/Orbit.Infrastructure/Database/SqlDialect.cs)使用 Unicode 文本列及 `Latin1_General_100_BIN2` 排序规则。分组、服务和配置键区分大小写 |
 | 跨节点写入 | 通过 `UPDLOCK`、`HOLDLOCK` 保护关键行，业务变更和审计共用事务。在压力测试中关注热点空间的等待时间 |
+| 读取 | 使用[快照隔离](https://learn.microsoft.com/sql/connect/ado-net/sql/snapshot-isolation-sql-server)，会占用一部分 tempdb 空间。没有开启时改用可串行化事务，遇到死锁自动重试 |
+| 数据库重启或中断 | Orbit 默认关闭连接池的失败等待，恢复后立即重新连接。需要保留驱动的默认行为时，在连接串中指定 `Pool Blocking Period=AlwaysBlock` |
 | 容量 | 单台 4 核机器上，2000 个实例以内运行正常，3000 个时心跳明显变慢，见[压测结果](performance.md#千级实例压测) |
 | 备库恢复 | [备库导入](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs)用 `IDENTITY_INSERT` 保留修订、审批和审计编号。恢复身份需要拥有相应表或具备 [ALTER 权限](https://learn.microsoft.com/sql/t-sql/statements/set-identity-insert-transact-sql) |
 | 跨库存量迁移 | 更换连接串只会切换目标。迁入已有数据时，按[恢复手册](recovery.md)把加密快照导入全新的独占目标库，核对状态并隔离旧主后再提升 |

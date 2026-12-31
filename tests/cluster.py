@@ -38,6 +38,8 @@ class Node:
         self.name = f"{name}-{RUN}"
         self.data = data
         self.proc = None
+        # 需要检查服务端日志的用例可改为打开的文件。
+        self.log = None
 
     # 隔离应用环境并为每个节点选择回环端口，显式测试库配置优先。指定 url 时在原地址重启。
     def start(self, url=None, **settings):
@@ -58,7 +60,7 @@ class Node:
                    Orbit__WriterToken=WRITER, Orbit__ReaderToken=READER)
         env.update(settings)
         self.proc = subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DLL)],
-                                     cwd=PROJECT, env=env, stdout=subprocess.DEVNULL)
+                                     cwd=PROJECT, env=env, stdout=self.log or subprocess.DEVNULL)
         # 数据库繁忙时，首次连接可能用满驱动默认的 15 秒，之后服务会自动重试。
         deadline = time.monotonic() + 45
         while self.proc.poll() is None and time.monotonic() < deadline:

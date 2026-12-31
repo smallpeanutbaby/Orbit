@@ -9,6 +9,9 @@ internal sealed class FeedStore : IOrbitStore
     private readonly Lock _gate = new();
     private int _reads;
 
+    /// <summary>停用后的读取抛出此类异常。</summary>
+    public bool IsUnavailable(Exception error) => error is IOException;
+
     /// <summary>成功和失败的读取事务总数。</summary>
     internal int Reads => Volatile.Read(ref _reads);
 

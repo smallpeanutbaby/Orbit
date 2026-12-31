@@ -90,6 +90,9 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
     registerInstance: instance => request('POST', '/instances', instance),
     updateInstance: (instance,patch) => request('PATCH', '/instances', {...patch,...instanceTarget(instance)}),
     deleteInstance: instance => request('DELETE', '/instances', instanceTarget(instance)),
+    batchInstances: (action,items) => request('POST', '/instances/batch', {action,items}),
+    saveService: settings => request('PUT', '/services/settings', settings),
+    resetService: target => request('DELETE', '/services/settings', target),
 
     // 概览仅含元数据，进入编辑、历史和审批时才请求正文。
     config: c => request('GET', '/configs', configTarget(c)),
@@ -107,8 +110,8 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
     exportPage: (namespaceId,page,pageSize = 100) => request('GET', '/configs/export',
       {namespaceId,page,pageSize}, {exportPage:true}),
     importConfigs: (namespaceId,items) => request('POST', '/configs/import', {namespaceId,items}),
-    propose: (c,expectedRevision,percentage,remove = false) => request('POST', '/configs/releases', {
-      ...configTarget(c),format:c.format,content:remove ? undefined : c.content,expectedRevision,percentage,delete:remove
+    propose: (c,expectedRevision,{percentage,targets} = {percentage:100},remove = false) => request('POST', '/configs/releases', {
+      ...configTarget(c),format:c.format,content:remove ? undefined : c.content,expectedRevision,percentage,targets,delete:remove
     }),
     releases: (namespaceId,before) => request('GET', '/configs/releases', {namespaceId,before}),
     release: ({id,namespaceId}) => request('GET', '/configs/releases/' + id, {namespaceId}),

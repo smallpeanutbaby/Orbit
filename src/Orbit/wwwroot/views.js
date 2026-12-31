@@ -105,12 +105,13 @@ const eventTitles = localized(() => (new Map(Object.entries({
   'account.revoke':tr('撤销凭据'), 'node.retire':tr('退役节点'),
   'instance.register':tr('注册实例'), 'instance.update':tr('更新实例'), 'instance.delete':tr('注销实例'),
   'instance.deregister':tr('注销实例'), 'instance.expire':tr('实例过期'),
+  'service.update':tr('保存服务设置'), 'service.delete':tr('移除服务设置'),
   'namespace.create':tr('创建命名空间'), 'namespace.update':tr('编辑命名空间'), 'namespace.delete':tr('删除命名空间')
 }))));
 // 概览优先显示操作目标，完整审计页额外显示动作标识和处理节点。
 function eventRow(e, compact = false) {
   const kind = e.action.split('.')[0];
-  const glyph = {application:'apps',config:'config',instance:'network',namespace:'layers',account:'shield',release:'publish',node:'servers'}[kind] || 'clock';
+  const glyph = {application:'apps',config:'config',instance:'network',service:'network',namespace:'layers',account:'shield',release:'publish',node:'servers'}[kind] || 'clock';
   const title = eventTitles().get(e.action) || e.action;
   const target = el('span','event-target',e.target);
   target.title = e.target;
@@ -158,7 +159,9 @@ function filteredItems(items) {
       if (healthFilter.value === 'unavailable' && available(h)) return false;
       return !keyword || [s.name,address(h),h.zone].some(matches);
     });
-    if (hosts.length) result.push({...s,hosts});
+    // 还没有实例的服务只能按名称查找。
+    const vacant = !s.hosts.length && !zone.value && !healthFilter.value && (!keyword || matches(s.name));
+    if (hosts.length || vacant) result.push({...s,hosts});
   }
   return result;
 }
@@ -247,17 +250,21 @@ function serviceRow(s) {
   const count = el('span','',String(s.hosts.length));
   count.dataset.label = tr('实例');
   const zones = [...new Set(s.hosts.map(h => h.zone))];
-  const zoneLabel = el('span','muted',zones.length === 1 ? zones[0] : tr('{0} 个可用区',zones.length));
+  const zoneLabel = el('span','muted',!zones.length ? '—' : zones.length === 1 ? zones[0] : tr('{0} 个可用区',zones.length));
   zoneLabel.title = zones.join(tr('、'));
-  const status = el('span','status ' + (healthy === s.hosts.length ? 'ok' : 'bad'),healthy + ' / ' + s.hosts.length);
+  const state = !s.hosts.length ? '' : healthy === s.hosts.length ? 'ok' : 'bad';
+  const status = el('span','status ' + state,s.hosts.length ? healthy + ' / ' + s.hosts.length : tr('暂无实例'));
   status.title = tr('健康实例 / 总实例');
   const actions = el('div','actions');
   actions.append(writable('service',s) ? button(tr('添加实例'),() => register(s)) :
     button(expanded.has(s.key) ? tr('收起实例') : tr('查看实例'),() => name.click()));
+  if (writable('service',s)) actions.append(button(tr('设置'),() => serviceSettings(s)));
   if (isAdmin()) actions.append(subscriptionLink(tr('订阅者'),{kind:'service',group:s.group,name:s.name}));
-  const row = el('div','row services',el('div','',name),el('span','muted',s.group),zoneLabel,count,status,actions);
+  const title = el('div','',name);
+  if (s.protected) title.append(el('span','tag',tr('保护中')));
+  const row = el('div','row services',title,el('span','muted',s.group),zoneLabel,count,status,actions);
   const article = el('article','',row);
-  if (expanded.has(s.key)) article.append(el('div','hosts',...s.hosts.map(hostRow)));
+  if (expanded.has(s.key)) article.append(hostPanel(s));
   return article;
 }
 // 显示实例的地址、健康标记和启用状态，写入角色可以编辑或注销。

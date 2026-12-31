@@ -10,23 +10,17 @@ namespace Orbit.Application.Configuration;
 /// <summary>管理配置的当前值、变更记录和跨节点的内容监听。</summary>
 public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, ReleasePolicy? policy = null)
 {
-    /// <summary>普通读取只见稳定版。指定客户端时，与监听共用灰度分桶规则和事务快照。</summary>
-    public Task<ConfigVersion> Get(UserScope scope, ConfigKey key, CancellationToken cancel, string? clientId = null) =>
+    /// <summary>未声明身份的读取只见稳定版。其他客户端与监听共用灰度规则和事务快照。</summary>
+    public Task<ConfigVersion> Get(UserScope scope, ConfigKey key, CancellationToken cancel, ConfigReader? reader = null) =>
         store.Read(scope.ClusterId, async db =>
         {
             var stable = await db.Config(key) ?? throw new Fault(ErrorCode.ConfigNotFound, "配置不存在。");
-            if (clientId is null) return stable;
+            if (reader is null || reader.IsAnonymous) return stable;
             var canary = (await db.Releases.Canaries([key])).SingleOrDefault();
-            if (canary is null || !canary.Matches(clientId, stable.Revision)) return stable;
+            if (canary is null || !canary.Matches(reader, stable.Revision)) return stable;
             var active = await db.Releases.Find(key.NamespaceId, canary.Id)
                 ?? throw new InvalidDataException("缺少生效中的申请。");
-            return stable with
-            {
-                Format = active.Change.Format,
-                Content = active.Change.Content ?? throw new InvalidDataException("灰度申请缺少正文。"),
-                Revision = canary.Revision,
-                ModifiedAt = active.UpdatedAt
-            };
+            return active.Replace(stable);
         }, cancel);
 
     /// <summary>读取尚可恢复的正文，包括已经删除的配置的历史版本。</summary>
@@ -111,7 +105,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
 
     /// <summary>先立即检查一次，再等待变化直到超时。只返回发生差异的监听项，正文需另行读取。</summary>
     public async Task<Watch[]> Listen(UserScope scope, Watch[] watches, int timeoutMs, CancellationToken cancel,
-        string? clientId = null)
+        ConfigReader? reader = null)
     {
         if (watches.Length is < 1 or > 256) throw Fault.Invalid("一次可监听 1 到 256 条配置。");
         if (watches.Any(w => w.Revision < 0)) throw Fault.Invalid("revision 不能为负。");
@@ -123,7 +117,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
         while (updated)
         {
             // 多个请求项可引用同一键，按当前修订号去重返回。
-            var changed = watches.Select(w => (Item: w, Revision: view[StreamTarget.Config(w.Key)].ForClient(clientId)))
+            var changed = watches.Select(w => (Item: w, Revision: view[StreamTarget.Config(w.Key)].ForReader(reader ?? ConfigReader.Anonymous)))
                 .Where(w => w.Revision != w.Item.Revision).Select(w => new Watch(w.Item.Key, w.Revision)).Distinct().ToArray();
             var left = TimeSpan.FromMilliseconds(timeoutMs) - Stopwatch.GetElapsedTime(start);
             if (changed.Length != 0 || left <= TimeSpan.Zero) return changed;

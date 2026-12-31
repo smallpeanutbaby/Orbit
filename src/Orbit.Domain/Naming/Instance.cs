@@ -42,8 +42,8 @@ public sealed record Instance(
     /// <summary>提取不可局部修改的定位字段，变更端点需要重新注册。</summary>
     public InstanceKey Identity() => new(new(NamespaceId, GroupName, ServiceName), ClusterName, Ip, Port);
 
-    /// <summary>发现时同时检查开关、权重与健康状态。调用前应先按当前时刻计算健康状态。</summary>
-    public bool IsAvailable() => Enabled && Weight > 0 && Healthy;
+    /// <summary>没有被停用，且权重大于零。</summary>
+    public bool IsServing => Enabled && Weight > 0;
 
     /// <summary>返回指定时刻的实例视图，恰好到达过期阈值时返回 null。此方法不修改原记录。</summary>
     public Instance? At(long now, LeasePolicy policy)

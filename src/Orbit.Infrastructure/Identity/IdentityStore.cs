@@ -39,6 +39,18 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
         Lookup(cluster, "token_hash", digest, ct);
 
     /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<string, Account>> Credentials(string cluster, CancellationToken ct)
+    {
+        await using var db = database.Create();
+        await db.OpenAsync(ct);
+        var rows = await db.QueryAsync<(string Digest, string Profile)>(new CommandDefinition(
+            "SELECT token_hash,profile FROM orbit_accounts WHERE cluster_id=@cluster",
+            new { cluster }, commandTimeout: 15, cancellationToken: ct));
+        // 已撤销凭据的账号保存的是占位符，长度不足的一律跳过。
+        return rows.Where(row => row.Digest.Trim().Length == 64).ToDictionary(row => row.Digest, row => Read(row.Profile));
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyDictionary<string, string>> Versions(string cluster, IReadOnlyCollection<string> usernames,
         CancellationToken ct)
     {

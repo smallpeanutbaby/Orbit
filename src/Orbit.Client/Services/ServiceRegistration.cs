@@ -61,6 +61,8 @@ public sealed class ServiceRegistration : IAsyncDisposable
     {
         var delay = 0;
         var retry = 250;
+        // 租约较短时，恢复后也要赶在失联之前续约，因此重试间隔不超过正常的续约间隔。
+        var longest = 5000;
         try
         {
             while (!ct.IsCancellationRequested)
@@ -70,6 +72,7 @@ public sealed class ServiceRegistration : IAsyncDisposable
                 {
                     delay = await RenewAsync(ct).ConfigureAwait(false);
                     retry = 250;
+                    longest = Math.Clamp(delay, 1000, 5000);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRetryable(ex))
                 {
@@ -77,7 +80,7 @@ public sealed class ServiceRegistration : IAsyncDisposable
                     if (!OrbitTransport.IsTransient(ex)) _services.PreferNext();
                     // 即使重注册的响应丢失，也先用同一状态尝试续约，禁止直接重发创建请求。
                     delay = Random.Shared.Next(retry / 2, retry + 1);
-                    retry = Math.Min(retry * 2, 5000);
+                    retry = Math.Min(retry * 2, longest);
                 }
             }
         }

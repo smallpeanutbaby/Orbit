@@ -1,4 +1,7 @@
+using System.Data;
 using System.Data.Common;
+using Dapper;
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
 using Npgsql;
@@ -17,6 +20,12 @@ public sealed class DatabaseOptions
     // 连接字符串可能含凭据，不对外公开，也不把它写入诊断信息。
     private readonly string _connection;
 
+    /// <summary>只读事务的隔离级别，同一事务内的多次读取始终看到同一份数据。</summary>
+    internal IsolationLevel ReadIsolation { get; private set; }
+
+    /// <summary>读取会与写入互相等待。只有未开启快照隔离的 SQL Server 需要用锁保证读取一致。</summary>
+    public bool ReadsBlockWrites => ReadIsolation == IsolationLevel.Serializable;
+
     private const int LockSeconds = 12;
     private readonly WriteQueue? _writes;
 
@@ -33,6 +42,7 @@ public sealed class DatabaseOptions
             _ => throw new ArgumentException("Orbit:Provider 必须是 SQLite、PostgreSQL、MySQL 或 SqlServer。")
         };
         DirectoryPath = directory;
+        ReadIsolation = Engine == Engine.SqlServer ? IsolationLevel.Serializable : IsolationLevel.RepeatableRead;
         if (Engine == Engine.SQLite)
         {
             // 固定文件名沿用旧版本布局，使升级检查和单机文件锁始终作用于同一目录。
@@ -52,7 +62,26 @@ public sealed class DatabaseOptions
             // Npgsql 默认先尝试 Kerberos 加密，需要查询 DNS。DNS 不可用时每条新连接要多等十几秒。
             // 相同的参数以后出现的为准，连接字符串中的设置仍然优先。
             if (Engine == Engine.PostgreSQL) _connection = "GSS Encryption Mode=Disable;" + _connection;
+            if (Engine == Engine.SqlServer) _connection = WithoutBlocking(_connection);
         }
+    }
+
+    // 连接失败后，SqlClient 的连接池在最长 60 秒内直接返回上次的错误，数据库恢复后仍不可用。
+    // 默认关闭这一行为，连接字符串中明确指定时以其为准。
+    private static string WithoutBlocking(string connection)
+    {
+        var builder = new SqlConnectionStringBuilder(connection);
+        if (!builder.ShouldSerialize("Pool Blocking Period")) builder.PoolBlockingPeriod = PoolBlockingPeriod.NeverBlock;
+        return builder.ToString();
+    }
+
+    /// <summary>SQL Server 的快照隔离需要在数据库上单独开启，启动时检查一次。</summary>
+    internal async Task DetectSnapshot(DbConnection db, CancellationToken ct)
+    {
+        if (Engine != Engine.SqlServer) return;
+        var state = await db.ExecuteScalarAsync<int>(new CommandDefinition(
+            "SELECT CAST(snapshot_isolation_state AS INT) FROM sys.databases WHERE database_id=DB_ID()", cancellationToken: ct));
+        if (state == 1) ReadIsolation = IsolationLevel.Snapshot;
     }
 
     /// <summary>
@@ -65,7 +94,7 @@ public sealed class DatabaseOptions
     {
         Engine.PostgreSQL => new NpgsqlConnection(_connection),
         Engine.MySQL => new MySqlConnection(_connection),
-        Engine.SqlServer => new Microsoft.Data.SqlClient.SqlConnection(_connection),
+        Engine.SqlServer => new SqlConnection(_connection),
         _ => new SqliteConnection(_connection)
     };
 }

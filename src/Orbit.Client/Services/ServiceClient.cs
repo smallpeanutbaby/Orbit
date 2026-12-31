@@ -101,14 +101,64 @@ public sealed class ServiceClient
         string? expectedState, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(key);
+        return _transport.SendAsync<ServiceInstance>(method, ApiRoute.Instances, Payload(key, settings, expectedState), ct);
+    }
+
+    // 创建和更新使用相同的顶层字段。空属性会被序列化器省略，false 和零权重会保留。
+    private static object Payload(InstanceKey key, InstanceSettings settings, string? expectedState)
+    {
         key.Validate();
-        // 创建和更新使用相同的顶层字段。空属性会被序列化器省略，false 和零权重会保留。
-        var payload = new
+        return new
         {
             key.NamespaceId, key.Group, key.Service, key.Zone, key.Ip, key.Port,
             settings.Weight, settings.Enabled, settings.Healthy, settings.Ephemeral, settings.Metadata, expectedState
         };
-        return _transport.SendAsync<ServiceInstance>(method, ApiRoute.Instances, payload, ct);
+    }
+
+    /// <summary>一次注册多个实例，任何一个失败时全部不生效。每批最多 100 个，须属于同一命名空间。</summary>
+    /// <returns>按传入顺序返回注册后的实例。</returns>
+    public Task<IReadOnlyList<ServiceInstance>> RegisterAllAsync(IEnumerable<InstanceChange> items, CancellationToken ct = default) =>
+        SaveAllAsync("register", items, ct);
+
+    /// <summary>一次更新多个实例，只修改明确提供的属性，任何一个失败时全部不生效。每批最多 100 个。</summary>
+    /// <returns>按传入顺序返回更新后的实例。</returns>
+    public Task<IReadOnlyList<ServiceInstance>> UpdateAllAsync(IEnumerable<InstanceChange> items, CancellationToken ct = default) =>
+        SaveAllAsync("update", items, ct);
+
+    /// <summary>一次注销多个实例，已经不存在的直接跳过。每批最多 100 个。</summary>
+    /// <returns>实际注销的数量。</returns>
+    public async Task<int> UnregisterAllAsync(IEnumerable<InstanceChange> items, CancellationToken ct = default) =>
+        (await BatchAsync("remove", items, ct).ConfigureAwait(false)).Count;
+
+    private async Task<IReadOnlyList<ServiceInstance>> SaveAllAsync(string action, IEnumerable<InstanceChange> items, CancellationToken ct) =>
+        (await BatchAsync(action, items, ct).ConfigureAwait(false)).Items;
+
+    private Task<InstanceBatchReply> BatchAsync(string action, IEnumerable<InstanceChange> items, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var payload = new { action, items = items.Select(item => Payload(item.Key, item.Settings ?? new(), item.ExpectedState)).ToArray() };
+        return _transport.SendAsync<InstanceBatchReply>(HttpMethod.Post, ApiRoute.Instances + "/batch", payload, ct);
+    }
+
+    /// <summary>读取服务的设置，没有保存过时返回缺省值。</summary>
+    public Task<ServiceSettings> GetSettingsAsync(string service, string namespaceId = "public", string group = "DEFAULT_GROUP",
+        CancellationToken ct = default) => _transport.GetAsync<ServiceSettings>(SettingsPath(service, namespaceId, group), ct);
+
+    /// <summary>保存服务的设置，整体替换原有内容。需要该服务的写权限。</summary>
+    public Task<ServiceSettings> SaveSettingsAsync(ServiceSettings settings, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return _transport.SendAsync<ServiceSettings>(HttpMethod.Put, ApiRoute.ServiceSettings, settings, ct);
+    }
+
+    /// <summary>移除服务的设置，恢复缺省值。实例不受影响。</summary>
+    public Task ResetSettingsAsync(string service, string namespaceId = "public", string group = "DEFAULT_GROUP",
+        CancellationToken ct = default) => _transport.DeleteAsync(SettingsPath(service, namespaceId, group), ct);
+
+    private static string SettingsPath(string service, string namespaceId, string group)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(service);
+        return ApiRoute.Query(ApiRoute.ServiceSettings, ("namespaceId", namespaceId), ("group", group), ("service", service));
     }
 
     /// <summary>查询一个指定地址的实例。缺失或已过期时返回 404。</summary>
@@ -142,6 +192,7 @@ public sealed class ServiceClient
     }
 
     /// <summary>读取服务实例列表。默认只包含健康、启用且权重大于零的实例。</summary>
+    /// <remarks>服务设置了保护阈值，且健康实例的占比低于阈值时，默认列表也包含不健康的实例，可检查 Healthy。</remarks>
     /// <param name="service">服务名。</param>
     /// <param name="namespaceId">命名空间。</param>
     /// <param name="group">服务分组。</param>

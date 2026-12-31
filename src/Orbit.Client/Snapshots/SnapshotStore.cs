@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Orbit.Client.Http;
@@ -52,7 +53,8 @@ internal sealed class SnapshotStore
         if (cached is null || !isCurrent(cached.Value)) Invalidate(path);
     }
 
-    internal async Task<ReadResult<T>> ReadAsync<T>(string path, Func<Task<T>> fetch, CancellationToken ct)
+    internal async Task<ReadResult<T>> ReadAsync<T>(string path, Func<Task<T>> fetch, CancellationToken ct,
+        Func<T, DateTimeOffset?>? capturedAt = null)
     {
         var address = Address(path);
         var generation = Interlocked.Read(ref _generation);
@@ -72,6 +74,13 @@ internal sealed class SnapshotStore
         {
             Invalidate(path);
             throw;
+        }
+
+        if (capturedAt?.Invoke(value) is { } time)
+        {
+            // 服务端的副本不写入本地，以免覆盖更新的快照。应用设定的最长有效期同样适用。
+            if (_options.Clock.GetUtcNow() - time < _options.MaxAge) return new(value, time, true);
+            throw new OrbitException(HttpStatusCode.ServiceUnavailable, "storage_unavailable", "服务端副本已超过本地设定的有效期。");
         }
 
         var snapshot = new ReadResult<T>(value, _options.Clock.GetUtcNow(), false);

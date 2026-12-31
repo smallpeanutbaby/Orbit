@@ -20,21 +20,23 @@ internal sealed class InstanceRepository(SqlSessionContext context)
     {
         var names = filter.AllowedNames();
         if (names is { Length: 0 }) return new(0, []);
-        var where = """
-             FROM orbit_hosts WHERE cluster_id=@cluster AND ns=@ns AND grp=@grp
-             AND (ephemeral=0 OR last_beat>@cutoff)
-            """;
         // PostgreSQL 驱动将数组作为单个参数，其余驱动由 Dapper 展开为独立参数。
-        if (names is not null) where += context.Dialect.Engine == Engine.PostgreSQL
+        var allowed = names is null ? "" : context.Dialect.Engine == Engine.PostgreSQL
             ? " AND service_name=ANY(@names)" : " AND service_name IN @names";
+        // 只保存了设置、还没有实例的服务也要列出，否则保存之后无法再找到它。
+        var source = $"""
+             FROM (SELECT service_name FROM orbit_hosts WHERE cluster_id=@cluster AND ns=@ns AND grp=@grp
+             AND (ephemeral=0 OR last_beat>@cutoff){allowed}
+             UNION SELECT service_name FROM orbit_services WHERE cluster_id=@cluster AND ns=@ns AND grp=@grp{allowed}) known
+            """;
         var args = new
         {
             cluster = context.Cluster, ns = filter.NamespaceId, grp = filter.Group, names, cutoff,
             take = filter.PageSize, skip = (filter.Page - 1) * filter.PageSize
         };
-        var total = await context.Scalar<int>("SELECT COUNT(DISTINCT service_name)" + where, args);
+        var total = await context.Scalar<int>("SELECT COUNT(*)" + source, args);
         if (args.skip >= total) return new(total, []);
-        var items = await context.Query<string>("SELECT DISTINCT service_name" + where +
+        var items = await context.Query<string>("SELECT service_name" + source +
             " ORDER BY service_name" + context.Dialect.Page("@take", "@skip"), args);
         return new(total, items);
     }
@@ -93,6 +95,18 @@ internal sealed class InstanceRepository(SqlSessionContext context)
     public Task Remove(InstanceKey key) => context.Execute(
         $"DELETE FROM orbit_hosts WHERE host_key={context.Dialect.Key("@id")} AND cluster_id=@cluster",
         new { id = RecordKey.Host(context.Cluster, key), cluster = context.Cluster });
+
+    /// <summary>让最后心跳晚于 since 的临时实例从 now 开始重新计算租约。</summary>
+    public async Task Resume(long since, long now)
+    {
+        // 与清理相同，先不加锁查出候选，再只按主键更新，避免与心跳互相等待。
+        var keys = await context.Query<string>(
+            "SELECT host_key FROM orbit_hosts WHERE cluster_id=@cluster AND ephemeral=1 AND last_beat>@since AND last_beat<@now",
+            new { cluster = context.Cluster, since, now });
+        foreach (var ids in keys.Chunk(500))
+            await context.Execute("UPDATE orbit_hosts SET last_beat=CASE WHEN last_beat<@now THEN @now ELSE last_beat END WHERE host_key" +
+                context.Dialect.AnyKey("@ids"), new { ids, now });
+    }
 
     /// <summary>删除最后心跳不晚于指定时刻的临时实例，持久实例不参与清理。</summary>
     public async Task RemoveExpired(long cutoff)

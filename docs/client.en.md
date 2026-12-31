@@ -99,6 +99,7 @@ var ct = stop.Token;
 - With `expectedClusterId` set, the SDK calls `GET /api/v1/identity` on the selected node before each business request and skips addresses in the wrong cluster. If every node has the wrong cluster ID, the SDK throws `InvalidDataException`. If you omit the parameter, the SDK trusts the address list. All backends behind a proxy should point to the same cluster as well.
 - Set `appId` to the application code in [Applications](applications.en.md) so administrators can locate the application in the subscription directory. This value plays no part in authorization.
 - `clientId` is the stable identifier used for canary assignment. Assign one to each deployment unit. This identifier is independent of the registered instance's port, availability zone, and authentication token. Recreate the client after rotating the token.
+- `labels` is used by [canaries that target labels](releases.en.md#target-ips-or-labels), for example `new Dictionary<string, string> { ["region"] = "hz" }`. Reads and watches send it automatically.
 - `HttpClient.Timeout` applies to a single HTTP round trip. Use a linked cancellation token to limit the duration of an entire operation. Multiple nodes and identity probes can require several round trips. Tune timeouts in relation to heartbeat frequency.
 
 ## Manage a service provider's lease
@@ -154,7 +155,21 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 
 `StreamAsync` opens an [SSE connection](streams.en.md) and returns the current snapshot. Later updates cover additions, removals, settings, health, and online status. Routine heartbeats produce no duplicate notifications. If your environment cannot forward SSE, use `SubscribeAsync` polling. Its default interval is 2 seconds and its minimum is 100 milliseconds. Each poll is a separate query, so polling clients do not appear in the live connection directory. Both retry on another node after network failures, 408, 429, 499, and 5xx responses, and deliver one result with `IsStale=true` in the meantime. Permission failures still throw and end the subscription.
 
-By default, the SDK returns only healthy, enabled instances with positive weights. Set `availableOnly: false` to see all unexpired instances. On stream disconnection, it delivers an empty list with `IsStale=true` and a capture time of `DateTimeOffset.MinValue`. Reconnecting restores the live list. Use `DiscoverAsync` for a strict one-off read or `ReadAsync` if you allow fallback.
+By default, the SDK returns only healthy, enabled instances with positive weights. While the [protection threshold](api.en.md#protection-threshold) of a service is in effect, it also returns unhealthy ones. Set `availableOnly: false` to see all unexpired instances. On stream disconnection, it delivers an empty list with `IsStale=true` and a capture time of `DateTimeOffset.MinValue`. Reconnecting restores the live list. Use `DiscoverAsync` for a strict one-off read or `ReadAsync` if you allow fallback.
+
+### Manage instances in bulk and change service settings
+
+Administration tools can handle up to 100 instances in one namespace at a time. If one fails, none of the changes take effect. Applications that must stay registered should still use the managed lease described above.
+
+```csharp
+var first = new InstanceKey("orders", "10.0.0.1", 8080);
+var second = new InstanceKey("orders", "10.0.0.2", 8080);
+await orbit.Services.RegisterAllAsync(
+    [new(first, new() { Ephemeral = false }), new(second, new() { Ephemeral = false })], ct);
+await orbit.Services.UpdateAllAsync([new(first, new() { Weight = 5 }), new(second, new() { Enabled = false })], ct);
+await orbit.Services.SaveSettingsAsync(new("orders", ProtectThreshold: 0.6, Description: "Order service"), ct);
+await orbit.Services.UnregisterAllAsync([new(first), new(second)], ct);
+```
 
 ### Choose one instance by weight
 
@@ -194,7 +209,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
 
 - `GetAsync` and `WatchAsync` automatically use the same `clientId`. Omit it for stable versions. Revision numbers can decrease after canary promotion or cancellation. Compare only for equality. A watch timeout returns an empty collection. Deletion resets the corresponding cursor to 0. Advance the cursor only after successfully applying the new configuration.
 - When direct publication is allowed, use `PutAsync(key, content, "json", expectedRevision: 0)` to create a key only if absent. Supply the stable revision when updating or deleting. After a conflict, read the current value and compare changes to avoid overwriting someone else's work. Get history through `HistoryAsync`. See the [HTTP guide](api.en.md) for approvals, import, and export.
-- GET requests and heartbeats switch nodes on connection errors, DNS errors, interrupted transfers, timeouts, and HTTP 502, 503, or 504. Each pass tries each distinct address once. Subsequent calls prefer the last successful node. The SDK never automatically replays writes or a single watch request once sent. If the write outcome is uncertain, query the actual state first.
+- GET requests and heartbeats switch nodes on connection errors, DNS errors, interrupted transfers, timeouts, and HTTP 502, 503, or 504. Each pass tries each distinct address once. Subsequent calls prefer the last successful node. If a node [answers from its in-memory copy](operations.en.md#keep-reading-configuration-during-a-database-outage), the SDK asks the other nodes first. If they all have only copies, it returns the newest one with its time in `CapturedAt`. The SDK never automatically replays writes or a single watch request once sent. If the write outcome is uncertain, query the actual state first.
 - An unsuccessful response throws [OrbitException](../src/Orbit.Client/OrbitException.cs). Use `Code` to identify the cause, for example `OrbitErrorCodes.ConfigChanged`. See [error codes](errors.en.md) for all values. Errors from older servers and proxies have no `Code`, so fall back to `StatusCode`. The exception message contains only the status and error code and is safe to log. Keep tokens, content, and `Detail` out of logs.
 
 ## Clone configurations, manage quotas, and inspect subscriptions

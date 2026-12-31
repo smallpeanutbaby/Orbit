@@ -18,14 +18,15 @@ public sealed class ReleaseService(IOrbitStore store)
             await db.Releases.Find(ns, id) ?? throw new Fault(ErrorCode.ReleaseNotFound, "申请不存在。"), ct);
 
     /// <summary>提交仅保存候选，不改变稳定版或通知监听方。</summary>
-    public Task<ConfigRelease> Submit(UserScope scope, Change change, int percentage, CancellationToken ct) =>
-        store.Write(scope.ClusterId, change.Key.NamespaceId, db => Propose(db, scope.Actor, change, percentage), ct);
+    public Task<ConfigRelease> Submit(UserScope scope, Change change, int? percentage, CanaryTargets? targets, CancellationToken ct) =>
+        store.Write(scope.ClusterId, change.Key.NamespaceId, db => Propose(db, scope.Actor, change, percentage, targets), ct);
 
     /// <summary>普通提交与克隆共享申请路径。提交时预检配额，不预留容量，放量时再检查。</summary>
-    internal static async Task<ConfigRelease> Propose(IWriteSession db, string actor, Change change, int percentage)
+    internal static async Task<ConfigRelease> Propose(IWriteSession db, string actor, Change change, int? percentage,
+        CanaryTargets? targets = null)
     {
         var current = await db.Config(change.Key);
-        var proposal = ConfigRelease.Submit(change, current, percentage, actor, db.Now);
+        var proposal = ConfigRelease.Submit(change, current, percentage, actor, db.Now, targets);
         (await db.Quota(change.Key.NamespaceId))?.Replace(current?.Content, change.Content);
         var stored = await db.ReleaseCommands.Add(proposal);
         await Audit(db, stored, "submit", actor);

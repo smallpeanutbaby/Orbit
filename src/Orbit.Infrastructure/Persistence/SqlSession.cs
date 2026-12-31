@@ -41,6 +41,7 @@ internal sealed class SqlSession : IWriteSession
 
     private readonly SqlSessionContext _context;
     private readonly InstanceRepository _instances;
+    private readonly ServiceRepository _services;
     private readonly ConfigRepository _configs;
     private readonly QuotaRepository _quotas;
     private readonly NodeRepository _nodes;
@@ -53,16 +54,25 @@ internal sealed class SqlSession : IWriteSession
     /// <inheritdoc />
     public LeasePolicy Lease { get; }
 
+    // 整个集群刚经历过无法写入的中断时有值。最后心跳晚于此时刻的临时实例在中断前是健康的。
+    private readonly long? _healthySince;
+
     /// <summary>最后心跳等于此时刻的临时实例也已过期，列表、删除检查和清理使用同一边界。</summary>
-    private long ExpiryCutoff => Now - Lease.ExpireAfterMs;
+    private long ExpiryCutoff => Math.Min(Now - Lease.ExpireAfterMs, _healthySince ?? long.MaxValue);
+
+    /// <summary>本次会话更新过节点心跳。</summary>
+    internal bool NodeSaved { get; private set; }
 
     /// <summary>把仓储绑定至同一个事务上下文，防止在同一次操作中使用不同连接或时钟。</summary>
-    private SqlSession(SqlSessionContext context, NodeRepository nodes, string source, long now, LeasePolicy lease)
+    private SqlSession(SqlSessionContext context, NodeRepository nodes, string source, long now, LeasePolicy lease,
+        long? healthySince)
     {
         _context = context;
         Now = now;
         Lease = lease;
+        _healthySince = healthySince;
         _instances = new(context);
+        _services = new(context);
         _configs = new(context);
         _quotas = new(context);
         ReleaseCommands = new ReleaseRepository(context);
@@ -73,26 +83,48 @@ internal sealed class SqlSession : IWriteSession
     }
 
     /// <summary>在已取得必要锁的事务中读取一次时钟。跨集群请求使用目标集群的租约，审计记录入口节点。</summary>
-    public static async Task<SqlSession> Open(SqlSessionContext context, Deployment server)
+    /// <param name="context">本次事务。</param>
+    /// <param name="server">入口节点的部署信息。</param>
+    /// <param name="overdue">本节点已经连续几轮没有续约成功，需要确认集群是否中断过。</param>
+    public static async Task<SqlSession> Open(SqlSessionContext context, Deployment server, bool overdue)
     {
         var now = await context.Scalar<long>(context.Dialect.Clock);
         var nodes = new NodeRepository(context);
         var lease = context.Cluster == server.ClusterId && !context.ClusterLocked
             ? server.Lease : await nodes.ReadLease();
-        return new SqlSession(context, nodes, server.NodeId, now, lease);
+        // 其他节点仍在续约时，应用可以改用它们，租约照常计时。
+        long? healthySince = overdue && await nodes.LastSeen() is > 0 and var seen && now - seen >= server.OutageAfterMs
+            ? seen - lease.UnhealthyAfterMs : null;
+        return new SqlSession(context, nodes, server.NodeId, now, lease, healthySince);
     }
+
+    // 中断期间应用无法续约，这段时间不计入租约。恢复后给应用一个完整的租约时间重新续约。
+    private Instance Resume(Instance host) => host.Ephemeral && host.LastBeat > _healthySince
+        ? host with { LastBeat = Math.Max(host.LastBeat, Now) } : host;
 
     /// <inheritdoc />
     public Task<ServicePage> Services(ServiceFilter filter) => _instances.Services(filter, ExpiryCutoff);
 
     /// <inheritdoc />
-    public Task<Instance?> Host(InstanceKey key) => _instances.Find(key);
+    public Task<List<ServiceSettings>> ServiceSettings(string ns, string? group = null, string[]? services = null) =>
+        _services.List(ns, group, services);
 
     /// <inheritdoc />
-    public Task<List<Instance>> Hosts(string ns, ServiceKey? service = null) => _instances.List(ns, service);
+    public Task SaveServiceSettings(ServiceSettings settings) => _services.Save(settings);
 
     /// <inheritdoc />
-    public Task<List<Instance>> Hosts(string ns, string group, string[] services) => _instances.List(ns, group, services);
+    public Task<bool> RemoveServiceSettings(ServiceKey service) => _services.Remove(service);
+
+    /// <inheritdoc />
+    public async Task<Instance?> Host(InstanceKey key) => await _instances.Find(key) is { } host ? Resume(host) : null;
+
+    /// <inheritdoc />
+    public async Task<List<Instance>> Hosts(string ns, ServiceKey? service = null) =>
+        (await _instances.List(ns, service)).ConvertAll(Resume);
+
+    /// <inheritdoc />
+    public async Task<List<Instance>> Hosts(string ns, string group, string[] services) =>
+        (await _instances.List(ns, group, services)).ConvertAll(Resume);
 
     /// <inheritdoc />
     public Task SaveInstance(Instance host) => _instances.Save(host);
@@ -103,6 +135,11 @@ internal sealed class SqlSession : IWriteSession
     /// <inheritdoc />
     public Task<ConfigVersion?> Config(ConfigKey key) => _configs.Current(key);
 
+    /// <inheritdoc />
+    public Task<List<ConfigVersion>> Configs(ConfigKey[] keys) => _configs.Current(keys);
+
+    /// <inheritdoc />
+    public Task<List<string>> ConfigNamespaces() => _configs.Namespaces();
 
     /// <inheritdoc />
     public Task<List<ConfigVersion>> History(ConfigKey key) => _configs.History(key);
@@ -117,7 +154,13 @@ internal sealed class SqlSession : IWriteSession
     public Task<List<Member>> Nodes(bool allClusters = false) => _nodes.List(allClusters);
 
     /// <inheritdoc />
-    public Task SaveNode(Member node) => _nodes.Save(node);
+    public async Task SaveNode(Member node)
+    {
+        await _nodes.Save(node);
+        NodeSaved = true;
+        // 新的节点心跳会抹去中断的痕迹，实例的租约须在同一事务中顺延。
+        if (_healthySince is { } since) await _instances.Resume(since, Now);
+    }
 
     /// <inheritdoc />
     public Task ReleaseNode(string nodeId, string sessionId) => _nodes.Release(nodeId, sessionId);

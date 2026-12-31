@@ -15,6 +15,9 @@ public interface IIdentityStore
     /// <summary>在当前入口集群内查找凭据对应的账号。</summary>
     Task<Account?> Resolve(string cluster, string digest, CancellationToken ct);
 
+    /// <summary>按令牌摘要列出指定集群中持有凭据的账号，供数据库中断时核对身份。</summary>
+    Task<IReadOnlyDictionary<string, Account>> Credentials(string cluster, CancellationToken ct);
+
     /// <summary>成批读取账号的当前版本，不存在的账号不出现在结果中。授权、凭据和启用状态的变更都会产生新版本。</summary>
     Task<IReadOnlyDictionary<string, string>> Versions(string cluster, IReadOnlyCollection<string> usernames, CancellationToken ct);
 

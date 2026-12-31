@@ -12,4 +12,5 @@ public sealed record Snapshot(
     Instance[] Instances,
     List<ConfigMetadata> Configs,
     NodeView[] Nodes,
-    List<AuditEntry> Events);
+    List<AuditEntry> Events,
+    List<ServiceSettings> Services);

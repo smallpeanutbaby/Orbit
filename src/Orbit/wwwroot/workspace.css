@@ -1,5 +1,5 @@
 /* 应用中心共用控制台的栏宽、面板及状态色。宽度不足时先收缩非操作列。 */
-.row.services{grid-template-columns:1.8fr 1.35fr 1.1fr .68fr .85fr 143px}
+.row.services{grid-template-columns:1.8fr 1.35fr 1.1fr .68fr .85fr 185px}
 .row.configs{grid-template-columns:1.55fr 1.1fr .6fr .54fr 1.35fr 242px}
 .row .actions{flex-wrap:wrap;gap:5px 10px}
 .resource-link{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--accent);padding:4px 2px}
@@ -121,9 +121,9 @@
 
 @media(max-width:1170px) and (min-width:761px){
   .row.configs{grid-template-columns:1.3fr .9fr .72fr .4fr 1.2fr 202px;font-size:13px}
-  .row.services{grid-template-columns:1.5fr 1fr 1fr .65fr .8fr 135px}
+  .row.services{grid-template-columns:1.5fr 1fr 1fr .65fr .8fr 175px}
   html:lang(en) .row.configs{grid-template-columns:1.15fr .85fr .68fr .6fr 1.05fr 264px}
-  html:lang(en) .row.services{grid-template-columns:1.4fr 1fr .95fr .75fr .85fr 190px}
+  html:lang(en) .row.services{grid-template-columns:1.4fr 1fr .95fr .75fr .85fr 265px}
   .row .actions{gap:1px 7px}
   .host{flex-wrap:wrap;gap:10px}
 }
@@ -193,5 +193,23 @@
 /* 英文操作列比中文宽，单独留足一行，避免按钮换行。 */
 @media(min-width:1171px){
   html:lang(en) .row.configs{grid-template-columns:1.55fr 1.1fr .6fr .54fr 1.35fr 292px}
-  html:lang(en) .row.services{grid-template-columns:1.8fr 1.35fr 1.1fr .68fr .85fr 195px}
+  html:lang(en) .row.services{grid-template-columns:1.8fr 1.35fr 1.1fr .68fr .85fr 275px}
 }
+
+/* 服务展开后的说明和批量操作栏。操作栏与下方实例列表连成一体。 */
+.hosts>.muted{margin:0 0 10px}
+.host-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:10px 17px;background:var(--sub);border:1px solid var(--edge);border-bottom:none;border-radius:9px 9px 0 0;font-size:13px}
+.host-tools .check{margin:0;padding:0}
+.host-tools .actions{margin-left:auto}
+.host-tools+.host{border-radius:0}
+.host>input[type=checkbox]{flex:none}
+.muted+.host:not(:last-child){border-radius:9px 9px 0 0}
+.batch-targets{display:flex;flex-wrap:wrap;gap:6px;max-height:132px;overflow:auto;margin:4px 0 12px}
+.row.services>div:first-child{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+@media(max-width:700px){
+  .host-tools{padding:10px}
+  .host>input+.address{flex-basis:50%}
+}
+
+/* 灰度范围位于发布方式下方，与上一行保持和其他字段相同的间距。 */
+.canary-scope{margin-top:14px}

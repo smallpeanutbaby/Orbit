@@ -103,10 +103,13 @@ jobs:
           python3 tests/cluster.py
           python3 tests/identity.py
           python3 tests/releases.py
+          python3 tests/services.py
           python3 tests/operations.py
           python3 tests/applications.py
           python3 tests/quota.py
           python3 tests/streams.py
+          python3 tests/outage.py
+          python3 tests/soak.py
       - name: MySQL cluster
         if: success() || failure()
         env:
@@ -117,10 +120,50 @@ jobs:
           python3 tests/cluster.py
           python3 tests/identity.py
           python3 tests/releases.py
+          python3 tests/services.py
           python3 tests/operations.py
           python3 tests/applications.py
           python3 tests/quota.py
           python3 tests/streams.py
+          python3 tests/outage.py
+          python3 tests/soak.py
+
+  sdks:
+    # 使用各 SDK 承诺支持的最低版本。更新的系统镜像不再提供 Python 3.9。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the server from locked packages
+        run: |
+          dotnet restore src/Orbit/Orbit.csproj --locked-mode
+          dotnet build src/Orbit/Orbit.csproj -c Release --no-restore
+      - name: Check Go code
+        working-directory: sdk/go
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+      - name: Java, Go, Python and Node.js SDKs against two server nodes
+        run: python3 tests/sdks.py
 
   sqlserver:
     runs-on: windows-2025

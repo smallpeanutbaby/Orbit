@@ -31,6 +31,7 @@ internal static class ReleaseSchema
             await db.ExecuteAsync(sql.CreateIndex("orbit_releases", "ix_releases_active", "record_key,state"),
                 transaction: tx);
         }
+        await sql.AddColumn(db, tx, "orbit_releases", "targets", "TEXT");
         await using var local = tx is null ? await db.BeginTransactionAsync(cancel) : null;
         var context = new SqlSessionContext(db, tx ?? local!, sql, cluster, true, cancel, protection);
         await VerifyAndRotate(context);
@@ -50,7 +51,7 @@ internal static class ReleaseSchema
     {
         var table = releases ? "orbit_releases" : "orbit_versions";
         var key = releases ? "release_id" : "revision";
-        var projection = releases ? "created_at AS Created,baseline,percentage,author" : "modified AS Created";
+        var projection = releases ? "created_at AS Created,baseline,percentage,author,targets" : "modified AS Created";
         var cluster = context.Cluster;
         var marker = context.Protection.Marker;
         if (marker.Length == 0)

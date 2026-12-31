@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Orbit.Application.Abstractions;
+using Orbit.Application.Outage;
 using Orbit.Domain.Common;
 using Orbit.Domain.Identity;
 
@@ -10,17 +11,25 @@ namespace Orbit.Application.Identity;
 /// 协调管理员的账号生命周期操作与每次请求的身份查询。认证只使用入口集群，
 /// 跨集群管理需要通过管理员授权后再指定目标。
 /// </summary>
-public sealed class IdentityService(IIdentityStore store)
+public sealed class IdentityService(IIdentityStore store, OutageMirror? mirror = null)
 {
     // 令牌由系统生成 256 位随机数，摘要仅用于索引查找，不接受用户自选口令。
     private const string Prefix = "orb_";
     private static string Digest(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     /// <summary>按入口集群和令牌查找已启用账号，浏览器登录还需验证账号类型。</summary>
-    public async Task<Account?> Authenticate(string cluster, string token, bool browser, CancellationToken ct)
+    /// <param name="cluster">入口集群。</param>
+    /// <param name="token">请求携带的完整令牌。</param>
+    /// <param name="browser">是否用于登录控制台。</param>
+    /// <param name="ct">随请求取消。</param>
+    /// <param name="duringOutage">数据库不可用时是否允许以内存副本核对，只用于读取配置。</param>
+    public async Task<Account?> Authenticate(string cluster, string token, bool browser, CancellationToken ct, bool duringOutage = false)
     {
         if (token.Length != Prefix.Length + 64 || !token.StartsWith(Prefix, StringComparison.Ordinal)) return null;
-        var account = await store.Resolve(cluster, Digest(token), ct);
+        var digest = Digest(token);
+        var account = duringOutage && mirror is not null
+            ? await mirror.Account(digest, limit => store.Resolve(cluster, digest, limit), ct)
+            : await store.Resolve(cluster, digest, ct);
         return account?.CanAuthenticate(browser) == true ? account : null;
     }
 

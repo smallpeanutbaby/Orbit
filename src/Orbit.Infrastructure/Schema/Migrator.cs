@@ -52,7 +52,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
                 await RegisterCluster(db, tx);
                 await ClusterProfile.Record(db, tx, server.ClusterId, policy, sql);
             }
-            foreach (var step in new[] { 4, 5 })
+            foreach (var step in new[] { 4, 5, 6 })
                 await db.ExecuteAsync(sql.Step(step), transaction: tx);
             if (tx is not null) await tx.CommitAsync(cancel);
         }
@@ -103,7 +103,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
         const string cluster = "cluster_id VARCHAR(100) NOT NULL";
         const string ns = "ns VARCHAR(200) NOT NULL";
         await Table("orbit_schema", "step_id INTEGER PRIMARY KEY");
-        if (await db.ExecuteScalarAsync<int>("SELECT COALESCE(MAX(step_id),0) FROM orbit_schema", transaction: tx) > 5)
+        if (await db.ExecuteScalarAsync<int>("SELECT COALESCE(MAX(step_id),0) FROM orbit_schema", transaction: tx) > 6)
             throw new InvalidOperationException("数据库版本高于当前服务，请使用匹配的版本。");
         await Table("orbit_replica", "slot_id INTEGER PRIMARY KEY, role_name VARCHAR(16) NOT NULL, source_id VARCHAR(100) NOT NULL, snapshot_at BIGINT NOT NULL");
         await Table("orbit_candidate", "slot_id INTEGER PRIMARY KEY, candidate_id CHAR(32) NOT NULL");
@@ -133,6 +133,10 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             enabled INTEGER NOT NULL, healthy INTEGER NOT NULL, ephemeral INTEGER NOT NULL,
             metadata {sql.Body} NOT NULL, last_beat BIGINT NOT NULL
             """, ("ix_hosts_lookup","cluster_id,ns,grp,service_name"), ("ix_hosts_expiry","cluster_id,ephemeral,last_beat"));
+        await Table("orbit_services", $"""
+            record_key CHAR(64) PRIMARY KEY, {cluster}, {ns}, grp VARCHAR(200) NOT NULL, service_name VARCHAR(200) NOT NULL,
+            protect_threshold DOUBLE PRECISION NOT NULL, description VARCHAR(400) NOT NULL
+            """, ("ix_services_lookup","cluster_id,ns,grp,service_name"));
         // revision 是全表唯一的修订号，record_key 标识逻辑配置，live 标记当前可读取的版本。
         await Table("orbit_versions", $"""
             revision {sql.Identity}, record_key CHAR(64) NOT NULL, {cluster}, {ns}, grp VARCHAR(200) NOT NULL,
