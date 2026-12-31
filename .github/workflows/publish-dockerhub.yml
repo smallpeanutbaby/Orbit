@@ -1,0 +1,78 @@
+name: Publish server image to Docker Hub
+# 只能手动触发。把 ghcr.io 上已发布的镜像原样复制到 Docker Hub，不重新构建，两处的摘要相同。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Server version already published to ghcr.io (for example 0.0.2)'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-dockerhub
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: read # 镜像未公开时也能读取
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Sign in to both registries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::The version must look like 0.0.2"
+            exit 1
+          fi
+          if [ -z "$HUB_USER" ] || [ -z "$HUB_TOKEN" ]; then
+            echo "::error::Add DOCKERHUB_USERNAME and DOCKERHUB_TOKEN to the repository's Actions secrets"
+            exit 1
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          echo "$HUB_TOKEN" | docker login docker.io --username "$HUB_USER" --password-stdin
+          {
+            echo "SOURCE=ghcr.io/${GITHUB_REPOSITORY,,}"
+            echo "TARGET=docker.io/${HUB_USER,,}/orbit"
+          } >> "$GITHUB_ENV"
+      - name: Copy the image
+        run: |
+          digest() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'; }
+          wanted=$(digest "$SOURCE:$VERSION")
+          # 读不到时视为尚未发布，首次发布时仓库可能还不存在。
+          existing=$(digest "$TARGET:$VERSION" 2> /dev/null || true)
+          if [ -n "$existing" ] && [ "$existing" != "$wanted" ]; then
+            echo "::error::$TARGET:$VERSION already exists with different contents"
+            exit 1
+          fi
+          tags=(--tag "$TARGET:$VERSION")
+          # latest 与 ghcr.io 保持一致，补发旧版本时不会改动它。
+          if [ "$(digest "$SOURCE:latest")" = "$wanted" ]; then
+            tags+=(--tag "$TARGET:latest")
+          fi
+          docker buildx imagetools create --prefer-index=false "${tags[@]}" "$SOURCE:$VERSION"
+          echo "DIGEST=$wanted" >> "$GITHUB_ENV"
+      # 新仓库可能默认私有，退出登录后再读取，确认所有人都能拉取。
+      - name: Check that anyone can pull it
+        run: |
+          docker logout docker.io
+          for attempt in 1 2 3 4 5; do
+            found=$(docker buildx imagetools inspect "$TARGET:$VERSION" --format '{{.Manifest.Digest}}' || true)
+            if [ "$found" = "$DIGEST" ]; then
+              echo "Published \`$TARGET:$VERSION\` ($DIGEST)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Attempt $attempt: not readable without signing in"
+            sleep 5
+          done
+          echo "::error::The image was copied, but it cannot be pulled without signing in. Make the repository public on Docker Hub"
+          exit 1
