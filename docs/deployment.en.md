@@ -15,9 +15,23 @@ Orbit is a single process with the console built in, so there is no separate fro
 
 For production, run at least two nodes with an external database, and set up [automatic database failover](operations.en.md#fail-over-the-database-automatically).
 
-## Build the image
+## Get the image
 
-Container deployments need an image built from source. It runs as an unprivileged user with user ID 1654.
+For container deployments, download a ready-made image or build one from source. It runs as an unprivileged user with user ID 1654.
+
+Downloads from [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) need no sign-in. Only linux/amd64 is available for now:
+
+```bash
+version=0.0.2
+file="orbit-server-$version-linux-amd64.tar.gz"
+url="https://github.com/smallpeanutbaby/Orbit/releases/download/v$version/$file"
+curl -fL -O "$url" -O "$url.sha256"
+sha256sum -c "$file.sha256"
+docker load -i "$file"
+docker tag "ghcr.io/smallpeanutbaby/orbit:$version" orbit
+```
+
+For other architectures, or to change the source, build it yourself:
 
 ```bash
 git clone https://github.com/smallpeanutbaby/Orbit.git

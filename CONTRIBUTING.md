@@ -77,8 +77,21 @@ ORBIT_ETCD=/path/to/etcd node screenshots.mjs
 
 1. 等待主分支最新提交的验证流程通过。
 2. 在 GitHub Actions 中选择 [Publish server image](.github/workflows/publish-image.yml)，从 `main` 运行，无须填写参数。
+3. 再运行 [Release server image](.github/workflows/release-image.yml)，填写刚发布的版本号。
+4. 运行 [Publish server image to Docker Hub](.github/workflows/publish-dockerhub.yml)，填写同一个版本号。首次运行前先完成下面的准备。
+5. 更新[部署手册](docs/deployment.md#准备镜像)中的下载版本号。
 
-流程重新构建该提交的 linux/amd64 镜像，启动并通过健康检查后推送版本标签，再更新 `latest`。推送使用本次运行的临时令牌，仓库不保存长期密钥。
+发布流程重新构建该提交的 linux/amd64 镜像，启动并通过健康检查后推送版本标签，再更新 `latest`。推送到 `ghcr.io` 使用本次运行的临时令牌，不需要另外保存密钥。
+
+第 3 步把已发布的镜像原样导出，作为 GitHub Release 的附件，任何人不登录就能下载。标签 `v<版本号>` 指向构建镜像的提交。
+
+第 4 步把同一个镜像复制到 Docker Hub，两处的摘要相同，其他人可以直接 `docker pull`。首次运行前需要准备：
+
+- 在 Docker Hub 创建名为 `orbit` 的公开仓库。
+- 在 Docker 账号设置的 Personal access tokens 中创建令牌，权限选 Repo Read & Write。
+- 在 GitHub 仓库的 Settings → Secrets and variables → Actions 中添加密钥 `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN`。
+
+流程最后会退出登录再读取镜像，仓库不是公开的就会报错。
 
 首次发布的镜像默认私有。拉取前用具有 `read:packages` 权限的 GitHub 个人访问令牌（classic）登录，密码处填写令牌。
 

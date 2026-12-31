@@ -1,0 +1,101 @@
+name: Release server image
+# 只能手动触发。把 ghcr.io 上已发布的镜像原样导出，作为 GitHub Release 的附件，不需要登录就能下载。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Server version already published to ghcr.io (for example 0.0.2)'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-image
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # 创建标签和 Release
+      packages: read # 镜像未公开时也能拉取
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Pull the published image
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::The version must look like 0.0.2"
+            exit 1
+          fi
+          tag="v$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::Release $tag already exists"
+            exit 1
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull "$image"
+          commit=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+          if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$image does not name the commit it was built from"
+            exit 1
+          fi
+          # 标签必须指向构建镜像的提交，不能是当前的 main。
+          tagged=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha 2> /dev/null || true)
+          if [[ "$tagged" =~ ^[0-9a-f]{40}$ && "$tagged" != "$commit" ]]; then
+            echo "::error::Tag $tag points to $tagged, but the image was built from $commit"
+            exit 1
+          fi
+          platform=$(docker image inspect --format '{{.Os}}-{{.Architecture}}' "$image")
+          {
+            echo "TAG=$tag"
+            echo "IMAGE=$image"
+            echo "COMMIT=$commit"
+            echo "FILE=orbit-server-$VERSION-$platform.tar.gz"
+          } >> "$GITHUB_ENV"
+      - name: Export the image
+        run: |
+          set -o pipefail
+          docker save "$IMAGE" | gzip -9 > "$FILE"
+          sha256sum "$FILE" > "$FILE.sha256"
+          cat "$FILE.sha256"
+      # 发布前按用户的步骤操作一遍：核对校验值，从文件导入，再启动。
+      - name: Load the file and check its health
+        run: |
+          id=$(docker image inspect --format '{{.Id}}' "$IMAGE")
+          docker image rm "$IMAGE"
+          sha256sum --check "$FILE.sha256"
+          docker load --input "$FILE"
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$id"
+          docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
+            --env Orbit__AllowRemote=true --env Orbit__AdminToken="$(openssl rand -hex 32)" "$IMAGE"
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors \
+            http://127.0.0.1:8848/health || { docker logs orbit; exit 1; }
+          docker rm --force orbit
+      - name: Create the release
+        run: |
+          docs=https://github.com/$GH_REPO/blob/main/docs
+          cat > notes.md <<NOTES
+          Orbit 服务端 $VERSION 的 Docker 镜像，不需要登录就能下载。从旧版本升级前，请先阅读[升级说明]($docs/upgrade.md)。
+
+          The Docker image of Orbit server $VERSION, available without signing in. Read the [upgrade guide]($docs/upgrade.en.md) before you upgrade from an earlier version.
+
+          \`\`\`bash
+          curl -fLO https://github.com/$GH_REPO/releases/download/$TAG/$FILE
+          curl -fLO https://github.com/$GH_REPO/releases/download/$TAG/$FILE.sha256
+          sha256sum -c $FILE.sha256
+          docker load -i $FILE
+          \`\`\`
+
+          导入后的镜像名是 \`$IMAGE\`，启动方法见[部署手册]($docs/deployment.md)。
+
+          The loaded image is named \`$IMAGE\`. See the [deployment guide]($docs/deployment.en.md) to start it.
+          NOTES
+          gh release create "$TAG" --target "$COMMIT" --title "Orbit $VERSION" --notes-file notes.md "$FILE" "$FILE.sha256"
+          echo "Released [$TAG](https://github.com/$GH_REPO/releases/tag/$TAG)" >> "$GITHUB_STEP_SUMMARY"
