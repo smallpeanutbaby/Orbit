@@ -22,7 +22,7 @@ Container deployments need an image built from source. It runs as an unprivilege
 ```bash
 git clone https://github.com/smallpeanutbaby/Orbit.git
 cd Orbit
-docker build -t orbit:0.0.1 .
+docker build -t orbit .
 ```
 
 To use it on several machines or in Kubernetes, push it to your own registry and change the image name in the examples below.
@@ -36,7 +36,7 @@ umask 077
 printf 'Orbit__AdminToken=%s\nOrbit__AllowRemote=true\n' "$(openssl rand -hex 32)" > orbit.env
 docker run -d --name orbit --restart unless-stopped \
   -p 127.0.0.1:8848:8848 --env-file orbit.env \
-  -v orbit-data:/var/lib/orbit orbit:0.0.1
+  -v orbit-data:/var/lib/orbit orbit
 curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/health
 ```
 

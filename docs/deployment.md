@@ -22,7 +22,7 @@ Orbit 是一个进程，控制台包含在内，不需要单独部署前端。�
 ```bash
 git clone https://github.com/smallpeanutbaby/Orbit.git
 cd Orbit
-docker build -t orbit:0.0.1 .
+docker build -t orbit .
 ```
 
 在多台机器或 Kubernetes 中使用时，把它推送到自己的镜像仓库，并相应修改后文中的镜像名。
@@ -36,7 +36,7 @@ umask 077
 printf 'Orbit__AdminToken=%s\nOrbit__AllowRemote=true\n' "$(openssl rand -hex 32)" > orbit.env
 docker run -d --name orbit --restart unless-stopped \
   -p 127.0.0.1:8848:8848 --env-file orbit.env \
-  -v orbit-data:/var/lib/orbit orbit:0.0.1
+  -v orbit-data:/var/lib/orbit orbit
 curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/health
 ```
 
