@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Features;
+using Orbit.Application.Operations;
 using Orbit.Application.Streaming;
 using Orbit.Domain.Identity;
 using Orbit.Domain.Streaming;
@@ -29,6 +30,7 @@ internal static class EventWriter
         var services = context.RequestServices;
         var response = context.Response;
         var access = new StreamAccess(request, allows);
+        var metrics = services.GetRequiredService<RuntimeMetrics>().Push(target.Kind);
         await using var connection = await ActiveConnection.Open(request, services.GetRequiredService<Subscriptions>(),
             client, "sse", [target], ct);
         context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
@@ -41,6 +43,7 @@ internal static class EventWriter
         {
             byte[] frame;
             bool allowed;
+            long? changedAt = null;
             if (heartbeatAt - Environment.TickCount64 is var left and > 0)
             {
                 if (resumeAt - Environment.TickCount64 is var pause and > 0)
@@ -48,7 +51,9 @@ internal static class EventWriter
                     await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(left, pause)), ct);
                     continue;
                 }
-                if (!await view.WaitAsync(TimeSpan.FromMilliseconds(left), ct) || select(view[target]) is not { } update) continue;
+                if (!await view.WaitAsync(TimeSpan.FromMilliseconds(left), ct)) continue;
+                changedAt = view.TakeChangeTime();
+                if (select(view[target]) is not { } update) continue;
                 allowed = access.Account is { } account
                     ? await access.StillAllowed(await services.GetRequiredService<AccountVersions>().ReadAsync(account, ct), ct)
                     : await access.Allowed(ct);
@@ -71,7 +76,21 @@ internal static class EventWriter
                 await Send(response, Denied, ct);
                 return;
             }
-            await Send(response, frame, ct);
+            if (frame == Ping)
+            {
+                await Send(response, frame, ct);
+                continue;
+            }
+            try
+            {
+                await Send(response, frame, ct);
+            }
+            catch (Exception) when (!lifetime.ApplicationStopping.IsCancellationRequested)
+            {
+                metrics.Fail();
+                throw;
+            }
+            metrics.Record(frame.Length, changedAt);
         }
     }
 

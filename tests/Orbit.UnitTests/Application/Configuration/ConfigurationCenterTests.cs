@@ -65,7 +65,7 @@ public sealed class ConfigurationCenterTests
         var deleted = new Watch(Key with { Name = "old" }, 2);
         Watch[] watches = [new(Key, 7), stale, deleted, new(deleted.Key, 0)];
 
-        var changed = await _center.Listen(Scope, watches, timeoutMs: 0, default);
+        var changed = (await _center.Listen(Scope, watches, timeoutMs: 0, default)).Items;
 
         Assert.Equal(new[] { new Watch(Key, 7), new Watch(deleted.Key, 0) }, changed);
     }

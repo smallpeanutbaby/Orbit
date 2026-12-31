@@ -134,9 +134,36 @@ scrape_configs:
 | Are node renewals, probes, or snapshots failing? | Check `orbit_renewal_failures_total`, `orbit_probe_failure_total`, `orbit_backup_failure_total`, and `orbit_alerts` |
 | Is someone repeatedly trying to sign in? | Apply `rate` to `orbit_login_failures_total`. The `登录失败` log entry records the source address. It omits the username, because a password may have been typed there by mistake |
 | Are configuration reads being served from the copy? | Check `orbit_outage_reads_total` and the `outage` alert. `orbit_outage_copy_age_seconds` is the time since the last check and is normally only a few seconds |
-| Are watchers seeing delays? | `orbit_watch_seconds` includes normal long-poll wait time. Measure publication-to-notification latency separately with the [load test](performance.en.md) |
+| Are pushes timely? | Compute quantiles from the `orbit_push_seconds` histogram. See [Push monitoring](#push-monitoring) |
+| Do pushes arrive? | Compare the `rate` of `orbit_push_failures_total` with `orbit_pushes_total` |
+| How many clients are connected? | `orbit_push_connections`. Check load balancing when nodes differ widely |
+| How long do long polls wait? | `orbit_watch_seconds` includes normal waiting without changes, so it does not show how fast pushes are |
 
-The sample rules cover scrape failures, renewal problems, persistent alerts, and database latency. Adjust thresholds to your environment and configure receivers and routes in Alertmanager. Alerts and counters live in process memory and reset on restart. Use the monitoring system to retain long-term trends.
+### Push monitoring
+
+These metrics carry a `kind` label, either `config` for configuration or `service` for service instances.
+
+| Metric | Meaning |
+| --- | --- |
+| `orbit_push_connections` | Open push connections and long polls that are waiting |
+| `orbit_pushes_total` | Pushes written, including the first content after connecting but not heartbeats |
+| `orbit_push_failures_total` | Pushes that timed out or were cut off before they were fully written. Clients receive the latest content after reconnecting |
+| `orbit_push_bytes_total` | Bytes written on push connections, excluding long polls and heartbeats |
+| `orbit_push_seconds` | Time from committing a change to writing the push |
+
+These queries return the P95 latency and the failure ratio for each kind.
+
+```promql
+histogram_quantile(0.95, sum by (kind, le) (rate(orbit_push_seconds_bucket[5m])))
+sum by (kind) (rate(orbit_push_failures_total[5m])) / sum by (kind) (rate(orbit_pushes_total[5m]) + rate(orbit_push_failures_total[5m]))
+```
+
+- **Timing starts at the commit.** Changes committed on other nodes count too. The time comes from the database clock, so clock differences between nodes do not matter. For lost instances, it starts when the lease runs out.
+- **Timing ends when the node writes the push.** It excludes the network and the time the client needs to process and apply the change.
+- **Expect less than half a second.** Other nodes check for changes every 0.4 seconds. Clients that subscribe to very large services without incremental updates receive changes merged over up to 5 seconds, which adds to the latency.
+- **The first content does not count towards latency.** A long poll returns changes made between two requests immediately, and those do not count either.
+
+The sample rules cover scrape failures, renewal problems, persistent alerts, database latency, push failures, and push latency. Adjust thresholds to your environment and configure receivers and routes in Alertmanager. Alerts and counters live in process memory and reset on restart. Use the monitoring system to retain long-term trends.
 
 Requests support W3C `traceparent`. Responses include `X-Trace-Id`. Set `Logging__LogLevel__Orbit.Http.RequestBoundary` to `Debug` to log trace IDs, route templates, status codes, and duration. For database child spans, subscribe your .NET tracing collector to the `Orbit` ActivitySource. Provide your own trace storage.
 

@@ -27,6 +27,9 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _wake = new(0, 1);
     private long _round;
+    // 上一轮检查过的空间和见到的最大编号，只由循环访问。
+    private HashSet<string> _checked = [];
+    private long _seen;
     private bool _closed;
 
     /// <summary>加入订阅。循环已经结束时返回空，由调用方新建循环。</summary>
@@ -123,7 +126,17 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
         var namespaces = topics.Select(topic => topic.Target.NamespaceId).Distinct().ToArray();
         // 先取变更位置再读内容，两者分属不同事务。内容只会更新，最多多读一次，不会漏掉提交。
         // SQL Server 的读事务会持有锁，合在一起时可能与先写实例、后写审计的事务互相等待。
-        var (now, cursors) = await store.Read(cluster, async db => (db.Now, await db.ChangeCursors(namespaces)), ct);
+        var (now, clock, cursors, commits) = await store.Read(cluster, async db =>
+        {
+            // 数据库时间与本机单调时钟在同一时刻取值，之后用两者的差推算提交时刻，不受各节点系统时间影响。
+            var clock = Stopwatch.GetTimestamp();
+            var latest = await db.ChangeCursors(namespaces);
+            // 刚开始订阅的空间没有等待推送的变更，不必读取它以前的记录。
+            string[] fresh = [.. latest.Where(item => item.Value > _seen && _checked.Contains(item.Key)).Select(item => item.Key)];
+            return (db.Now, clock, latest, fresh.Length == 0 ? [] : await db.FirstChanges(fresh, _seen));
+        }, ct);
+        _seen = cursors.Values.Append(_seen).Max();
+        _checked = [.. namespaces];
         FeedTopic[] due;
         lock (_gate)
             due = [.. topics.Where(topic => topic.IsDue(cursors.GetValueOrDefault(topic.Target.NamespaceId), now))];
@@ -137,17 +150,20 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
 
         lock (_gate)
         {
-            var updated = new Dictionary<StreamView, bool>();
+            var updated = new Dictionary<StreamView, long?>();
             foreach (var topic in due)
             {
                 var (snapshot, dueAt) = states[topic.Target];
+                var since = commits.TryGetValue(topic.Target.NamespaceId, out var commit) ? commit : topic.DueSince(now);
                 var changed = topic.Update(snapshot, cursors.GetValueOrDefault(topic.Target.NamespaceId),
                     // 定期完整核对，覆盖直接修改数据库等不留审计的变更。时间错开，避免集中读取。
                     Math.Min(dueAt, now + Random.Shared.Next(20_000, 40_000)), round);
-                foreach (var view in topic.Views) updated[view] = changed || updated.GetValueOrDefault(view);
+                long? changedAt = changed ? clock - (long)(Math.Max(0, now - since) / 1000d * Stopwatch.Frequency) : null;
+                foreach (var view in topic.Views)
+                    updated[view] = updated.GetValueOrDefault(view) is { } earlier && !(changedAt < earlier) ? earlier : changedAt;
             }
             // 全部目标更新后再通知，批量监听一次就能看到同一轮的全部变化。
-            foreach (var (view, changed) in updated) view.Accept(round, changed);
+            foreach (var (view, changedAt) in updated) view.Accept(round, changedAt);
         }
     }
 

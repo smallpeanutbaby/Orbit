@@ -22,6 +22,9 @@ internal sealed class FeedTopic(StreamTarget target)
     private long _cursor;
     private long _dueAt;
 
+    /// <summary>没有新提交时发现的变化来自租约到期或定期核对，从应当读取的时刻算起。</summary>
+    internal long DueSince(long now) => Math.Min(now, _dueAt);
+
     /// <summary>有新订阅者、命名空间有新提交，或到达租约边界时才需要重新读取。</summary>
     internal bool IsDue(long cursor, long now) => RequestedRound > ReadRound || cursor != _cursor || now >= _dueAt;
 

@@ -41,15 +41,15 @@ public sealed class ReleaseServiceTests
         var current = await _center.Get(Author, Key, default, client);
         Assert.Equal(("new", canary.Revision), (current.Content, current.Revision));
         Assert.Equal("stable", (await _center.Get(Author, Key, default)).Content);
-        var changed = await _center.Listen(Author, [new(Key, 7)], 0, default, client);
+        var changed = (await _center.Listen(Author, [new(Key, 7)], 0, default, client)).Items;
         Assert.Equal(canary.Revision, Assert.Single(changed).Revision);
-        Assert.Empty(await _center.Listen(Author, [new(Key, canary.Revision)], 0, default, client));
+        Assert.Empty((await _center.Listen(Author, [new(Key, canary.Revision)], 0, default, client)).Items);
         await Assert.ThrowsAsync<Fault>(() => _center.Publish(Author, Edit, default));
 
         await _service.Decide(Reviewer, "prod", release.Id, action, default);
         var stable = await _center.Get(Author, Key, default, client);
         Assert.Equal((final, revision), (stable.Content, stable.Revision));
-        var notification = await _center.Listen(Author, [new(Key, canary.Revision)], 0, default, client);
+        var notification = (await _center.Listen(Author, [new(Key, canary.Revision)], 0, default, client)).Items;
         Assert.Equal(revision, Assert.Single(notification).Revision);
         Assert.Equal("release." + action, _db.AuditLog.Last().Action);
     }

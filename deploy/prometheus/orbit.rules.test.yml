@@ -1,0 +1,40 @@
+# 用样本数据检查告警是否按预期触发，运行 promtool test rules orbit.rules.test.yml。
+rule_files: [orbit.rules.yml]
+evaluation_interval: 30s
+tests:
+  # 每分钟 60 次推送、10 次失败时告警。
+  - interval: 30s
+    input_series:
+      - { series: 'orbit_pushes_total{job="orbit",instance="a",kind="config"}', values: '0+30x40' }
+      - { series: 'orbit_push_failures_total{job="orbit",instance="a",kind="config"}', values: '0+5x40' }
+      - { series: 'orbit_pushes_total{job="orbit",instance="b",kind="service"}', values: '0+3000x40' }
+      - { series: 'orbit_push_failures_total{job="orbit",instance="b",kind="service"}', values: '0+5x40' }
+      # 偶尔一次失败不告警。
+      - { series: 'orbit_pushes_total{job="orbit",instance="c",kind="config"}', values: '0x40' }
+      - { series: 'orbit_push_failures_total{job="orbit",instance="c",kind="config"}', values: '0 1x39' }
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OrbitPushFailure
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: a }
+            exp_annotations: { summary: "a 近五分钟超过 5% 的推送没有送达，检查网络和处理缓慢的客户端" }
+  # 配置推送需要 2.5 秒以上，服务推送在 0.5 秒以内。
+  - interval: 30s
+    input_series:
+      - { series: 'orbit_push_seconds_bucket{job="orbit",instance="a",kind="config",le="0.5"}', values: '0x40' }
+      - { series: 'orbit_push_seconds_bucket{job="orbit",instance="a",kind="config",le="2.5"}', values: '0x40' }
+      - { series: 'orbit_push_seconds_bucket{job="orbit",instance="a",kind="config",le="5"}', values: '0+10x40' }
+      - { series: 'orbit_push_seconds_bucket{job="orbit",instance="a",kind="config",le="+Inf"}', values: '0+10x40' }
+      - { series: 'orbit_push_seconds_bucket{job="orbit",instance="a",kind="service",le="0.5"}', values: '0+10x40' }
+      - { series: 'orbit_push_seconds_bucket{job="orbit",instance="a",kind="service",le="2.5"}', values: '0+10x40' }
+      - { series: 'orbit_push_seconds_bucket{job="orbit",instance="a",kind="service",le="5"}', values: '0+10x40' }
+      - { series: 'orbit_push_seconds_bucket{job="orbit",instance="a",kind="service",le="+Inf"}', values: '0+10x40' }
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OrbitSlowPush
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: OrbitSlowPush
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: a, kind: config }
+            exp_annotations: { summary: "a 的 config 变更从提交到推送的 P95 持续超过 2.5 秒" }

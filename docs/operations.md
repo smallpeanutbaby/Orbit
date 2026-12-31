@@ -134,9 +134,36 @@ scrape_configs:
 | 节点续约、探活或快照异常 | 查看 `orbit_renewal_failures_total`、`orbit_probe_failure_total`、`orbit_backup_failure_total` 和 `orbit_alerts` |
 | 是否有人反复尝试登录 | 对 `orbit_login_failures_total` 使用 `rate`，日志中的“登录失败”记录来源地址。密码可能被误填为用户名，因此不记录用户名 |
 | 是否正在用副本响应配置读取 | 查看 `orbit_outage_reads_total` 和告警 `outage`。`orbit_outage_copy_age_seconds` 是距上次核对的秒数，正常时只有几秒 |
-| 监听变慢 | `orbit_watch_seconds` 含正常长轮询等待。实际发布到通知耗时用[压测脚本](performance.md)分开测量 |
+| 推送是否及时 | 用 `orbit_push_seconds` 直方图计算分位数，见[推送监控](#推送监控) |
+| 推送是否送达 | 比较 `orbit_push_failures_total` 与 `orbit_pushes_total` 的 `rate` |
+| 有多少客户端在线 | `orbit_push_connections`，节点之间差距很大时检查负载均衡 |
+| 长轮询的等待时间 | `orbit_watch_seconds`，包含没有变更时的正常等待，不能用来判断推送快慢 |
 
-告警规则覆盖抓取失败、续约异常、持续告警和数据库延迟。阈值是示例，通知接收人和路由由自己的 Alertmanager 配置。告警和计数保存在进程内，重启后从头统计，长期趋势由采集端保留。
+### 推送监控
+
+这组指标都带 `kind` 标签，取值为 `config`（配置）或 `service`（服务实例）。
+
+| 指标 | 含义 |
+| --- | --- |
+| `orbit_push_connections` | 当前打开的推送连接和正在等待的长轮询 |
+| `orbit_pushes_total` | 已经写出的推送，包括连接后的第一份内容，不包括心跳 |
+| `orbit_push_failures_total` | 没有写完就超时或断开的推送。客户端重连后会收到最新内容 |
+| `orbit_push_bytes_total` | 推送连接写出的字节数，不包括长轮询和心跳 |
+| `orbit_push_seconds` | 从变更提交到写出推送的时间 |
+
+下面的查询给出每类推送的 P95 延迟，以及推送的失败率。
+
+```promql
+histogram_quantile(0.95, sum by (kind, le) (rate(orbit_push_seconds_bucket[5m])))
+sum by (kind) (rate(orbit_push_failures_total[5m])) / sum by (kind) (rate(orbit_pushes_total[5m]) + rate(orbit_push_failures_total[5m]))
+```
+
+- **起点是提交时间。** 其他节点提交的变更也会计入，时间由数据库时钟推算，不受各节点系统时间影响。实例失联从租约到期算起。
+- **终点是节点写出推送。** 不包括网络传输，以及客户端处理和应用生效的时间。
+- **正常情况下不到半秒。** 其他节点每 0.4 秒检查一次变更。没有使用增量推送的客户端订阅很大的服务时，会合并最多 5 秒内的变化，延迟相应增加。
+- **第一份内容不计入延迟。** 长轮询在两次请求之间发生的变更会立即返回，也不计入延迟。
+
+告警规则覆盖抓取失败、续约异常、持续告警、数据库延迟、推送失败和推送延迟。阈值是示例，通知接收人和路由由自己的 Alertmanager 配置。告警和计数保存在进程内，重启后从头统计，长期趋势由采集端保留。
 
 请求支持 W3C `traceparent`，响应返回 `X-Trace-Id`。将 `Logging__LogLevel__Orbit.Http.RequestBoundary` 设为 `Debug` 可记录跟踪号、路由模板、状态和耗时。需要数据库子跨度时，在部署的 .NET 跟踪采集器中订阅名为 `Orbit` 的 ActivitySource。仓库不内置跟踪存储。
 

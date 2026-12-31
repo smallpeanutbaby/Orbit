@@ -1,5 +1,6 @@
 using Dapper;
 using Orbit.Domain.Auditing;
+using Orbit.Infrastructure.Database;
 
 namespace Orbit.Infrastructure.Persistence;
 
@@ -34,6 +35,20 @@ internal sealed class AuditRepository(SqlSessionContext context, string sourceNo
                 if (id is { } value) latest[batch[slot]] = value;
         }
         return latest;
+    }
+
+    /// <summary>同一集群的编号按提交顺序递增，上一轮之后的事件都排在索引末端，只需读取新增的部分。</summary>
+    public async Task<Dictionary<string, long>> FirstTimes(string[] namespaces, long after)
+    {
+        var times = new Dictionary<string, long>(StringComparer.Ordinal);
+        var match = context.Dialect.Engine == Engine.PostgreSQL ? "=ANY(@batch)" : " IN @batch";
+        foreach (var batch in namespaces.Chunk(500))
+            foreach (var (ns, time) in await context.Query<(string Ns, long Time)>($"""
+                SELECT ns AS Ns,MIN(created_at) AS Time FROM orbit_events
+                WHERE cluster_id=@cluster AND ns{match} AND event_id>@after GROUP BY ns
+                """, new { cluster = context.Cluster, batch, after }))
+                times[ns] = time;
+        return times;
     }
 
     /// <summary>按事件号倒序读取命名空间最近 100 条事件，供控制台概览使用。</summary>

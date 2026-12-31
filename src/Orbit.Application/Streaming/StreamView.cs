@@ -12,6 +12,7 @@ public sealed class StreamView : IDisposable
     private readonly SemaphoreSlim _signal = new(0, 1);
     private volatile Exception? _failure;
     private bool _started;
+    private long _changedAt = long.MaxValue;
 
     internal StreamView(ClusterFeed feed, IEnumerable<FeedTopic> topics, long since)
     {
@@ -36,6 +37,13 @@ public sealed class StreamView : IDisposable
     /// <summary>读取目标的最新状态，须在首次等待成功后调用。</summary>
     public StreamSnapshot this[StreamTarget target] => _topics[target].Current;
 
+    /// <summary>
+    /// 取出尚未处理的变化中最早一次的提交时刻，使用单调时钟，取出后清空。
+    /// 首次读取的内容不是变化，返回空。处理期间合并的多次变化从第一次算起。
+    /// </summary>
+    public long? TakeChangeTime() =>
+        Interlocked.Exchange(ref _changedAt, long.MaxValue) is var time and < long.MaxValue ? time : null;
+
     /// <summary>本节点上订阅同一目标的人数，包括自己。</summary>
     public int Observers(StreamTarget target) => _feed.Observers(_topics[target]);
 
@@ -43,9 +51,11 @@ public sealed class StreamView : IDisposable
     public void Dispose() => _feed.Detach(this);
 
     // 以下方法由循环在锁内调用。
-    internal void Accept(long round, bool changed)
+    internal void Accept(long round, long? changedAt)
     {
-        if (round < Since || !changed && _started) return;
+        if (round < Since || changedAt is null && _started) return;
+        // 写入只发生在循环的锁内，取出方可能同时清空。清空后写入的仍是本次变化的时刻。
+        if (_started && changedAt < Interlocked.Read(ref _changedAt)) Interlocked.Exchange(ref _changedAt, changedAt.Value);
         _started = true;
         Signal();
     }

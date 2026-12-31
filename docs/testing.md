@@ -113,4 +113,4 @@ python3 tests/soak.py --minutes 60
 
 - `python3 tests/documentation.py` 检查仓库相对链接、代码块、各指南的版本号和截图。它不会向外部网站发送请求。
 - `python3 tests/migration_load.py` 在本机生成 2 万条旧格式配置修订。测试只使用临时目录，耗时取决于磁盘和并发负载。
-- `promtool check rules deploy/prometheus/orbit.rules.yml` 解析四条告警规则。规则通过语法检查后仍需在实际采集环境调试阈值和通知。
+- `promtool check rules deploy/prometheus/orbit.rules.yml` 解析六条告警规则，`promtool test rules deploy/prometheus/orbit.rules.test.yml` 用样本数据检查推送告警何时触发。阈值和通知仍需在实际采集环境调试。

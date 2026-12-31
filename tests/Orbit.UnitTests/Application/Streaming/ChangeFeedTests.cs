@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Orbit.Application.Abstractions;
 using Orbit.Application.Configuration;
 using Orbit.Application.Streaming;
@@ -99,14 +100,19 @@ public sealed class ChangeFeedTests : IDisposable
 
         // 不写审计，共享状态此时仍停留在修订号 1。
         _store.Change(db => Publish(db, 2));
-        Assert.Empty(await center.Listen(scope, [new(Flag, 2)], 1, _limit.Token));
+        Assert.Empty((await center.Listen(scope, [new(Flag, 2)], 1, _limit.Token)).Items);
         await Next(earlier);
         Assert.Equal(2, earlier[target].Revision);
 
         var waiting = center.Listen(scope, [new(Flag, 2), new(Flag with { Name = "other" }, 0)], 15_000, _limit.Token);
+        await Task.Delay(200, _limit.Token);
         Commit(db => Publish(db, 3));
         _signals.Notify(Cluster, Flag.NamespaceId);
-        Assert.Equal(new[] { new Watch(Flag, 3) }, await waiting);
+        var found = await waiting;
+        Assert.Equal(new[] { new Watch(Flag, 3) }, found.Items);
+        Assert.NotNull(found.ChangedAt);
+        // 立即返回的差异没有等待过程，不能算作推送延迟。
+        Assert.Null((await center.Listen(scope, [new(Flag, 2)], 15_000, _limit.Token)).ChangedAt);
     }
 
     /// <summary>直接修改数据库不留审计，由定期完整核对发现。</summary>
@@ -144,6 +150,41 @@ public sealed class ChangeFeedTests : IDisposable
         await Next(later);
         Assert.Single(later[Target].Hosts);
     }
+
+    /// <summary>
+    /// 延迟从数据库记录的提交时间算起，发现较晚也不会少算。合并的多次变化从第一次算起，取出后重新计时。
+    /// </summary>
+    [Fact]
+    public async Task MeasuresChangesFromTheirCommit()
+    {
+        using var view = _feed.Observe(Cluster, Target);
+        await Next(view);
+        Assert.Null(view.TakeChangeTime());
+
+        // 提交发生在 3 秒之前，此后同一空间又有一次提交。
+        _store.Change(db =>
+        {
+            Save(db, Host(db.Now));
+            db.Audit("dev", "test.change", "target", "writer");
+            db.Now += 1_000;
+            db.Audit("dev", "test.change", "other", "writer");
+            db.Now += 2_000;
+        });
+        await Task.Delay(700, _limit.Token);
+        Commit(db => Save(db, Host(db.Now) with { Weight = 5 }));
+        await Task.Delay(700, _limit.Token);
+        await Next(view);
+        Assert.InRange(Elapsed(view), 3_700, 6_000);
+        Assert.Null(view.TakeChangeTime());
+
+        // 失联没有提交记录，从租约到期算起。
+        _store.Change(db => db.Now += 15_500);
+        await Next(view);
+        Assert.InRange(Elapsed(view), 400, 2_500);
+    }
+
+    private static double Elapsed(StreamView view) =>
+        Stopwatch.GetElapsedTime(view.TakeChangeTime() ?? throw new InvalidOperationException("没有记录变化时刻。")).TotalMilliseconds;
 
     private async Task Next(StreamView view) => Assert.True(await view.WaitAsync(TimeSpan.FromSeconds(5), _limit.Token));
 

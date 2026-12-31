@@ -133,7 +133,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
     }
 
     /// <summary>先立即检查一次，再等待变化直到超时。只返回发生差异的监听项，正文需另行读取。</summary>
-    public async Task<Watch[]> Listen(UserScope scope, Watch[] watches, int timeoutMs, CancellationToken cancel,
+    public async Task<ConfigChanges> Listen(UserScope scope, Watch[] watches, int timeoutMs, CancellationToken cancel,
         ConfigReader? reader = null)
     {
         if (watches.Length is < 1 or > 256) throw Fault.Invalid("一次可监听 1 到 256 条配置。");
@@ -149,9 +149,10 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
             var changed = watches.Select(w => (Item: w, Revision: view[StreamTarget.Config(w.Key)].ForReader(reader ?? ConfigReader.Anonymous)))
                 .Where(w => w.Revision != w.Item.Revision).Select(w => new Watch(w.Item.Key, w.Revision)).Distinct().ToArray();
             var left = TimeSpan.FromMilliseconds(timeoutMs) - Stopwatch.GetElapsedTime(start);
-            if (changed.Length != 0 || left <= TimeSpan.Zero) return changed;
+            var changedAt = view.TakeChangeTime();
+            if (changed.Length != 0 || left <= TimeSpan.Zero) return new(changed, changedAt);
             updated = await view.WaitAsync(left, cancel);
         }
-        return [];
+        return new([]);
     }
 }

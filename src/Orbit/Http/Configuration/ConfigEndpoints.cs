@@ -77,7 +77,7 @@ internal static class ConfigEndpoints
 
     // 对监听项全部授权后再进入等待，避免部分返回泄露其他键的存在性。
     private static async Task<IResult> WatchChanges(HttpRequest request, ConfigurationCenter center,
-        Subscriptions subscriptions, IHostApplicationLifetime lifetime, CancellationToken ct)
+        Subscriptions subscriptions, IHostApplicationLifetime lifetime, RuntimeMetrics metrics, CancellationToken ct)
     {
         var body = await request.Body<WatchRequest>();
         var watches = body.Probes();
@@ -93,7 +93,8 @@ internal static class ConfigEndpoints
         var updates = await center.Listen(request.Scope(), watches, body.TimeoutMs, stop.Token, reader);
         if (!await new StreamAccess(request, p => watches.All(w => p.Allows(w.Key))).Allowed(stop.Token))
             throw new ApiError(ApiErrorCode.PermissionDenied, "监听授权已失效。");
-        var changes = updates.Select(w => new
+        if (updates.Items.Length > 0) metrics.ConfigPush.Record(0, updates.ChangedAt);
+        var changes = updates.Items.Select(w => new
         {
             w.Key.NamespaceId, w.Key.Group, key = w.Key.Name, w.Revision, deleted = w.Revision == 0
         });

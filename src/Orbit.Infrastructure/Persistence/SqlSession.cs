@@ -200,6 +200,9 @@ internal sealed class SqlSession : IWriteSession
     /// <inheritdoc />
     public Task<Dictionary<string, long>> ChangeCursors(string[] namespaces) => _audit.Latest(namespaces);
 
+    /// <inheritdoc />
+    public Task<Dictionary<string, long>> FirstChanges(string[] namespaces, long after) => _audit.FirstTimes(namespaces, after);
+
     /// <summary>单机重启时清除所有临时实例，集群节点只清除过期实例。审计保留 30 天。</summary>
     public async Task Sweep(bool resetEphemeral)
     {
