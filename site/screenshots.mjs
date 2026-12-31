@@ -281,23 +281,31 @@ async function capture(browser, server, lang) {
   await save(dark, 'dark');
   await dark.context().close();
 
-  // 官网首页的四张图。高亮位置按画面的百分比记录在 home.mjs 的 shots 中，布局变化后按输出更新。
-  const site = await open(browser, server, lang, { theme: 'dark', height: 900, scale: 2 });
-  for (const [name, hash, action, target] of [
-    ['overview', 'overview', null, site.getByText('0 / 1').first()],
-    ['services', 'services', expand(site, 'order-service'), site.locator('.host').filter({ hasText: '10.21.1.12' })],
-    ['topology', 'applications?code=checkout', null, site.locator('.flow-points').first().locator('.flow-point')],
-    ['canary', 'releases', review(site, 'checkout.yaml'), site.locator('dialog .diff')],
-  ]) {
-    await visit(site, hash, action);
-    writeFileSync(path.join(root, 'site/images', `${name}.${lang}.webp`), await webp(browser, await site.screenshot()));
-    // 高亮框包住全部目标，四周各留 8 像素。
-    const boxes = await Promise.all((await target.all()).map(item => item.boundingBox()));
-    const left = Math.min(...boxes.map(box => box.x)) - 8, top = Math.min(...boxes.map(box => box.y)) - 8;
-    const right = Math.max(...boxes.map(box => box.x + box.width)) + 8, bottom = Math.max(...boxes.map(box => box.y + box.height)) + 8;
-    console.log(lang, name, [left / 14.4, top / 9, (right - left) / 14.4, (bottom - top) / 9].map(value => value.toFixed(1)).join(', '));
+  // 官网首页的截图，深浅色各一套。首屏展示整个窗口，其余只截与步骤有关的区域，在页面上接近原始大小。
+  for (const theme of ['light', 'dark']) {
+    const shoot = async (page, name, clip) => writeFileSync(path.join(root, 'site/images', `${name}.${theme}.${lang}.webp`),
+      await webp(browser, await page.screenshot({ clip })));
+    const wide = await open(browser, server, lang, { theme, width: 1360, height: 850, scale: 2 });
+    await visit(wide, 'services');
+    await shoot(wide, 'console');
+    await wide.context().close();
+
+    const site = await open(browser, server, lang, { theme, rail: 'compact', width: 970, height: 1400, scale: 2 });
+    const dialog = site.locator('dialog[open]');
+    for (const [name, hash, action, margin, ...targets] of [
+      ['overview', 'overview', null, 16, site.locator('.panel:has(.zone-cell)')],
+      ['services', 'services', expand(site, 'order-service'), 0, site.locator('article:has(> .row.services)').filter({ hasText: /notify-worker|order-service|payment-gateway/ })],
+      ['topology', 'applications?code=checkout', null, 16, site.locator('.panel:has(.flow-canvas)')],
+      ['canary', 'releases', review(site, 'checkout.yaml'), 20, dialog.locator('.diff'), dialog.getByText('checkout.yaml').first()],
+    ]) {
+      await visit(site, hash, action);
+      const boxes = (await Promise.all(targets.map(async target => Promise.all((await target.all()).map(item => item.boundingBox()))))).flat();
+      const x = Math.min(...boxes.map(box => box.x)) - margin, y = Math.min(...boxes.map(box => box.y)) - margin;
+      await shoot(site, name, { x, y, width: Math.max(...boxes.map(box => box.x + box.width)) + margin - x,
+        height: Math.max(...boxes.map(box => box.y + box.height)) + margin - y });
+    }
+    await site.context().close();
   }
-  await site.context().close();
 }
 
 if (!existsSync(dll)) throw new Error('请先执行 dotnet build Orbit.slnx -c Release');
