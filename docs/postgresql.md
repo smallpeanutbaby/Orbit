@@ -36,7 +36,7 @@ Host=db.example.internal;Port=5432;Database=orbit;Username=orbit;Password=...;SS
 
 ## 启动和验证
 
-通过环境变量传入连接字符串和管理员密码，不要写在命令行或代码仓库里。
+使用容器时，按 [Docker 使用外部数据库](deployment.md#docker-使用外部数据库)操作。下面从源码启动。通过环境变量传入连接字符串和管理员密码，不要写在命令行或代码仓库里。
 
 ```bash
 export Orbit__Provider=PostgreSQL

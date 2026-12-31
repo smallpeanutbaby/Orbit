@@ -26,7 +26,7 @@ For remote connections, the server certificate must match the connection address
 
 ## Start and verify
 
-Run this PowerShell example from the repository root. Have the deployment platform set `ORBIT_SQLSERVER_DSN` and `ORBIT_ADMIN_TOKEN` first. The command binds only to the loopback address.
+For containers, follow [Docker with an external database](deployment.en.md#docker-with-an-external-database). Run this PowerShell example from the repository root. Have the deployment platform set `ORBIT_SQLSERVER_DSN` and `ORBIT_ADMIN_TOKEN` first. The command binds only to the loopback address.
 
 ```powershell
 if (-not $env:ORBIT_SQLSERVER_DSN -or -not $env:ORBIT_ADMIN_TOKEN) {

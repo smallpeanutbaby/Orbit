@@ -9,6 +9,7 @@ Orbit is a single process with the console built in, so there is no separate fro
 | Method | Suitable for | Database | When one node stops |
 | --- | --- | --- | --- |
 | [Single Docker container](#single-docker-container) | Trials, development, and test environments | SQLite | Orbit is unavailable. Applications keep their current configuration and instance lists |
+| [Docker with an external database](#docker-with-an-external-database) | One server that uses a database your team already runs | PostgreSQL, MySQL, or SQL Server | Orbit is unavailable. Applications keep their current configuration and instance lists |
 | [systemd](#systemd) | Linux servers without containers | SQLite or an external database | Depends on the number of nodes |
 | [Multiple nodes with Docker Compose](../deploy/README.en.md) | Trying several nodes and clusters on one machine | The included PostgreSQL | The other nodes keep serving |
 | [Kubernetes](#kubernetes) | Production, if you already run Kubernetes | External database | The other nodes keep serving, and the node is replaced automatically |
@@ -63,7 +64,123 @@ curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/he
 
 Once it returns `"status":"UP"`, open <http://127.0.0.1:8848> and sign in as `admin` with the value of `Orbit__AdminToken` from `orbit.env`. With SQLite you can leave it out and let Orbit generate a password. Read it with `docker logs orbit`. Data is stored in the `orbit-data` volume and survives removing and recreating the container.
 
-To use an external database, add `Orbit__Provider` and `Orbit__ConnectionString` to `orbit.env`. See [PostgreSQL](postgresql.en.md), [MySQL](mysql.en.md), and [SQL Server](sqlserver.en.md) for the format.
+This setup uses SQLite. For PostgreSQL, MySQL, or SQL Server, follow the next section.
+
+## Docker with an external database
+
+Two settings decide which database Orbit uses. `Orbit__Provider` selects the kind, and `Orbit__ConnectionString` holds the connection string. Without them, Orbit uses SQLite.
+
+### Connect to an existing database
+
+First create an empty database and a dedicated account. See [PostgreSQL](postgresql.en.md#prepare-the-database), [MySQL](mysql.en.md#prepare-the-database), or [SQL Server](sqlserver.en.md#prepare-the-database). Orbit creates the tables itself.
+
+Save the following as `orbit.env` with your own address and passwords. Do not put quotes around the values, because Docker treats them as part of the value. Generate passwords with `openssl rand -hex 32` to avoid semicolons and other special characters.
+
+```text
+Orbit__AllowRemote=true
+Orbit__AdminToken=replace-with-at-least-24-random-characters
+Orbit__NodeId=orbit-1
+Orbit__Provider=PostgreSQL
+Orbit__ConnectionString=Host=host.docker.internal;Port=5432;Database=orbit;Username=orbit;Password=replace-with-database-password;Maximum Pool Size=30
+```
+
+For MySQL, replace the last two lines with:
+
+```text
+Orbit__Provider=MySQL
+Orbit__ConnectionString=Server=host.docker.internal;Port=3306;Database=orbit;User ID=orbit;Password=replace-with-database-password;SSL Mode=Required;Maximum Pool Size=30
+```
+
+For SQL Server, use these two lines instead. `TrustServerCertificate=true` skips certificate verification and is only suitable for a database on the same machine.
+
+```text
+Orbit__Provider=SqlServer
+Orbit__ConnectionString=Server=host.docker.internal,1433;Database=orbit;User ID=orbit;Password=replace-with-database-password;Encrypt=true;TrustServerCertificate=true;Max Pool Size=30
+```
+
+Then start Orbit:
+
+```bash
+chmod 600 orbit.env
+docker run -d --name orbit --restart unless-stopped \
+  --add-host host.docker.internal:host-gateway \
+  -p 127.0.0.1:8848:8848 --env-file orbit.env \
+  -v orbit-data:/var/lib/orbit orbit
+curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/health
+```
+
+Choosing the database address:
+
+- **The database runs on the same machine.** Use `host.docker.internal`, not `127.0.0.1` or `localhost`. Inside a container, those two point to the container itself. The database must also listen on an address that containers can reach and let the account sign in from the container network.
+- **The database runs in another container.** Put both containers on the same Docker network. Use the name of the database container as the address and the port inside that container.
+- **The database runs on another machine.** Use its host name and verify its certificate. Mount the CA certificate into the container, for example with `-v "$PWD/ca.pem:/etc/orbit/ca.pem:ro"`, and set `SSL Mode` as described for [PostgreSQL](postgresql.en.md#connection-string) or [MySQL](mysql.en.md#connection-string). For SQL Server, remove `TrustServerCertificate=true`.
+
+Keep `Orbit__NodeId` fixed. Without it, Orbit uses the container's machine name, which changes whenever the container is recreated and leaves old offline nodes in the console.
+
+### Start the database together with Orbit
+
+If you do not have a database yet, start MySQL and Orbit together with Docker Compose. Create a directory and save the following as `compose.yaml`.
+
+```yaml
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_bin
+    environment:
+      MYSQL_DATABASE: orbit
+      MYSQL_USER: orbit
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uorbit -p$$MYSQL_PASSWORD"]
+      interval: 5s
+      retries: 20
+
+  orbit:
+    image: orbit
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      Orbit__AllowRemote: "true"
+      Orbit__AdminToken: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      Orbit__NodeId: orbit-1
+      Orbit__Provider: MySQL
+      Orbit__ConnectionString: "Server=mysql;Port=3306;Database=orbit;User ID=orbit;Password=${DB_PASSWORD};SSL Mode=Required;Maximum Pool Size=30"
+    ports:
+      - "127.0.0.1:8848:8848"
+    volumes:
+      - orbit-keys:/var/lib/orbit/keys
+
+volumes:
+  mysql-data:
+  orbit-keys:
+```
+
+Generate the passwords in the same directory and start both:
+
+```bash
+umask 077
+printf 'DB_PASSWORD=%s\nADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
+docker compose up -d --wait
+curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/health
+```
+
+Data is stored in the `mysql-data` volume. `docker compose down` keeps it, and adding `-v` deletes it. The password is written to the database on the first start only. Changing `DB_PASSWORD` in `.env` later does not change the password in the database.
+
+For PostgreSQL or several nodes, see the [multi-node example](../deploy/README.en.md).
+
+### Check it and change databases
+
+Sign in as `admin` with the administrator password you set. In the Compose example it is `ADMIN_PASSWORD` in `.env`. The kind of database in use is shown at the bottom left of the console. If Orbit does not start, look for the reason with `docker logs orbit` or `docker compose logs orbit` and compare it with [Troubleshooting](troubleshooting.en.md#the-server-does-not-start).
+
+After changing `orbit.env`, remove the container with `docker rm -f orbit` and repeat `docker run`. Restarting the container does not read the new values. The `orbit-data` volume is not affected.
+
+Changing databases does not move existing data. If you already have content in SQLite, [export and import it](databases.en.md#move-to-another-database) first.
 
 ## systemd
 

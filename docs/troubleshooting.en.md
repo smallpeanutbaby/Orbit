@@ -46,7 +46,7 @@ The first exception in the log is the cause. Server messages are in Chinese.
 | `入群时检测到租约策略发生变化` | Lease times must be the same across the cluster. Compare `Orbit__UnhealthyAfterMs` and `Orbit__ExpireAfterMs` on all nodes |
 | `缺少配置正文密钥` or `已有加密配置` | The database contains encrypted configuration. Provide the original `Orbit__ConfigKeys` |
 | `数据库版本高于当前服务` | A newer version has upgraded the database, and an older one cannot open it. Go back to the newer version |
-| Repeated messages that the database cannot be reached | Orbit continues once the database is ready and exits after about a minute without a connection |
+| Repeated messages that the database cannot be reached | Orbit continues once the database is ready and exits after about a minute without a connection. When Orbit runs in a container, the database address cannot be `127.0.0.1`. See [Docker with an external database](deployment.en.md#docker-with-an-external-database) |
 | Other errors from the database | See [SQLite](sqlite.en.md#common-problems), [PostgreSQL](postgresql.en.md#common-problems), [MySQL](mysql.en.md#common-problems), or [SQL Server](sqlserver.en.md) |
 
 ## Sign-in and permissions

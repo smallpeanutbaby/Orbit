@@ -46,7 +46,7 @@ curl -sS -w '\n%{http_code}\n' "$base/health/read"
 | `入群时检测到租约策略发生变化` | 同一集群的租约时间必须一致。核对各节点的 `Orbit__UnhealthyAfterMs` 和 `Orbit__ExpireAfterMs` |
 | `缺少配置正文密钥` 或 `已有加密配置` | 数据库中有加密的配置，请提供原来的 `Orbit__ConfigKeys` |
 | `数据库版本高于当前服务` | 数据库已被新版本升级，不能再用旧版本打开。换回新版本 |
-| 反复提示暂时无法连接数据库 | 数据库就绪后会自动继续，约一分钟后仍连不上会退出 |
+| 反复提示暂时无法连接数据库 | 数据库就绪后会自动继续，约一分钟后仍连不上会退出。Orbit 在容器中运行时，数据库地址不能写 `127.0.0.1`，见[Docker 使用外部数据库](deployment.md#docker-使用外部数据库) |
 | 数据库返回的其他错误 | 见 [SQLite](sqlite.md#常见问题)、[PostgreSQL](postgresql.md#常见问题)、[MySQL](mysql.md#常见问题)和 [SQL Server](sqlserver.md) |
 
 ## 登录和权限
