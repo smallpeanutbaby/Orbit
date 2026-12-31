@@ -73,11 +73,20 @@ The server image is published to `ghcr.io/smallpeanutbaby/orbit`. Its version co
 1. Wait for verification to pass on the latest commit to `main`.
 2. In GitHub Actions, run [Publish server image](.github/workflows/publish-image.yml) from `main`. It takes no parameters.
 3. Then run [Release server image](.github/workflows/release-image.yml) with the version you just published.
-4. Update the download version in the [deployment guide](docs/deployment.en.md#get-the-image).
+4. Run [Publish server image to Docker Hub](.github/workflows/publish-dockerhub.yml) with the same version. Complete the setup below before the first run.
+5. Update the download version in the [deployment guide](docs/deployment.en.md#get-the-image).
 
-The publishing workflow rebuilds the linux/amd64 image for that commit, starts it, and checks its health. It then pushes the version tag and updates `latest`. It signs in with the temporary token of the run, and the repository stores no long-lived secret.
+The publishing workflow rebuilds the linux/amd64 image for that commit, starts it, and checks its health. It then pushes the version tag and updates `latest`. It signs in to `ghcr.io` with the temporary token of the run, so no extra secret is needed.
 
 Step 3 exports the published image unchanged and attaches it to a GitHub release, where anyone can download it without signing in. The tag `v<version>` points to the commit the image was built from.
+
+Step 4 copies the same image to Docker Hub with an identical digest, so that others can use `docker pull` directly. Before the first run:
+
+- Create a public repository named `orbit` on Docker Hub.
+- Create a token under Personal access tokens in your Docker account settings, with the Repo Read & Write permission.
+- In the GitHub repository, add the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` under Settings → Secrets and variables → Actions.
+
+At the end, the workflow signs out and reads the image again. It reports an error if the repository is not public.
 
 The image is private when first published. Before pulling it, sign in with a GitHub personal access token (classic) that has the `read:packages` scope. Enter the token as the password.
 
