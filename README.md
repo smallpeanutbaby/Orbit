@@ -401,7 +401,7 @@ Orbit 需要知道哪个反向代理可信。设置 `Orbit__TrustedProxies` 为�
 | [双集群示例](deploy/README.md) · [SQL Server](docs/sqlserver.md) | 用 Docker Compose 运行多节点，使用 SQL Server |
 | [运行手册](docs/operations.md) | 上线步骤、反向代理、监控告警和故障排查 |
 | [备份与切主](docs/recovery.md) · [写入共识](docs/consensus.md) | 异地备库、恢复演练和写入身份确认 |
-| [升级说明](docs/upgrade.md) | 升级顺序、兼容性和回退 |
+| [升级说明](docs/upgrade.md) | 升级顺序、备份和回退 |
 
 **评估和参与开发**
 

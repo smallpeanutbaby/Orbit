@@ -200,17 +200,3 @@ All 1.94 million operations and 240,000 service calls succeeded, and no read ret
 In the last 40 minutes, the first node's memory did not grow, and the second grew by about 2 MiB per hour. 100 minutes is too short to tell normal variation from a slow leak, so keep watching `orbit_memory_bytes` in production.
 
 The database grew by about 9 MiB per hour, which matches the number of new audit records. Audit records are kept for 30 days, so reserve space if you make frequent changes.
-
-## Legacy SQLite migration sample
-
-After building Release, run `python3 tests/migration_load.py`. The script populates a temporary directory with 1,000 application keys, 20 versions per key, 1,024 ASCII bytes of content per version, and a small set of legacy compatibility data. It uses a real server to import the data and query the new tables, checking total history and current active rows.
-
-| Measurement | Result |
-| --- | ---: |
-| Generated historical revisions | 20,000 |
-| Current versions after import | 1,000 |
-| Process start to cluster join | 43.337 seconds |
-| Peak resident memory of the Linux process | 95,276 KiB |
-| Total SQLite-related file size at verification | 116,001,456 bytes |
-
-Timing includes process initialization and table creation and excludes test data generation. Memory is the process `VmHWM` reported by Linux when sampled. Disk size includes retained legacy tables and journal files present at the time. Other builds and tests were running concurrently. Benchmark a real upgrade separately using your production data volume, individual content sizes, and disk performance.

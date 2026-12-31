@@ -401,7 +401,7 @@ For more troubleshooting, see the [operations guide](docs/operations.en.md). For
 | [Two-cluster example](deploy/README.en.md) · [SQL Server](docs/sqlserver.en.md) | Run multiple nodes with Docker Compose, and use SQL Server |
 | [Operations](docs/operations.en.md) | Rollout steps, reverse proxies, monitoring, alerts, and troubleshooting |
 | [Backup and failover](docs/recovery.en.md) · [Write consensus](docs/consensus.en.md) | Remote standby, recovery drills, and writer verification |
-| [Upgrades](docs/upgrade.en.md) | Upgrade order, compatibility, and rollback |
+| [Upgrades](docs/upgrade.en.md) | Upgrade order, backups, and rollback |
 
 **Evaluate and contribute**
 

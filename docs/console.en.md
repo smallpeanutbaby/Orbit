@@ -81,7 +81,7 @@ Administrators can open **Subscriptions** from three places.
 3. Select **Edit** and set the weight to 0. You can still find the instance under **Unavailable**. The healthy count in Overview may stay the same because availability additionally requires the instance to be enabled with a positive weight.
 4. Select **Deregister** when done. This affects only the selected group, zone, and address. If a concurrent change causes a conflict, refresh and review the current state before proceeding.
 
-Manual registration creates a persistent instance by default. The operator maintains its health state. Ephemeral instances require periodic renewals from the application process. The console sends no heartbeats on its behalf. Once the server and [SDK](client.en.md) both run 0.0.1, newly managed instances can continue renewing after changes to weight, enabled state, or application metadata. Older clients may stop renewing after edits. Before a planned shutdown, stop the managed session to prevent automatic re-registration when the client detects that its lease is gone.
+Manual registration creates a persistent instance by default. The operator maintains its health state. Ephemeral instances require periodic renewals from the application process. The console sends no heartbeats on its behalf. Instances managed by the [SDK](client.en.md) continue renewing after changes to weight, enabled state, or application metadata. Before a planned shutdown, stop the managed session to prevent automatic re-registration when the client detects that its lease is gone.
 
 ## Publish configuration and verify a canary
 
