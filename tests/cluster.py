@@ -376,18 +376,23 @@ class ClusterTests(unittest.TestCase):
         self.addCleanup(node.stop)
         node.start(**lease)
         node.stop(crash=True)
-        # 等待期间收到停止信号时正常退出，不留下新的记录。
-        waiting = threading.Thread(target=lambda: self.assertRaises(RuntimeError, node.start, node.base, **lease))
-        crashed = node.proc
-        waiting.start()
-        eventually(lambda: node.proc is not crashed, "没有启动新进程")
-        time.sleep(1.5)
-        if os.name != "nt":
-            node.proc.terminate()
-            self.assertEqual(node.proc.wait(5), 0, "等待接管时没有正常退出")
-        else:
-            node.proc.kill()
-        waiting.join()
+        # 等待期间收到停止信号时正常退出，不留下新的记录。启动耗时取决于机器负载，因此看到等待接管的日志后再停止。
+        # Windows 重定向输出时可能丢失中文，只匹配日志类别。
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        output = Path(folder.name) / "waiting.log"
+        with ThreadPoolExecutor(1) as pool, output.open("ab") as node.log:
+            waiting = pool.submit(node.start, node.base, **lease)
+            eventually(lambda: waiting.done() or b"NodeWorker" in output.read_bytes(), "没有等待接管旧记录", 45)
+            self.assertFalse(waiting.done(), "旧记录在新进程启动前已到期，或启动失败")
+            if os.name != "nt":
+                node.proc.terminate()
+                self.assertEqual(node.proc.wait(20), 0, "等待接管时没有正常退出")
+            else:
+                node.proc.kill()
+            with self.assertRaises(RuntimeError):
+                waiting.result()
+        node.log = None
         node.start(node.base, **lease)
 
         # 原节点仍在运行时，同名的另一个进程必须自行退出，不能影响原节点。
