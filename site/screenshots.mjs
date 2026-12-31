@@ -245,34 +245,40 @@ async function webp(browser, png) {
 
 async function capture(browser, server, lang) {
   const suffix = lang === 'zh' ? '' : '.en';
-  const save = async (page, name, options) =>
-    page.screenshot({ path: path.join(root, 'docs/images', name + suffix + '.png'), ...options });
+  // 内容超出窗口时先增高窗口，侧栏才能延伸到底部。
+  const save = async (page, name, whole = true) => {
+    const { width, height } = page.viewportSize();
+    const content = whole ? await page.evaluate(() => document.documentElement.scrollHeight) : height;
+    await page.setViewportSize({ width, height: Math.max(height, content) });
+    await page.screenshot({ path: path.join(root, 'docs/images', name + suffix + '.png') });
+    await page.setViewportSize({ width, height });
+  };
 
   const page = await open(browser, server, lang);
-  for (const [name, hash, action, options = { fullPage: true }] of [
+  for (const [name, hash, action, whole] of [
     ['overview', 'overview'], ['applications', 'applications'], ['services', 'services', expand(page, 'checkout-api')],
     ['configs', 'configs'], ['releases', 'releases'], ['subscriptions', 'subscriptions'], ['consensus', 'nodes'],
-    ['canary', 'releases', review(page, 'checkout.yaml'), {}],
+    ['canary', 'releases', review(page, 'checkout.yaml'), false],
   ]) {
     await visit(page, hash, action);
-    await save(page, name, options);
+    await save(page, name, whole);
   }
   await page.context().close();
 
   const list = await open(browser, server, lang, { rail: 'compact', catalog: 'list' });
   await visit(list, 'applications');
-  await save(list, 'application-list', { fullPage: true });
+  await save(list, 'application-list');
   await list.context().close();
   const detail = await open(browser, server, lang, { height: 1040 });
   await visit(detail, 'applications?code=checkout');
-  await save(detail, 'topology');
+  await save(detail, 'topology', false);
   await detail.context().close();
   const mobile = await open(browser, server, lang, { width: 390, height: 900 });
   await visit(mobile, 'applications?code=checkout');
-  await save(mobile, 'mobile');
+  await save(mobile, 'mobile', false);
   await mobile.context().close();
   const dark = await open(browser, server, lang, { theme: 'dark' });
-  await save(dark, 'dark', { fullPage: true });
+  await save(dark, 'dark');
   await dark.context().close();
 
   // 官网首页的四张图。高亮位置按画面的百分比记录在 home.mjs 的 shots 中，布局变化后按输出更新。
