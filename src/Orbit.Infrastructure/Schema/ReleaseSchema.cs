@@ -26,10 +26,8 @@ internal static class ReleaseSchema
             """), transaction: tx);
         if (sql.Engine != Engine.MySQL)
         {
-            await db.ExecuteAsync(sql.CreateIndex("orbit_releases", "ix_releases_lookup", "cluster_id,ns,release_id"),
-                transaction: tx);
-            await db.ExecuteAsync(sql.CreateIndex("orbit_releases", "ix_releases_active", "record_key,state"),
-                transaction: tx);
+            await sql.EnsureIndex(db, tx, "orbit_releases", "ix_releases_lookup", "cluster_id,ns,release_id");
+            await sql.EnsureIndex(db, tx, "orbit_releases", "ix_releases_active", "record_key,state");
         }
         await sql.AddColumn(db, tx, "orbit_releases", "targets", "TEXT");
         await using var local = tx is null ? await db.BeginTransactionAsync(cancel) : null;

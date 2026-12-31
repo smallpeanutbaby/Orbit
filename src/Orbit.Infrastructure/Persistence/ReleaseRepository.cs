@@ -88,7 +88,7 @@ internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseSto
         var rows = await context.Query<ReleaseRow>("""
             SELECT release_id AS Id,ns AS NamespaceId,grp AS GroupName,data_id AS DataId,baseline,percentage,targets
             FROM orbit_releases WHERE cluster_id=@cluster AND state='canary' AND record_key
-            """ + context.Dialect.AnyKey("@ids"), new { cluster = context.Cluster, ids });
+            """ + context.Dialect.AnyKey("@ids") + context.Dialect.SeekRecord("orbit_releases", "ix_releases_active"), new { cluster = context.Cluster, ids });
         return rows.Select(r => new Canary(r.Identity(), r.Id, r.Percentage, r.Baseline, CanaryTargets.Parse(r.Targets))).ToList();
     }
 }

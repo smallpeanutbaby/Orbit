@@ -227,9 +227,9 @@ class Outage(unittest.TestCase):
     def instance(self, service, port):
         return dict(namespaceId=self.ns, service=service, ip="127.0.0.1", port=port)
 
-    def ports(self, node):
-        """返回健康的实例端口。数据库尚未恢复时返回空值。"""
-        query = dict(namespaceId=self.ns, service="orders", availableOnly="true")
+    def ports(self, node, healthy=True):
+        """返回健康的或全部实例端口。数据库尚未恢复时返回空值。"""
+        query = dict(namespaceId=self.ns, service="orders", availableOnly=str(healthy).lower())
         if node.call("GET", DISCOVERY, query, status=None) != 200:
             return None
         return [item["port"] for item in node.get(DISCOVERY, query)["items"]]
@@ -270,7 +270,8 @@ class Outage(unittest.TestCase):
         self.node.stop(crash=True)
         time.sleep(5)
         self.node.start(url=self.node.base, **self.settings)
-        self.assertEqual(self.ports(self.node), [8004])
+        # 用例不发送心跳。机器繁忙时从恢复到查询可能超过健康时限，因此只核对实例没有被删除。
+        self.assertEqual(self.ports(self.node, healthy=False), [8004])
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from urllib.parse import urlsplit
 
-from cluster import ADMIN, Node, PROJECT, READER, WRITER
+from cluster import ADMIN, Node, PROJECT, READER, RUN, WRITER
 from orbit_http import API, CONFIGS, SERVICES, SESSION
 
 
@@ -43,7 +43,7 @@ class SecurityTests(unittest.TestCase):
         cls.log_path = Path(cls.temp.name) / "log.txt"
         cls.log = cls.log_path.open("wb")
         cls.data = Path(cls.temp.name) / "data"
-        cls.node = Node(str(cls.data), "security", "security")
+        cls.node = Node(str(cls.data), "security-" + RUN, "security")
         cls.node.log = cls.log
         cls.addClassCleanup(cls.temp.cleanup)
         cls.addClassCleanup(cls.log.close)
@@ -147,7 +147,7 @@ class SecurityTests(unittest.TestCase):
             shared, output = Path(root) / "shared", Path(root) / "log.txt"
             shared.mkdir()
             shared.chmod(0o755)
-            node = Node(str(shared), "exposed", "exposed")
+            node = Node(str(shared), "exposed-" + RUN, "exposed")
             with output.open("wb") as node.log:
                 try:
                     node.start()
