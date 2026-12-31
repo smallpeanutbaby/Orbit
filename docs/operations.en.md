@@ -131,6 +131,51 @@ Host=db.example.internal;Port=5432;Database=orbit;Username=orbit;Password=...;Ma
 
 When all connections are in use, further requests wait inside the node, so a smaller pool usually does not reduce throughput. In the [benchmark](performance.en.md#benchmark-with-thousands-of-instances), one node handled 5000 instances with only 20 connections. If `orbit_connection_seconds` keeps rising, raise the pool and the database limit together.
 
+## Fail over the database automatically
+
+All Orbit nodes share one database. While it is down, running applications keep the configuration and instance addresses they already have, but nobody can release configuration or register new instances. More Orbit nodes do not prevent this. In production, the database needs automatic failover.
+
+The setup below was [tested](performance.en.md#power-loss-and-network-partitions) with PostgreSQL 16.
+
+1. Run two PostgreSQL servers under [Patroni](https://patroni.readthedocs.io/) with `synchronous_mode` enabled, so a failover does not lose acknowledged writes.
+2. Run three etcd members in three locations. With only two datacenters, put the third member somewhere else. Otherwise, if the datacenter with two members is cut off, the other one cannot elect a primary.
+3. Run HAProxy next to each Orbit node to find the current primary. Orbit connects only to its local HAProxy.
+
+Every 2 seconds, HAProxy asks Patroni on port 8008 which server is the primary. After a failover it closes the connections to the old primary at once.
+
+```text
+defaults
+  mode tcp
+  timeout connect 3s
+  timeout check 2s
+  timeout client 30m
+  timeout server 30m
+
+listen orbit-database
+  bind 127.0.0.1:5000
+  option httpchk GET /primary
+  http-check expect status 200
+  default-server inter 2s fall 2 rise 1 on-marked-down shutdown-sessions
+  server db1 10.0.1.10:5432 check port 8008
+  server db2 10.0.2.10:5432 check port 8008
+```
+
+Point the Orbit connection string at HAProxy and shorten the connection timeout.
+
+```text
+Host=127.0.0.1;Port=5000;Database=orbit;Username=orbit;Password=...;Maximum Pool Size=30;Timeout=3;Tcp Keepalive=true;Tcp Keepalive Time=5;Tcp Keepalive Interval=2
+```
+
+By default, Patroni replaces a lost primary after about 30 seconds. The test used `ttl: 20`, `loop_wait: 5`, and `retry_timeout: 5`, and writes resumed after about 23 seconds. Shorter values make an unnecessary failover more likely when the network is unstable.
+
+Do not rely on `Host=db1,db2;Target Session Attributes=primary` in the connection string alone. It does fail over, but if the old primary lost power and does not respond, the driver keeps trying to connect to it. Until that server is back, requests stall every few seconds to every half minute. Each stall lasts about 15 seconds by default, or about 3 seconds with `Timeout=3`.
+
+Automatic failover with MySQL and SQL Server has not been tested. Rehearse your own setup before going live.
+
+### Distance between Orbit nodes and the database
+
+One heartbeat takes about 6 round trips between Orbit and the database, so keep the nodes in the same region as the primary. Registrations and releases in one namespace run one after another and suffer most from distance. With a 30-millisecond round trip, a namespace can register only about 4 instances per second. The [measurements](performance.en.md#distance-between-nodes-and-the-database) list the results for different distances. If your cities are far apart, a separate cluster in each city works better.
+
 ## Retire nodes and adjust leases
 
 Before retiring a node, remove it from the load balancer, drain requests, and shut it down gracefully. After an unexpected stop, wait for the node’s own `NodeTimeoutMs` to elapse. As an administrator, retire the offline member in **Cluster nodes** or run the following command. A 204 response means the record was removed. A 409 means the node is still online. Retirement preserves audit history and allows a future process with the same name to rejoin.

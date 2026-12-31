@@ -75,14 +75,15 @@ public sealed class OrbitServiceTarget
     /// <param name="client">由调用方管理的客户端。</param>
     /// <param name="publish">收到完整列表时调用，用新列表替换旧列表。</param>
     /// <param name="report">订阅中断时报告原因，之后会自动重试。异常可能包含响应详情，不要直接写入日志。</param>
-    /// <param name="reconnectGrace">重连后保留尚未重新注册的原有实例的时长，默认 10 秒。</param>
+    /// <param name="reconnectGrace">重连后保留尚未重新注册的原有实例的时长，默认 30 秒。</param>
     /// <param name="ct">停止跟踪。</param>
     public Task TrackAsync(OrbitClient client, Action<IReadOnlyList<ServiceEndpoint>> publish,
         Action<Exception>? report = null, TimeSpan? reconnectGrace = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(publish);
-        var grace = reconnectGrace ?? TimeSpan.FromSeconds(10);
+        // 数据库主备切换后，实例可能要二十多秒才能重新注册。期间已经下线的实例由调用方换实例避开。
+        var grace = reconnectGrace ?? TimeSpan.FromSeconds(30);
         if (grace < TimeSpan.Zero || grace > TimeSpan.FromHours(1)) throw new ArgumentOutOfRangeException(nameof(reconnectGrace));
         return new ServiceTracker(this, client, publish, report, grace).RunAsync(ct);
     }

@@ -1,10 +1,12 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Orbit.Client;
 using Orbit.Client.Services;
 using Orbit.Yarp;
 using Yarp.ReverseProxy.Configuration;
+using Yarp.ReverseProxy.Forwarder;
 
 namespace Orbit.GatewayTests.Yarp;
 
@@ -117,6 +119,39 @@ public sealed class YarpFailoverTests : IAsyncLifetime
         Assert.Equal(expected, reply.StatusCode);
         if (expected == HttpStatusCode.OK) Assert.EndsWith("POST moved", await reply.Content.ReadAsStringAsync(_limit.Token));
     }
+
+    /// <summary>机器断电时连接没有响应，Orbit 集群最多等 3 秒。静态集群和应用自己的连接设置不受影响。</summary>
+    [Fact]
+    public void ShortensConnectTimeoutForOrbitClustersOnly()
+    {
+        static TimeSpan Resolve(string clusterId, bool before = false, bool after = false)
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            var proxy = services.AddReverseProxy();
+            if (before) proxy.ConfigureHttpClient((_, handler) => handler.ConnectTimeout = TimeSpan.FromSeconds(7));
+            proxy.AddOrbitCluster("sales", new OrbitServiceTarget("orders"));
+            proxy.AddOrbitCluster("stock", new OrbitServiceTarget("stock"));
+            if (after) proxy.ConfigureHttpClient((_, handler) => handler.ConnectTimeout = TimeSpan.FromSeconds(9));
+            using var root = services.BuildServiceProvider();
+            using var client = root.GetRequiredService<IForwarderHttpClientFactory>().CreateClient(new()
+            {
+                ClusterId = clusterId, NewConfig = HttpClientConfig.Empty
+            });
+            var handler = Inner(client);
+            while (handler is DelegatingHandler outer) handler = outer.InnerHandler!;
+            return Assert.IsType<SocketsHttpHandler>(handler).ConnectTimeout;
+        }
+
+        Assert.Equal(TimeSpan.FromSeconds(3), Resolve("sales"));
+        Assert.Equal(TimeSpan.FromSeconds(3), Resolve("STOCK"));
+        Assert.Equal(TimeSpan.FromSeconds(15), Resolve("static"));
+        Assert.Equal(TimeSpan.FromSeconds(7), Resolve("sales", before: true));
+        Assert.Equal(TimeSpan.FromSeconds(9), Resolve("sales", after: true));
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_handler")]
+    private static extern ref HttpMessageHandler Inner(HttpMessageInvoker client);
 
     /// <summary>只补充缺省值。调用方自己的摘除策略和主动探测原样保留。</summary>
     [Fact]

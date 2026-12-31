@@ -57,10 +57,11 @@ Invoke-RestMethod "$base/api/v1/overview?compact=true" -Headers $headers |
 | 启动并发 | [迁移器](../src/Orbit.Infrastructure/Schema/Migrator.cs)在事务内通过 `sp_getapplock` 串行化表和索引创建。发生迁移锁超时时检查其他启动进程和数据库锁等待 |
 | 标识与编码 | [SQL 方言](../src/Orbit.Infrastructure/Database/SqlDialect.cs)使用 Unicode 文本列及 `Latin1_General_100_BIN2` 排序规则。分组、服务和配置键区分大小写 |
 | 跨节点写入 | 通过 `UPDLOCK`、`HOLDLOCK` 保护关键行，业务变更和审计共用事务。在压力测试中关注热点空间的等待时间 |
+| 容量 | 单台 4 核机器上，2000 个实例以内运行正常，3000 个时心跳明显变慢，见[压测结果](performance.md#千级实例压测) |
 | 备库恢复 | [备库导入](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs)用 `IDENTITY_INSERT` 保留修订、审批和审计编号。恢复身份需要拥有相应表或具备 [ALTER 权限](https://learn.microsoft.com/sql/t-sql/statements/set-identity-insert-transact-sql) |
 | 跨库存量迁移 | 更换连接串只会切换目标。迁入已有数据时，按[恢复手册](recovery.md)把加密快照导入全新的独占目标库，核对状态并隔离旧主后再提升 |
 
-Orbit 的节点冗余依赖共享数据库可用。请单独演练所用 SQL Server 实例的数据库备份、切换和恢复，再决定生产切流方案。
+Orbit 的节点冗余依赖共享数据库可用。SQL Server 的自动切换没有验证，请单独演练所用实例的备份、切换和恢复，再决定生产切流方案。
 
 ## 在 Windows 上复现 CI
 
