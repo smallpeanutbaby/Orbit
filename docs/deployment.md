@@ -17,9 +17,16 @@ Orbit 是一个进程，控制台包含在内，不需要单独部署前端。�
 
 ## 准备镜像
 
-容器部署可以下载现成的镜像，也可以从源码构建。镜像使用非特权用户运行，用户 ID 是 1654。
+容器部署可以使用现成的镜像，也可以从源码构建。镜像使用非特权用户运行，用户 ID 是 1654。
 
-从 [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) 下载不需要登录，目前只提供 linux/amd64：
+从 [Docker Hub](https://hub.docker.com/r/hzt07240038/orbit) 拉取，不需要登录，目前只提供 linux/amd64：
+
+```bash
+docker pull hzt07240038/orbit:0.0.2
+docker tag hzt07240038/orbit:0.0.2 orbit
+```
+
+连不上 Docker Hub 时，从 [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) 下载同一个镜像再导入：
 
 ```bash
 version=0.0.2
@@ -39,7 +46,7 @@ cd Orbit
 docker build -t orbit .
 ```
 
-在多台机器或 Kubernetes 中使用时，把它推送到自己的镜像仓库，并相应修改后文中的镜像名。
+在多台机器或 Kubernetes 中使用时，把后文中的镜像名换成 `hzt07240038/orbit:0.0.2`，或者推送到自己的镜像仓库后换成对应的地址。
 
 ## Docker 单机
 
@@ -133,7 +140,7 @@ journalctl -u orbit -n 50 --no-pager
 
 ## Kubernetes
 
-仓库提供了[示例清单](../deploy/kubernetes.yaml)，包含两个节点和访问它们的服务，使用外部 PostgreSQL。先把镜像推送到集群能访问的仓库，并修改清单中的 `image`。
+仓库提供了[示例清单](../deploy/kubernetes.yaml)，包含两个节点和访问它们的服务，使用外部 PostgreSQL。先把清单中的 `image` 改为集群能访问的[镜像地址](#准备镜像)。
 
 ```bash
 kubectl create namespace orbit

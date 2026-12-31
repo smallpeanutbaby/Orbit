@@ -17,9 +17,16 @@ For production, run at least two nodes with an external database, and set up [au
 
 ## Get the image
 
-For container deployments, download a ready-made image or build one from source. It runs as an unprivileged user with user ID 1654.
+For container deployments, use the ready-made image or build one from source. It runs as an unprivileged user with user ID 1654.
 
-Downloads from [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) need no sign-in. Only linux/amd64 is available for now:
+Pull it from [Docker Hub](https://hub.docker.com/r/hzt07240038/orbit) without signing in. Only linux/amd64 is available for now:
+
+```bash
+docker pull hzt07240038/orbit:0.0.2
+docker tag hzt07240038/orbit:0.0.2 orbit
+```
+
+If you cannot reach Docker Hub, download the same image from [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) and import it:
 
 ```bash
 version=0.0.2
@@ -39,7 +46,7 @@ cd Orbit
 docker build -t orbit .
 ```
 
-To use it on several machines or in Kubernetes, push it to your own registry and change the image name in the examples below.
+To use it on several machines or in Kubernetes, change the image name in the examples below to `hzt07240038/orbit:0.0.2`, or push it to your own registry and use that address.
 
 ## Single Docker container
 
@@ -133,7 +140,7 @@ If you do use a load balancer, make `/health/read` its health check, so that nod
 
 ## Kubernetes
 
-The repository includes an [example manifest](../deploy/kubernetes.yaml) with two nodes and a service in front of them, using an external PostgreSQL database. First push the image to a registry that the cluster can reach, and change `image` in the manifest.
+The repository includes an [example manifest](../deploy/kubernetes.yaml) with two nodes and a service in front of them, using an external PostgreSQL database. Change `image` in the manifest to an [image address](#get-the-image) that the cluster can reach.
 
 ```bash
 kubectl create namespace orbit
