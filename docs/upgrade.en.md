@@ -23,3 +23,13 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 
 - **The database upgrade is interrupted.** Save the original database and the error, then restart the node. SQLite, PostgreSQL, and SQL Server roll back uncommitted steps. MySQL adds any missing tables on restart. If the upgrade still fails, investigate on a copy. Do not edit the step numbers in `orbit_schema`.
 - **Your checks fail after the upgrade.** Stop all nodes running the new version. Restore the database backup, program, and keys from before the upgrade together. Writes made after the upgrade are not kept, so review them and enter them again.
+
+## Version notes
+
+### 0.0.2
+
+The database schema, settings, and API are unchanged. You can upgrade a cluster one node at a time without stopping all of it, and roll back by returning to 0.0.1. The NuGet packages have their own version number and do not need to be updated at the same time.
+
+- **The database is unreachable at startup.** The server [retries for about a minute](settings.en.md#storage-and-operating-mode) before exiting. It used to exit at once. It does not listen on its port meanwhile, so give startup checks more time.
+- **A node restarts after a crash.** It can use its own name again at once. The new process waits for the old record to expire and then takes over, within about 10 seconds by default. It used to exit with an error.
+- **Kerberos encryption with PostgreSQL.** The server no longer tries it by default, which avoids slow connections when DNS is unavailable. Set `GSS Encryption Mode` in the connection string if you need it.

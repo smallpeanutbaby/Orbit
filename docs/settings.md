@@ -1,4 +1,4 @@
-# Orbit 0.0.1 服务端参数
+# Orbit 0.0.2 服务端参数
 
 **简体中文** · [English](settings.en.md)
 
@@ -25,6 +25,39 @@
 | JSON | `{"Orbit":{"NodeId":"alpha-1"}}` |
 | 环境变量 | `Orbit__NodeId=alpha-1` |
 | 命令行 | `dotnet run --project src/Orbit -- --Orbit:NodeId alpha-1` |
+
+### 在 Docker 中挂载配置文件
+
+可以在启动容器之前写好配置文件，再挂载到 `/app/appsettings.Production.json`。文件只需写要修改的参数，其余沿用镜像中的 `appsettings.json`。例如在当前目录创建 `orbit.json`。
+
+```json
+{
+  "Orbit": {
+    "AllowRemote": true,
+    "AdminToken": "<random-admin-token>",
+    "ClusterId": "prod",
+    "NodeId": "prod-1",
+    "Provider": "PostgreSQL",
+    "ConnectionString": "Host=db.example.internal;Port=5432;Database=orbit;Username=orbit;Password=...;Maximum Pool Size=30"
+  }
+}
+```
+
+从仓库根目录构建镜像并启动容器。使用已发布的镜像时跳过构建，把最后的 `orbit` 换成镜像地址。
+
+```bash
+docker build --tag orbit .
+docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
+  --volume "$PWD/orbit.json:/app/appsettings.Production.json:ro" \
+  --volume orbit-data:/var/lib/orbit/data \
+  --volume orbit-keys:/var/lib/orbit/keys \
+  orbit
+```
+
+- **环境变量优先**　镜像已经用环境变量设置了监听地址、数据目录和密钥目录，在文件中修改这三项不会生效，请改用 `--env`。
+- **文件权限**　容器使用非特权用户运行，必须能读取这个文件。先用 `docker run --rm --entrypoint id orbit -u` 查询用户 ID，再把文件所有者设为该 ID，权限设为 `0400`。文件中含有令牌和密码，不要提交到版本库。
+- **重启生效**　修改文件后运行 `docker restart orbit`。
+- **只用于服务端参数**　应用的业务配置保存在数据库中，请在启动后通过控制台或[批量导入接口](api.md)写入。
 
 ## 监听与集群
 
