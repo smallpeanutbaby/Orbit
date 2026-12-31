@@ -4,7 +4,7 @@
 
 [Feature comparison](comparison.en.md) · [Build and test](testing.en.md) · [CI results for this repository](https://github.com/smallpeanutbaby/Orbit/actions)
 
-This page applies to Orbit 0.0.4. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
+This page applies to Orbit 0.0.5. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
 
 | Feature and review criteria | How to verify |
 | --- | --- |
@@ -15,6 +15,14 @@ This page applies to Orbit 0.0.4. It explains how to verify the main features, w
 | SQL Server has dedicated handling for table creation, locking, updates, pagination, and identity column restoration. Changes to other database providers also require verifying that applications and quotas migrate with the snapshot | [SQL Server](sqlserver.en.md) · [Local Windows tests](../tests/sqlserver.ps1) · [Cross-database round trip](../tests/portable.py) |
 
 Page results and counts stay consistent while rows are being added. SQL Server uses snapshot isolation for this, or serializable transactions if snapshot isolation is off. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
+
+## Fixed in 0.0.5
+
+This issue exists in 0.0.4.
+
+| Scenario | Fix and verification |
+| --- | --- |
+| A service has thousands of instances and thousands of subscribers. After a node restarts, every connection comes back at once and receives the full list. With 3,000 instances, delivering all the lists took 10.9 seconds and slowed down heartbeats | The full list is compressed once and shared by all connections, subscription records and account queries are batched, and clients spread out their reconnects. The same test now takes 2.3 seconds and sends about one seventh of the data. [Streaming tests](../tests/streams.py) · [Measurements](performance.en.md#mass-reconnects-to-a-large-service) |
 
 ## Fixed in 0.0.4
 

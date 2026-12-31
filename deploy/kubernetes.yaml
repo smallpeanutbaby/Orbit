@@ -49,7 +49,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: orbit
-          image: orbit:0.0.4
+          image: orbit:0.0.5
           # 程序目录只读，只有下面挂载的两个目录可以写入。
           securityContext:
             allowPrivilegeEscalation: false

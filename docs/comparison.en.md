@@ -4,7 +4,7 @@
 
 [Project home](../README.en.md) · [Engineering review and production readiness](review.en.md) · [Test matrix](testing.en.md) · [API reference](openapi.en.yaml)
 
-This page compares Orbit 0.0.4 with the [Nacos 3.3.1 open-source release](https://github.com/alibaba/nacos/releases/tag/3.3.1). Nacos features are taken from the official 3.3 manuals. Links marked `latest` may change with future releases.
+This page compares Orbit 0.0.5 with the [Nacos 3.3.1 open-source release](https://github.com/alibaba/nacos/releases/tag/3.3.1). Nacos features are taken from the official 3.3 manuals. Links marked `latest` may change with future releases.
 
 The comparison focuses on user operations and preserves Orbit's own API, client, and database architecture. It excludes AI, MCP, plugins, and commercial editions. Ecosystem tools and experimental features are listed separately. Evidence includes public contracts, server code, clients, the console, automated tests, and targeted reproductions. The review did not run a Nacos comparison cluster or cover every parameter combination or production workload.
 

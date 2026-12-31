@@ -186,7 +186,7 @@ class ApiTests(unittest.TestCase):
         self.call("GET", CONFIGS, dict(key, group="other"), status=404)
         self.call("PUT", CONFIGS, publish, status=409, code="config_changed")
         self.assertEqual(self.call("GET", OVERVIEW, {"namespaceId": "dev"})["configs"],
-                         [{k: v for k, v in current.items() if k != "content"}])
+                         [dict({k: v for k, v in current.items() if k != "content"}, description="", match=None)])
         edit = dict(publish, content=second, expectedRevision=current["revision"])
         latest = self.call("PUT", CONFIGS, edit)
         self.call("PUT", CONFIGS, dict(edit, content="stale"), status=409, code="config_changed")

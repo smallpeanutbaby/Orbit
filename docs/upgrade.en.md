@@ -26,6 +26,27 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 
 ## Version notes
 
+### 0.0.5
+
+**This upgrade requires downtime, and you cannot go back by restoring only the 0.0.4 program.** The database gains tables for roles and configuration descriptions, and a column for canary priority, all added automatically at startup. Version 0.0.4 cannot start with the upgraded database, so follow the steps above: stop all nodes and back up first. Existing configuration, history, accounts, and canaries stay as they are. A canary in progress gets priority 50.
+
+If you use an [off-site standby](recovery.en.md), upgrade it first. A 0.0.4 standby cannot receive backups from the new version.
+
+The new features need no extra settings:
+
+- **Configuration management.** In the console, you can [search by content, delete in bulk, and add descriptions](console.en.md#search-delete-in-bulk-and-describe).
+- **Several canaries.** One configuration can [run several canaries at once](releases.en.md#run-several-canaries-at-once), matched by priority.
+- **Roles.** Save a set of permissions as a [role](identity.en.md#reuse-permissions-with-roles) and assign it to several accounts.
+- **Push monitoring.** There are new [metrics for pushes, failures, and latency](operations.en.md#push-monitoring), and two alert rules.
+- **Offline snapshots.** The Java, Go, Python, and Node.js SDKs can [save the last content they read, encrypted](sdks.en.md#offline-snapshots), so an application can restart while Orbit is unavailable.
+
+Behavior that changes after the upgrade:
+
+- **Large services recover faster.** When a client accepts gzip, subscription content is [compressed](streams.en.md#compression-and-reconnecting). Do not let a reverse proxy compress or buffer these responses again.
+- **Clients spread out their reconnects.** With the updated client packages and SDKs, the first reconnect waits a random 0.1 to 2 seconds instead of about 0.1 seconds. Older clients still work.
+- **You can approve another canary while one is running.** Previously this always returned 409 with `config_canary_active`. Now it does so only if the new canary would leave another one without any clients, or if 10 canaries are already running.
+- **Responses have new fields.** Accounts have `roles`, release requests have `priority`, and configurations in lists and the overview have `description` and `match`. If you wrote a client that rejects unknown fields, relax that check first.
+
 ### 0.0.4
 
 **Several people can approve configuration changes with their own accounts.** Previously only `admin` could approve. In the console, open **Accounts & access** and choose **Read and approve** for each approver, as described in [Set up approvers](identity.en.md#set-up-approvers). The database schema is unchanged, and existing accounts keep their access.
