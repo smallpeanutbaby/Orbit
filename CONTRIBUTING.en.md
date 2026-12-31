@@ -72,8 +72,12 @@ The server image is published to `ghcr.io/smallpeanutbaby/orbit`. Its version co
 
 1. Wait for verification to pass on the latest commit to `main`.
 2. In GitHub Actions, run [Publish server image](.github/workflows/publish-image.yml) from `main`. It takes no parameters.
+3. Then run [Release server image](.github/workflows/release-image.yml) with the version you just published.
+4. Update the download version in the [deployment guide](docs/deployment.en.md#get-the-image).
 
-The workflow rebuilds the linux/amd64 image for that commit, starts it, and checks its health. It then pushes the version tag and updates `latest`. It signs in with the temporary token of the run, and the repository stores no long-lived secret.
+The publishing workflow rebuilds the linux/amd64 image for that commit, starts it, and checks its health. It then pushes the version tag and updates `latest`. It signs in with the temporary token of the run, and the repository stores no long-lived secret.
+
+Step 3 exports the published image unchanged and attaches it to a GitHub release, where anyone can download it without signing in. The tag `v<version>` points to the commit the image was built from.
 
 The image is private when first published. Before pulling it, sign in with a GitHub personal access token (classic) that has the `read:packages` scope. Enter the token as the password.
 
