@@ -43,7 +43,7 @@ You can prepare a configuration file before the container starts and mount it at
 }
 ```
 
-Build the image from the repository root and start the container. With a published image, skip the build and replace the final `orbit` with the image address.
+Build the image from the repository root and start the container. With a published image, skip the build and replace the final `orbit` with the [image address](deployment.en.md#get-the-image).
 
 ```bash
 docker build --tag orbit .
