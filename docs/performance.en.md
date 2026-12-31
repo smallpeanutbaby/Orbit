@@ -4,7 +4,7 @@
 
 [Small benchmark](../tests/load.py) · [Fleet benchmark](../tests/fleet_load.py) · [Testing guide](testing.en.md) · [Monitoring and operations](operations.en.md)
 
-The results of the [small benchmark](#small-benchmark-results) and the [benchmark with thousands of instances](#benchmark-with-thousands-of-instances) come from Orbit 0.0.2. The power loss, network partition, and long-running tests were completed before 0.0.2 was released.
+The results of the [small benchmark](#small-benchmark-results), the [benchmark with thousands of instances](#results-for-005), and the 3-hour [long runs](#long-run) come from Orbit 0.0.5. The power loss and network partition tests and the earlier long runs were completed before 0.0.2 was released. Before-and-after comparisons were measured when each change was made.
 
 ## Repeat the benchmark
 
@@ -18,7 +18,7 @@ python3 -B tests/load.py --instances 80 --watchers 20 --rounds 5
 
 ## Small benchmark results
 
-The test ran Orbit 0.0.2 on 2026-12-31 in a shared 4-core Linux x86_64 environment using Python 3.13. The client and server shared one host. Samples exclude registration, initial discovery, initial configuration, and one warm-up watch. The **2.828-second** measurement window includes synchronization between rounds and metrics collection.
+The test ran Orbit 0.0.5 on 2026-12-31 in a shared 4-core Linux x86_64 environment using Python 3.13. The client and server shared one host. Samples exclude registration, initial discovery, initial configuration, and one warm-up watch. The **2.772-second** measurement window includes synchronization between rounds and metrics collection. The test ran three times in a row. The results below are from the second run, and the other two were close to it.
 
 - One namespace, one service, four availability zones, and 80 persistent instances. Every discovery request checked the number of instances returned.
 - Each round started 20 long polls, two readers, and one writer concurrently. Each reader alternated between 10 discovery requests and 10 configuration reads. The writer updated another configuration key 20 times in succession.
@@ -30,25 +30,25 @@ All figures are in milliseconds. The test used a monotonic clock, sorted samples
 
 | Operation | Samples | p50 | p95 | p99 |
 | --- | ---: | ---: | ---: | ---: |
-| Discover 80 instances | 100 | 12.717 | 64.773 | 73.553 |
-| Read configuration | 100 | 10.007 | 24.734 | 53.976 |
-| Publish configuration | 105 | 11.354 | 51.955 | 61.461 |
-| Start of long poll to notification | 100 | 525.776 | 615.300 | 620.630 |
-| Start of publication to notification at each watcher | 100 | 16.978 | 28.077 | 40.117 |
+| Discover 80 instances | 100 | 10.739 | 59.858 | 76.636 |
+| Read configuration | 100 | 8.064 | 22.485 | 48.834 |
+| Publish configuration | 105 | 9.856 | 46.404 | 53.101 |
+| Start of long poll to notification | 100 | 528.152 | 583.225 | 584.338 |
+| Start of publication to notification at each watcher | 100 | 17.521 | 24.913 | 25.565 |
 
 The last two rows measure the same notifications. Total long-poll time includes the deliberate wait before publishing. Notification latency starts when the client submits the write and includes the write itself.
 
 ### Process and storage
 
-At `/metrics`, the `orbit_memory_bytes` gauge reports the server process working set. It measured **105.76 MiB** after warm-up. The sample maximum and final measurement were both **135.16 MiB**. Sampling occurred once before publishing in each round and once after all tasks completed. Brief memory peaks between samples may have gone unobserved.
+At `/metrics`, the `orbit_memory_bytes` gauge reports the server process working set. It measured **106.06 MiB** after warm-up. The sample maximum and final measurement were both **137.88 MiB**. Sampling occurred once before publishing in each round and once after all tasks completed. Brief memory peaks between samples may have gone unobserved.
 
 The table below uses the difference between cumulative Prometheus histograms before and after the run. Times are in milliseconds. The mean divides cumulative duration by count. The percentile columns show only the upper bound of the corresponding bucket.
 
 | Metric | Count | Mean | p50 upper bound | p95 upper bound | p99 upper bound |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `orbit_connection_seconds` | 398 | 0.005 | 1 | 1 | 1 |
-| `orbit_database_seconds` | 398 | 0.975 | 1 | 5 | 10 |
-| `orbit_watch_seconds` | 100 | 486.893 | 500 | 1000 | 1000 |
+| `orbit_connection_seconds` | 389 | 0.005 | 1 | 1 | 1 |
+| `orbit_database_seconds` | 389 | 0.914 | 1 | 5 | 5 |
+| `orbit_watch_seconds` | 100 | 471.265 | 500 | 1000 | 1000 |
 
 Connection timing covers the driver's `OpenAsync`, including any time waiting for the pool and opening the connection. Current instrumentation cannot isolate pool wait time. Database samples include server background tasks and repeated watch queries. These results describe only this local SQLite workload. They cannot predict PostgreSQL, MySQL, multi-node performance, or peak production capacity.
 
@@ -86,6 +86,8 @@ No run had a failed request, dropped a subscription, missed a change, or marked 
 
 - **The cloud machine was not steady.** The first runs with PostgreSQL and SQLite happened while the machine had slowed down. Registrations and heartbeats reached only a third to two thirds of the numbers above, and the SQLite heartbeat p95 with 5000 instances was 1.9 seconds. The table shows the results after it recovered. In production, use machines with guaranteed processor capacity and keep at least twice what you need.
 - **Scale.** On this machine, PostgreSQL, MySQL, and SQLite ran well with 5000 instances. 10000 instances need 2000 heartbeats per second. In all three runs at that size the processor was fully used, heartbeats fell 6 to 30 seconds behind, and notifications took about 20 seconds. No request failed and no instance was misjudged during the backlog. Version 0.0.4 fell 9 to 13 seconds behind under the same conditions. At this size, put the database on its own machine.
+- **Variation near the limit.** With 5000 instances, PostgreSQL was already close to this machine's limit. In five of six runs, the p95 of rolling deployment notifications was 164 to 233 milliseconds. In the other run it was 801 milliseconds.
+- **Two nodes.** The 5000 instances and 5000 subscriptions on PostgreSQL were split across two nodes for five runs. The p95 of rolling deployment notifications was 174 to 556 milliseconds, and the peak rate was 1685 to 2145 heartbeats per second. No request failed and no instance was misjudged. Both nodes shared one machine with the database, so this shows only that several nodes work together, not how performance scales.
 - **Subscribing under overload.** When 9000 subscribers connected to an already overloaded database, 0.0.5 took 69 to 92 seconds and 0.0.4 about 30. Version 0.0.5 registers subscriptions in batches, and each batch has to wait in line. In return, heartbeats suffer less in the meantime. Without overload 0.0.5 is faster. See [Mass reconnects to a large service](#mass-reconnects-to-a-large-service).
 - **SQL Server.** On the same machine it handled about 900 to 1200 heartbeats per second, about half of PostgreSQL. Up to 3000 instances ran well. At 5000 the processor was almost fully used, the heartbeat p95 was about 1.7 seconds, and rolling deployment notifications took more than 3 seconds. For more instances, give SQL Server its own machine and benchmark it first, or use PostgreSQL.
 
@@ -323,7 +325,49 @@ On 2026-12-30, [soak.py](../tests/soak.py) ran for 20 minutes against each of th
 
 The longest notification delay is roughly the 10-second outage plus recovery time. Writes fail during the outage, clients retry them after recovery, and watchers are then notified. Memory is from the node that was never restarted.
 
+On 2026-12-31, version 0.0.5 ran for 3 hours against MySQL 8.4 and for 3 hours against SQL Server 2022. Both runs passed. They ran on one 4-core cloud machine at the same time as the [business simulation](#three-hour-business-simulation) below.
+
+| Database | Faults | Reads | Reads from the in-memory copy | Writes | Median notification delay | Longest notification delay | Peak memory, first and second half |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| MySQL | 867 | 1,069,996 | 625,308 | 166,338 | 216 ms | 11.9 s | 212, 215 MB |
+| SQL Server | 865 | 1,199,258 | 593,607 | 200,732 | 122 ms | 11.8 s | 236, 241 MB |
+
+The node that was never restarted was also sampled every 30 seconds for 2 hours and 40 minutes. Average memory barely changed from one half hour to the next. Open files, connections, and threads did not grow.
+
+| Database | Average memory in each half hour | Open files and connections | Threads |
+| --- | --- | --- | --- |
+| MySQL | 190, 191, 190, 190, 192, 191 MiB | 322 to 327 | 27 to 28 |
+| SQL Server | 205, 204, 204, 207, 206, 206 MiB | 332 to 337 | 30 to 32 |
+
 ## Long run
+
+### Three-hour business simulation
+
+On 2026-12-31, a complete call chain ran on version 0.0.5 for 3 hours on a 4-core cloud machine. A script generated the requests. They were not real user traffic.
+
+- A YARP gateway forwarded requests to 3 order services using the .NET SDK. The order services called 2 stock services using the Python SDK. Every address came from Orbit.
+- Two Orbit nodes shared one PostgreSQL 17 database. A configuration was released every 5 seconds, and the test checked that every order service read the new value.
+- A fault was injected every 20 to 30 seconds, 469 in total.
+
+Of 2.57 million requests, 63 failed, about 25 per million.
+
+| Fault | Times | Requests during the fault | Failed |
+| --- | ---: | ---: | ---: |
+| Rolling restart of an order service | 118 | 248,292 | 0 |
+| Restart of a stock service | 59 | 143,275 | 0 |
+| Normal restart of an Orbit node | 59 | 142,016 | 0 |
+| Orbit node killed | 58 | 249,138 | 0 |
+| Database restart | 58 | 122,681 | 0 |
+| Order service killed | 59 | 165,458 | 48 |
+| Stock service killed | 58 | 154,190 | 15 |
+
+Every failure happened while a business process was being killed, which cut off the requests it was handling. Callers can retry requests that are safe to repeat. Restarting Orbit or the database did not affect business requests.
+
+The time from a release to an order service reading the new value was 0.06 seconds at p50, 0.7 seconds at p99, and 5.3 seconds at most. Of 2080 releases, 3 met a database restart and did not complete. The script did not retry them.
+
+The gateway was never restarted. Its average memory in each half hour was 112, 125, 120, 120, 119, and 120 MiB.
+
+### 100 minutes at high request rates
 
 On 2026-12-30, two Orbit nodes sharing one PostgreSQL 16 database ran for 100 minutes on one 4-core Linux machine. High request rates packed many operations into a short time.
 
@@ -342,6 +386,6 @@ All 1.94 million operations and 240,000 service calls succeeded, and no read ret
 | Average database connections | 30 | 20 |
 | Heartbeat p50 | 3.4 milliseconds | 3.4 milliseconds |
 
-In the last 40 minutes, the first node's memory did not grow, and the second grew by about 2 MiB per hour. 100 minutes is too short to tell normal variation from a slow leak, so keep watching `orbit_memory_bytes` in production.
+In the last 40 minutes, the first node's memory did not grow, and the second grew by about 2 MiB per hour. The later [3-hour runs with injected faults](#long-runs-with-injected-faults) showed no steady growth. Runs lasting several days have not been tested, so keep watching `orbit_memory_bytes` in production.
 
 The database grew by about 9 MiB per hour, which matches the number of new audit records. Audit records are kept for 30 days, so reserve space if you make frequent changes.
