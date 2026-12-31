@@ -16,6 +16,14 @@ This page applies to Orbit 0.0.2. It explains how to verify the main features, w
 
 Page results and counts stay consistent while rows are being added. SQL Server uses snapshot isolation for this, or serializable transactions if snapshot isolation is off. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
 
+## Fixed after 0.0.2
+
+This fix has not been released yet, so 0.0.2 is still affected.
+
+| Scenario | Fix and verification |
+| --- | --- |
+| If the database stopped responding just before it returned the current time and recovered after the lease had passed, healthy ephemeral instances were still treated as expired until clients registered again | Orbit now decides whether leases should pause after it has the database time. The [outage tests](../tests/outage.py) stall the database at exactly this query on PostgreSQL and MySQL |
+
 ## Fixed in 0.0.2
 
 The following issues exist in 0.0.1. The load test in the first row ran for 8 seconds at 256 connections on one 4-core machine, and one of two backend instances was killed partway through. For the environment used to cut the network and power, see [Power loss and network partition tests](performance.en.md#power-loss-and-network-partitions).
