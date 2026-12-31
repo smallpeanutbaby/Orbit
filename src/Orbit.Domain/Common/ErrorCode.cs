@@ -30,6 +30,9 @@ public sealed class ErrorCode
     /// <summary>账号不存在。</summary>
     public static readonly ErrorCode AccountNotFound = new("account_not_found", Failure.Missing);
 
+    /// <summary>自定义角色不存在。</summary>
+    public static readonly ErrorCode RoleNotFound = new("role_not_found", Failure.Missing);
+
     /// <summary>命名空间不存在。</summary>
     public static readonly ErrorCode NamespaceNotFound = new("namespace_not_found", Failure.Missing);
 
@@ -89,6 +92,15 @@ public sealed class ErrorCode
 
     /// <summary>账号已停用，不能签发凭据。</summary>
     public static readonly ErrorCode AccountDisabled = new("account_disabled", Failure.Conflict);
+
+    /// <summary>角色名已被使用。</summary>
+    public static readonly ErrorCode RoleExists = new("role_exists", Failure.Conflict);
+
+    /// <summary>角色版本已不是当前版本。</summary>
+    public static readonly ErrorCode RoleChanged = new("role_changed", Failure.Conflict);
+
+    /// <summary>仍有账号绑定此角色。</summary>
+    public static readonly ErrorCode RoleInUse = new("role_in_use", Failure.Conflict);
 
     /// <summary>命名空间中还有资源或活动申请。</summary>
     public static readonly ErrorCode NamespaceNotEmpty = new("namespace_not_empty", Failure.Conflict);

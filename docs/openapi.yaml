@@ -812,6 +812,99 @@ paths:
         '415': {$ref: '#/components/responses/Unsupported'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/roles:
+    get:
+      operationId: listRoles
+      tags: [账号]
+      summary: 列出自定义角色
+      description: 仅认证管理员可用。同时返回使用每个角色的账号名。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+      responses:
+        '200':
+          description: 列出自定义角色成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Roles'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: createRole
+      tags: [账号]
+      summary: 新建角色
+      description: 仅认证管理员可用。名称创建后不能修改。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/CreateRole'}}
+      responses:
+        '201':
+          description: 新建角色成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Role'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/roles/{name}:
+    put:
+      operationId: editRole
+      tags: [账号]
+      summary: 完整替换角色的说明和授权
+      description: 仅认证管理员可用。使用此角色的账号立即按新权限执行，已登录的会话失效，密码不变。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/RoleName'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/EditRole'}}
+      responses:
+        '200':
+          description: 完整替换角色的说明和授权成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Role'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteRole
+      tags: [账号]
+      summary: 删除角色
+      description: 仅认证管理员可用。仍有账号使用时返回 409。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/RoleName'}
+        - {name: version, in: query, required: true, schema: {$ref: '#/components/schemas/Version'}}
+      responses:
+        '204':
+          description: 删除角色成功，无响应正文。
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/configs/list:
     get:
       operationId: listConfigs
@@ -1442,6 +1535,11 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Username'}
+    RoleName:
+      name: name
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/RoleName'}
     NodeId:
       name: nodeId
       in: query
@@ -1891,22 +1989,70 @@ components:
       type: string
       pattern: '^[a-f0-9]{32}$'
       description: 账号变更使用查询返回的当前版本，过期会返回 409。
+    RoleName:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9_.-]{0,63}$'
+      description: 创建后不能修改。保留 admin、reader 和 writer。
+    RoleNames:
+      type: array
+      items: {$ref: '#/components/schemas/RoleName'}
+      maxItems: 16
+      uniqueItems: true
+      description: 账号使用的角色。编辑时省略表示不改，传空数组表示解除全部角色。
+    DirectGrants:
+      type: array
+      items: {$ref: '#/components/schemas/ResourceGrant'}
+      maxItems: 64
+      description: 直接授予账号的规则。没有角色时至少一条，使用角色时可以为空或省略。
+    RoleDescription: {type: string, maxLength: 400, description: 用途说明，默认为空。}
+    CreateRole:
+      type: object
+      required: [name, grants]
+      additionalProperties: false
+      properties:
+        name: {$ref: '#/components/schemas/RoleName'}
+        description: {$ref: '#/components/schemas/RoleDescription'}
+        grants: {$ref: '#/components/schemas/Grants'}
+    EditRole:
+      type: object
+      required: [version, grants]
+      additionalProperties: false
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        description: {$ref: '#/components/schemas/RoleDescription'}
+        grants: {$ref: '#/components/schemas/Grants'}
+    Role:
+      type: object
+      required: [name, description, grants, version]
+      properties:
+        name: {$ref: '#/components/schemas/RoleName'}
+        description: {$ref: '#/components/schemas/RoleDescription'}
+        grants: {$ref: '#/components/schemas/Grants'}
+        version: {$ref: '#/components/schemas/Version'}
+        accounts: {type: array, items: {$ref: '#/components/schemas/Username'}, description: 使用此角色的账号名，仅列表接口返回。}
+    Roles:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Role'}}
     CreateAccount:
       type: object
-      required: [username, kind, grants]
+      required: [username, kind]
       additionalProperties: false
       properties:
         username: {$ref: '#/components/schemas/Username'}
         kind: {type: string, enum: [person, service]}
-        grants: {$ref: '#/components/schemas/Grants'}
+        grants: {$ref: '#/components/schemas/DirectGrants'}
+        roles: {$ref: '#/components/schemas/RoleNames'}
     EditAccount:
       type: object
-      required: [version, enabled, grants]
+      required: [version, enabled]
       additionalProperties: false
       properties:
         enabled: {type: boolean}
         version: {$ref: '#/components/schemas/Version'}
-        grants: {$ref: '#/components/schemas/Grants'}
+        grants: {$ref: '#/components/schemas/DirectGrants'}
+        roles: {$ref: '#/components/schemas/RoleNames'}
     AccountVersion:
       type: object
       required: [version]
@@ -1915,14 +2061,16 @@ components:
         version: {$ref: '#/components/schemas/Version'}
     Account:
       type: object
-      required: [username, kind, enabled, grants, version, hasCredential]
+      required: [username, kind, enabled, grants, version, hasCredential, roles, roleGrants]
       properties:
         username: {$ref: '#/components/schemas/Username'}
         kind: {type: string, enum: [person, service]}
         enabled: {type: boolean}
         hasCredential: {type: boolean}
         version: {$ref: '#/components/schemas/Version'}
-        grants: {$ref: '#/components/schemas/Grants'}
+        grants: {$ref: '#/components/schemas/DirectGrants'}
+        roles: {$ref: '#/components/schemas/RoleNames'}
+        roleGrants: {type: array, items: {$ref: '#/components/schemas/ResourceGrant'}, description: 角色带来的规则，只读。与 grants 取并集，合计最多 256 条。}
     Accounts:
       type: object
       required: [items]

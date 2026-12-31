@@ -100,6 +100,10 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `account_exists` | 409 | The username is taken |
 | `account_changed` | 409 | The supplied `version` is out of date. Read the account again |
 | `account_disabled` | 409 | The account is disabled. Enable it before changing its password |
+| `role_not_found` | 404 | The custom role does not exist. Create it before assigning it |
+| `role_exists` | 409 | The role name is already taken |
+| `role_changed` | 409 | The submitted `version` is out of date. Read the role again |
+| `role_in_use` | 409 | Accounts still use this role. Remove it from them before deleting it |
 
 ## Namespaces and clusters
 

@@ -80,9 +80,14 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
 
     // 账号变更以读取时的版本为条件。密码仅在创建账号和更换密码时返回一次。
     accounts: () => request('GET', '/accounts'),
-    createAccount: ({username,kind,grants}) => request('POST', '/accounts', {username,kind,grants}),
-    updateAccount: ({username,version},enabled,grants) =>
-      request('PUT', '/accounts/' + encodeURIComponent(username), {enabled,grants,version}),
+    createAccount: ({username,kind,grants,roles}) => request('POST', '/accounts', {username,kind,grants,roles}),
+    roles: () => request('GET', '/roles'),
+    createRole: ({name,description,grants}) => request('POST', '/roles', {name,description,grants}),
+    updateRole: ({name,version},description,grants) =>
+      request('PUT', '/roles/' + encodeURIComponent(name), {version,description,grants}),
+    deleteRole: ({name,version}) => request('DELETE', '/roles/' + encodeURIComponent(name), {version}),
+    updateAccount: ({username,version},enabled,grants,roles) =>
+      request('PUT', '/accounts/' + encodeURIComponent(username), {enabled,grants,roles,version}),
     rotate: ({username,version}) => request('POST', '/accounts/' + encodeURIComponent(username) + '/rotate', {version}),
     revoke: ({username,version}) => request('POST', '/accounts/' + encodeURIComponent(username) + '/revoke', {version}),
 

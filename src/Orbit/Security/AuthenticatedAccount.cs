@@ -7,5 +7,5 @@ internal sealed record AuthenticatedAccount(string Username, Permissions Permiss
 {
     /// <summary>从动态账号建立受限身份，拒绝无效或空的授权。</summary>
     public static AuthenticatedAccount? From(Account? account) => account is null ? null :
-        new(account.Username, Permissions.Scoped(account.Grants), account.Version);
+        new(account.Username, account.Effective(), account.Version);
 }

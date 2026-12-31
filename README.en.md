@@ -281,7 +281,7 @@ To undo a full release, publish an earlier version from its history. Deleted con
 | [Configuration releases](docs/releases.en.md) | Check revisions, review diffs, approve changes, run canaries by percentage, IP, or label, roll back, and restore deleted keys | Each key can have one active canary candidate |
 | [Subscriptions](docs/streams.en.md) | Stream service and configuration updates over SSE, long-poll for configuration, and inspect active subscriptions | Reconnecting restores the current state. Intermediate events may be skipped |
 | [Configuration transfers](docs/capacity.en.md) | Clone across namespaces, set quotas, and import or export in bulk | Large imports can be split into files. Each file commits independently |
-| [Access control](docs/identity.en.md) | Manage user and service accounts, rotate credentials, grant resource access, and audit changes | Grants apply directly to accounts. There are no reusable roles |
+| [Access control](docs/identity.en.md) | Manage user and service accounts, share roles, rotate credentials, grant resource access, and audit changes | No LDAP or single sign-on integration |
 
 Orbit has its own [HTTP API](docs/api.en.md), [C# SDK](docs/client.en.md), and [SDKs for other languages](docs/sdks.en.md). It isn’t compatible with clients for Nacos or similar products. Before you plan a migration, read [before choosing a platform](docs/comparison.en.md#before-choosing-a-platform) and the [feature comparison with open-source Nacos](docs/comparison.en.md). Load tests cover up to 5,000 instances on one node. See the [performance measurements](docs/performance.en.md#benchmark-with-thousands-of-instances) for the data and known limits.
 

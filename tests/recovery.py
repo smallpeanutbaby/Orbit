@@ -50,8 +50,9 @@ class Recovery(unittest.TestCase):
         source.call("POST", INSTANCES, dict(host, ephemeral=False, weight=2.5), status=201)
         source.call("POST", INSTANCES, dict(host, port=9021), status=201)
         source.call("PUT", SERVICES + "/settings", dict(service="shipping", protectThreshold=0.4))
-        source.call("POST", API + "/accounts", dict(username="audit", kind="service",
-                    grants=[dict(namespaceId="public", group="*", resource="config", name="*", access="read")]), status=201)
+        role = source.call("POST", API + "/roles", dict(name="auditor", description="只读审计",
+                           grants=[dict(namespaceId="public", group="*", resource="config", name="*", access="read")]), status=201)
+        source.call("POST", API + "/accounts", dict(username="audit", kind="service", roles=["auditor"]), status=201)
         self.command(source, "backup")
         self.assertNotIn(b"shipping.yaml", self.ship.read_bytes())
         self.command(replica, "restore", fails=True, Orbit__Recovery__Key=new_key())
@@ -84,7 +85,9 @@ class Recovery(unittest.TestCase):
         replica.get(INSTANCES, dict(host, port=9021), status=404)
         self.assertEqual(replica.get(SERVICES + "/settings", dict(service="shipping"))["protectThreshold"], 0.4)
         self.assertEqual(len(replica.get(OVERVIEW)["nodes"]), 1)
-        self.assertEqual(replica.get(API + "/accounts")["items"][0]["username"], "audit")
+        restored = replica.get(API + "/accounts")["items"][0]
+        self.assertEqual((restored["username"], restored["roles"], restored["roleGrants"]), ("audit", ["auditor"], role["grants"]))
+        self.assertEqual(replica.get(API + "/roles")["items"], [dict(role, accounts=["audit"])])
         self.assertEqual(replica.get(RELEASES)["items"][0]["id"], proposal["id"])
         written = replica.call("PUT", CONFIGS, dict(key="after-cutover", content="ok"))
         self.assertGreater(written["revision"], updated["revision"])

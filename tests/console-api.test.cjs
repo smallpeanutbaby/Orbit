@@ -159,6 +159,27 @@ test('账号更改以版本为条件，轮换和撤销时不重发凭据', async
   ]);
 });
 
+test('角色变更提交当前版本，账号可以只绑定角色', async () => {
+  const grants = [{namespaceId:'shop',resource:'config',group:'*',name:'*',access:'write'}];
+  const role = {name:'order-editor',description:'订单',grants,version:'v1',accounts:['lin']};
+  const {api,calls} = fixture(Response.json({items:[role]}),Response.json(role,{status:201}),Response.json(role),
+    new Response(null,{status:204}),Response.json({}),Response.json({}));
+  await api.roles();
+  await api.createRole(role);
+  await api.updateRole(role,'新说明',grants);
+  await api.deleteRole(role);
+  await api.createAccount({username:'lin',kind:'person',grants:[],roles:['order-editor']});
+  await api.updateAccount({username:'lin',version:'v2'},true,grants,[]);
+  assert.deepEqual(calls.map(c => [c.method,c.path + (c.query.version ? '?version=' + c.query.version : ''),c.body]), [
+    ['GET','/api/v1/roles',undefined],
+    ['POST','/api/v1/roles',{name:'order-editor',description:'订单',grants}],
+    ['PUT','/api/v1/roles/order-editor',{version:'v1',description:'新说明',grants}],
+    ['DELETE','/api/v1/roles/order-editor?version=v1',undefined],
+    ['POST','/api/v1/accounts',{username:'lin',kind:'person',grants:[],roles:['order-editor']}],
+    ['PUT','/api/v1/accounts/lin',{version:'v2',enabled:true,grants,roles:[]}]
+  ]);
+});
+
 test('申请保留原始正文、比例和基线，删除申请省略正文，审批参数通过查询串传递', async () => {
   const config = {...key,format:'text',content:'hello\r\n',revision:8};
   const {api,calls} = fixture(Response.json(config),Response.json({}),Response.json({}),Response.json({}));

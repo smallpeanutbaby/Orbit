@@ -26,7 +26,7 @@ The server selects the initial namespace. Dynamic accounts start in the namespac
 | Namespaces | Switch among visible namespaces and manage descriptions | Administrators can create and edit namespaces and delete empty ones |
 | Subscriptions | Find clients by application, resource, group, or connection type | Administrators |
 | Cluster nodes, Audit log | Check members, write consensus, entry node alerts, and changes | Administrators |
-| Accounts & access | Manage dynamic users, service credentials, and grants | Administrators |
+| Accounts & access | Manage dynamic users, service credentials, roles, and grants | Administrators |
 
 Orbit loads data when you open a page, switch scope, or complete a write. Select **Refresh now** in the upper right to reload the current page, role, and visible namespaces. After a connection error, wait for recovery and refresh manually before drawing conclusions.
 
@@ -144,7 +144,9 @@ Each rule applies to one specific namespace. A single `*` matches every group or
 | dev | Config | shared | * | Metadata only | Browse shared keys without reading their content |
 | prod | Config | * | * | Read and approve | Approve other people's requests without changing configurations |
 
-Each account accepts 1 to 64 rules. Grants are cumulative, so broad read/write rules can extend the effective access of more specific rules. Approval does not include write access. Someone who both edits and approves needs one rule of each kind for the same configuration. A new account shows its username and password. Save the password in a secret manager immediately. It is shown once, when you create the account or select **Change password**. After closing the dialog, you cannot display it again.
+When several accounts need the same access, select **New role** at the bottom of the page, add its rules, then select the role in each account. Changing a role changes every account that uses it. See [Reuse permissions with roles](identity.en.md#reuse-permissions-with-roles).
+
+Each account accepts up to 64 direct rules, and needs at least one if no role is selected. Grants are cumulative, so broad read/write rules can extend the effective access of more specific rules. Approval does not include write access. Someone who both edits and approves needs one rule of each kind for the same configuration. A new account shows its username and password. Save the password in a secret manager immediately. It is shown once, when you create the account or select **Change password**. After closing the dialog, you cannot display it again.
 
 Use **Edit access** to change rules or disable an account. **Revoke password** invalidates the existing password and sessions. After re-enabling a disabled account, change its password and update the application. Manage the administrator password through server settings.
 

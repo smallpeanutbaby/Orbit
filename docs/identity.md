@@ -72,7 +72,7 @@ PY
 
 ## 如何填写授权
 
-一条规则内的条件须全部命中。多条规则取并集，精确规则无法缩小另一条通配规则的范围。每个账号可设置 1 到 64 条。同一目标只能出现一次，`approve` 可以另加一条。名称区分大小写。
+一条规则内的条件须全部命中。多条规则取并集，精确规则无法缩小另一条通配规则的范围。每个账号可以直接设置最多 64 条，不使用[角色](#用角色复用权限)时至少一条。同一目标只能出现一次，`approve` 可以另加一条。名称区分大小写。
 
 | 字段 | 可用值 | 示例含义 |
 | --- | --- | --- |
@@ -90,6 +90,36 @@ PY
 | `write` | 在读取基础上发布、删除、恢复、导入、提交申请。直写仍受审批策略限制 | 在读取基础上注册、修改、续约和注销 |
 
 `overview.role` 取当前权限上限。只要一条规则有写权限，控制台就能看到 `writer`。没有写权限但能审批时为 `approver`。实际操作仍须逐资源校验。批量导入及监听逐键检查，任一越权即拒绝整个请求。概览与列表按权限筛选，服务目录先过滤再计数。动态账号省略概览的 `namespaceId` 时使用首条授权空间，其他业务 API 仍默认使用 `public`。授权绑定空间名称，删除空间后重新使用同名空间仍会匹配旧规则。回收空间时请同步移除授权。
+
+## 用角色复用权限
+
+多个人或多个应用需要相同的权限时，先把规则写进一个角色，再让账号使用它。以后只修改角色，所有使用它的账号一起生效。从 0.0.5 开始支持。
+
+在控制台的 **账号与授权** 页面下方点击 **新建角色**，填写角色名和授权规则。新建或编辑账号时勾选需要的角色。也可以调用接口：
+
+```json
+POST /api/v1/roles
+{
+  "name": "order-editor",
+  "description": "订单组修改配置",
+  "grants": [
+    {"namespaceId": "shop", "group": "*", "resource": "config", "name": "*", "access": "write"}
+  ]
+}
+```
+
+```json
+POST /api/v1/accounts
+{"username": "lin.chen", "kind": "person", "roles": ["order-editor"]}
+```
+
+- **规则取并集。** 一个账号可以同时使用最多 16 个角色，还可以另外添加自己的规则。同一资源以较大的权限为准。角色和单独授权合计最多 256 条。
+- **修改立即生效。** 使用此角色的账号在所有节点上马上按新权限执行，包括查询、写入和已经建立的长连接。权限仍然足够的长连接不会中断。
+- **密码不变，浏览器需要重新登录。** 应用不用更换密码。已经登录控制台的人会退出，重新登录后按新权限显示。
+- **使用中的角色不能删除。** 返回 409 `role_in_use`。先在账号中解除此角色，再删除。
+- **角色不能授予管理员权限。** 管理账号、角色和集群仍然只能使用 `admin`。
+
+角色属于集群，不同集群的角色互不影响。每次新建、修改和删除都会记录到目标集群 `public` 空间的审计中。
 
 ## 设置审批人
 
@@ -143,10 +173,14 @@ PY
 | 路径（省略 `/api/v1`） | 输入 | 结果 |
 | --- | --- | --- |
 | GET `/accounts` | 无 | `items` 列出账号及当前 `version`，不返回密码或摘要 |
-| POST `/accounts` | `username`、`kind`、`grants` | 201，返回 `account` 和密码 `token` |
-| PUT `/accounts/{username}` | `version`、`enabled`、全部 `grants` | 替换授权，返回新账号资料，旧浏览器票据立即作废 |
+| POST `/accounts` | `username`、`kind`，以及 `grants` 或 `roles` | 201，返回 `account` 和密码 `token` |
+| PUT `/accounts/{username}` | `version`、`enabled`、全部 `grants`，可选 `roles` | 替换授权，省略 `roles` 时保留原来的角色，返回新账号资料，旧浏览器票据立即作废 |
 | POST `/accounts/{username}/rotate` | `version` | 返回 `account` 和新密码 `token`，旧密码及票据失效 |
 | POST `/accounts/{username}/revoke` | `version` | 返回账号资料，密码及票据失效，保留授权 |
+| GET `/roles` | 无 | `items` 列出角色、当前 `version` 和使用它的账号 |
+| POST `/roles` | `name`、`grants`，可选 `description` | 201，返回新角色 |
+| PUT `/roles/{name}` | `version`、全部 `grants`，可选 `description` | 替换说明和授权，使用它的账号一起更新 |
+| DELETE `/roles/{name}` | 查询参数 `version` | 204。仍有账号使用时返回 409 |
 
 账号名限 1 至 64 个小写 ASCII 字母、数字、点、下划线或连字符，以字母或数字开头。`admin`、`writer`、`reader` 是部署保留名。账号名、类型不可更改。保留禁用账号可避免复用名称混淆历史审计。账号变更均按版本比较，收到 409 时应重新读取并比对权限。
 
@@ -158,4 +192,4 @@ PY
 
 ## 实现与回归
 
-[资源匹配](../src/Orbit.Domain/Identity/Permissions.cs)定义权限语义，[身份用例](../src/Orbit.Application/Identity/IdentityService.cs)处理签发与会话版本，[Dapper 仓储](../src/Orbit.Infrastructure/Identity/IdentityStore.cs)在同一事务内变更账号并记录审计，[请求中间件](../src/Orbit/Security/ScopeMiddleware.cs)负责身份和集群选择。构建 Release 后运行 `python3 tests/identity.py`，三个测试进程会检查跨节点改权、跨集群隔离、并发版本冲突及授权后的分页总数。
+[资源匹配](../src/Orbit.Domain/Identity/Permissions.cs)定义权限语义，[身份用例](../src/Orbit.Application/Identity/IdentityService.cs)处理签发与会话版本，[Dapper 仓储](../src/Orbit.Infrastructure/Identity/IdentityStore.cs)在同一事务内变更账号、角色并记录审计，[请求中间件](../src/Orbit/Security/ScopeMiddleware.cs)负责身份和集群选择。构建 Release 后运行 `python3 tests/identity.py`，三个测试进程会检查跨节点改权、角色变更对查询、写入和长连接的影响、跨集群隔离、并发版本冲突及授权后的分页总数。

@@ -101,7 +101,8 @@ const eventTitles = localized(() => (new Map(Object.entries({
   'release.submit':tr('提交申请'), 'release.approve':tr('批准申请'), 'release.promote':tr('全量发布'),
   'release.reject':tr('驳回申请'), 'release.cancel':tr('撤销申请'),
   'account.create':tr('创建账号'), 'account.update':tr('更新账号'), 'account.rotate':tr('更换密码'),
-  'account.revoke':tr('撤销密码'), 'node.retire':tr('退役节点'),
+  'account.revoke':tr('撤销密码'), 'role.create':tr('新建角色'), 'role.update':tr('编辑角色'), 'role.delete':tr('删除角色'),
+  'node.retire':tr('退役节点'),
   'instance.register':tr('注册实例'), 'instance.update':tr('更新实例'), 'instance.delete':tr('注销实例'),
   'instance.deregister':tr('注销实例'), 'instance.expire':tr('实例过期'),
   'service.update':tr('保存服务设置'), 'service.delete':tr('移除服务设置'),
@@ -110,7 +111,7 @@ const eventTitles = localized(() => (new Map(Object.entries({
 // 概览优先显示操作目标，完整审计页额外显示动作标识和处理节点。
 function eventRow(e, compact = false) {
   const kind = e.action.split('.')[0];
-  const glyph = {application:'apps',config:'config',instance:'network',service:'network',namespace:'layers',account:'shield',release:'publish',node:'servers'}[kind] || 'clock';
+  const glyph = {application:'apps',config:'config',instance:'network',service:'network',namespace:'layers',account:'shield',role:'shield',release:'publish',node:'servers'}[kind] || 'clock';
   const title = eventTitles().get(e.action) || e.action;
   const target = el('span','event-target',e.target);
   target.title = e.target;

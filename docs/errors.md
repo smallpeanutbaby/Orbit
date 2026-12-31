@@ -92,7 +92,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `application_dependency_missing` | 409 | 依赖的应用不在同一命名空间。先创建它 |
 | `application_service_taken` | 409 | 服务已归属另一个应用。先解除原有关联 |
 
-## 账号
+## 账号与角色
 
 | 错误码 | 状态 | 原因与处理 |
 | --- | --- | --- |
@@ -100,6 +100,10 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `account_exists` | 409 | 账号名已被使用 |
 | `account_changed` | 409 | 提交的 `version` 已过期。重新读取账号 |
 | `account_disabled` | 409 | 账号已停用。先启用再更换密码 |
+| `role_not_found` | 404 | 自定义角色不存在。绑定前先创建角色 |
+| `role_exists` | 409 | 角色名已被使用 |
+| `role_changed` | 409 | 提交的 `version` 已过期。重新读取角色 |
+| `role_in_use` | 409 | 仍有账号绑定此角色。先解除绑定再删除 |
 
 ## 命名空间与集群
 

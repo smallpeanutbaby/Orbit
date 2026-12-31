@@ -22,7 +22,7 @@ def registered_operations():
     sources = [path.read_text(encoding="utf-8-sig") for path in files]
     groups = {"app": ""}
     # 跨文件传递的 RouteGroupBuilder 在各模块中沿用注册变量名。
-    assignments = re.findall(r'var (\w+) = (\w+)\.MapGroup\("([^"]+)"\)', "\n".join(sources))
+    assignments = re.findall(r'var (\w+) = (\w+)\.MapGroup\("([^"]*)"\)', "\n".join(sources))
     while assignments:
         remaining = []
         for name, parent, suffix in assignments:

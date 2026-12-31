@@ -20,11 +20,11 @@ The table counts 39 selected scenarios. Each requires different effort and has a
 | Area | Implemented | Partial | Missing | Design difference |
 | --- | ---: | ---: | ---: | ---: |
 | [Service discovery and clients](#service-discovery-and-clients) | 4 | 8 | 2 | 0 |
-| [Configuration releases, applications, and access control](#configuration-releases-applications-and-access-control) | 4 | 10 | 1 | 1 |
+| [Configuration releases, applications, and access control](#configuration-releases-applications-and-access-control) | 5 | 9 | 1 | 1 |
 | [Clusters, operations, and deployment](#clusters-operations-and-deployment) | 1 | 5 | 2 | 1 |
-| Total | 9 | 23 | 5 | 2 |
+| Total | 10 | 22 | 5 | 2 |
 
-**Five scenarios have no direct implementation.** They cover service pattern subscriptions, built-in DNS, configuration pattern subscriptions, runtime operational adjustments, and running the console or individual server modules separately. Several canary candidates for one key and reusable roles are examples of gaps in the Partial category.
+**Five scenarios have no direct implementation.** They cover service pattern subscriptions, built-in DNS, configuration pattern subscriptions, runtime operational adjustments, and running the console or individual server modules separately. Several canary candidates for one key is an example of a gap in the Partial category.
 
 ## Before choosing a platform
 
@@ -32,7 +32,6 @@ The table counts 39 selected scenarios. Each requires different effort and has a
 | --- | --- | --- |
 | Return some instances during a large network failure | The [protection threshold](api.en.md#protection-threshold) is off by default. Ephemeral instances are still removed after the expiry time, and protection no longer helps then | Set a threshold for critical services, choose an expiry time that covers acceptable network interruptions, and rehearse one |
 | Try two new versions of one configuration at the same time | Each key has one canary candidate, which can target IPs, labels, and a percentage | Confirm that one candidate is enough for your release process |
-| Reuse permissions across a team | Grants are configured per account | Assign one role to multiple users. Changes and revocations apply to queries, writes, and long-lived connections together |
 | Actively redistribute requests after adding ingress capacity | Subscriptions stay on the original endpoint until reconnection | Stop accepting connections, drain by node, and monitor reconnection and push failure rates |
 | Discover new instances during a short shared database outage | Only configuration can be read during the outage. Instances cannot register or renew, and clients keep the list they have | Define acceptable data age and recovery objectives, then rehearse a database outage and switchover |
 
@@ -89,7 +88,7 @@ The [two-node tests](../tests/sdk.py) verify this behavior.
 | Offline reads | Partial | The .NET client can use time-limited snapshots during remote failures. It lacks a separate manual emergency override file and a local-first read policy | [Snapshot implementation](../src/Orbit.Client/Snapshots/SnapshotStore.cs) · [Read logic](../src/Orbit.Client/Configuration/ConfigClient.cs) |
 | Configuration read cache | Design difference | Orbit reads stable configurations from transaction snapshots. During a database outage it uses a [copy in node memory](operations.en.md#keep-reading-configuration-during-a-database-outage) for up to 30 minutes by default, which is lost when the node restarts. It lacks a per-item server-side disk cache for queries and an operation to force a refresh. Database recovery snapshots and client offline snapshots serve separate purposes | [Read flow](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [Data access](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |
 | Namespaces | Partial | Supports creation, description edits, isolation, and deletion of empty non-default namespaces. Missing separate display names, generated IDs, and per-namespace totals and quota summaries in the list. Usage must be read separately for each namespace | [Namespace endpoints](../src/Orbit/Http/Management/ManagementEndpoints.cs) · [Tests](../tests/cluster.py) |
-| Users and resource grants | Partial | Personal and service accounts, disabling, credential rotation and revocation, and configuration and service grants. Approval access is granted separately from read and write access. Roles are fixed or derived from grants. Reusable custom roles, many-to-many user-role assignments, and role-level permission editing are missing | [Account operations](../src/Orbit/Security/AccountManagementEndpoints.cs) · [Permission model](../src/Orbit.Domain/Identity/Permissions.cs) · [Tests](../tests/identity.py) |
+| Users and resource grants | Implemented | Personal and service accounts, disabling, credential rotation and revocation, and configuration and service grants. Approval access is granted separately from read and write access. Several accounts can share a role, and one account can use several roles. Changing a role applies to queries, writes, and long-lived connections immediately | [Account operations](../src/Orbit/Security/AccountManagementEndpoints.cs) · [Permission model](../src/Orbit.Domain/Identity/Permissions.cs) · [Tests](../tests/identity.py) |
 | Independent application catalog | Implemented | Owners, teams, linked resources, recent releases, and declared upstream and downstream dependencies. The Nacos configuration ownership fields and application filters reviewed here do not establish an equivalent general application graph in the open-source edition. Orbit does not infer relationships from traffic | [Application aggregation](../src/Orbit.Application/Applications/ApplicationCatalog.cs) · [Graph filtering](../src/Orbit.Application/Applications/ApplicationGraph.cs) · [Tests](../tests/applications.py) |
 
 ### Tested limits

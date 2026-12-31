@@ -110,6 +110,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
         await Table("orbit_fences", $"{cluster} PRIMARY KEY, quorum_id VARCHAR(32) NOT NULL, owner_id CHAR(32) NOT NULL, confirmed BIGINT NOT NULL");
         await Table("orbit_profiles", $"{cluster} PRIMARY KEY, release_policy VARCHAR(40) NOT NULL");
         await Table("orbit_accounts", $"{cluster}, username VARCHAR(64) NOT NULL, token_hash CHAR(64) NOT NULL, stamp CHAR(32) NOT NULL, profile {sql.Body} NOT NULL, PRIMARY KEY(cluster_id,username)", ("ix_accounts_token", "cluster_id,token_hash"));
+        await Table("orbit_roles", $"{cluster}, role_name VARCHAR(64) NOT NULL, stamp CHAR(32) NOT NULL, profile {sql.Body} NOT NULL, PRIMARY KEY(cluster_id,role_name)");
         await Table("orbit_clusters", $"{cluster} PRIMARY KEY, unhealthy_ms INTEGER NOT NULL, expire_ms INTEGER NOT NULL, standalone INTEGER NOT NULL");
         // 空作用域用于节点管理，非空作用域对应单个命名空间。锁行与可删除的业务记录分开保存。
         await Table("orbit_guards", $"{cluster}, scope_id VARCHAR(200) NOT NULL, PRIMARY KEY(cluster_id,scope_id)");

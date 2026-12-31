@@ -185,7 +185,8 @@ PostgreSQL, MySQL, and SQL Server use read committed for resource writes and rel
 | `orbit_hosts` | Services, endpoints, zones, weights, metadata, and last heartbeat | Persistent instances only |
 | `orbit_versions` | Current configurations, history, and deletions | Included |
 | `orbit_releases` | Requested content, baseline, percentage, targeted IPs and labels, author, reviewer, and status | Included |
-| `orbit_accounts` | Accounts, credential digests, session versions, and grants | Included |
+| `orbit_accounts` | Accounts, credential digests, session versions, grants, and assigned roles | Included |
+| `orbit_roles` | Descriptions, grants, and versions of custom roles | Included |
 | `orbit_events` | Actor, action, target, time, and ingress node | Included |
 
 **Startup and upgrades.** [Migrator](../src/Orbit.Infrastructure/Schema/Migrator.cs) prepares the schema and checks the database role before accepting requests. SQLite serializes migrations using a write transaction. PostgreSQL uses a transaction-scoped advisory lock, MySQL a connection-scoped named lock, and SQL Server a transaction-scoped application lock. MySQL DDL commits implicitly, so table creation is repeatable. [SchemaCheck](../src/Orbit.Infrastructure/Schema/SchemaCheck.cs) checks required columns and types. Existing indexes, constraints, and data quality still need review.

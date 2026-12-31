@@ -7,14 +7,16 @@ internal static class AccountManagementEndpoints
 {
     internal static void MapAccountManagement(this RouteGroupBuilder api)
     {
-        var accounts = api.MapGroup("/accounts").WithMetadata(new AdminOnly());
+        var managed = api.MapGroup("").WithMetadata(new AdminOnly());
         // 关闭认证时没有管理员登录过程，禁止在此模式下修改后续启用认证时生效的共享账号。
-        accounts.AddEndpointFilter(async (context, next) =>
+        managed.AddEndpointFilter(async (context, next) =>
         {
             if (!context.HttpContext.RequestServices.GetRequiredService<ServerOptions>().Access.Enabled)
                 throw new ApiError(ApiErrorCode.AdminRequired, "服务端已关闭认证，启用后才能管理账号。");
             return await next(context);
         });
+        managed.MapRoles();
+        var accounts = managed.MapGroup("/accounts");
         accounts.MapGet("", List);
         accounts.MapPost("", Create);
         accounts.MapPut("/{username}", Edit);
@@ -28,7 +30,7 @@ internal static class AccountManagementEndpoints
     private static async Task<IResult> Create(HttpRequest request, IdentityService identities, CancellationToken ct)
     {
         var body = await request.Body<CreateAccount>();
-        var issued = await identities.Create(request.Scope(), body.Username, body.Kind, body.Grants, ct);
+        var issued = await identities.Create(request.Scope(), body.Username, body.Kind, body.Grants, body.Roles, ct);
         return Results.Json(issued, statusCode: StatusCodes.Status201Created);
     }
 
@@ -36,7 +38,7 @@ internal static class AccountManagementEndpoints
     {
         var body = await request.Body<EditAccount>();
         return Results.Ok(await identities.Edit(request.Scope(), username, body.Version,
-            body.Enabled ?? throw Fault.Invalid("须明确指定 enabled。"), body.Grants, ct));
+            body.Enabled ?? throw Fault.Invalid("须明确指定 enabled。"), body.Grants, body.Roles, ct));
     }
 
     private static async Task<IResult> Rotate(string username, HttpRequest request, IdentityService identities, CancellationToken ct)

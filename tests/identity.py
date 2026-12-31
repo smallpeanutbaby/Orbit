@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from cluster import Node, RUN, WRITER, READER
+from streams import connect, receive
 from orbit_http import (
     API, CONFIGS, DISCOVERY, HEARTBEAT, HISTORY, INSTANCES, NAMESPACES,
     OVERVIEW, SERVICES, SESSION, WATCH,
@@ -17,10 +18,14 @@ from orbit_http import (
 
 
 ACCOUNTS = API + "/accounts"
+ROLES = API + "/roles"
 TEAM = "team-" + RUN
 SCOPE = dict(namespaceId=TEAM, group="shop")
 KEY = dict(SCOPE, key="orders")
 GRANT = dict(SCOPE, resource="config", name="orders", access="write")
+
+
+STREAM = CONFIGS + "/stream"
 
 
 class IdentityTests(unittest.TestCase):
@@ -140,6 +145,103 @@ class IdentityTests(unittest.TestCase):
         events = self.primary.get(OVERVIEW)["events"]
         actions = {e["action"] for e in events if e["actor"] == "admin" and e["target"] == name}
         self.assertTrue({"account.create", "account.update", "account.disable", "account.rotate", "account.revoke"} <= actions)
+
+    def test_roles_change_every_bound_account(self):
+        """修改角色后，另一节点上的查询、写入、浏览器会话和长连接都按新权限执行。绑定期间不能删除角色。"""
+        def account(name):
+            return next(item for item in self.peer.get(ACCOUNTS)["items"] if item["username"] == name)
+
+        editor = dict(name="orders-editor", description=" 订单配置维护 ", grants=[GRANT])
+        for caller in (READER, WRITER):
+            self.primary.get(ROLES, token=caller, status=403, code="admin_required")
+            self.primary.call("POST", ROLES, editor, token=caller, status=403)
+        role = self.primary.call("POST", ROLES, editor, status=201)
+        self.assertEqual((role["description"], role["grants"]), ("订单配置维护", [GRANT]))
+        self.peer.call("POST", ROLES, editor, status=409, code="role_exists")
+        for bad in (dict(editor, name="Bad"), dict(editor, name="admin"), dict(editor, name="none", grants=[]),
+                    dict(editor, name="none", grants=[dict(GRANT, access="admin")])):
+            self.primary.call("POST", ROLES, bad, status=400)
+        viewer = self.peer.call("POST", ROLES, dict(name="prices-viewer", grants=[dict(GRANT, name="prices", access="read")]), status=201)
+
+        people = {}
+        for name, extra in (("mia", dict(roles=["orders-editor"])),
+                            ("noah", dict(roles=["orders-editor", "prices-viewer"], grants=[dict(GRANT, name="notes")]))):
+            issued = self.primary.call("POST", ACCOUNTS, dict(username=name, kind="person", **extra), status=201)
+            self.assertEqual(issued["account"]["roles"], extra["roles"])
+            self.assertIn(GRANT, issued["account"]["roleGrants"])
+            people[name] = issued["token"]
+        self.primary.call("POST", ACCOUNTS, dict(username="eve", kind="person", roles=["missing"]), status=404, code="role_not_found")
+        self.primary.call("POST", ACCOUNTS, dict(username="eve", kind="person", roles=[]), status=400)
+        self.assertNotIn("eve", {item["username"] for item in self.primary.get(ACCOUNTS)["items"]})
+        used = {item["name"]: item["accounts"] for item in self.peer.get(ROLES)["items"]}
+        self.assertEqual((used["orders-editor"], used["prices-viewer"]), (["mia", "noah"], ["noah"]))
+
+        self.peer.call("PUT", CONFIGS, dict(KEY, content="by role"), token=people["mia"])
+        self.primary.call("PUT", CONFIGS, dict(KEY, key="prices", content="1"))
+        self.peer.get(CONFIGS, dict(KEY, key="prices"), token=people["mia"], status=403)
+        self.assertEqual(self.peer.get(CONFIGS, dict(KEY, key="prices"), token=people["noah"])["content"], "1")
+        self.peer.call("PUT", CONFIGS, dict(KEY, key="notes", content="own grant"), token=people["noah"])
+        browser = CookieJar()
+        self.assertEqual(self.peer.call("POST", SESSION, dict(username="mia", password=people["mia"]), cookies=browser)["role"], "writer")
+        before = account("mia")
+
+        with connect(self.peer, STREAM, KEY, people["mia"]) as kept, \
+                connect(self.peer, STREAM, dict(KEY, key="prices"), people["noah"]) as closed:
+            receive(kept, "config")
+            receive(closed, "config")
+            # 编辑角色降为只读，查看角色不再包含 prices。
+            narrowed = self.primary.call("PUT", f"{ROLES}/orders-editor",
+                                         dict(version=role["version"], grants=[dict(GRANT, access="read")]))
+            self.primary.call("PUT", f"{ROLES}/prices-viewer",
+                              dict(version=viewer["version"], grants=[dict(GRANT, name="elsewhere", access="read")]))
+            self.primary.call("PUT", f"{ROLES}/orders-editor", dict(version=role["version"], grants=[GRANT]),
+                              status=409, code="role_changed")
+            self.peer.call("PUT", CONFIGS, dict(KEY, content="denied"), token=people["mia"], status=403)
+            self.peer.get(CONFIGS, dict(KEY, key="prices"), token=people["noah"], status=403)
+            self.peer.call("PUT", CONFIGS, dict(KEY, key="notes", content="still own"), token=people["noah"])
+            self.primary.call("PUT", CONFIGS, dict(KEY, content="after"))
+            self.assertNotEqual(receive(kept, "config")["revision"], 0)
+            receive(closed, "denied")
+        self.peer.get(OVERVIEW, cookies=browser, status=401)
+        after = account("mia")
+        self.assertNotEqual(before["version"], after["version"])
+        self.assertTrue(after["hasCredential"])
+        self.assertEqual((narrowed["description"], after["roleGrants"]), ("", [dict(GRANT, access="read")]))
+
+        self.peer.call("DELETE", f"{ROLES}/orders-editor?version={narrowed['version']}", status=409, code="role_in_use")
+        # 省略 roles 时保留角色，传空数组时解除。解除后只剩直接授权。
+        edited = self.primary.call("PUT", f"{ACCOUNTS}/noah", dict(version=account("noah")["version"], enabled=True,
+                                                                 grants=[dict(GRANT, name="notes")]))
+        self.assertEqual(edited["roles"], ["orders-editor", "prices-viewer"])
+        self.primary.call("PUT", f"{ACCOUNTS}/noah", dict(version=edited["version"], enabled=True, grants=[], roles=[]), status=400)
+        freed = self.primary.call("PUT", f"{ACCOUNTS}/noah", dict(version=edited["version"], enabled=True,
+                                                                grants=[dict(GRANT, name="notes")], roles=[]))
+        self.assertEqual((freed["roles"], freed["roleGrants"]), ([], []))
+        self.peer.get(CONFIGS, KEY, token=people["noah"], status=403)
+        self.primary.call("PUT", f"{ACCOUNTS}/mia", dict(version=after["version"], enabled=True, roles=[],
+                                                        grants=[dict(GRANT, access="read")]))
+        self.peer.call("DELETE", f"{ROLES}/orders-editor?version={role['version']}", status=409, code="role_changed")
+        self.peer.call("DELETE", f"{ROLES}/orders-editor?version={narrowed['version']}", status=204)
+        self.primary.call("DELETE", f"{ROLES}/orders-editor?version={narrowed['version']}", status=404, code="role_not_found")
+        actions = [e["action"] for e in self.primary.get(OVERVIEW)["events"] if e["target"] == "orders-editor"]
+        self.assertEqual(sorted(actions), ["role.create", "role.delete", "role.update"])
+
+    def test_role_edit_and_binding_race(self):
+        """两个节点同时修改角色和绑定账号，账号得到的规则总是与角色最终内容一致。"""
+        role = self.primary.call("POST", ROLES, dict(name="racing", grants=[GRANT]), status=201)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for i in range(6):
+                body = dict(username=f"racer-{i}", kind="service", roles=["racing"])
+                grants = [dict(GRANT, name=f"target-{i}")]
+                bind = pool.submit(self.peer.call, "POST", ACCOUNTS, body, status=201)
+                edits = [pool.submit(node.call, "PUT", f"{ROLES}/racing", dict(version=role["version"], grants=grants), status=None)
+                         for node in (self.primary, self.peer)]
+                bind.result()
+                self.assertEqual(sorted(e.result() for e in edits), [200, 409])
+                role = next(r for r in self.primary.get(ROLES)["items"] if r["name"] == "racing")
+                bound = [a for a in self.peer.get(ACCOUNTS)["items"] if "racing" in a["roles"]]
+                self.assertEqual(len(bound), i + 1)
+                self.assertTrue(all(a["roleGrants"] == grants for a in bound), bound)
 
     def test_concurrent_commands_have_one_winner(self):
         """两个节点并发创建和变更同一账号，仅一次操作成功。"""

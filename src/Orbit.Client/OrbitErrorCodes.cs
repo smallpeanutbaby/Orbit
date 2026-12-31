@@ -123,6 +123,18 @@ public static class OrbitErrorCodes
     /// <summary>HTTP 409。账号已停用，不能签发凭据。</summary>
     public const string AccountDisabled = "account_disabled";
 
+    /// <summary>HTTP 404。自定义角色不存在。</summary>
+    public const string RoleNotFound = "role_not_found";
+
+    /// <summary>HTTP 409。角色名已被使用。</summary>
+    public const string RoleExists = "role_exists";
+
+    /// <summary>HTTP 409。角色版本已不是当前版本。</summary>
+    public const string RoleChanged = "role_changed";
+
+    /// <summary>HTTP 409。仍有账号绑定此角色。</summary>
+    public const string RoleInUse = "role_in_use";
+
     /// <summary>HTTP 409。命名空间中还有资源或活动申请。</summary>
     public const string NamespaceNotEmpty = "namespace_not_empty";
 

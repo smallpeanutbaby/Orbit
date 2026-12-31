@@ -812,6 +812,99 @@ paths:
         '415': {$ref: '#/components/responses/Unsupported'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/roles:
+    get:
+      operationId: listRoles
+      tags: ["Accounts"]
+      summary: "List custom roles"
+      description: "Authenticated administrators only. Also returns the usernames that have each role."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+      responses:
+        '200':
+          description: "Custom roles returned."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Roles'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: createRole
+      tags: ["Accounts"]
+      summary: "Create a role"
+      description: "Authenticated administrators only. The name cannot be changed later."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/CreateRole'}}
+      responses:
+        '201':
+          description: "Role created."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Role'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/roles/{name}:
+    put:
+      operationId: editRole
+      tags: ["Accounts"]
+      summary: "Replace a role's description and grants"
+      description: "Authenticated administrators only. Accounts with this role follow the new access immediately. Their signed-in sessions end and their passwords stay the same."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/RoleName'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/EditRole'}}
+      responses:
+        '200':
+          description: "Role updated."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Role'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteRole
+      tags: ["Accounts"]
+      summary: "Delete a role"
+      description: "Authenticated administrators only. Returns 409 while any account still has the role."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/RoleName'}
+        - {name: version, in: query, required: true, schema: {$ref: '#/components/schemas/Version'}}
+      responses:
+        '204':
+          description: "Role deleted. No response body."
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/configs/list:
     get:
       operationId: listConfigs
@@ -1442,6 +1535,11 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Username'}
+    RoleName:
+      name: name
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/RoleName'}
     NodeId:
       name: nodeId
       in: query
@@ -1891,22 +1989,70 @@ components:
       type: string
       pattern: '^[a-f0-9]{32}$'
       description: "Use the current version returned by the query when updating an account. Stale versions return 409."
+    RoleName:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9_.-]{0,63}$'
+      description: "Cannot be changed after creation. admin, reader, and writer are reserved."
+    RoleNames:
+      type: array
+      items: {$ref: '#/components/schemas/RoleName'}
+      maxItems: 16
+      uniqueItems: true
+      description: "Roles assigned to the account. When editing, omit this field to keep the current roles, or send an empty array to remove them all."
+    DirectGrants:
+      type: array
+      items: {$ref: '#/components/schemas/ResourceGrant'}
+      maxItems: 64
+      description: "Rules granted directly to the account. At least one is required without roles. With roles, this can be empty or omitted."
+    RoleDescription: {type: string, maxLength: 400, description: "What the role is for. Empty by default."}
+    CreateRole:
+      type: object
+      required: [name, grants]
+      additionalProperties: false
+      properties:
+        name: {$ref: '#/components/schemas/RoleName'}
+        description: {$ref: '#/components/schemas/RoleDescription'}
+        grants: {$ref: '#/components/schemas/Grants'}
+    EditRole:
+      type: object
+      required: [version, grants]
+      additionalProperties: false
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        description: {$ref: '#/components/schemas/RoleDescription'}
+        grants: {$ref: '#/components/schemas/Grants'}
+    Role:
+      type: object
+      required: [name, description, grants, version]
+      properties:
+        name: {$ref: '#/components/schemas/RoleName'}
+        description: {$ref: '#/components/schemas/RoleDescription'}
+        grants: {$ref: '#/components/schemas/Grants'}
+        version: {$ref: '#/components/schemas/Version'}
+        accounts: {type: array, items: {$ref: '#/components/schemas/Username'}, description: "Usernames that have this role. Returned by the list operation only."}
+    Roles:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Role'}}
     CreateAccount:
       type: object
-      required: [username, kind, grants]
+      required: [username, kind]
       additionalProperties: false
       properties:
         username: {$ref: '#/components/schemas/Username'}
         kind: {type: string, enum: [person, service]}
-        grants: {$ref: '#/components/schemas/Grants'}
+        grants: {$ref: '#/components/schemas/DirectGrants'}
+        roles: {$ref: '#/components/schemas/RoleNames'}
     EditAccount:
       type: object
-      required: [version, enabled, grants]
+      required: [version, enabled]
       additionalProperties: false
       properties:
         enabled: {type: boolean}
         version: {$ref: '#/components/schemas/Version'}
-        grants: {$ref: '#/components/schemas/Grants'}
+        grants: {$ref: '#/components/schemas/DirectGrants'}
+        roles: {$ref: '#/components/schemas/RoleNames'}
     AccountVersion:
       type: object
       required: [version]
@@ -1915,14 +2061,16 @@ components:
         version: {$ref: '#/components/schemas/Version'}
     Account:
       type: object
-      required: [username, kind, enabled, grants, version, hasCredential]
+      required: [username, kind, enabled, grants, version, hasCredential, roles, roleGrants]
       properties:
         username: {$ref: '#/components/schemas/Username'}
         kind: {type: string, enum: [person, service]}
         enabled: {type: boolean}
         hasCredential: {type: boolean}
         version: {$ref: '#/components/schemas/Version'}
-        grants: {$ref: '#/components/schemas/Grants'}
+        grants: {$ref: '#/components/schemas/DirectGrants'}
+        roles: {$ref: '#/components/schemas/RoleNames'}
+        roleGrants: {type: array, items: {$ref: '#/components/schemas/ResourceGrant'}, description: "Rules that come from the roles. Read-only. Combined with grants, up to 256 in total."}
     Accounts:
       type: object
       required: [items]

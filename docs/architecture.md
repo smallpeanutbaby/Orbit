@@ -185,7 +185,8 @@ PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式�
 | `orbit_hosts` | 服务、端点、可用区、权重、元数据和最后心跳 | 仅持久实例 |
 | `orbit_versions` | 当前配置、历史和删除记录 | 包含 |
 | `orbit_releases` | 申请正文、基线、比例、指定的 IP 和标签、作者、审批人和状态 | 包含 |
-| `orbit_accounts` | 账号、凭据摘要、会话版本和授权 | 包含 |
+| `orbit_accounts` | 账号、凭据摘要、会话版本、授权和使用的角色 | 包含 |
+| `orbit_roles` | 自定义角色的说明、授权和版本 | 包含 |
 | `orbit_events` | 操作者、动作、目标、时间和入口节点 | 包含 |
 
 **启动与升级。** [Migrator](../src/Orbit.Infrastructure/Schema/Migrator.cs) 在接受请求前建立结构并核对数据库角色。SQLite 通过写事务串行迁移，PostgreSQL 使用事务级 advisory lock，MySQL 使用连接级命名锁，SQL Server 使用事务级应用锁。MySQL DDL 会隐式提交，建表操作可重复执行。[SchemaCheck](../src/Orbit.Infrastructure/Schema/SchemaCheck.cs) 检查必需列及类型，无法替代对既有库的索引、约束和数据质量核查。

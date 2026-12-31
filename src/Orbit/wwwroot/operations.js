@@ -60,7 +60,10 @@ async function renderRemotePage(board) {
   const cursor = cursors.at(-1);
   const current = cursors.length;
   const requests = {
-    accounts: () => api.accounts(),
+    accounts: async () => {
+      const [accounts,roles] = await Promise.all([api.accounts(),api.roles()]);
+      return {...accounts,roles:roles.items};
+    },
     events: () => api.audit(ns.value,cursor),
     archive: () => api.archive(ns.value,current),
     releases: () => api.releases(ns.value,cursor)
@@ -87,6 +90,7 @@ async function renderRemotePage(board) {
     if (next != null) controls.append(button(tr('下一页'),() => move(true),''));
     const footer = el('footer','between',el('span','',tr('第 {0} 页 · 本页 {1} 条',current,rows.length)),controls);
     board.replaceChildren(el('section','panel',content,footer));
+    if (page === 'accounts') board.append(rolePanel(result.roles));
   } catch (error) {
     if (seq === remoteRequest && data)
       board.replaceChildren(el('div','error',tr('读取失败 · ') + error.message,
