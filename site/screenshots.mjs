@@ -281,7 +281,7 @@ async function capture(browser, server, lang) {
   await save(dark, 'dark');
   await dark.context().close();
 
-  // 官网首页的截图，深浅色各一套。首屏展示整个窗口，其余只截与步骤有关的区域，在页面上接近原始大小。
+  // 官网首页的截图，深浅色各一套。首屏展示电脑和手机的整个窗口，其余只截与步骤有关的区域，在页面上接近原始大小。
   for (const theme of ['light', 'dark']) {
     const shoot = async (page, name, clip) => writeFileSync(path.join(root, 'site/images', `${name}.${theme}.${lang}.webp`),
       await webp(browser, await page.screenshot({ clip })));
@@ -289,13 +289,17 @@ async function capture(browser, server, lang) {
     await visit(wide, 'services');
     await shoot(wide, 'console');
     await wide.context().close();
+    const phone = await open(browser, server, lang, { theme, width: 390, height: 800, scale: 2 });
+    await visit(phone, 'applications?code=checkout');
+    await shoot(phone, 'phone');
+    await phone.context().close();
 
     const site = await open(browser, server, lang, { theme, rail: 'compact', width: 970, height: 1400, scale: 2 });
     const dialog = site.locator('dialog[open]');
     for (const [name, hash, action, margin, ...targets] of [
-      ['overview', 'overview', null, 16, site.locator('.panel:has(.zone-cell)')],
+      ['overview', 'overview', null, -1, site.locator('.panel:has(.zone-cell)')],
       ['services', 'services', expand(site, 'order-service'), 0, site.locator('article:has(> .row.services)').filter({ hasText: /notify-worker|order-service|payment-gateway/ })],
-      ['topology', 'applications?code=checkout', null, 16, site.locator('.panel:has(.flow-canvas)')],
+      ['topology', 'applications?code=checkout', null, -1, site.locator('.panel:has(.flow-canvas)')],
       ['canary', 'releases', review(site, 'checkout.yaml'), 20, dialog.locator('.diff'), dialog.getByText('checkout.yaml').first()],
     ]) {
       await visit(site, hash, action);

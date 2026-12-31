@@ -10,7 +10,8 @@ const copy = {
     guides: '部署方式',
     docker: ['用 Docker 启动', '打开 <a href="http://127.0.0.1:8848">127.0.0.1:8848</a>，用户名是 <code>admin</code>，密码用 <code>docker logs orbit</code> 查看。'],
     screen: '服务发现页面，列出各服务的分组、可用区和健康实例数，其中 order-service 有一个实例异常',
-    stack: '服务端 {version} · ASP.NET Core 10 · SQLite / PostgreSQL / MySQL / SQL\u00a0Server',
+    phone: '手机上的应用中心，显示订单中心的负责人和依赖拓扑',
+    stack: ['服务端 {version}', 'ASP.NET Core 10', 'SQLite', 'PostgreSQL', 'MySQL', 'SQL Server'],
     trace: 'order-service 少了一个<wbr>可用实例，怎么查',
     demo: '界面截自 {version} 版控制台，使用演示数据。',
     steps: [
@@ -33,7 +34,7 @@ const copy = {
     ],
     integrate: '在现有 .NET 应用里<wbr>接入',
     calls: [
-      '从 <code>appsettings.json</code> 的 <code>OrbitClient</code> 节读取服务端地址，用户名和密码用环境变量传入。',
+      '从 <code>appsettings.json</code> 读取服务端地址，用户名和密码用环境变量传入。',
       '配置合并到 <code>IConfiguration</code>，优先于应用自带的配置文件。',
       '应用开始监听后注册实例，正常退出时先注销。异常退出的实例由服务端按租约回收。',
       '发布新版本后，<code>IOptionsMonitor</code> 自动取得新值，应用无需重启。',
@@ -74,7 +75,8 @@ const copy = {
     guides: 'Deployment',
     docker: ['Start it with Docker', 'Open <a href="http://127.0.0.1:8848">127.0.0.1:8848</a> and sign in as <code>admin</code>. Run <code>docker logs orbit</code> to see the password.'],
     screen: 'The service discovery page lists the group, zones and healthy instances of each service. One order-service instance is failing',
-    stack: 'Server {version} · ASP.NET Core 10 · SQLite / PostgreSQL / MySQL / SQL\u00a0Server',
+    phone: 'Applications on a phone, showing the owner and dependency graph of Orders',
+    stack: ['Server {version}', 'ASP.NET Core 10', 'SQLite', 'PostgreSQL', 'MySQL', 'SQL Server'],
     trace: 'order-service has lost an instance. Where do you look?',
     demo: 'Screens from the {version} console, with demo data.',
     steps: [
@@ -97,7 +99,7 @@ const copy = {
     ],
     integrate: 'Add Orbit to an existing .NET app',
     calls: [
-      'Reads the server address from the <code>OrbitClient</code> section of <code>appsettings.json</code>. Pass the user name and password as environment variables.',
+      'Reads the server address from <code>appsettings.json</code>. Pass the user name and password as environment variables.',
       'Merges configuration into <code>IConfiguration</code>, where it takes precedence over the app’s own files.',
       'Registers the instance once the app is listening and deregisters it on a normal exit. After a crash, the server removes it when its lease expires.',
       '<code>IOptionsMonitor</code> picks up each new release without a restart.',
@@ -131,7 +133,7 @@ const copy = {
   },
 };
 
-// 接入代码分成几段。第一段旁边是文件名，其余各段的说明依次取自 calls。
+// 接入代码分成几段。第一段旁边是标题，其余各段的说明依次取自 calls。
 const program = [
   `using Orbit.Extensions;
 
@@ -151,24 +153,24 @@ const docker = version => `docker run -d --name orbit \\
   -v orbit-data:/var/lib/orbit \\
   hzt07240038/orbit:${version}`;
 
-// 首屏截图背后的轨道，取自标志。依次为横半径和卫星所在的角度。
-const orbits = [[420, 205], [640, 338], [860, 158], [1080, 22]];
-const track = `<svg class="track" viewBox="-720 -300 1440 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g transform="rotate(-14)">${orbits.map(([rx, angle]) => {
-  const ry = rx * .42, at = angle / 180 * Math.PI;
-  return `<ellipse rx="${rx}" ry="${ry.toFixed(1)}"/><circle cx="${(rx * Math.cos(at)).toFixed(1)}" cy="${(ry * Math.sin(at)).toFixed(1)}" r="7"/>`;
+// 首屏背后的轨道，取自标志。依次为横半径、卫星的起始位置、转一圈的秒数和颜色。
+const orbits = [[330, 36, 90, 'mint'], [560, 21, 140, 'coral'], [800, 41, 200, 'white'], [1060, 8, 270, 'mint']];
+const track = `<svg class="track" viewBox="-980 -470 1440 940" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g transform="rotate(-16)">${orbits.map(([rx, at, seconds, color]) => {
+  const ry = Math.round(rx * .44), path = `M${-rx} 0A${rx} ${ry} 0 1 1 ${rx} 0A${rx} ${ry} 0 1 1 ${-rx} 0`;
+  return `<path d="${path}"/><circle class="${color}" r="7" style="offset-path:path('${path}');offset-distance:${at}%;animation-duration:${seconds}s;animation-delay:-${(seconds * at / 100).toFixed(1)}s"/>`;
 }).join('')}</g></svg>`;
 
 /** 部署示意图，依次为单机、多节点和异地备库。 */
 function diagrams({ host, shared, primary, standby, etcd, snapshot }) {
   const text = (x, y, value, kind = '') => `<text x="${x}" y="${y}" class="${kind}">${value}</text>`;
-  const node = (x, y, name, kind = '') => `<rect class="node ${kind}" x="${x - 48}" y="${y - 19}" width="96" height="38" rx="6"/>${text(x, y + 5, name)}`;
-  const store = (x, y, name, kind = '') => `<g class="store ${kind}"><path d="M${x - 38} ${y - 26}v52a38 11 0 0 0 76 0v-52"/><ellipse cx="${x}" cy="${y - 26}" rx="38" ry="11"/></g>${text(x, y + 60, name)}`;
+  const node = (x, y, name) => `<rect class="node" x="${x - 52}" y="${y - 22}" width="104" height="44" rx="9"/><circle class="lamp" cx="${x - 34}" cy="${y}" r="4.5"/>${text(x + 9, y + 5, name)}`;
+  const store = (x, y, name, kind = '') => `<g class="store ${kind}"><path d="M${x - 36} ${y - 28}v56a36 11 0 0 0 72 0v-56"/><path class="ring" d="M${x - 36} ${y - 8}a36 11 0 0 0 72 0M${x - 36} ${y + 11}a36 11 0 0 0 72 0"/><ellipse cx="${x}" cy="${y - 28}" rx="36" ry="11"/></g>${text(x, y + 62, name)}`;
   const line = (path, kind = '') => `<path class="line ${kind}" d="${path}"/>`;
   return [
-    `<rect class="host" x="34" y="28" width="292" height="150" rx="10"/>${text(180, 52, host, 'quiet')}` + line('M146 104H214') + node(98, 104, 'Orbit') + store(252, 104, 'SQLite'),
-    line('M118 58H170V88H214M118 150H170V120H214') + line('M70 77V131', 'dashed') + node(70, 58, 'Orbit A') + node(70, 150, 'Orbit B') + `<rect x="18" y="94" width="104" height="20" class="gap"/>` + text(70, 109, etcd, 'quiet') + store(252, 104, shared),
-    line('M106 104H126') + node(60, 104, 'Orbit') + store(164, 104, primary) + line('M210 104H262M255 98l7 6-7 6', 'copy') + text(236, 90, snapshot, 'quiet') + store(308, 104, standby, 'spare'),
-  ].map(content => `<svg viewBox="0 0 360 200" aria-hidden="true">${content}</svg>`);
+    `<rect class="host" x="26" y="20" width="308" height="172" rx="14"/>${text(180, 46, host, 'quiet')}` + line('M150 106H216') + node(98, 106, 'Orbit') + store(252, 106, 'SQLite'),
+    line('M126 58H172V92H216M126 154H172V120H216') + line('M74 80V97M74 116V132', 'dashed') + node(74, 58, 'Orbit A') + node(74, 154, 'Orbit B') + text(74, 111, etcd, 'quiet') + store(252, 106, shared),
+    line('M108 106H128') + node(62, 106, 'Orbit') + store(164, 106, primary) + line('M208 106H264M257 100l7 6-7 6', 'copy') + text(236, 92, snapshot, 'quiet') + store(310, 106, standby, 'spare'),
+  ].map(content => `<svg viewBox="0 0 360 212" aria-hidden="true">${content}</svg>`);
 }
 
 // 截图依次对应排查步骤。
@@ -194,13 +196,15 @@ export function home(lang, { base, version, highlight, bucket, size, copy: label
     title: t.title,
     description: t.description,
     body: `<main id="main" data-copy="${label}" data-copied="${copied}">
+<div class="cover">${track}
 <section class="hero">
   <div class="intro"><h1>${t.headline}</h1><p>${t.lead}</p>
     <p class="actions"><a class="button" href="docs/index.html">${t.start}</a><a href="${doc('deployment')}">${t.guides}</a></p></div>
   <div class="try"><h2>${t.docker[0]}</h2><div class="code"><pre><code>${highlight(docker(version), 'bash')}</code></pre></div><p>${t.docker[1]}</p></div>
 </section>
-<div class="stage">${track}<div class="screen">${picture('console', t.screen, false).html}</div></div>
-<p class="stack">${t.stack.replace('{version}', version)}</p>
+<div class="stage"><div class="screen">${picture('console', t.screen, false).html}</div><div class="phone">${picture('phone', t.phone, false).html}</div></div>
+</div>
+<ul class="stack">${t.stack.map(name => `<li>${name.replace('{version}', version)}</li>`).join('')}</ul>
 <section class="band" id="trace"><h2>${t.trace}</h2>
   <ol class="trace">${t.steps.map(([title, body, alt], i) => {
     const { ratio, html } = picture(shots[i], alt);
@@ -208,7 +212,7 @@ export function home(lang, { base, version, highlight, bucket, size, copy: label
   }).join('')}</ol>
   <p class="note">${t.demo.replace('{version}', version)}</p>
 </section>
-<section class="band tint" id="canary"><div class="canary">
+<section class="band mint" id="canary"><div class="canary">
   <div><h2>${t.canary}</h2><p>${t.canaryText}</p>
     <label for="percentage">${t.percentage} <output for="percentage" id="percentage-value">${initial}%</output></label>
     <input type="range" id="percentage" min="1" max="99" value="${initial}" style="--p:${initial}">
@@ -219,16 +223,16 @@ export function home(lang, { base, version, highlight, bucket, size, copy: label
 </div>
 <ol class="flow">${t.flow.map(([title, body]) => `<li><h3>${title}</h3><p>${body}</p></li>`).join('')}</ol>
 </section>
-<section class="band" id="integrate"><h2>${t.integrate}</h2>
-  <div class="code program">${program.map((part, i) => `<pre><code>${highlight(part, 'csharp')}</code></pre><p>${i ? t.calls[i - 1] : 'Program.cs'}</p>`).join('')}</div>
-  <h3 class="choose">${t.choose}</h3>
-  <ul class="choices">${t.choices.map(([when, name, page]) => `<li><span>${when}</span><a href="${doc(page)}">${name}</a></li>`).join('')}</ul>
+<section class="band" id="integrate">
+  <div class="code program"><h2>${t.integrate}</h2><p class="file">Program.cs</p>${program.map((part, i) => `<div class="part"><pre><code>${highlight(part, 'csharp')}</code></pre>${i ? `<p>${t.calls[i - 1]}</p>` : ''}</div>`).join('')}</div>
+  <div class="choose"><h3>${t.choose}</h3>
+  <ul>${t.choices.map(([when, name, page]) => `<li><a href="${doc(page)}"><span>${when}</span><strong>${name}</strong></a></li>`).join('')}</ul></div>
 </section>
 <section class="band tint" id="deploy"><h2>${t.deploy}</h2>
-  <div class="modes">${t.modes.map(([title, body, ...links], i) => `<article>${pictures[i]}<h3>${title}</h3><p>${body}</p><p>${links.map(([page, label]) => `<a href="${doc(page)}">${label}</a>`).join('')}</p></article>`).join('')}</div>
+  <div class="modes">${t.modes.map(([title, body, ...links], i) => `<article>${pictures[i]}<div><h3>${title}</h3><p>${body}</p><p class="more">${links.map(([page, label]) => `<a href="${doc(page)}">${label}</a>`).join('')}</p></div></article>`).join('')}</div>
 </section>
-<section class="band" id="limits"><h2>${t.limits}</h2>
-  <table class="limits"><thead><tr>${t.limitHead.map(name => `<th>${name}</th>`).join('')}</tr></thead><tbody>${t.rows.map(([page, name, can, limit]) => `<tr><th><a href="${doc(page)}">${name}</a></th><td>${can}</td><td>${limit}</td></tr>`).join('')}</tbody></table>
+<section class="band limits" id="limits"><h2>${t.limits}</h2>
+  <table><thead><tr>${t.limitHead.map(name => `<th>${name}</th>`).join('')}</tr></thead><tbody>${t.rows.map(([page, name, can, limit]) => `<tr><th><a href="${doc(page)}">${name}</a></th><td>${can}</td><td>${limit}</td></tr>`).join('')}</tbody></table>
 </section>
 </main>`,
   };
