@@ -4,7 +4,7 @@
 
 [功能对照](comparison.md) · [构建与测试](testing.md) · [本仓库的 CI 结果](https://github.com/smallpeanutbaby/Orbit/actions)
 
-本文对应 Orbit 0.0.3，说明主要功能怎样复核、修复过哪些问题，以及上线前要确认什么。
+本文对应 Orbit 0.0.4，说明主要功能怎样复核、修复过哪些问题，以及上线前要确认什么。
 
 | 功能和复查点 | 如何复核 |
 | --- | --- |
@@ -15,6 +15,19 @@
 | SQL Server 增加独立的建表、锁、更新、分页与自增键恢复处理。变更原有数据库也要验证应用和配额能随快照迁移 | [SQL Server](sqlserver.md) · [Windows 本机测试](../tests/sqlserver.ps1) · [跨库往返](../tests/portable.py) |
 
 分页读取期间有新增数据时，页与总数仍保持一致。SQL Server 用快照隔离保证，没有开启时改用可串行化事务。移除空间会清除限额。读取旧快照时清空新表，避免保留前一份快照的应用或配额。多数派确认后的本地事务仍可能失败，重试前应查当前状态。
+
+## 0.0.4 修复的问题
+
+以下问题在 0.0.3 中存在。
+
+| 场景 | 处理和复核 |
+| --- | --- |
+| 发布一份嵌套很深的 XML 后，读取它的 .NET 应用全部因栈溢出退出，无法捕获 | 服务端拒绝超过 64 层的 XML，.NET 客户端读取前也先检查。[服务端用例](../tests/Orbit.UnitTests/Domain/Configuration/ConfigSyntaxTests.cs) · [客户端用例](../tests/Orbit.UnitTests/Extensions/ConfigFormatTests.cs) |
+| 使用 PostgreSQL 时，新节点启动会让其他节点的写入停顿，偶尔因死锁返回 503 | 启动时先查询索引，缺失时才创建。[集群用例](../tests/cluster.py) · [实测](performance.md#新节点启动时的写入中断) |
+| 使用 SQL Server 时，多个命名空间同时发布配置会互相等待，大部分请求因死锁返回 503 | 指定索引并只锁命中的行，不同命名空间互不等待。[集群用例](../tests/cluster.py) · [实测](performance.md#sql-server-多个命名空间同时写入) |
+| SQL Server 失去响应时，读取配置要等约 20 秒才改用内存副本。连接中途断开时返回 500 | 3 秒内改用副本，回滚失败不再掩盖原来的错误。[中断用例](../tests/outage.py) |
+| 请求头声明了 UTF-8 以外的编码时返回 500，登录接口不需要密码就能触发 | 改为返回 415。[安全用例](../tests/security.py) |
+| 使用 SQLite 时，本机其他用户可以直接打开数据库文件，不需要密码 | 新建的数据和密钥目录只授权给运行账号，已有目录权限过宽时在日志中提示。[安全用例](../tests/security.py) |
 
 ## 0.0.3 修复的问题
 

@@ -4,7 +4,7 @@
 
 [Feature comparison](comparison.en.md) · [Build and test](testing.en.md) · [CI results for this repository](https://github.com/smallpeanutbaby/Orbit/actions)
 
-This page applies to Orbit 0.0.3. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
+This page applies to Orbit 0.0.4. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
 
 | Feature and review criteria | How to verify |
 | --- | --- |
@@ -15,6 +15,19 @@ This page applies to Orbit 0.0.3. It explains how to verify the main features, w
 | SQL Server has dedicated handling for table creation, locking, updates, pagination, and identity column restoration. Changes to other database providers also require verifying that applications and quotas migrate with the snapshot | [SQL Server](sqlserver.en.md) · [Local Windows tests](../tests/sqlserver.ps1) · [Cross-database round trip](../tests/portable.py) |
 
 Page results and counts stay consistent while rows are being added. SQL Server uses snapshot isolation for this, or serializable transactions if snapshot isolation is off. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
+
+## Fixed in 0.0.4
+
+The following issues exist in 0.0.3.
+
+| Scenario | Fix and verification |
+| --- | --- |
+| After a deeply nested XML document was published, every .NET application that read it exited with a stack overflow that cannot be caught | The server rejects XML nested more than 64 levels deep, and the .NET client checks before it reads. [Server tests](../tests/Orbit.UnitTests/Domain/Configuration/ConfigSyntaxTests.cs) · [Client tests](../tests/Orbit.UnitTests/Extensions/ConfigFormatTests.cs) |
+| On PostgreSQL, a starting node paused writes on the other nodes, and some failed with 503 after a deadlock | A starting node looks up each index and creates only missing ones. [Cluster tests](../tests/cluster.py) · [Measurements](performance.en.md#interrupted-writes-while-a-node-starts) |
+| On SQL Server, namespaces that published at the same time waited for each other, and most requests failed with 503 after a deadlock | Orbit names the index and locks only the matching rows, so namespaces no longer wait for each other. [Cluster tests](../tests/cluster.py) · [Measurements](performance.en.md#concurrent-writes-in-several-namespaces-on-sql-server) |
+| When SQL Server stopped responding, reads waited about 20 seconds before using the copy in memory. If a connection dropped halfway, they returned 500 | Reads switch to the copy within 3 seconds, and a failed rollback no longer hides the original error. [Outage tests](../tests/outage.py) |
+| Requests that declared an encoding other than UTF-8 returned 500. The sign-in endpoint exposed this without a password | They now return 415. [Security tests](../tests/security.py) |
+| With SQLite, other users on the machine could open the database file without a password | New data and key directories are accessible only to the account that runs Orbit, and the log warns about existing directories that are too open. [Security tests](../tests/security.py) |
 
 ## Fixed in 0.0.3
 

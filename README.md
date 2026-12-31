@@ -19,7 +19,7 @@ Orbit 帮 .NET 团队管理两件事：服务现在有哪些可用的实例，�
 
 它还把应用的负责人、上下游、服务实例、配置和发布记录关联在一起。订单服务出问题时，可以先从应用拓扑找到受影响的上游，再按可用区定位异常实例，最后对照最近一次配置变更。
 
-**服务端 0.0.3**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+**服务端 0.0.4**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
 **NuGet 0.0.1**　Orbit.Extensions · Orbit.Client · Orbit.Yarp · Orbit.Ocelot，均采用 MIT 许可证
 
