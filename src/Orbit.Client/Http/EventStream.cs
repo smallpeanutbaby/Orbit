@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
@@ -7,11 +8,15 @@ namespace Orbit.Client.Http;
 /// <summary>使用 .NET 的 SSE 解析器消费无限响应。断线、限流和服务端错误按退避重新连接，协议和授权错误立即上报。</summary>
 internal static class EventStream
 {
+    // 节点重启时所有订阅者同时断开，首次重连就要在较长的范围内错开，避免同时取回完整列表。
+    private const int FirstDelay = 2000;
+    private const int MaxDelay = 10_000;
+
     // decode 把一种业务事件转换为结果，不认识的事件类型返回 null。每次断线都交付一个 null，之后的首个事件来自新连接。
     internal static async IAsyncEnumerable<T?> Read<T>(OrbitTransport transport, string path,
         Func<string, byte[], T?> decode, string cacheKey, [EnumeratorCancellation] CancellationToken ct) where T : class
     {
-        var delay = 250;
+        var delay = FirstDelay;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
@@ -32,7 +37,7 @@ internal static class EventStream
                     catch (Exception ex) when (!ct.IsCancellationRequested &&
                         (OrbitTransport.IsRetryable(ex) || ex is IOException)) { break; }
                     ct.ThrowIfCancellationRequested();
-                    delay = 250;
+                    delay = FirstDelay;
                     yield return events.Current;
                 }
             }
@@ -41,8 +46,8 @@ internal static class EventStream
             ct.ThrowIfCancellationRequested();
             transport.PreferNext();
             yield return null;
-            await Task.Delay(delay + Random.Shared.Next(delay / 3), ct).ConfigureAwait(false);
-            delay = Math.Min(5000, delay * 2);
+            await Task.Delay(Random.Shared.Next(100, delay), ct).ConfigureAwait(false);
+            delay = Math.Min(MaxDelay, delay * 2);
         }
     }
 
@@ -56,7 +61,10 @@ internal static class EventStream
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var timeout = TimeSpan.FromSeconds(18);
         idle.CancelAfter(timeout);
-        await using var stream = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+        await using var body = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+        // HttpClient 开启自动解压时，这里已经没有 Content-Encoding。
+        await using var stream = response.Content.Headers.ContentEncoding.Contains("gzip", StringComparer.OrdinalIgnoreCase)
+            ? new GZipStream(body, CompressionMode.Decompress) : body;
         var parser = SseParser.Create(stream, (_, data) => data.ToArray());
         await foreach (var frame in parser.EnumerateAsync(idle.Token).ConfigureAwait(false))
         {

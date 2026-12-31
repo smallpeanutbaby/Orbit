@@ -10,6 +10,10 @@ import java.util.function.Consumer;
 public final class Subscription implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(Subscription.class.getName());
 
+    // 节点重启时所有订阅者同时断开，首次重连就要在较长的范围内错开，避免同时取回完整列表。
+    private static final long FIRST_DELAY = 2000;
+    private static final long MAX_DELAY = 10_000;
+
     private final Consumer<Exception> onError;
     private Thread thread;
     private AutoCloseable connection;
@@ -57,11 +61,11 @@ public final class Subscription implements AutoCloseable {
     }
 
     private void run(Transport transport, String path, Map<String, ?> query, BiConsumer<String, JsonObject> receive, Runnable disconnected) {
-        var delay = new long[] {250};
+        var delay = new long[] {FIRST_DELAY};
         while (!closed) {
             try {
                 transport.events(path, query, this::connect, (name, data) -> {
-                    delay[0] = 250;
+                    delay[0] = FIRST_DELAY;
                     if (!closed) receive.accept(name, data);
                 });
             } catch (RuntimeException failure) {
@@ -75,8 +79,8 @@ public final class Subscription implements AutoCloseable {
                 transport.preferNext();
                 disconnected.run();
             }
-            pause(delay[0] + ThreadLocalRandom.current().nextLong(delay[0] / 3));
-            delay[0] = Math.min(5000, delay[0] * 2);
+            pause(ThreadLocalRandom.current().nextLong(100, delay[0]));
+            delay[0] = Math.min(MAX_DELAY, delay[0] * 2);
         }
     }
 

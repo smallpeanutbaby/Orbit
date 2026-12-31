@@ -1335,7 +1335,7 @@ paths:
         - {name: clientId, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
       responses:
         '200':
-          description: service 事件包含 Instances 全量列表，service-changes 事件包含 InstanceChanges，仅在 incremental 为 true 时出现。ping 为心跳，denied 表示授权已失效。
+          description: service 事件包含 Instances 全量列表，service-changes 事件包含 InstanceChanges，仅在 incremental 为 true 时出现。ping 为心跳，denied 表示授权已失效。请求带有 Accept-Encoding gzip 时返回压缩内容。
           content:
             text/event-stream:
               schema: {type: string}

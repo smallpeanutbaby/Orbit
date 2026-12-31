@@ -282,7 +282,8 @@ func (c *Client) WatchService(ctx context.Context, query ServiceQuery, handler f
 
 // subscribe 在断线后按退避时间重连，期间保持最后收到的内容不变。
 func (c *Client) subscribe(ctx context.Context, path string, query url.Values, receive func(string, []byte) error, disconnected func()) error {
-	const first, limit = 250 * time.Millisecond, 5 * time.Second
+	// 节点重启时所有订阅者同时断开，首次重连就要在较长的范围内错开，避免同时取回完整列表。
+	const least, first, limit = 100 * time.Millisecond, 2 * time.Second, 10 * time.Second
 	delay := first
 	for {
 		err := c.transport.events(ctx, path, query, func(name string, data []byte) error {
@@ -297,7 +298,7 @@ func (c *Client) subscribe(ctx context.Context, path string, query url.Values, r
 		}
 		c.transport.preferNext()
 		disconnected()
-		if sleep(ctx, delay+time.Duration(rand.Int63n(int64(delay)/3))) != nil {
+		if sleep(ctx, least+time.Duration(rand.Int63n(int64(delay-least)))) != nil {
 			return ctx.Err()
 		}
 		delay = min(limit, delay*2)

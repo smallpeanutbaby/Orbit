@@ -23,27 +23,38 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
 
     // 最长批量监听为 30 秒。崩溃后记录最多可见 45 秒，再过一个有效期后由其他接入或续约触发物理删除。
     private const int LifetimeMs = 45_000;
+    // SQL Server 一条语句最多 2100 个参数，每行使用 12 个。
+    private const int RowsPerInsert = 100;
     private readonly SqlDialect _dialect = new(options.Engine);
     private long _nextSweep;
 
     /// <inheritdoc />
-    public async Task Register(StreamLease lease, CancellationToken ct)
+    public async Task Register(IReadOnlyCollection<StreamLease> leases, CancellationToken ct)
     {
         using var turn = await options.EnterWrite(ct);
         await using var db = options.Create();
         await db.OpenAsync(ct);
         var now = await Clock(db, ct);
         await Sweep(db, now, ct);
-        var rows = lease.Targets.Select(target => new
+        var rows = leases.OrderBy(lease => lease.Id, StringComparer.Ordinal)
+            .SelectMany(lease => lease.Targets, (lease, target) => (lease, target));
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        foreach (var chunk in rows.Chunk(RowsPerInsert))
         {
-            lease.Id, item = Guid.NewGuid().ToString("N"), lease.Scope.ClusterId, target.NamespaceId, target.Group,
-            target.Kind, target.Name, lease.Client.AppId, lease.Client.ClientId, lease.Scope.Actor, lease.NodeId,
-            now, lease.Protocol
-        }).ToArray();
-        await Write(db, $"""
-            INSERT INTO orbit_streams({Columns}) VALUES (@Id,@item,@ClusterId,@NamespaceId,@Group,@Kind,
-                @Name,@AppId,@ClientId,@Actor,@NodeId,@now,@now,@Protocol)
-            """, rows, ct);
+            var values = new DynamicParameters(new { now });
+            var lines = chunk.Select((row, i) =>
+            {
+                var (lease, target) = row;
+                object?[] fields = [lease.Id, Guid.NewGuid().ToString("N"), lease.Scope.ClusterId, target.NamespaceId, target.Group,
+                    target.Kind, target.Name, lease.Client.AppId, lease.Client.ClientId, lease.Scope.Actor, lease.NodeId, lease.Protocol];
+                for (var n = 0; n < fields.Length; n++) values.Add($"p{i}_{n}", fields[n], DbType.String);
+                string Name(int n) => $"@p{i}_{n}";
+                return $"({string.Join(',', Enumerable.Range(0, 11).Select(Name))},@now,@now,{Name(11)})";
+            });
+            await db.ExecuteAsync(new CommandDefinition($"INSERT INTO orbit_streams({Columns}) VALUES {string.Join(',', lines)}",
+                values, tx, cancellationToken: ct));
+        }
+        await tx.CommitAsync(ct);
     }
 
     /// <inheritdoc />
@@ -70,13 +81,13 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
     }
 
     /// <inheritdoc />
-    public async Task Remove(StreamLease lease, CancellationToken ct)
+    public async Task Remove(IReadOnlyCollection<StreamLease> leases, CancellationToken ct)
     {
         using var turn = await options.EnterWrite(ct);
         await using var db = options.Create();
         await db.OpenAsync(ct);
-        await Write(db, $"DELETE FROM orbit_streams WHERE cluster_id=@ClusterId AND lease_id={_dialect.Key("@Id", 32)}",
-            new { lease.Scope.ClusterId, lease.Id }, ct);
+        foreach (var ids in leases.Select(lease => lease.Id).Order(StringComparer.Ordinal).Chunk(500))
+            await Write(db, "DELETE FROM orbit_streams WHERE lease_id" + _dialect.AnyKey("@ids", 32), new { ids }, ct);
     }
 
     /// <inheritdoc />

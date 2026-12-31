@@ -5,6 +5,9 @@ const pause = (ms, signal) => new Promise(resolve => {
   signal.addEventListener('abort',done,{once:true});
 });
 
+// 节点重启时所有订阅者同时断开，首次重连就要在较长的范围内错开，避免同时取回完整列表。
+const firstDelay = 2000, maxDelay = 10_000;
+
 /** 一个后台订阅。断线后自动重连，期间保持最后收到的内容不变。 */
 export class Subscription {
   error = null;
@@ -25,12 +28,12 @@ export class Subscription {
   /** receive 处理事件，disconnected 在每次断线后调用。 */
   async run(transport, path, query, receive, disconnected) {
     const {signal} = this.#stop;
-    for (let delay = 250; !signal.aborted; delay = Math.min(5000,delay * 2)) {
+    for (let delay = firstDelay; !signal.aborted; delay = Math.min(maxDelay,delay * 2)) {
       try {
         for await (const [name,data] of transport.events(path,query,signal)) {
           if (signal.aborted) return;
           await receive(name,data);
-          delay = 250;
+          delay = firstDelay;
         }
       } catch (error) {
         if (signal.aborted) return;
@@ -43,7 +46,7 @@ export class Subscription {
         transport.preferNext();
         await disconnected();
       }
-      await pause(delay + Math.random() * delay / 3,signal);
+      await pause(100 + Math.random() * (delay - 100),signal);
     }
   }
 }

@@ -1335,7 +1335,7 @@ paths:
         - {name: clientId, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
       responses:
         '200':
-          description: "Each service event contains the full Instances list. A service-changes event contains InstanceChanges and appears only when incremental is true. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid."
+          description: "Each service event contains the full Instances list. A service-changes event contains InstanceChanges and appears only when incremental is true. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid. The content is compressed if the request sends Accept-Encoding gzip."
           content:
             text/event-stream:
               schema: {type: string}

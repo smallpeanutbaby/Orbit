@@ -61,6 +61,18 @@ data: {"updated":[{"zone":"east","ip":"10.0.0.8","port":8080,"stateTag":"..."}],
 
 不再满足 `zones` 或 `availableOnly` 的实例也会出现在 `removed` 中。普通心跳不推送，所以没有变化的实例会保留较早的 `lastBeat`。
 
+## 压缩和重连
+
+服务的完整列表可能有几百 KB。请求带上 `Accept-Encoding: gzip` 时，服务订阅返回 `Content-Encoding: gzip`，每个事件写出后立即可以解压。配置订阅只有修订号，不压缩。
+
+自行实现客户端时按以下规则处理。
+
+- 使用能边收边解压的方式，例如 zlib 的流式接口。有些库会等缓冲区写满才返回，事件会因此延迟。
+- 连接没有终点，断开时也没有 gzip 的结尾校验。解压库报告内容不完整时按普通断线处理。
+- 断线后随机等待一段时间再重连，并在连续失败时逐步延长。所有客户端同时重连会让节点刚启动就很繁忙。
+
+各语言的 SDK 已经这样处理，无须设置。首次等待 0.1 到 2 秒，连续失败时上限依次为 4、8、10 秒。等待期间保留最后收到的实例。实测效果见[大服务的集中重连](performance.md#大服务的集中重连)。
+
 ## 接入 C# 应用
 
 在[建立连接](client.md)的示例中，`appId` 填应用中心的编码，`clientId` 填参与灰度选择的稳定标识。两者均可省略。以下两个循环独立运行，实际应用应分别管理取消与异常，可在应用停止时取消共享令牌。
@@ -101,14 +113,14 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 
 - `Services.StreamAsync` 默认使用 `availableOnly=true`，仅推送启用、健康且权重大于零的实例。服务的[保护阈值](api.md#保护阈值)生效时也包含不健康的实例，此时事件中的 `protected` 为 true。断线时交付一次 `IsStale=true` 的空列表，恢复后重新交付当前路由表。若允许断网时使用旧数据，请显式调用已启用缓存的 `ReadAsync` 并检查时间。
 - `Configs.StreamAsync` 交付修订通知，断线期间不会编造删除事件。重连后与最后一次修订号比较，灰度回退时修订号可能减小。通知不含正文，用 `ReadAsync` 读取才会更新[离线快照](client.md)，`GetAsync` 不会。配置内容的校验、切换、失败重试及降级由应用负责。
-- SDK 用 `ResponseHeadersRead` 读取无限响应，连接建立阶段沿用 `HttpClient.Timeout`。读取帧等待超过 18 秒、收到 EOF、遇到暂时网络错误，或收到 408、429、499 和 5xx 时，会重新选择入口并带抖动退避重连。每次连接仍会校验指定的 `expectedClusterId`。授权拒绝、其他 4xx 或响应格式错误会终止枚举。
+- SDK 用 `ResponseHeadersRead` 读取无限响应，连接建立阶段沿用 `HttpClient.Timeout`。读取帧等待超过 18 秒、收到 EOF、遇到暂时网络错误，或收到 408、429、499 和 5xx 时，会重新选择入口，并[随机等待后重连](#压缩和重连)。每次连接仍会校验指定的 `expectedClusterId`。授权拒绝、其他 4xx 或响应格式错误会终止枚举。
 - 服务端只保留每条连接最新的待发视图。变更可能合并，不保证逐条送达，重连时也不会按历史编号补发。需要逐次变更记录时请使用审计与配置历史。
 
 ## 接口与权限
 
 | 操作 | 查询参数与返回 |
 | --- | --- |
-| `GET /api/v1/services/stream` | 必填 `service`，可传 `zones`、`availableOnly`、`incremental`。HTTP 默认显示全部未过期实例。`service` 事件的结构与普通服务发现一致，`service-changes` 事件见[只接收变化的实例](#只接收变化的实例) |
+| `GET /api/v1/services/stream` | 必填 `service`，可传 `zones`、`availableOnly`、`incremental`，支持 [gzip](#压缩和重连)。HTTP 默认显示全部未过期实例。`service` 事件的结构与普通服务发现一致，`service-changes` 事件见[只接收变化的实例](#只接收变化的实例) |
 | `GET /api/v1/configs/stream` | 必填 `key`。事件名为 `config`，结构与批量监听中的一项一致。需要配置读取权限 |
 | `POST /api/v1/configs/watch` | 批量监听请求体另可传 `appId`。同一请求内对重复键去重登记，`timeoutMs=0` 的立即比较不登记 |
 | `GET /api/v1/subscriptions` | 管理员按 `namespaceId` 查看当前连接。可按 `kind=service` 或 `kind=config`、`group`、`name`、`appId` 精确筛选。默认第 1 页，每页 50 行，最多 500 行 |

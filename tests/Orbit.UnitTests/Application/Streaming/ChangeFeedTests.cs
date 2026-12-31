@@ -63,6 +63,25 @@ public sealed class ChangeFeedTests : IDisposable
         Assert.False(await other.WaitAsync(TimeSpan.FromMilliseconds(600), _limit.Token));
     }
 
+    /// <summary>接连到达的订阅者共用同一份列表，不必重复编码和压缩。内容一有变化就换成新的。</summary>
+    [Fact]
+    public async Task SharesTheListBetweenSubscribersArrivingTogether()
+    {
+        Commit(db => Save(db, Host(db.Now)));
+        var filter = new InstanceFilter([], false);
+        using var first = _feed.Observe(Cluster, Target);
+        await Next(first);
+        var list = first[Target].View(filter);
+        using var second = _feed.Observe(Cluster, Target);
+        await Next(second);
+        Assert.Same(list, second[Target].View(filter));
+
+        Commit(db => Save(db, Host(db.Now) with { Ip = "10.0.0.2" }));
+        using var third = _feed.Observe(Cluster, Target);
+        await Next(third);
+        Assert.Equal(2, third[Target].View(filter).Items.Count);
+    }
+
     /// <summary>失联、恢复和过期都不写审计，按租约时间发现。正常心跳不触发推送。</summary>
     [Fact]
     public async Task FollowsLeaseBoundariesWithoutCommits()

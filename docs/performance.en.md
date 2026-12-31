@@ -60,7 +60,7 @@ In [`tests/fleet_load.py`](../tests/fleet_load.py), every simulated instance use
 python3 -B tests/fleet_load.py --instances 1000 --services 100 --subscribers 1000
 ```
 
-It uses a temporary SQLite database by default. For an external database, set `ORBIT_TEST_PROVIDER` and `ORBIT_TEST_CONNECTION_STRING`, and point them only to a dedicated empty database. `--nodes 2` starts two nodes. `--crash 10` stops heartbeats for a tenth of the instances and checks the cleanup. Subscribers receive only the instances that changed, as the SDK does. Add `--full` to receive the complete list every time.
+It uses a temporary SQLite database by default. For an external database, set `ORBIT_TEST_PROVIDER` and `ORBIT_TEST_CONNECTION_STRING`, and point them only to a dedicated empty database. `--nodes 2` starts two nodes. `--crash 10` stops heartbeats for a tenth of the instances and checks the cleanup. Subscribers receive only the instances that changed, as the SDK does. Add `--full` to receive the complete list every time. `--reconnect` drops all subscriptions at once and measures how they return. `--plain` receives uncompressed content.
 
 ### Results for 0.0.2
 
@@ -93,9 +93,9 @@ No run had a failed request, dropped a subscription, missed a change, or marked 
 
 ### Known limits
 
-- **First list of a large service.** Every new connection receives the complete list once. When 3000 subscribers connected at the same time to a service with 3000 instances, the server sent 2.9 GiB. It took about 13 seconds to reach all of them, and the heartbeat p99 was about 5 seconds meanwhile. The same happens when many clients reconnect after a node restarts.
+- **First list of a large service.** Every new connection receives the complete list once. From 0.0.5, the SDKs receive a compressed list and spread out their reconnects. See [Mass reconnects to a large service](#mass-reconnects-to-a-large-service). Your own client still gets uncompressed content if it does not send `Accept-Encoding: gzip`.
 - **Clients without incremental updates.** If your own client does not pass `incremental=true`, every change to a large service still sends the complete list. See [Incremental updates for large services](#incremental-updates-for-large-services).
-- **SQLite writes.** SQLite allows only one writer at a time, so registrations, heartbeats, configuration changes, and new subscriptions wait in line. When 5000 subscribers connected at the same time, heartbeats waited up to about 3 seconds and returned to normal once the backlog was cleared. Use an external database if you need several machines or failover.
+- **SQLite writes.** SQLite allows only one writer at a time, so registrations, heartbeats, configuration changes, and new subscriptions wait in line. When 5000 subscribers connected at the same time, the heartbeat p99 was about 0.8 seconds and returned to normal once the backlog was cleared. Use an external database if you need several machines or failover.
 - **Connections.** Each node's connection pool allows up to 100 connections by default, while PostgreSQL allows only 100 in total. When connections run out, requests return 503, and instances expire if that lasts too long. [Limit the pool](operations.en.md#set-the-database-connection-pool) when you run several nodes.
 
 ### Incremental updates for large services
@@ -113,6 +113,28 @@ Previously, every change to an instance made the server build and send a complet
 | Peak memory | 1209 MiB | 281 MiB | 327 MiB |
 
 With 300 instances and 300 subscribers, notifications dropped from 234 / 395 / 458 to 35 / 60 / 63 milliseconds.
+
+### Mass reconnects to a large service
+
+When a node restarts, all of its subscribers disconnect at once, then reconnect together, and each one fetches the complete list. Previously, every new connection was sent its own uncompressed list, was registered separately, and needed one more account query. This used up the database connections, and heartbeats had to wait. Version 0.0.5 makes three changes.
+
+- Lists are compressed with gzip. Identical lists are compressed once and shared by all connections.
+- Subscriptions that arrive together are [registered in batches](../src/Orbit.Application/Streaming/Subscriptions.cs), and the account checks before a push share one query.
+- After a disconnect, an SDK waits a random time between 0.1 and 2 seconds. Previously all clients returned between 0.25 and 0.33 seconds.
+
+The table compares results before and after the change on one 4-core machine, shared by the load generator, one node, and the database. All subscriptions are dropped at once. Times count from the drop, so the results after the change include the random wait.
+
+| Scenario | Metric | Before | After |
+| --- | --- | ---: | ---: |
+| PostgreSQL, 1 service, 3000 instances and 3000 subscribers | Data sent | 2973 MiB | 442 MiB |
+| | All lists received | 10.9 s | 2.3 s |
+| | Heartbeats meanwhile | 2405 / 4000 / 4223 | 74 / 130 / 150 |
+| MySQL, 1 service, 3000 instances and 3000 subscribers | All lists received | 14.8 s | 3.1 s |
+| | Heartbeats meanwhile | 2526 / 5045 / 5380 | 166 / 391 / 441 |
+| SQLite, 500 services, 5000 instances and 5000 subscribers | All lists received | 4.2 s | 2.8 s |
+| | Heartbeats meanwhile | 2109 / 2884 / 2934 | 132 / 248 / 270 |
+
+No run had failed requests or wrong instance states. The load generator is a single thread and used about 0.8 cores itself when it received uncompressed content, so part of the time before the change comes from the generator. It decompresses a sample of the complete lists to check them. The four other-language SDKs have their own [acceptance tests](../tests/sdks.py).
 
 ### Queued SQLite writes
 

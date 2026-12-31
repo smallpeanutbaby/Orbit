@@ -46,7 +46,7 @@
 | 运维元数据与摘流 | 部分 | [实例补丁](../src/Orbit.Domain/Naming/InstancePatch.cs)提供字典整体替换。没有独立的运维覆盖层、同名键优先级与撤销覆盖后恢复原值的机制。自动续约遇到运维修改时的处理见[下文](#运维修改与自动续约)。 |
 | 服务保护阈值 | 已实现 | [服务设置](../src/Orbit.Domain/Naming/ServiceSettings.cs)可按服务指定健康比例，低于阈值时查询和订阅会同时返回不健康的实例，并标明保护已生效。停用和零权重的实例始终不返回。 |
 | 选址与订阅过滤 | 部分 | [客户端](../src/Orbit.Client/Services/ServiceSelector.cs)按可用区和可用性筛选，按权重选择一个实例，并暂时避开连接失败的地址。YARP、Ocelot 和 `HttpClient` 也可按权重分流，连接失败时自动换实例。缺少按 IP 模式、元数据条件筛选回调的能力。 |
-| 精确订阅与重连 | 已实现 | [服务流](../src/Orbit/Http/Streaming/StreamEndpoints.cs)发送首次快照与后续变更，[SDK](../src/Orbit.Client/Http/EventStream.cs)在断线后退避重连。慢连接只保留最新快照，不能据此回放全部历史。 |
+| 精确订阅与重连 | 已实现 | [服务流](../src/Orbit/Http/Streaming/StreamEndpoints.cs)发送首次快照与后续变更，[SDK](../src/Orbit.Client/Http/EventStream.cs)断线后[错开重连](streams.md#压缩和重连)，完整列表压缩后发送。慢连接只保留最新快照，不能据此回放全部历史。 |
 | 模糊订阅 | 未实现 | [订阅目标](../src/Orbit.Domain/Streaming/StreamTarget.cs)按单个资源确定。缺少按服务名、组名模式接收服务新增或删除事件的接口。此处比较的是服务目录变化。 |
 | 订阅与发布诊断 | 部分 | [连接目录](../src/Orbit.Application/Streaming/SubscriptionFilter.cs)支持按应用、资源、分组与类型查询活动连接。缺少全体注册客户端清单、按客户端查询发布内容、由服务反查发布端及负责节点的完整视图。 |
 | 容灾与推空保护 | 部分 | [快照](../src/Orbit.Client/Snapshots/SnapshotStore.cs)可在网络异常时提供限时旧值。缺少人工切入本地应急路由、启动时预载缓存、忽略空推送和独立后台对账开关。SSE 断线会显式返回标记为过期的空列表，`ServiceSelector`、`HttpClient` 和两个网关适配包则沿用最后的地址。 |

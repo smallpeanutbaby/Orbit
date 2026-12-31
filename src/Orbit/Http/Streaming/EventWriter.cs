@@ -21,7 +21,7 @@ internal static class EventWriter
 
     internal static async Task Run(HttpRequest request, IHostApplicationLifetime lifetime,
         StreamTarget target, StreamClient client, Func<Permissions, bool> allows, Func<StreamSnapshot, byte[]?> select,
-        bool paced = false)
+        bool paced = false, bool compressible = false)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(request.HttpContext.RequestAborted,
             lifetime.ApplicationStopping);
@@ -36,6 +36,9 @@ internal static class EventWriter
         context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
         response.Headers["X-Accel-Buffering"] = "no";
         response.ContentType = "text/event-stream; charset=utf-8";
+        if (compressible) response.Headers.Vary = "Accept-Encoding";
+        var compressed = compressible && AcceptsGzip(request);
+        var ping = compressed ? EventFrame.Compress(Ping) : Ping;
         using var view = services.GetRequiredService<ChangeFeed>().Observe(request.Scope().ClusterId, target);
         var heartbeatAt = NextHeartbeat();
         var resumeAt = 0L;
@@ -54,10 +57,8 @@ internal static class EventWriter
                 if (!await view.WaitAsync(TimeSpan.FromMilliseconds(left), ct)) continue;
                 changedAt = view.TakeChangeTime();
                 if (select(view[target]) is not { } update) continue;
-                allowed = access.Account is { } account
-                    ? await access.StillAllowed(await services.GetRequiredService<AccountVersions>().ReadAsync(account, ct), ct)
-                    : await access.Allowed(ct);
-                frame = update;
+                allowed = await access.Current(ct);
+                frame = compressed ? EventFrame.Compress(update) : update;
                 if (paced)
                     resumeAt = Environment.TickCount64 +
                         Math.Min(MaxPauseMs, frame.Length * (long)view.Observers(target) / BytesPerMs);
@@ -67,16 +68,22 @@ internal static class EventWriter
                 var state = await services.GetRequiredService<ConnectionChecks>().CheckAsync(connection.Lease, access.Account, ct);
                 if (!state.Alive) return;
                 allowed = await access.StillAllowed(state.AccountVersion, ct);
-                frame = Ping;
+                frame = ping;
                 heartbeatAt = NextHeartbeat();
             }
             if (!allowed)
             {
                 if (!response.HasStarted) throw new ApiError(ApiErrorCode.PermissionDenied, "订阅授权已失效。");
-                await Send(response, Denied, ct);
+                await Send(response, compressed ? EventFrame.Compress(Denied) : Denied, ct);
                 return;
             }
-            if (frame == Ping)
+            if (compressed && !response.HasStarted)
+            {
+                // 确定不会改为返回错误之后才能声明压缩。
+                response.Headers.ContentEncoding = "gzip";
+                await response.Body.WriteAsync(EventFrame.GzipHeader, ct);
+            }
+            if (frame == ping)
             {
                 await Send(response, frame, ct);
                 continue;
@@ -93,6 +100,9 @@ internal static class EventWriter
             metrics.Record(frame.Length, changedAt);
         }
     }
+
+    private static bool AcceptsGzip(HttpRequest request) => request.GetTypedHeaders().AcceptEncoding
+        .Any(item => item.Value.Equals("gzip", StringComparison.OrdinalIgnoreCase) && item.Quality is not 0);
 
     private static long NextHeartbeat() => (Environment.TickCount64 + HeartbeatMs) / SlotMs * SlotMs;
 

@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.zip.GZIPInputStream;
 
 /** 按顺序尝试各节点，并记住最近成功的一个。 */
 final class Transport {
@@ -97,7 +98,7 @@ final class Transport {
         var response = open("GET", path, query, null, STREAM_TIMEOUT, value -> value);
         opened.accept(response.body());
         var idle = expire(response.body(), STREAM_TIMEOUT);
-        try (var reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+        try (var reader = new BufferedReader(new InputStreamReader(unpacked(response), StandardCharsets.UTF_8))) {
             var name = "";
             var data = new StringBuilder();
             for (String line; (line = reader.readLine()) != null; ) {
@@ -121,6 +122,17 @@ final class Transport {
         }
     }
 
+    private static InputStream unpacked(HttpResponse<InputStream> response) throws IOException {
+        if (!response.headers().firstValue("Content-Encoding").orElse("").equalsIgnoreCase("gzip")) return response.body();
+        return new GZIPInputStream(response.body(), 8192) {
+            // 默认实现总是返回 1，InputStreamReader 会因此一直等到缓冲区写满，不能及时交出事件。
+            @Override
+            public int available() {
+                return 0;
+            }
+        };
+    }
+
     private <T> T open(String method, String path, Map<String, ?> query, Object body, Duration limit, Reader<T> reader) {
         var target = path + (query == null ? "" : "?" + encode(query));
         // 只重发读取和续约。其他写入可能已经生效，由调用方核对后再决定。
@@ -131,6 +143,7 @@ final class Transport {
             var index = (start + attempt) % nodes.size();
             var request = HttpRequest.newBuilder(URI.create(nodes.get(index) + target));
             if (authorization != null) request.header("Authorization", authorization);
+            if (path.endsWith("/stream")) request.header("Accept-Encoding", "gzip");
             if (body == null) request.method(method, HttpRequest.BodyPublishers.noBody());
             else request.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(JSON.toJson(body)));
             try {

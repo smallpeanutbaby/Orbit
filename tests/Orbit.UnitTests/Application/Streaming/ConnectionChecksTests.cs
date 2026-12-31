@@ -72,8 +72,8 @@ public sealed class ConnectionChecksTests
                 usernames.Where(name => name != "robot-3").ToDictionary(name => name, name => "version-of-" + name));
         }
 
-        public Task Register(StreamLease lease, CancellationToken ct) => throw new NotSupportedException();
-        public Task Remove(StreamLease lease, CancellationToken ct) => throw new NotSupportedException();
+        public Task Register(IReadOnlyCollection<StreamLease> leases, CancellationToken ct) => throw new NotSupportedException();
+        public Task Remove(IReadOnlyCollection<StreamLease> leases, CancellationToken ct) => throw new NotSupportedException();
         public Task<SubscriptionPage> List(string cluster, SubscriptionFilter filter, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyDictionary<string, Account>> Credentials(string cluster, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<Account>> List(string cluster, CancellationToken ct) => throw new NotSupportedException();

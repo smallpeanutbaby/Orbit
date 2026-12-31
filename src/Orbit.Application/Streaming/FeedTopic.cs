@@ -19,8 +19,11 @@ internal sealed class FeedTopic(StreamTarget target)
 
     internal StreamSnapshot Current => _current ?? throw new InvalidOperationException("订阅目标尚未读取。");
 
+    // 实例列表内容不变时，之后一秒内的新订阅者共用已经筛选、编码和压缩好的列表。
+    private const int ReuseMs = 1000;
     private long _cursor;
     private long _dueAt;
+    private long _readAt;
 
     /// <summary>没有新提交时发现的变化来自租约到期或定期核对，从应当读取的时刻算起。</summary>
     internal long DueSince(long now) => Math.Min(now, _dueAt);
@@ -29,12 +32,13 @@ internal sealed class FeedTopic(StreamTarget target)
     internal bool IsDue(long cursor, long now) => RequestedRound > ReadRound || cursor != _cursor || now >= _dueAt;
 
     /// <summary>保存新状态，返回订阅者能看到的内容是否变化。普通心跳只更新续约时间，不算变化。</summary>
-    internal bool Update(StreamSnapshot snapshot, long cursor, long dueAt, long round)
+    internal bool Update(StreamSnapshot snapshot, long cursor, long now, long dueAt, long round)
     {
         var changed = _current is not { } previous || previous.Revision != snapshot.Revision ||
             !Equals(previous.Canaries, snapshot.Canaries) || previous.Settings != snapshot.Settings || previous.Items.Count != snapshot.Items.Count ||
             previous.Items.Zip(snapshot.Items).Any(pair => !pair.First.Matches(pair.Second));
-        (_current, _cursor, _dueAt, ReadRound) = (snapshot, cursor, dueAt, round);
+        if (changed || now - _readAt is < 0 or >= ReuseMs) (_current, _readAt) = (snapshot, now);
+        (_cursor, _dueAt, ReadRound) = (cursor, dueAt, round);
         return changed;
     }
 

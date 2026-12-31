@@ -19,6 +19,7 @@ import time
 import unittest
 
 from cluster import ADMIN, READER, RUN, WRITER, Node, eventually
+from load import scrape
 from orbit_http import CONFIGS, INSTANCES
 
 
@@ -231,6 +232,19 @@ class SdkTests(unittest.TestCase):
         restarted.call("close", "ipv6")
         watcher.until("orders", lambda items: items == [], "注销后仍在列表中")
         self.assertEqual([row for row in sdk.events if row.get("event") == "error"], [])
+
+    def test_large_service(self):
+        """完整列表以压缩方式接收，内容和之后的变化都正确。"""
+        host = dict(self.scope, service="large", port=8080, ephemeral=False, metadata={"version": "1.4.2", "owner": "测试"})
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda i: self.nodes[0].call("POST", INSTANCES, dict(host, ip=f"10.2.0.{i}"), status=201), range(1, 201)))
+        raw = len(json.dumps(self.nodes[0].get("/api/v1/services/instances", dict(self.scope, service="large"))))
+        sdk = self.driver(nodes=[self.nodes[0].base])
+        sdk.call("follow", "large", service="large")
+        sdk.until("large", lambda items: len(items) == 200, "没有收到完整列表")
+        self.assertLess(scrape(self.nodes[0])['orbit_push_bytes_total{kind="service"}'] * 2, raw)
+        self.nodes[0].call("PATCH", INSTANCES, dict(host, ip="10.2.0.7", weight=9), token=ADMIN)
+        sdk.until("large", lambda items: any(item["weight"] == 9 for item in items), "没有收到变化")
 
     def test_failover(self):
         """节点停机时切换。全部停机时保留实例列表，恢复后继续续约和通知。"""

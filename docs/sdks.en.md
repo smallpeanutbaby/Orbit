@@ -212,7 +212,7 @@ To use another namespace or group, call `client.in("orders", "shop")` in Java. I
 | --- | --- |
 | A node is unreachable or returns 502, 503 or 504 | Reads and heartbeats try the next node. Other writes change nodes only when the request certainly was not delivered, so nothing runs twice |
 | The configuration comes from a [copy kept during a database outage](operations.en.md#keep-reading-configuration-during-a-database-outage) | Asks the other nodes first. If none has the current content, returns the newest copy with its time in `capturedAt` |
-| A subscription drops | Reconnects, waiting about 6 seconds at most between attempts. The last configuration and instance list stay in place, and no empty list is reported |
+| A subscription drops | Reconnects after a random wait of up to 2 seconds, or up to 10 seconds after repeated failures. The last configuration and instance list stay in place, and no empty list is reported |
 | The registry comes back after downtime | Removes a known instance only if it has not reappeared within 10 seconds. The time is adjustable |
 | The lease has expired | Registers again |
 | An administrator changed the weight or metadata | Keeps the administrator's change and continues to renew |

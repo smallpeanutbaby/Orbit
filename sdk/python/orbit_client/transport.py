@@ -2,12 +2,14 @@
 
 import base64
 import http.client
+import io
 import json
 import socket
 from typing import Iterator, List, Optional, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+import zlib
 
 from .models import OrbitError
 
@@ -22,6 +24,28 @@ class _NoRedirect(HTTPRedirectHandler):
 
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+class _Unpacked(io.RawIOBase):
+    """边接收边解压。标准库的 GzipFile 会等缓冲区写满，不能及时交出事件。"""
+
+    def __init__(self, response):
+        self._response = response
+        self._unpack = zlib.decompressobj(zlib.MAX_WBITS | 16)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        pending = self._unpack.unconsumed_tail
+        while True:
+            data = self._unpack.decompress(pending, len(buffer))
+            if data:
+                buffer[:len(data)] = data
+                return len(data)
+            pending = self._response.read1(65536)
+            if not pending:
+                return 0
 
 
 class Transport:
@@ -59,12 +83,14 @@ class Transport:
 
     def events(self, path: str, query: dict) -> Iterator[Tuple[str, dict]]:
         """逐个返回事件，包括 ping。连接断开时抛出可以重试的错误。"""
-        with self._open("GET", path, query, None, STREAM_TIMEOUT, lambda opened: opened) as response:
+        with self._open("GET", path, query, None, STREAM_TIMEOUT, lambda opened: opened, {"Accept-Encoding": "gzip"}) as response:
+            packed = response.headers.get("Content-Encoding", "").lower() == "gzip"
+            lines = io.BufferedReader(_Unpacked(response), 65536) if packed else response
             name, data = "", []
             while True:
                 try:
-                    line = response.readline()
-                except (OSError, http.client.HTTPException) as error:
+                    line = lines.readline()
+                except (OSError, http.client.HTTPException, zlib.error) as error:
                     raise OrbitError(0, None, f"订阅连接已断开：{error}") from error
                 if not line:
                     raise OrbitError(0, None, "订阅连接已断开。")
@@ -79,10 +105,10 @@ class Transport:
                     yield name, _decode("\n".join(data))
                     name, data = "", []
 
-    def _open(self, method, path, query, body, timeout, read):
+    def _open(self, method, path, query, body, timeout, read, extra=None):
         suffix = "?" + urlencode({k: v for k, v in query.items() if v is not None}) if query else ""
         payload = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
-        headers = dict(self._headers, **({"Content-Type": "application/json"} if payload is not None else {}))
+        headers = dict(self._headers, **({"Content-Type": "application/json"} if payload is not None else {}), **(extra or {}))
         # 只重发读取和续约。其他写入可能已经生效，由调用方核对后再决定。
         repeat = method == "GET" or path == HEARTBEAT
         start = self._preferred

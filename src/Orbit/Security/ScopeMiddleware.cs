@@ -36,6 +36,7 @@ internal sealed class ScopeMiddleware(RequestDelegate next, ServerOptions option
         }
         ctx.Items[typeof(UserScope)] = new UserScope(cluster, identity.Username);
         ctx.Items[typeof(Permissions)] = identity.Permissions;
+        ctx.Items[typeof(AuthenticatedAccount)] = identity;
         await next(ctx);
     }
 

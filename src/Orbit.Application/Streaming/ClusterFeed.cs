@@ -155,7 +155,7 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
             {
                 var (snapshot, dueAt) = states[topic.Target];
                 var since = commits.TryGetValue(topic.Target.NamespaceId, out var commit) ? commit : topic.DueSince(now);
-                var changed = topic.Update(snapshot, cursors.GetValueOrDefault(topic.Target.NamespaceId),
+                var changed = topic.Update(snapshot, cursors.GetValueOrDefault(topic.Target.NamespaceId), now,
                     // 定期完整核对，覆盖直接修改数据库等不留审计的变更。时间错开，避免集中读取。
                     Math.Min(dueAt, now + Random.Shared.Next(20_000, 40_000)), round);
                 long? changedAt = changed ? clock - (long)(Math.Max(0, now - since) / 1000d * Stopwatch.Frequency) : null;

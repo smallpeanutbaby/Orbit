@@ -61,6 +61,18 @@ Follow these rules when you write your own client.
 
 Instances that no longer match `zones` or `availableOnly` also appear in `removed`. Routine heartbeats push nothing, so unchanged instances keep an older `lastBeat`.
 
+## Compression and reconnecting
+
+The complete list of a service can reach several hundred KB. If the request sends `Accept-Encoding: gzip`, a service subscription returns `Content-Encoding: gzip`, and each event can be decompressed as soon as it is written. Configuration subscriptions carry only a revision and are not compressed.
+
+Follow these rules in your own client.
+
+- Decompress while you receive, for example with the streaming interface of zlib. Some libraries wait until a buffer is full, which delays events.
+- A connection has no end, so there is no gzip checksum when it closes. If the library reports incomplete content, treat it as a normal disconnect.
+- Wait a random time before you reconnect, and wait longer after repeated failures. If all clients reconnect at once, a node is overloaded as soon as it starts.
+
+The SDKs already do this without any setting. The first wait is 0.1 to 2 seconds. After repeated failures, the upper limit becomes 4, 8, and then 10 seconds. The last known instances are kept in the meantime. For measurements, see [Mass reconnects to a large service](performance.en.md#mass-reconnects-to-a-large-service).
+
 ## Integrate with a C# application
 
 In the [client setup example](client.en.md), set `appId` to the application code in Applications and `clientId` to a stable identifier for canary assignment. Both are optional. Run the following loops independently. Handle errors and cancellation separately in each loop. You can cancel a shared token when the application shuts down.
@@ -101,14 +113,14 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 
 - `Services.StreamAsync` defaults to `availableOnly=true`. It delivers only healthy, enabled instances with positive weights. While the [protection threshold](api.en.md#protection-threshold) of a service is in effect, it also delivers unhealthy instances, and `protected` is true in the event. On disconnection, it emits one empty list with `IsStale=true`. After reconnecting, it emits the current routing table. If your application allows stale data during an outage, explicitly call `ReadAsync` with caching enabled and check the timestamp.
 - `Configs.StreamAsync` delivers revision notifications. A disconnect does not generate a deletion event. After reconnecting, the client compares the incoming revision to the last observed revision. Rolling back a canary can decrease the number. Notifications carry no content. Reading with `ReadAsync` updates the [offline snapshot](client.en.md), while `GetAsync` does not. The application handles content validation, switching versions, retries, and fallback.
-- The SDK uses `ResponseHeadersRead` for long-lived responses and applies `HttpClient.Timeout` while establishing the connection. It selects an entry node again and reconnects with jittered backoff if a frame takes more than 18 seconds to arrive, it reaches EOF, the network fails temporarily, or it receives 408, 429, 499, or any 5xx. Every new connection checks `expectedClusterId` when supplied. Access denial, any other 4xx, or a malformed response ends enumeration.
+- The SDK uses `ResponseHeadersRead` for long-lived responses and applies `HttpClient.Timeout` while establishing the connection. It selects an entry node again and [reconnects after a random wait](#compression-and-reconnecting) if a frame takes more than 18 seconds to arrive, it reaches EOF, the network fails temporarily, or it receives 408, 429, 499, or any 5xx. Every new connection checks `expectedClusterId` when supplied. Access denial, any other 4xx, or a malformed response ends enumeration.
 - The server keeps only the latest pending view for each connection. It can coalesce changes and does not replay individual historical events on reconnect. Use the audit log and configuration history when you need records of each change.
 
 ## Endpoints and permissions
 
 | Operation | Query parameters and response |
 | --- | --- |
-| `GET /api/v1/services/stream` | Requires `service`. Accepts `zones`, `availableOnly`, and `incremental`. HTTP defaults to all unexpired instances. The `service` event uses the standard discovery response structure. For `service-changes`, see [Receive only the instances that changed](#receive-only-the-instances-that-changed) |
+| `GET /api/v1/services/stream` | Requires `service`. Accepts `zones`, `availableOnly`, and `incremental`. Supports [gzip](#compression-and-reconnecting). HTTP defaults to all unexpired instances. The `service` event uses the standard discovery response structure. For `service-changes`, see [Receive only the instances that changed](#receive-only-the-instances-that-changed) |
 | `GET /api/v1/configs/stream` | Requires `key` and configuration read access. The `config` event has the same shape as one item in a batch watch |
 | `POST /api/v1/configs/watch` | The batch watch body also accepts `appId`. Repeated keys in one request share a single directory entry. An immediate comparison with `timeoutMs=0` creates no entry |
 | `GET /api/v1/subscriptions` | Administrators inspect current connections by `namespaceId`. Exact filters include `kind=service` or `kind=config`, `group`, `name`, and `appId`. Defaults to page 1 with 50 rows per page, maximum 500 |

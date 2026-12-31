@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.IO.Pipelines;
 using System.Net;
 using System.Text;
@@ -61,6 +62,45 @@ public sealed class StreamClientTests
         stop.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => iter.MoveNextAsync().AsTask());
         Assert.Equal(2, frames.Calls.Count);
+    }
+
+    /// <summary>压缩的事件流在连接结束之前就能逐个交付，没有结尾校验的连接按普通断线处理。</summary>
+    [Fact]
+    public async Task ReadsCompressedEventsAsTheyArrive()
+    {
+        var pipes = new[] { new Pipe(), new Pipe() };
+        var calls = 0;
+        using var http = new HttpClient(new Streams(request =>
+        {
+            Assert.Equal("gzip", Assert.Single(request.Headers.AcceptEncoding).Value);
+            return pipes[calls++].Reader.AsStream();
+        }));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        await using var iter = new OrbitClient(http, Nodes).Configs.StreamAsync(new("orders"), stop.Token).GetAsyncEnumerator();
+        foreach (var (pipe, revisions) in pipes.Zip(new long[][] { [30, 31], [32] }))
+        {
+            await using var output = pipe.Writer.AsStream();
+            var gzip = new GZipStream(output, CompressionLevel.Fastest, leaveOpen: true);
+            foreach (var revision in revisions)
+            {
+                await gzip.WriteAsync(Encoding.UTF8.GetBytes(Change(revision)));
+                await gzip.FlushAsync();
+                Assert.True(await iter.MoveNextAsync());
+                Assert.Equal(revision, iter.Current.Revision);
+            }
+        }
+        Assert.Equal(2, calls);
+    }
+
+    private sealed class Streams(Func<HttpRequestMessage, Stream> open) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var content = new StreamContent(open(request));
+            content.Headers.ContentType = new("text/event-stream");
+            content.Headers.ContentEncoding.Add("gzip");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
     }
 
     /// <summary>正常空路由表、断线保护空路由表及恢复后的空路由表，三种通知不能被过滤为一条。</summary>
