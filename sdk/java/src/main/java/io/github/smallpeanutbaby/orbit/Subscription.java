@@ -39,8 +39,22 @@ public final class Subscription implements AutoCloseable {
         }
     }
 
-    void start(Transport transport, String path, Map<String, ?> query, BiConsumer<String, JsonObject> receive, Runnable disconnected) {
-        thread = new Thread(() -> run(transport, path, query, receive, disconnected), "orbit-watch");
+    /**
+     * 在后台线程中运行。
+     *
+     * @param prepare 首次连接前执行
+     * @param ended   订阅因错误结束时执行
+     */
+    void start(Transport transport, String path, Map<String, ?> query, BiConsumer<String, JsonObject> receive, Runnable disconnected,
+               Runnable prepare, Consumer<Exception> ended) {
+        thread = new Thread(() -> {
+            prepare.run();
+            run(transport, path, query, receive, disconnected);
+            if (error != null) {
+                ended.accept(error);
+                report(error);
+            }
+        }, "orbit-watch");
         thread.setDaemon(true);
         thread.start();
     }
@@ -73,7 +87,6 @@ public final class Subscription implements AutoCloseable {
                 if (!(failure instanceof OrbitException problem && problem.retryable())) {
                     error = failure;
                     closed = true;
-                    report(failure);
                     return;
                 }
                 transport.preferNext();

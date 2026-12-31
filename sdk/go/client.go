@@ -4,7 +4,6 @@ package orbit
 import (
 	"context"
 	"encoding/json"
-
 	"fmt"
 	"math/rand"
 	"net/url"
@@ -31,6 +30,9 @@ type Options struct {
 	AppID string
 	// Timeout 是单个节点的请求超时，默认 5 秒。
 	Timeout time.Duration
+	// SnapshotDir 是本应用独占的目录。设置后保存加密的快照，Orbit 不可用时重启仍能读到最后的配置和实例列表。
+	// 快照用 Password 加密，因此必须提供账号和密码。
+	SnapshotDir string
 }
 
 // Client 访问一个 Orbit 集群，可以在多个 goroutine 中共用。
@@ -38,6 +40,7 @@ type Client struct {
 	transport *transport
 	options   Options
 	labels    string
+	snapshots *snapshots
 }
 
 // New 校验选项并建立客户端，不会立即连接服务端。
@@ -65,7 +68,13 @@ func New(options Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{transport: transport, options: options, labels: strings.Join(pairs, ",")}, nil
+	client := &Client{transport: transport, options: options, labels: strings.Join(pairs, ",")}
+	if options.SnapshotDir != "" {
+		if client.snapshots, err = newSnapshots(options.SnapshotDir, transport.nodes, options.Username, options.Password); err != nil {
+			return nil, err
+		}
+	}
+	return client, nil
 }
 
 // ConfigKey 定位一条配置。Group 和 Namespace 省略时使用客户端的默认范围。
@@ -107,12 +116,30 @@ func optional(query url.Values, name, value string) {
 	}
 }
 
-// GetConfig 读取配置，不存在时返回 Status 为 404 的错误。所有节点都连不上数据库时返回服务端保留的副本。
+// GetConfig 读取配置，不存在时返回 Status 为 404 的错误。所有节点都连不上数据库时返回服务端保留的副本，
+// 连不上任何节点时返回本地快照。
 func (c *Client) GetConfig(ctx context.Context, key ConfigKey) (*Config, error) {
+	query, config := c.configQuery(key), &Config{}
+	captured, err := c.snapshots.read(ctx, "config", query, config, func() (int64, error) {
+		latest, err := c.fetchConfig(ctx, query)
+		if err != nil {
+			return 0, err
+		}
+		*config = *latest
+		return latest.CapturedAt, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	config.CapturedAt = captured
+	return config, nil
+}
+
+func (c *Client) fetchConfig(ctx context.Context, query url.Values) (*Config, error) {
 	var best *Config
 	for range c.transport.nodes {
 		config := &Config{}
-		captured, err := c.transport.request(ctx, "GET", configsPath, c.configQuery(key), nil, config)
+		captured, err := c.transport.request(ctx, "GET", configsPath, query, nil, config)
 		if err != nil {
 			if best != nil && retryable(err) {
 				break
@@ -146,6 +173,7 @@ func (c *Client) PutConfig(ctx context.Context, key ConfigKey, content string, o
 	if _, err := c.transport.request(ctx, "PUT", configsPath, nil, body, config); err != nil {
 		return nil, err
 	}
+	c.snapshots.drop("config", c.configQuery(key))
 	return config, nil
 }
 
@@ -156,12 +184,15 @@ func (c *Client) DeleteConfig(ctx context.Context, key ConfigKey, expectedRevisi
 	if expectedRevision != nil {
 		query.Set("expectedRevision", strconv.FormatInt(*expectedRevision, 10))
 	}
-	_, err := c.transport.request(ctx, "DELETE", configsPath, query, nil, nil)
-	return err
+	if _, err := c.transport.request(ctx, "DELETE", configsPath, query, nil, nil); err != nil {
+		return err
+	}
+	c.snapshots.drop("config", c.configQuery(key))
+	return nil
 }
 
 // WatchConfig 监听配置，先通知当前内容，之后每次变化通知一次，删除或不存在时传入 nil。
-// 它会一直阻塞，断线后自动重连，直到 ctx 取消或权限失效。启动时数据库不可用则先通知服务端保留的副本。
+// 它会一直阻塞，断线后自动重连，直到 ctx 取消或权限失效。启动时数据库不可用则先通知服务端保留的副本或本地快照。
 func (c *Client) WatchConfig(ctx context.Context, key ConfigKey, handler func(*Config)) error {
 	delivered := int64(-1)
 	deliver := func(config *Config) {
@@ -193,6 +224,7 @@ func (c *Client) WatchConfig(ctx context.Context, key ConfigKey, handler func(*C
 			return nil
 		}
 		if change.Revision == 0 {
+			c.snapshots.drop("config", c.configQuery(key))
 			deliver(nil)
 			return nil
 		}
@@ -215,7 +247,15 @@ func (c *Client) WatchConfig(ctx context.Context, key ConfigKey, handler func(*C
 	}
 	query := c.configQuery(key)
 	optional(query, "appId", c.options.AppID)
-	return c.subscribe(ctx, configsPath+"/stream", query, receive, disconnected)
+	if c.snapshots != nil {
+		// 先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
+		disconnected()
+	}
+	err := c.subscribe(ctx, configsPath+"/stream", query, receive, disconnected)
+	if c.snapshots != nil {
+		c.snapshots.dropIfRevoked("config", c.configQuery(key), err)
+	}
+	return err
 }
 
 // ServiceQuery 描述要查询或监听的服务。
@@ -239,12 +279,18 @@ func (c *Client) serviceQuery(query ServiceQuery) url.Values {
 	return values
 }
 
-type instanceList struct{ Items []Instance }
+type instanceList struct {
+	Items []Instance `json:"items"`
+}
 
 // Discover 查询实例，默认只返回可以接收流量的。保护阈值生效时也会包含不健康的实例。
+// 启用快照后，Orbit 不可用时返回最后一次查询或监听到的列表。
 func (c *Client) Discover(ctx context.Context, query ServiceQuery) ([]Instance, error) {
 	var list instanceList
-	if _, err := c.transport.request(ctx, "GET", servicesPath+"/instances", c.serviceQuery(query), nil, &list); err != nil {
+	values := c.serviceQuery(query)
+	if _, err := c.snapshots.read(ctx, "service", values, &list, func() (int64, error) {
+		return c.transport.request(ctx, "GET", servicesPath+"/instances", values, nil, &list)
+	}); err != nil {
 		return nil, err
 	}
 	return list.Items, nil
@@ -252,6 +298,7 @@ func (c *Client) Discover(ctx context.Context, query ServiceQuery) ([]Instance, 
 
 // WatchService 监听实例列表，每次变化都通知完整列表，断线期间保持原来的列表。
 // 它会一直阻塞，断线后自动重连，直到 ctx 取消或权限失效。
+// 启用快照后，启动时 Orbit 不可用则先通知快照中的列表。
 func (c *Client) WatchService(ctx context.Context, query ServiceQuery, handler func([]Instance)) error {
 	grace := query.ReconnectGrace
 	if grace <= 0 {
@@ -262,22 +309,48 @@ func (c *Client) WatchService(ctx context.Context, query ServiceQuery, handler f
 			handler(items)
 		}
 	}}
+	address := c.serviceQuery(query)
+	var unsaved *instanceList
 	receive := func(name string, data []byte) error {
-		if name != "service" {
+		if name == "service" {
+			unsaved = &instanceList{}
+			if err := json.Unmarshal(data, unsaved); err != nil {
+				return err
+			}
+			view.receive(unsaved.Items)
+		} else {
 			view.settle()
-			return nil
 		}
-		var list instanceList
-		if err := json.Unmarshal(data, &list); err != nil {
-			return err
+		// 注册中心刚恢复时列表可能不完整，等实例重新注册或宽限期结束后再保存。
+		if c.snapshots != nil && unsaved != nil && len(view.retained) == 0 {
+			c.snapshots.save("service", address, unsaved, c.snapshots.ticket())
+			unsaved = nil
 		}
-		view.receive(list.Items)
 		return nil
+	}
+	disconnected := func() {
+		if c.snapshots != nil && !view.known {
+			var saved instanceList
+			if _, ok := c.snapshots.load("service", address, &saved); ok {
+				view.restore(saved.Items)
+			}
+		}
+		view.lose()
+	}
+	if c.snapshots != nil {
+		// 节点没有响应时尽快使用快照，不必等到订阅超时。
+		if _, err := c.transport.request(ctx, "GET", identityPath, nil, nil, nil); retryable(err) {
+			disconnected()
+		}
 	}
 	values := c.serviceQuery(query)
 	optional(values, "appId", c.options.AppID)
 	optional(values, "clientId", c.options.ClientID)
-	return c.subscribe(ctx, servicesPath+"/stream", values, receive, view.lose)
+	err := c.subscribe(ctx, servicesPath+"/stream", values, receive, disconnected)
+	if c.snapshots != nil {
+		c.snapshots.dropIfRevoked("service", address, err)
+	}
+	return err
 }
 
 // subscribe 在断线后按退避时间重连，期间保持最后收到的内容不变。
@@ -326,6 +399,13 @@ type serviceView struct {
 	shown    []Instance
 	live     []Instance
 	retained []Instance
+}
+
+// restore 在启动时使用快照中的列表，效果与断线前收到过它相同。
+func (v *serviceView) restore(items []Instance) {
+	v.known = true
+	v.shown = items
+	v.deliver(append([]Instance(nil), items...))
 }
 
 func (v *serviceView) lose() { v.lost = v.known }

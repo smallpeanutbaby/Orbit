@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -23,7 +24,7 @@ final class Driver {
     }
 
     private record Options(String[] nodes, String username, String password, String namespace, String group, String clientId,
-                           Map<String, String> labels) {
+                           Map<String, String> labels, String snapshotDir) {
     }
 
     private record Command(int id, String op, String name, String key, String content, String format, Long expected, String service,
@@ -110,6 +111,7 @@ final class Driver {
         var builder = OrbitClient.builder(options.nodes).credentials(options.username, options.password).scope(options.namespace, options.group)
             .clientId(options.clientId).timeout(Duration.ofSeconds(2));
         if (options.labels != null) options.labels.forEach(builder::label);
+        if (options.snapshotDir != null) builder.snapshots(Path.of(options.snapshotDir));
         var client = builder.build();
         write(Map.of("event", "ready"));
         for (String line; (line = input.readLine()) != null; ) {

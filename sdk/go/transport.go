@@ -23,6 +23,7 @@ const (
 	servicesPath  = api + "/services"
 	instancesPath = api + "/instances"
 	heartbeatPath = instancesPath + "/heartbeat"
+	identityPath  = api + "/identity"
 	// 服务端每隔几秒发送一次 ping，超过这个时间没有任何数据说明连接已经失效。
 	streamTimeout = 18 * time.Second
 )

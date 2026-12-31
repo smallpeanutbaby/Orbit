@@ -165,7 +165,9 @@ jobs:
           test -z "$(gofmt -l .)"
           go vet ./...
       - name: Java, Go, Python and Node.js SDKs against two server nodes
-        run: python3 tests/sdks.py
+        run: |
+          python3 -m pip install --disable-pip-version-check './sdk/python[snapshots]'
+          python3 tests/sdks.py
 
   sqlserver:
     runs-on: windows-2025

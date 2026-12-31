@@ -84,7 +84,7 @@
 | 指定键监听 | 已实现 | 单键 SSE、批量长轮询、客户端断线重连。通知包含修订号与删除状态，调用方按需读取正文 | [C# 配置客户端](../src/Orbit.Client/Configuration/ConfigClient.cs) · [进程测试](../tests/streams.py) |
 | 模式订阅 | 未实现 | 可以监听尚不存在的明确键，不能用模式跟踪一组未来新增或删除的键 | [监听参数](../src/Orbit/Http/Configuration/WatchRequest.cs) |
 | 监听诊断 | 部分 | 可按资源和应用查活跃连接、身份和所在节点。缺按订阅端 IP 反查及其持有版本的对比。看到连接不代表业务进程已应用新配置 | [目录字段](../src/Orbit.Application/Streaming/Subscription.cs) · [查询条件](../src/Orbit.Application/Streaming/SubscriptionFilter.cs) |
-| 离线读取 | 部分 | .NET 客户端可在远端故障时使用有时效的快照。缺独立的人工应急覆盖文件及本地优先读取策略 | [快照实现](../src/Orbit.Client/Snapshots/SnapshotStore.cs) · [读取逻辑](../src/Orbit.Client/Configuration/ConfigClient.cs) |
+| 离线读取 | 部分 | 五种语言的客户端都能在远端故障时使用[加密快照](sdks.md#离线快照)，.NET 客户端还可以限制时效。缺独立的人工应急覆盖文件及本地优先读取策略 | [快照实现](../src/Orbit.Client/Snapshots/SnapshotStore.cs) · [读取逻辑](../src/Orbit.Client/Configuration/ConfigClient.cs) |
 | 配置读缓存 | 设计差异 | Orbit 从事务快照读取正式配置，数据库中断时使用节点内存中的[副本](operations.md#数据库中断时继续读取配置)，默认最长 30 分钟，节点重启后丢失。没有服务端逐项落盘的查询缓存或强制刷新该缓存的操作。数据库灾备快照与客户端离线快照用途不同 | [读取流程](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [数据访问](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |
 | 命名空间 | 部分 | 支持创建、描述编辑、非默认空空间删除与隔离。缺独立显示名、自动生成 ID 和空间列表内的数量及配额汇总。当前需按空间单独读取用量 | [空间接口](../src/Orbit/Http/Management/ManagementEndpoints.cs) · [测试](../tests/cluster.py) |
 | 用户和资源授权 | 已实现 | 有个人与服务账号、停用、凭据轮换和撤销、配置及服务授权。审批权限与读写权限分开授予。多个账号可以使用同一角色，一个账号可以使用多个角色，修改角色会立即作用于查询、写入和长连接 | [账号操作](../src/Orbit/Security/AccountManagementEndpoints.cs) · [授权模型](../src/Orbit.Domain/Identity/Permissions.cs) · [测试](../tests/identity.py) |
@@ -120,7 +120,7 @@
 
 - **跨区容灾**。Orbit 可定期传送加密快照并手工提升独立备库，存在复制间隔，切主仍需隔离旧主。Nacos [部署总览](https://nacos.io/docs/latest/manual/admin/deployment/deployment-overview/)仍将多集群模式列为 TODO，未将跨机房同步多写、零数据丢失或外部关系库自动切主算作 Nacos 的通用承诺。[复制测试](../tests/replication.py) · [切换手册](recovery.md)
 - **业务分布式锁**。Nacos [3.3.0 发行说明](https://github.com/alibaba/nacos/releases/tag/3.3.0)列出分布式锁，[专项文档](https://nacos.io/docs/latest/experimental/distributed-lock/)仍标注实验性。Orbit 的内部事务锁和写入仲裁不开放给业务应用。[API 清单](openapi.yaml)
-- **客户端生态**　Orbit 有 C#、[Java、Go、Python 和 Node.js SDK](sdks.md) 和 HTTP 契约。后四种没有发布到各语言的包仓库，也没有本地离线快照。未提供 [Prometheus HTTP 服务发现](https://nacos.io/docs/latest/ecology/use-nacos-prometheus-sd/)目标列表。已有的指标出口用于监测 Orbit 自身。
+- **客户端生态**　Orbit 有 C#、[Java、Go、Python 和 Node.js SDK](sdks.md) 和 HTTP 契约。后四种没有发布到各语言的包仓库。未提供 [Prometheus HTTP 服务发现](https://nacos.io/docs/latest/ecology/use-nacos-prometheus-sd/)目标列表。已有的指标出口用于监测 Orbit 自身。
 - **生态接入**　仓库未提供 [Spring Cloud、Dubbo](https://nacos.io/docs/latest/ecology/overview/)、[Istio 服务下发](https://nacos.io/docs/latest/ecology/use-nacos-with-istio/)、[异构注册中心同步](https://nacos.io/docs/latest/ecology/use-nacos-sync/)适配。NacosSync 属于独立组件。[Kubernetes 服务同步与控制器](https://nacos.io/docs/latest/experimental/ecosystem-integrations/)仍属实验能力，和 Kubernetes 部署本身分开评估。
 
 建议优先验证三种业务场景。数据库暂时不可用时，应用重启后仍能读到配置。滚动升级时验证长连接能排空并重连。配置发布时可量化订阅者收到变更的延迟和失败率。

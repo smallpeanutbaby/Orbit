@@ -18,10 +18,12 @@ class Subscription:
     """一个后台订阅。error 不为空表示订阅因权限等原因结束，不会再收到变化。"""
 
     def __init__(self, transport, path: str, query: dict, receive: Callable[[str, dict], None],
-                 disconnected: Callable[[], None], on_error: Optional[Callable[[Exception], None]]):
+                 disconnected: Callable[[], None], on_error: Optional[Callable[[Exception], None]],
+                 prepare: Callable[[], None] = lambda: None, ended: Callable[[Exception], None] = lambda _: None):
         self.error: Optional[Exception] = None
         self._transport, self._path, self._query = transport, path, query
         self._receive, self._disconnected, self._on_error = receive, disconnected, on_error
+        self._prepare, self._ended = prepare, ended
         self._stop = threading.Event()
 
     def start(self) -> "Subscription":
@@ -60,6 +62,7 @@ class Subscription:
 
     def _run(self) -> None:
         delay = FIRST_DELAY
+        self._prepare()
         while not self.closed:
             try:
                 for name, data in self._transport.events(self._path, self._query):
@@ -71,6 +74,7 @@ class Subscription:
                 if self.closed:
                     return
                 if not (isinstance(error, OrbitError) and error.retryable):
+                    self._ended(error)
                     self.error = error
                     self._stop.set()
                     self.report(error)
@@ -90,6 +94,21 @@ class ServiceView:
         self._live, self._retained = [], []
         self._lost = False
         self._deadline = 0.0
+
+    @property
+    def known(self) -> bool:
+        """已经有可以使用的列表。"""
+        return self._shown is not None
+
+    @property
+    def settled(self) -> bool:
+        """列表与注册中心一致，没有等待重新注册的实例。"""
+        return not self._retained
+
+    def restore(self, items: list) -> None:
+        """启动时使用快照中的列表，效果与断线前收到过它相同。"""
+        self._shown = items
+        self._deliver(list(items))
 
     def lose(self) -> None:
         self._lost = self._shown is not None
