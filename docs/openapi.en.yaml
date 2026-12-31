@@ -1491,7 +1491,10 @@ components:
       type: object
       required: [status, application]
       properties:
-        status: {type: string, enum: [UP]}
+        status:
+          type: string
+          enum: [UP, DEGRADED]
+          description: '`/health/read` returns DEGRADED while it serves reads from memory. Otherwise the value is UP.'
         application: {type: string, enum: [Orbit]}
     Login:
       type: object

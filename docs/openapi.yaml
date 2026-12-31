@@ -1491,7 +1491,10 @@ components:
       type: object
       required: [status, application]
       properties:
-        status: {type: string, enum: [UP]}
+        status:
+          type: string
+          enum: [UP, DEGRADED]
+          description: '使用内存副本响应读取时，`/health/read` 返回 DEGRADED，其余情况为 UP。'
         application: {type: string, enum: [Orbit]}
     Login:
       type: object

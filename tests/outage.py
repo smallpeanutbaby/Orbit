@@ -188,6 +188,7 @@ class Outage(unittest.TestCase):
                 self.assertEqual(read(self.node, self.key, "orb_" + "0" * 64)[0], 503)
                 self.assertEqual(self.probe("/health/live"), 200)
                 self.assertEqual(self.probe("/health/read"), 200)
+                self.assertEqual(self.node.get("/health/read")["status"], "DEGRADED")
                 self.assertEqual(self.probe("/health"), 503)
                 self.link.switch("down")
                 self.node.call("PUT", CONFIGS, dict(self.key, content="red"), status=503)
@@ -197,6 +198,7 @@ class Outage(unittest.TestCase):
                 self.link.switch("up")
                 eventually(lambda: read(self.node, self.key, token)[2] is None, "恢复后仍在使用副本", timeout=20)
                 eventually(lambda: self.probe("/health") == 200, "恢复后没有就绪", timeout=20)
+                eventually(lambda: self.node.get("/health/read")["status"] == "UP", "恢复后读取检查仍显示降级")
 
         # 中断前刚完成的变更必须进入副本，删除的配置不能再被读到。
         self.decide(release, "promote")

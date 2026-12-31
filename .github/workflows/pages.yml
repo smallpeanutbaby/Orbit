@@ -6,6 +6,7 @@ on:
     paths: &paths
       - site/**
       - docs/**
+      - deploy/**
       - src/Orbit/wwwroot/index.html
       - src/Orbit/wwwroot/mark.svg
       - Directory.Build.props

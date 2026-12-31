@@ -51,13 +51,15 @@ internal sealed class ConfigServer(string key = "orders") : HttpMessageHandler
             request.Content?.ReadAsStringAsync(ct).Result, null));
         if (Offline) throw new HttpRequestException("offline");
         if (Status != HttpStatusCode.OK) return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent("{}") });
+        // 先读标记再读内容。测试先改内容再取消标记，因此不会出现内容较旧却没有标记的响应。
+        var copied = Copied;
         (string Format, string Content, long Revision)? current;
         lock (_gate) current = _current;
         return Task.FromResult(request.RequestUri!.AbsolutePath switch
         {
             "/api/v1/identity" => Json(new { clusterId = "test", nodeId = "one", version = "test" }),
             "/api/v1/configs/stream" => Stream(current?.Revision ?? 0),
-            _ when current is { } value => Mark(Json(new
+            _ when current is { } value => Mark(copied, Json(new
             {
                 namespaceId = "public", group = "DEFAULT_GROUP", key,
                 format = value.Format, content = value.Content, revision = value.Revision, modifiedAt = 1
@@ -66,9 +68,9 @@ internal sealed class ConfigServer(string key = "orders") : HttpMessageHandler
         });
     }
 
-    private HttpResponseMessage Mark(HttpResponseMessage response)
+    private static HttpResponseMessage Mark(bool copied, HttpResponseMessage response)
     {
-        if (Copied) response.Headers.Add("X-Orbit-Captured-At", "1767225600000");
+        if (copied) response.Headers.Add("X-Orbit-Captured-At", "1767225600000");
         return response;
     }
 

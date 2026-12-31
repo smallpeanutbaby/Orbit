@@ -291,12 +291,14 @@ flowchart TB
 
 | 部署方式 | 适合 | 需要准备 |
 | --- | --- | --- |
-| **单机** | 试用、开发环境，或只有一台服务器 | 使用 SQLite，保留好数据目录即可 |
-| **多节点** | 需要在一个节点停机时继续服务 | PostgreSQL、MySQL 或 [SQL Server](docs/sqlserver.md)。节点共享数据库和集群 ID，节点 ID 必须唯一 |
+| **单机** | 试用、开发环境，或只有一台服务器 | 使用 [SQLite](docs/sqlite.md)，保留好数据目录即可 |
+| **多节点** | 需要在一个节点停机时继续服务 | [PostgreSQL](docs/postgresql.md)、[MySQL](docs/mysql.md) 或 [SQL Server](docs/sqlserver.md)。节点共享数据库和集群 ID，节点 ID 必须唯一 |
 | **异地备库** | 主库所在机房不可用时需要恢复 | 一个独立的空数据库。备库通过异步快照更新，提升前需要隔离旧主并[核对复制进度](docs/recovery.md) |
 | **写入确认** | 需要由第三方确认哪个主库可以写入 | 至少三个成员的 etcd，见[写入共识](docs/consensus.md) |
 
 节点之间不直接通信，都通过共享数据库协作，所以生产环境还要配置[数据库主备自动切换](docs/operations.md#数据库主备自动切换)。同一个数据库可以承载多个集群，用不同的集群 ID 隔离数据。想在本机体验多节点，可以用 Docker Compose 运行[双集群三节点示例](deploy/README.md)。
+
+Docker、systemd 和 Kubernetes 的安装步骤见[部署](docs/deployment.md)，四种数据库的差别见[选择数据库](docs/databases.md)。
 
 ### 上线前检查
 
@@ -369,7 +371,7 @@ Orbit 需要知道哪个反向代理可信。设置 `Orbit__TrustedProxies` 为�
 
 </details>
 
-更多排查步骤见[运行手册](docs/operations.md)，接口返回的错误码见[错误码](docs/errors.md)。
+更多排查步骤见[故障排查](docs/troubleshooting.md)，接口返回的错误码见[错误码](docs/errors.md)。
 
 ## 文档
 
@@ -378,6 +380,8 @@ Orbit 需要知道哪个反向代理可信。设置 `Orbit__TrustedProxies` 为�
 | 文档 | 内容 |
 | --- | --- |
 | [快速入门](docs/quickstart.md) | 用命令行完成注册、发现、发布和监听 |
+| [核心概念](docs/concepts.md) | 集群、命名空间、实例、租约、修订号和灰度 |
+| [服务发现](docs/discovery.md) | 实例从注册到移除的过程，发布和故障时怎样控制流量 |
 | [宿主接入](docs/hosting.md) | Orbit.Extensions：配置源、自动注册、按服务名调用 |
 | [C# 客户端](docs/client.md) | Orbit.Client：租约、订阅、配置读写、离线快照 |
 | [网关接入](docs/gateways.md) | Orbit.Yarp 和 Orbit.Ocelot：路由、权重、本地验证 |
@@ -400,8 +404,10 @@ Orbit 需要知道哪个反向代理可信。设置 `Orbit__TrustedProxies` 为�
 | 文档 | 内容 |
 | --- | --- |
 | [服务端参数](docs/settings.md) | 全部参数、默认值和取值规则 |
-| [双集群示例](deploy/README.md) · [SQL Server](docs/sqlserver.md) | 用 Docker Compose 运行多节点，使用 SQL Server |
-| [运行手册](docs/operations.md) | 上线步骤、反向代理、监控告警和故障排查 |
+| [部署](docs/deployment.md) · [Docker Compose 示例](deploy/README.md) | Docker 单机、systemd、Compose 多节点和 Kubernetes |
+| [选择数据库](docs/databases.md) | 对比 [SQLite](docs/sqlite.md)、[PostgreSQL](docs/postgresql.md)、[MySQL](docs/mysql.md) 和 [SQL Server](docs/sqlserver.md)，以及怎样更换 |
+| [运行手册](docs/operations.md) | 上线步骤、反向代理、监控告警和节点管理 |
+| [故障排查](docs/troubleshooting.md) | 启动、登录、服务发现、配置和性能问题 |
 | [备份与切主](docs/recovery.md) · [写入共识](docs/consensus.md) | 异地备库、恢复演练和写入身份确认 |
 | [升级说明](docs/upgrade.md) | 升级顺序、备份和回退 |
 

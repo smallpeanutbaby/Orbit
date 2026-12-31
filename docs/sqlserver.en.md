@@ -2,7 +2,7 @@
 
 [简体中文](sqlserver.md) · **English**
 
-[Server settings](settings.en.md) · [Applications](applications.en.md) · [Backup and recovery](recovery.en.md) · [Testing](testing.en.md)
+[Choose a database](databases.en.md) · [Deployment](deployment.en.md) · [Server settings](settings.en.md) · [Backup and recovery](recovery.en.md) · [Testing](testing.en.md)
 
 Orbit connects to SQL Server through Dapper and `Microsoft.Data.SqlClient`. Set `Orbit__Provider=SqlServer` or use the alias `mssql`. Each Orbit process connects to one database. Multiple nodes can share the same writable database.
 

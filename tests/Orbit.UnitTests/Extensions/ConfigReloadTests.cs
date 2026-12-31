@@ -153,7 +153,7 @@ public sealed class ConfigReloadTests
         using var config = Build();
         Assert.Equal("1", config["Size"]);
         Assert.Contains(_log.Lines, line => line.Contains("副本"));
-        await Until(() => _server.Reads >= 2);
+        await Until(() => _log.Lines.Any(line => line.Contains("更新中断")));
         _server.Set("json", """{"Size":2}""", 6);
         Assert.Equal("1", config["Size"]);
         _server.Copied = false;

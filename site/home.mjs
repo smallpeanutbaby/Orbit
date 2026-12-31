@@ -47,9 +47,9 @@ const copy = {
     choose: '按项目选择',
     deploy: '单机用 SQLite，<wbr>多台主机再换<wbr>共享数据库',
     modes: [
-      ['单机', '一个进程加一个本地数据库文件，控制台随服务端启动。', 'settings', '服务端参数'],
-      ['多节点', '节点共享 PostgreSQL、MySQL 或 SQL Server。数据库中断时，应用仍能从节点内存中读取配置，默认最长 30 分钟。需要第三方确认写入身份时，可以加一组 etcd。', 'consensus', '写入共识'],
-      ['异地备库', '加密快照定时同步到独立的数据库。同步是异步的，提升备库前要隔离旧主并核对复制进度。', 'recovery', '备份与切主'],
+      ['单机', '一个进程加一个本地数据库文件，控制台随服务端启动。', ['deployment', '部署方式'], ['sqlite', 'SQLite']],
+      ['多节点', '节点共享 PostgreSQL、MySQL 或 SQL Server。数据库中断时，应用仍能从节点内存中读取配置，默认最长 30 分钟。需要第三方确认写入身份时，可以加一组 etcd。', ['databases', '选择数据库'], ['consensus', '写入共识']],
+      ['异地备库', '加密快照定时同步到独立的数据库。同步是异步的，提升备库前要隔离旧主并核对复制进度。', ['recovery', '备份与切主']],
     ],
     bodies: { shared: ['共享', '数据库'], primary: ['主库'], standby: ['备库'], etcd: 'etcd（可选）', snapshot: '加密快照' },
     finish: ['先在自己电脑上跑起来', '准备好 .NET 10 SDK。快速入门会启动服务端，注册一个实例，再发布一条配置并监听它的变化。'],
@@ -57,7 +57,7 @@ const copy = {
     limitHead: ['模块', '可以做什么', '需要注意'],
     rows: [
       ['applications', '应用中心', '负责人、团队、版本、上下游、关联服务与配置', '拓扑只展示已声明的直接依赖'],
-      ['api', '服务发现', '临时租约、持久实例、主动探活、权重、保护阈值与批量管理', '每次订阅指定一个服务，不能按名称模式订阅'],
+      ['discovery', '服务发现', '临时租约、持久实例、主动探活、权重、保护阈值与批量管理', '每次订阅指定一个服务，不能按名称模式订阅'],
       ['releases', '配置发布', '修订号并发控制、差异对比、审批、按比例或按 IP、标签灰度、回滚与恢复', '每个键同时只有一个灰度候选'],
       ['streams', '订阅与监听', '服务和配置 SSE、配置长轮询、活跃订阅目录', '重连后恢复当前状态，不保证逐条回放事件'],
       ['capacity', '配置迁移', '跨空间克隆、配额、批量导入与导出', '大文件可以拆分，每份独立提交'],
@@ -110,9 +110,9 @@ const copy = {
     choose: 'Pick what fits your project',
     deploy: 'Start with SQLite, then share a database across hosts',
     modes: [
-      ['Single host', 'One process and one local database file. The console starts with the server.', 'settings', 'Server settings'],
-      ['Multiple nodes', 'Nodes share PostgreSQL, MySQL or SQL Server. If the database goes down, apps can still read configuration from node memory, for up to 30 minutes by default. Add an etcd group if a third party must verify the active writer.', 'consensus', 'Write consensus'],
-      ['Remote standby', 'Encrypted snapshots are copied to a separate database on a schedule. Copies are asynchronous, so isolate the old primary and check replication progress before you promote the standby.', 'recovery', 'Backups and failover'],
+      ['Single host', 'One process and one local database file. The console starts with the server.', ['deployment', 'Deployment'], ['sqlite', 'SQLite']],
+      ['Multiple nodes', 'Nodes share PostgreSQL, MySQL or SQL Server. If the database goes down, apps can still read configuration from node memory, for up to 30 minutes by default. Add an etcd group if a third party must verify the active writer.', ['databases', 'Choose a database'], ['consensus', 'Write consensus']],
+      ['Remote standby', 'Encrypted snapshots are copied to a separate database on a schedule. Copies are asynchronous, so isolate the old primary and check replication progress before you promote the standby.', ['recovery', 'Backups and failover']],
     ],
     bodies: { shared: ['Shared', 'database'], primary: ['Primary'], standby: ['Standby'], etcd: 'etcd (optional)', snapshot: 'Encrypted snapshots' },
     finish: ['Run it on your own machine first', 'You need the .NET 10 SDK. The quick start launches the server, registers an instance, then publishes a configuration and watches it change.'],
@@ -120,7 +120,7 @@ const copy = {
     limitHead: ['Area', 'What you can do', 'Limits'],
     rows: [
       ['applications', 'Applications', 'Track owners, teams, versions, dependencies, services and configuration', 'The graph shows only the direct dependencies you declare'],
-      ['api', 'Service discovery', 'Register ephemeral or persistent instances, run health checks, set weights and protection thresholds, and change instances in bulk', 'A subscription names one service. You cannot subscribe by name pattern'],
+      ['discovery', 'Service discovery', 'Register ephemeral or persistent instances, run health checks, set weights and protection thresholds, and change instances in bulk', 'A subscription names one service. You cannot subscribe by name pattern'],
       ['releases', 'Configuration releases', 'Check revisions, review diffs, approve changes, run canaries by percentage, IP or label, roll back and restore', 'Each key has one active canary candidate'],
       ['streams', 'Subscriptions', 'Stream services and configuration over SSE, long-poll configuration and list active subscriptions', 'Reconnecting restores the current state and may skip events in between'],
       ['capacity', 'Configuration transfers', 'Clone across namespaces, set quotas, and import or export in bulk', 'Large imports can be split into files, and each file commits on its own'],
@@ -266,7 +266,7 @@ export function home(lang, { base, version, highlight, bucket, icon }) {
   <ul class="choices">${t.choices.map(([when, name, page]) => `<li><a href="${doc(page)}"><b>${name}</b><span>${when}</span></a></li>`).join('')}</ul>
 </section>
 <section class="band" id="deploy"><h2>${t.deploy}</h2>
-  <div class="modes">${t.modes.map(([title, body, page, label], i) => `<article>${diagrams[i]}<h3>${title}</h3><p>${body}</p><p><a href="${doc(page)}">${label}</a></p></article>`).join('')}</div>
+  <div class="modes">${t.modes.map(([title, body, ...links], i) => `<article>${diagrams[i]}<h3>${title}</h3><p>${body}</p><p>${links.map(([page, label]) => `<a href="${doc(page)}">${label}</a>`).join(' · ')}</p></article>`).join('')}</div>
 </section>
 <section class="band" id="limits"><h2>${t.limits}</h2>
   <table class="limits"><thead><tr>${t.limitHead.map(name => `<th>${name}</th>`).join('')}</tr></thead><tbody>${t.rows.map(([page, name, can, limit], i) => `<tr><th><a href="${doc(page)}">${icon(areas[i])}${name}</a></th><td>${can}</td><td>${limit}</td></tr>`).join('')}</tbody></table>

@@ -2,7 +2,7 @@
 
 **简体中文** · [English](settings.en.md)
 
-[首页](../README.md) · [部署示例](../deploy/README.md) · [账号与授权](identity.md) · [运行维护](operations.md) · [备份与恢复](recovery.md)
+[首页](../README.md) · [部署](deployment.md) · [选择数据库](databases.md) · [账号与授权](identity.md) · [运行维护](operations.md) · [备份与恢复](recovery.md)
 
 直接运行 `dotnet run --project src/Orbit` 会启动一个仅本机可访问的 SQLite 节点，地址为 `http://127.0.0.1:8848`。默认不要求登录，能访问该端口的本机进程具有当前集群的业务管理权限。配置正文默认以明文保存。
 
