@@ -62,34 +62,32 @@ python3 -B tests/fleet_load.py --instances 1000 --services 100 --subscribers 100
 
 It uses a temporary SQLite database by default. For an external database, set `ORBIT_TEST_PROVIDER` and `ORBIT_TEST_CONNECTION_STRING`, and point them only to a dedicated empty database. `--nodes 2` starts two nodes. `--crash 10` stops heartbeats for a tenth of the instances and checks the cleanup. Subscribers receive only the instances that changed, as the SDK does. Add `--full` to receive the complete list every time. `--reconnect` drops all subscriptions at once and measures how they return. `--plain` receives uncompressed content.
 
-### Results for 0.0.2
+### Results for 0.0.5
 
-The test ran Orbit 0.0.2 on 2026-12-31 with Python 3.13, PostgreSQL 16, MySQL 8.0, and SQL Server 2022. The load generator, one Orbit node, and the database shared one 4-core Linux machine, so separate machines should do better. The PostgreSQL connection pool was limited to 40. SQL Server ran in a Linux container limited to 4 GB of memory, with snapshot isolation turned on. Every service had 10 instances, except in the three rows where all instances belong to one service. The rolling deployment replaced 10% of the instances unless noted. Latencies are in milliseconds and list p50, p95, and p99.
+The test ran Orbit 0.0.5 on 2026-12-31 with Python 3.13, PostgreSQL 17, MySQL 8.4, and SQL Server 2022. The load generator, one Orbit node, and the database shared one 4-core Linux cloud machine, so separate machines should do better. The PostgreSQL connection pool was limited to 40. SQL Server ran in a Linux container limited to 4 GB of memory, with snapshot isolation turned on. Every service had 10 instances, except in the three rows where all instances belong to one service. The rolling deployment replaced 10% of the instances unless noted. Latencies are in milliseconds and list p50, p95, and p99.
 
 | Database | Instances / services / subscribers | Registrations per second | Steady heartbeat | Rolling deployment notification | Maximum heartbeats per second | Peak memory |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| PostgreSQL | 1000 / 100 / 1000 | 226 | 4 / 6 / 10 | 62 / 79 / 120 | 3186 | 249 MiB |
-| PostgreSQL | 5000 / 500 / 5000 | 265 | 4 / 13 / 58 | 94 / 144 / 217 | 2762 | 609 MiB |
-| PostgreSQL | 1000 / 1 / 1000 | 237 | 4 / 6 / 9 | 82 / 101 / 112 | 2985 | 298 MiB |
-| PostgreSQL, 2% replaced | 3000 / 1 / 3000 | 269 | 4 / 6 / 23 | 151 / 197 / 224 | 2713 | 659 MiB |
-| PostgreSQL | 10000 / 1000 / 9000 | 288 | 8 / 121 / 261 | 1040 / 2221 / 2457 | 1732 | 1050 MiB |
-| MySQL | 1000 / 100 / 1000 | 199 | 5 / 7 / 11 | 64 / 75 / 86 | 1868 | 268 MiB |
-| MySQL | 5000 / 500 / 5000 | 177 | 9 / 67 / 399 | 345 / 681 / 1127 | 1557 | 602 MiB |
-| SQLite | 1000 / 100 / 1000 | 872 | 2 / 3 / 10 | 60 / 68 / 88 | 2923 | 316 MiB |
-| SQLite | 5000 / 500 / 5000 | 890 | 2 / 42 / 161 | 70 / 114 / 158 | 2644 | 701 MiB |
-| SQL Server | 1000 / 100 / 1000 | 156 | 5 / 9 / 21 | 68 / 121 / 378 | 1035 | 269 MiB |
-| SQL Server | 1000 / 1 / 1000 | 180 | 4 / 7 / 15 | 82 / 111 / 217 | 1193 | 308 MiB |
-| SQL Server | 2000 / 200 / 2000 | 182 | 5 / 26 / 75 | 72 / 226 / 519 | 1036 | 328 MiB |
-| SQL Server | 3000 / 300 / 3000 | 210 | 6 / 241 / 466 | 114 / 470 / 642 | 1230 | 462 MiB |
-| SQL Server | 5000 / 500 / 5000 | 166 | 85 / 1460 / 1775 | 2819 / 5642 / 6269 | 1107 | 676 MiB |
-
-The MySQL run with 5000 instances almost fully used the processor. A second run gave rolling deployment notifications of 198 / 693 / 996 milliseconds. Both SQLite rows come from a repeat run. Other tasks were using the machine during the first one, and the steady heartbeat p95 with 5000 instances was 707 milliseconds.
+| PostgreSQL | 1000 / 100 / 1000 | 250 | 4 / 6 / 10 | 62 / 69 / 99 | 2128 | 252 MiB |
+| PostgreSQL | 5000 / 500 / 5000 | 257 | 5 / 18 / 52 | 108 / 164 / 242 | 2054 | 604 MiB |
+| PostgreSQL | 1000 / 1 / 1000 | 257 | 3 / 5 / 10 | 81 / 95 / 106 | 2248 | 272 MiB |
+| PostgreSQL, 2% replaced | 3000 / 1 / 3000 | 276 | 4 / 12 / 83 | 173 / 216 / 259 | 1984 | 489 MiB |
+| MySQL | 1000 / 100 / 1000 | 214 | 4 / 7 / 17 | 63 / 71 / 76 | 1798 | 257 MiB |
+| MySQL | 5000 / 500 / 5000 | 201 | 10 / 40 / 63 | 206 / 367 / 467 | 1726 | 581 MiB |
+| SQLite | 1000 / 100 / 1000 | 977 | 2 / 4 / 16 | 60 / 75 / 94 | 2527 | 254 MiB |
+| SQLite | 5000 / 500 / 5000 | 744 | 2 / 21 / 53 | 79 / 137 / 172 | 2687 | 636 MiB |
+| SQL Server | 1000 / 100 / 1000 | 160 | 5 / 8 / 14 | 65 / 112 / 300 | 952 | 268 MiB |
+| SQL Server | 1000 / 1 / 1000 | 142 | 6 / 10 / 26 | 84 / 176 / 386 | 1115 | 304 MiB |
+| SQL Server | 2000 / 200 / 2000 | 170 | 5 / 15 / 46 | 65 / 168 / 401 | 925 | 325 MiB |
+| SQL Server | 3000 / 300 / 3000 | 197 | 6 / 45 / 165 | 128 / 356 / 511 | 1134 | 425 MiB |
+| SQL Server | 5000 / 500 / 5000 | 168 | 725 / 1703 / 1843 | 2636 / 3426 / 3564 | 1228 | 667 MiB |
 
 No run had a failed request, dropped a subscription, missed a change, or marked a running instance as unhealthy. In a separate run, 10% of 1000 instances stopped sending heartbeats. After 34 seconds, discovery had removed only those instances.
 
-- **Scale.** On this machine, PostgreSQL, MySQL, and SQLite ran well with 5000 instances. With 10000 instances, PostgreSQL used about 85% of the processor. The heartbeat p95 was 121 milliseconds in the steady phase and 767 milliseconds during the rolling deployment. That is well below the 15-second unhealthy threshold, and no instance was misjudged.
-- **SQL Server.** On the same machine it handled about 1000 to 1200 heartbeats per second, less than half of PostgreSQL. Up to 3000 instances ran well. At 5000 the processor was almost fully used, the heartbeat p95 was about 1.5 seconds, and rolling deployment notifications took more than 5 seconds. For more instances, give SQL Server its own machine and benchmark it first, or use PostgreSQL.
-- **Two nodes.** With 5000 instances spread over two nodes, rolling deployment notifications took 81 / 200 / 314 milliseconds. Both nodes shared the same machine, so this run shows only that several nodes work, not how well they scale.
+- **The cloud machine was not steady.** The first runs with PostgreSQL and SQLite happened while the machine had slowed down. Registrations and heartbeats reached only a third to two thirds of the numbers above, and the SQLite heartbeat p95 with 5000 instances was 1.9 seconds. The table shows the results after it recovered. In production, use machines with guaranteed processor capacity and keep at least twice what you need.
+- **Scale.** On this machine, PostgreSQL, MySQL, and SQLite ran well with 5000 instances. 10000 instances need 2000 heartbeats per second. In all three runs at that size the processor was fully used, heartbeats fell 6 to 30 seconds behind, and notifications took about 20 seconds. No request failed and no instance was misjudged during the backlog. Version 0.0.4 fell 9 to 13 seconds behind under the same conditions. At this size, put the database on its own machine.
+- **Subscribing under overload.** When 9000 subscribers connected to an already overloaded database, 0.0.5 took 69 to 92 seconds and 0.0.4 about 30. Version 0.0.5 registers subscriptions in batches, and each batch has to wait in line. In return, heartbeats suffer less in the meantime. Without overload 0.0.5 is faster. See [Mass reconnects to a large service](#mass-reconnects-to-a-large-service).
+- **SQL Server.** On the same machine it handled about 900 to 1200 heartbeats per second, about half of PostgreSQL. Up to 3000 instances ran well. At 5000 the processor was almost fully used, the heartbeat p95 was about 1.7 seconds, and rolling deployment notifications took more than 3 seconds. For more instances, give SQL Server its own machine and benchmark it first, or use PostgreSQL.
 
 ### 0.0.5 compared with 0.0.4
 
