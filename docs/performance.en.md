@@ -216,6 +216,25 @@ The database was a PostgreSQL 16 primary with a standby, set up as described in 
 
 All servers shared one physical machine. The times depend mainly on timeout settings and do not represent the latency or throughput of real datacenters.
 
+### MySQL and SQL Server failover
+
+On 2026-12-31, containers on the same 4-core machine ran a primary with its replicas. Two Orbit nodes formed one cluster. Eight configurations were released and read continuously, with 30 instances and 17 subscriptions kept alive. For a power loss, the database was cut off from the network and its processes were killed. For an unresponsive primary, the whole database was frozen and then resumed after the failover.
+
+- **MySQL 8.4.13.** Three servers in an InnoDB Cluster with the XCOM communication stack, reached through MySQL Router 8.4.13. The cluster elected its own primary.
+- **SQL Server 2022.** Two synchronous-commit replicas, reached through HAProxy. A test script promoted the replica 6 seconds after the failure.
+
+| Failure | Releases interrupted with MySQL | Releases interrupted with SQL Server |
+| --- | --- | --- |
+| The primary loses power | 21.7 seconds | 7.6 seconds |
+| The primary stops responding and comes back later | 36.5 seconds | 8.1 seconds |
+| Planned change of primary | 15.1, 0.1, and 0.4 seconds in three runs | 3.1 and 1.1 seconds in two runs |
+
+- The two databases acknowledged 3,436 and 3,654 releases. None were lost, and the versions of every configuration were in order.
+- Reads did not fail during the interruptions, because the nodes answered from memory. All 30 instances stayed in the list, and no subscription received older content.
+- The old primary rejoined as a replica after it came back.
+
+The SQL Server times include the 6 seconds the script waited. Real times depend on your cluster manager.
+
 ### Distance between nodes and the database
 
 One Orbit node connected to PostgreSQL through a proxy with a fixed delay. The 100 instances belonged to 10 services. Latencies are in milliseconds and list p50, p95, and p99.

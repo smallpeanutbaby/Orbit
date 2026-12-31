@@ -73,7 +73,7 @@ Orbit must connect to the writable primary. It does not use read replicas. Let I
 
 With asynchronous replication, a failover can lose the last few writes, including configuration that was just published. If that is not acceptable, use semisynchronous replication or Group Replication.
 
-Automatic failover has not been verified with MySQL, only with [PostgreSQL](operations.en.md#fail-over-the-database-automatically). Practice a failover before you go live, and check that nodes become ready and can read and write. Keep nodes in the same region as the primary, because [distance slows them down](operations.en.md#distance-between-orbit-nodes-and-the-database).
+We recommend three MySQL servers in an InnoDB Cluster, with MySQL Router next to each Orbit node. See [Fail over MySQL](operations.en.md#fail-over-mysql). If you use the failover built into a cloud database, practice it before you go live, and check that nodes become ready and can read and write. Keep nodes in the same region as the primary, because [distance slows them down](operations.en.md#distance-between-orbit-nodes-and-the-database).
 
 Writing to several primaries at once is not supported. With Group Replication, use single-primary mode.
 

@@ -26,9 +26,18 @@ internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDi
     /// <summary>写前读取的 SQL Server 锁提示必须紧跟表名。</summary>
     public string UpdateHint { get; } = write ? dialect.UpdateHint : "";
 
+    // 与写事务的第一条命令一起发送，不增加往返。连接归还后由连接池重置。
+    private string _prologue = write ? dialect.LimitLockWait(CommandSeconds) : "";
+
+    private const int CommandSeconds = 15;
+
     /// <summary>绑定事务、命令超时和取消令牌，确保仓储内的所有查询随调用方一同结束。</summary>
-    private CommandDefinition Command(string sql, object? args) =>
-        new(sql, args, tx, commandTimeout: 15, cancellationToken: cancel);
+    private CommandDefinition Command(string sql, object? args)
+    {
+        var text = _prologue + sql;
+        _prologue = "";
+        return new(text, args, tx, commandTimeout: CommandSeconds, cancellationToken: cancel);
+    }
 
     /// <summary>执行变更并返回驱动报告的影响行数。</summary>
     public Task<int> Execute(string sql, object? args = null) => db.ExecuteAsync(Command(sql, args));

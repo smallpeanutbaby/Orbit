@@ -183,7 +183,7 @@ When all connections are in use, further requests wait inside the node, so a sma
 
 All Orbit nodes share one database. While it is down, running applications keep the configuration and instance addresses they already have, but nobody can release configuration or register new instances. More Orbit nodes do not prevent this. In production, the database needs automatic failover.
 
-The setup below was [tested](performance.en.md#power-loss-and-network-partitions) with PostgreSQL 16.
+Each database needs its own setup. The one below is for PostgreSQL and was [tested](performance.en.md#power-loss-and-network-partitions) with PostgreSQL 16. For the others, see [MySQL](#fail-over-mysql) and [SQL Server](#fail-over-sql-server).
 
 1. Run two PostgreSQL servers under [Patroni](https://patroni.readthedocs.io/) with `synchronous_mode` enabled, so a failover does not lose acknowledged writes.
 2. Run three etcd members in three locations. With only two datacenters, put the third member somewhere else. Otherwise, if the datacenter with two members is cut off, the other one cannot elect a primary.
@@ -218,7 +218,41 @@ By default, Patroni replaces a lost primary after about 30 seconds. The test use
 
 Do not rely on `Host=db1,db2;Target Session Attributes=primary` in the connection string alone. It does fail over, but if the old primary lost power and does not respond, the driver keeps trying to connect to it. Until that server is back, requests stall every few seconds to every half minute. Each stall lasts about 15 seconds by default, or about 3 seconds with `Timeout=3`.
 
-Automatic failover with MySQL and SQL Server has not been tested. Rehearse your own setup before going live.
+### Fail over MySQL
+
+The setup below was [tested](performance.en.md#mysql-and-sql-server-failover) with MySQL 8.4. Writes resumed about 22 seconds after the primary lost power.
+
+1. Run three MySQL servers as an [InnoDB Cluster](https://dev.mysql.com/doc/mysql-shell/8.4/en/mysql-innodb-cluster.html) in the default single-primary mode.
+2. Choose the XCOM communication stack when you create the cluster, and open port 33061 between the three servers. With the default stack, the cluster may fail to elect a new primary when the old one stops responding. In the test it had not recovered after 60 seconds.
+3. Run [MySQL Router](https://dev.mysql.com/doc/mysql-router/8.4/en/) next to each Orbit node. Its version must not be older than the database. Router 8.0 cannot find an 8.4 primary.
+
+```js
+// Create the cluster in MySQL Shell
+dba.createCluster('orbit', { communicationStack: 'XCOM' })
+```
+
+```bash
+mysqlrouter --bootstrap root@db1.example.internal:3306 --directory /opt/orbit-router --user mysqlrouter
+```
+
+Connect Orbit to the read-write port of the router and shorten the connection timeout.
+
+```text
+Server=127.0.0.1;Port=6446;Database=orbit;User ID=orbit;Password=...;Maximum Pool Size=30;Connection Timeout=3;Keepalive=5
+```
+
+Do not use HAProxy to ask each server whether it is the primary. A primary that stopped responding still believes it is the primary for about a second after it comes back, and applications read old configuration. The router checks the state of the whole cluster, and the same test never read old configuration through it.
+
+A planned change of primary takes less than a second at best. The old primary waits for running writes to finish, so everything pauses for about 15 seconds if some writes happen to wait for each other. Frequent releases make this more likely. A smaller `innodb_lock_wait_timeout` on the database shortens this. With 10, the pause was about 10 seconds.
+
+### Fail over SQL Server
+
+Orbit was [tested](performance.en.md#mysql-and-sql-server-failover) with two synchronous-commit Always On replicas of SQL Server 2022. Writes resumed 1 to 3 seconds after a planned failover. A test script ran the failover commands. Windows Server Failover Clustering and Pacemaker were not tested, so rehearse your own setup before going live, and check these points:
+
+- **Use synchronous commit.** Failing over to an asynchronous-commit replica loses the last few writes.
+- **Promote only a synchronized replica.** Promote it only when `is_failover_ready` is 1. Forcing a failover to a replica that is not synchronized loses data.
+- **Let the cluster manager decide which server is the primary.** The old primary still believes it is the primary when it comes back. Demote it and resume synchronization before Orbit may connect to it.
+- **Shorten the connection timeout.** Set `Connect Timeout=3` in the connection string.
 
 ### Distance between Orbit nodes and the database
 

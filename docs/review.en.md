@@ -18,12 +18,14 @@ Page results and counts stay consistent while rows are being added. SQL Server u
 
 ## Fixed in 0.0.5
 
-These two issues exist in 0.0.4.
+These issues exist in 0.0.4.
 
 | Scenario | Fix and verification |
 | --- | --- |
 | A service has thousands of instances and thousands of subscribers. After a node restarts, every connection comes back at once and receives the full list. With 3,000 instances, delivering all the lists took 10.9 seconds and slowed down heartbeats | The full list is compressed once and shared by all connections, subscription records and account queries are batched, and clients spread out their reconnects. The same test now takes 2.3 seconds and sends about one seventh of the data. [Streaming tests](../tests/streams.py) · [Measurements](performance.en.md#mass-reconnects-to-a-large-service) |
 | With SQL Server, a read whose connection broke midway occasionally returned 500 instead of using the copy in memory | An error while disposing the transaction no longer hides the original network error. [Outage tests](../tests/outage.py) |
+| During a planned change of the MySQL primary, a few writes happened to wait for each other. The old primary took 50 seconds to step down, and nothing could be released or registered | Waiting for a row lock is limited to 15 seconds, the same as the command timeout. A shorter limit set on the database still applies. [Measurements](performance.en.md#mysql-and-sql-server-failover) |
+| When the connection broke during a database upgrade, the MySQL and SQL Server logs only said that the connection was closed | The log shows the original network error. Restarting continues the upgrade, and the data is not affected |
 
 ## Fixed in 0.0.4
 

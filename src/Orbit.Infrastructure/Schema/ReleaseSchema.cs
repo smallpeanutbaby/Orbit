@@ -32,8 +32,8 @@ internal static class ReleaseSchema
         await sql.AddColumn(db, tx, "orbit_releases", "targets", "TEXT");
         // 0.0.5 之前的申请没有优先级，留空时按默认值处理。
         await sql.AddColumn(db, tx, "orbit_releases", "priority", "INTEGER");
-        await using var local = tx is null ? await db.BeginTransactionAsync(cancel) : null;
-        var context = new SqlSessionContext(db, tx ?? local!, sql, cluster, true, cancel, protection);
+        await using var local = tx is null ? new StoreTransaction(await db.BeginTransactionAsync(cancel)) : null;
+        var context = new SqlSessionContext(db, tx ?? local!.Current, sql, cluster, true, cancel, protection);
         await VerifyAndRotate(context);
         await context.Execute(sql.Step(3));
         if (local is not null) await local.CommitAsync(cancel);

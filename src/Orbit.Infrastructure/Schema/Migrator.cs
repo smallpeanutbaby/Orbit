@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using Dapper;
 using Orbit.Infrastructure.Consensus;
@@ -22,7 +23,8 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
         try
         {
             // PostgreSQL 的迁移锁随事务结束释放。SQLite 依靠写事务串行化本次升级。
-            await using var tx = mysql ? null : await db.BeginTransactionAsync(cancel);
+            await using var owner = mysql ? null : new StoreTransaction(await db.BeginTransactionAsync(cancel));
+            var tx = owner?.Current;
             if (sql.Engine == Engine.PostgreSQL)
                 await db.ExecuteAsync("SELECT pg_advisory_xact_lock(70544282)", transaction: tx);
             if (sql.Engine == Engine.SqlServer)
@@ -54,12 +56,13 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             }
             foreach (var step in new[] { 4, 5, 6, 7 })
                 await db.ExecuteAsync(sql.Step(step), transaction: tx);
-            if (tx is not null) await tx.CommitAsync(cancel);
+            if (owner is not null) await owner.CommitAsync(cancel);
         }
         finally
         {
             // 连接可能回到池中，显式释放命名锁。释放锁不会撤销 MySQL 已完成的建表操作。
-            if (mysql) await db.ExecuteAsync("SELECT RELEASE_LOCK('orbit_schema_v2')");
+            // 连接断开时数据库已经释放锁，再执行只会用新的错误盖住中断的原因。
+            if (mysql && db.State == ConnectionState.Open) await db.ExecuteAsync("SELECT RELEASE_LOCK('orbit_schema_v2')");
         }
     }
 

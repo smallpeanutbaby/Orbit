@@ -13,12 +13,12 @@ Orbit supports four databases with the same features. Choose one with `Orbit__Pr
 | Configuration reads during an outage | Not applicable. The database is local | [Supported](operations.en.md#keep-reading-configuration-during-a-database-outage) | Supported | Supported |
 | Tested versions | Included with Orbit | 16 and 17 | 8.0 and 8.4 | 2022 |
 | Ran well in benchmarks | 5,000 instances | 5,000 instances | 5,000 instances | 3,000 instances. Much slower at 5,000 |
-| Automatic failover | Not applicable | [Verified with Patroni](operations.en.md#fail-over-the-database-automatically) | Not verified | Not verified |
+| Automatic failover | Not applicable | [Verified with Patroni](operations.en.md#fail-over-the-database-automatically) | [Verified with InnoDB Cluster](operations.en.md#fail-over-mysql) | [Failover verified](operations.en.md#fail-over-sql-server), cluster managers not verified |
 | Preparation | Choose a data directory | [Create a database and account](postgresql.en.md#prepare-the-database) | [Create a database and account](mysql.en.md#prepare-the-database) | [Create a database and turn on snapshot isolation](sqlserver.en.md#prepare-the-database) |
 
 The benchmarks ran the load generator, Orbit, and the database on one 4-core machine, so separate machines should do better. See [Performance](performance.en.md#benchmark-with-thousands-of-instances). Other versions have not been tested. Run the acceptance tests at the end of each database page before you use one.
 
-If you have no preference, choose PostgreSQL. It had the steadiest heartbeat latency with 5,000 instances and is the only one whose automatic failover has been verified.
+If you have no preference, choose PostgreSQL. It had the steadiest heartbeat latency with 5,000 instances, and its automatic failover needs only two database servers.
 
 ## Requirements for every database
 
