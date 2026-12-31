@@ -30,6 +30,8 @@ internal static class ReleaseSchema
             await sql.EnsureIndex(db, tx, "orbit_releases", "ix_releases_active", "record_key,state");
         }
         await sql.AddColumn(db, tx, "orbit_releases", "targets", "TEXT");
+        // 0.0.5 之前的申请没有优先级，留空时按默认值处理。
+        await sql.AddColumn(db, tx, "orbit_releases", "priority", "INTEGER");
         await using var local = tx is null ? await db.BeginTransactionAsync(cancel) : null;
         var context = new SqlSessionContext(db, tx ?? local!, sql, cluster, true, cancel, protection);
         await VerifyAndRotate(context);
@@ -49,7 +51,7 @@ internal static class ReleaseSchema
     {
         var table = releases ? "orbit_releases" : "orbit_versions";
         var key = releases ? "release_id" : "revision";
-        var projection = releases ? "created_at AS Created,baseline,percentage,author,targets" : "modified AS Created";
+        var projection = releases ? "created_at AS Created,baseline,percentage,author,targets,priority" : "modified AS Created";
         var cluster = context.Cluster;
         var marker = context.Protection.Marker;
         if (marker.Length == 0)

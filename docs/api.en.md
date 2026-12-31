@@ -192,15 +192,15 @@ Descriptions stay in plain text even when content is encrypted, and accounts wit
 
 | Method and path | Input and constraints |
 | --- | --- |
-| POST `/configs/releases` | Supply the content to publish and the required `expectedRevision`. To delete, set `delete:true` and omit `content`. `percentage` defaults to 100. Values from 1 to 99 are valid only for updates to existing keys. `targets` names [IPs and labels that get the candidate first](releases.en.md#target-ips-or-labels). `percentage` can then be 0 to 99 and defaults to 0 |
+| POST `/configs/releases` | Supply the content to publish and the required `expectedRevision`. To delete, set `delete:true` and omit `content`. `percentage` defaults to 100. Values from 1 to 99 are valid only for updates to existing keys. `targets` names [IPs and labels that get the candidate first](releases.en.md#target-ips-or-labels). `percentage` can then be 0 to 99 and defaults to 0. A canary can set its [checking order](releases.en.md#run-several-canaries-at-once) with `priority`, from 1 to 100, default 50 |
 | GET `/configs/releases` | Supply `namespaceId`. Returns readable request summaries in `items`, newest ID first. For the next page of up to 50 entries, pass `before=<last ID on the previous page>` |
 | GET `/configs/releases/{id}` | Supply `namespaceId` to get request details and candidate content |
 | POST `/configs/releases/{id}/approve` | An approver approves a pending request. A full release takes effect immediately. A gradual release enters `canary` |
 | POST `/configs/releases/{id}/reject` | An approver rejects a pending request |
-| POST `/configs/releases/{id}/promote` | An approver makes the canary version stable |
+| POST `/configs/releases/{id}/promote` | An approver makes the canary version stable. Other canaries of the same key end |
 | POST `/configs/releases/{id}/cancel` | The original author or reviewer can cancel a pending request or active canary while they still have write or approve access. The stable value remains unchanged during the canary |
 
-For all four state transitions, pass `namespaceId` in the query string and omit the body. Approval and promotion recheck the stable version. If the baseline is stale, review the changes and submit a new request. Only one canary can be active per key. Use the same `clientId` and `labels` for reads and watches to get the same canary assignment. Omitting both selects the stable version. Compare canary revision numbers only for equality. The value can decrease after cancellation or promotion.
+For all four state transitions, pass `namespaceId` in the query string and omit the body. Approval and promotion recheck the stable version. If the baseline is stale, review the changes and submit a new request. A key can have [up to 10 canaries at once](releases.en.md#run-several-canaries-at-once). Use the same `clientId` and `labels` for reads and watches to get the same canary assignment. Omitting both selects the stable version. Compare canary revision numbers only for equality. The value can decrease after cancellation or promotion.
 
 This example needs two accounts. Set `ORBIT_WRITER` to the password of a non-administrator that can write to the default group in `public`, and `ORBIT_ADMIN` to the administrator password. The example approves a new key, approves and cancels a 10% canary, then approves deletion of the example key.
 

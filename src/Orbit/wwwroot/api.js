@@ -117,8 +117,8 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
     exportPage: (namespaceId,page,pageSize = 100) => request('GET', '/configs/export',
       {namespaceId,page,pageSize}, {exportPage:true}),
     importConfigs: (namespaceId,items) => request('POST', '/configs/import', {namespaceId,items}),
-    propose: (c,expectedRevision,{percentage,targets} = {percentage:100},remove = false) => request('POST', '/configs/releases', {
-      ...configTarget(c),format:c.format,content:remove ? undefined : c.content,expectedRevision,percentage,targets,delete:remove
+    propose: (c,expectedRevision,{percentage,targets,priority} = {percentage:100},remove = false) => request('POST', '/configs/releases', {
+      ...configTarget(c),format:c.format,content:remove ? undefined : c.content,expectedRevision,percentage,targets,priority,delete:remove
     }),
     releases: (namespaceId,before) => request('GET', '/configs/releases', {namespaceId,before}),
     release: ({id,namespaceId}) => request('GET', '/configs/releases/' + id, {namespaceId}),

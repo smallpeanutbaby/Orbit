@@ -13,7 +13,8 @@ internal sealed class ProtectedRow
     public int? Percentage { get; set; }
     public string? Author { get; set; }
     public string? Targets { get; set; }
+    public int? Priority { get; set; }
 
     /// <summary>必须复用新写入路径的字段顺序，确保轮换后历史仍可按原身份解密。</summary>
-    public byte[] Binding() => ConfigProtection.Binding(RecordKey, Kind, Created, Baseline, Percentage, Author, Targets);
+    public byte[] Binding() => ConfigProtection.Binding(RecordKey, Kind, Created, Baseline, Percentage, Author, Targets, Priority);
 }

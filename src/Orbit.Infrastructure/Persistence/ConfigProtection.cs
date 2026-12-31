@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Orbit.Domain.Configuration;
 
 namespace Orbit.Infrastructure.Persistence;
 
@@ -29,11 +30,13 @@ public sealed class ConfigProtection
 
     /// <summary>认证附加数据将密文绑定至配置标识、格式、创建时间以及不可变的申请参数。</summary>
     internal static byte[] Binding(string record, string kind, long created, long? baseline = null,
-        int? percentage = null, string? author = null, string? targets = null) =>
-        // 未指定客户端时沿用原来的字段，升级前的密文无需改写。
-        targets is null
-            ? JsonSerializer.SerializeToUtf8Bytes(new { record, kind, created, baseline, percentage, author })
-            : JsonSerializer.SerializeToUtf8Bytes(new { record, kind, created, baseline, percentage, author, targets });
+        int? percentage = null, string? author = null, string? targets = null, int? priority = null) =>
+        // 后来增加的参数只在使用时才加入，升级前的密文无需改写。
+        priority is not (null or Canary.DefaultPriority)
+            ? JsonSerializer.SerializeToUtf8Bytes(new { record, kind, created, baseline, percentage, author, targets, priority })
+            : targets is null
+                ? JsonSerializer.SerializeToUtf8Bytes(new { record, kind, created, baseline, percentage, author })
+                : JsonSerializer.SerializeToUtf8Bytes(new { record, kind, created, baseline, percentage, author, targets });
 
     /// <summary>存储格式为 Base64 编码的 12 字节随机 nonce、16 字节认证标签和密文。</summary>
     internal string? Protect(string? content, byte[] binding)

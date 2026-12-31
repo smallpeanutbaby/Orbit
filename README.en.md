@@ -278,7 +278,7 @@ To undo a full release, publish an earlier version from its history. Deleted con
 | --- | --- | --- |
 | [Applications](docs/applications.en.md) | Track owners, teams, versions, dependencies, services, and configuration | The graph shows only direct dependencies you declare. It doesn’t measure actual calls |
 | [Service discovery](docs/api.en.md) | Register ephemeral or persistent instances, run health checks, set weights, filter by zone, set a [protection threshold](docs/api.en.md#protection-threshold), and change instances in bulk | A subscription names one service. You can’t subscribe by name pattern |
-| [Configuration releases](docs/releases.en.md) | Check revisions, review diffs, approve changes, run canaries by percentage, IP, or label, roll back, and restore deleted keys | Each key can have one active canary candidate |
+| [Configuration releases](docs/releases.en.md) | Check revisions, review diffs, approve changes, run canaries by percentage, IP, or label, roll back, and restore deleted keys | Each key can have up to 10 canaries at once |
 | [Subscriptions](docs/streams.en.md) | Stream service and configuration updates over SSE, long-poll for configuration, and inspect active subscriptions | Reconnecting restores the current state. Intermediate events may be skipped |
 | [Configuration transfers](docs/capacity.en.md) | Clone across namespaces, set quotas, and import or export in bulk | Large imports can be split into files. Each file commits independently |
 | [Access control](docs/identity.en.md) | Manage user and service accounts, share roles, rotate credentials, grant resource access, and audit changes | No LDAP or single sign-on integration |

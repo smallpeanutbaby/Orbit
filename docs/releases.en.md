@@ -94,12 +94,37 @@ Clients declare their own labels. Set them for an application in `appsettings.js
 
 **Before you match by IP, confirm that the server sees the client's real address.** If requests pass through a reverse proxy or load balancer, [register its address](operations.en.md#access-through-an-https-reverse-proxy). Otherwise the server sees the proxy's IP. For clients behind NAT, the server sees the NAT's public address, so use labels instead.
 
+## Run several canaries at once
+
+One configuration can have up to 10 canaries at the same time. For example, test machines can use plan A while 20% of regular clients try plan B. Available from 0.0.5.
+
+Set the checking order with `priority` when you submit a canary, from 1 to 100, default 50. Each client is checked from the highest value down and uses the first version that includes it. If none does, it reads the stable version. For equal values, the newest request is checked first.
+
+Continuing the example above, these two requests have different content and audiences:
+
+```bash
+revision=$(writer "$api?key=checkout" | jq -er .revision)
+for body in \
+  '{"content":"{\"limit\":40}","priority":80,"targets":{"labels":{"env":["test"]}}}' \
+  '{"content":"{\"limit\":50}","percentage":20}'; do
+  edit=$(jq -nc --argjson rev "$revision" --argjson body "$body" '{key:"checkout",format:"json",expectedRevision:$rev} + $body')
+  id=$(writer "$api/releases" --json "$edit" | jq -er .id)
+  admin -X POST "$api/releases/$id/approve" | jq '{id, status, priority}'
+done
+writer "$api?key=checkout&labels=env=test" | jq .content
+```
+
+- **Percentages use the same set of clients.** The 10% group is always inside the 30% group. If the 10% canary has the higher priority, it gets 10% and the other gets the remaining 20%. When you end the first one, its clients move to the second, and nobody else changes.
+- **A combination that reaches nobody is rejected.** For example, a 20% canary is active and you approve a 10% canary with a lower priority. Approval returns 409 `config_canary_active` and names the conflicting request.
+- **Promoting one canary ends the others.** They were based on the previous stable version, so their content may no longer fit. Their status becomes `cancelled`, and the audit log records the person who promoted. To keep testing them, submit new requests based on the new stable version.
+- **Cancelling one canary does not affect the others.** While any canary is active, you cannot publish, restore, or delete the configuration directly, or approve a full release.
+
 ## Revision and approval rules
 
 - A configuration key consists of `namespaceId`, `group`, and `key`. The first two default to `public` and `DEFAULT_GROUP`. Each server cluster isolates its data.
 - The database assigns stable revisions. On writes, a positive value must match the current revision. Zero requires the absence of an active version. Direct publication can omit the precondition. Requests and recovery must supply it explicitly. Direct publication of identical content and format creates no new revision.
 - `percentage` accepts integers from 1 to 100 and defaults to 100. Values from 1 to 99 and `targets` apply only to updates to existing configurations. Orbit checks the baseline at submission and rechecks under the namespace write lock at review and promotion. A stale baseline returns 409. Cancel or reject the old request and resubmit against the latest version.
-- A key with an active canary cannot start another canary, publish directly, restore, or delete. An approved candidate enters stable history only after promotion. Cancelling the canary returns affected clients to the previous revision.
+- A key with an active canary can [start more canaries](#run-several-canaries-at-once), but cannot publish directly, restore, or delete. An approved candidate enters stable history only after promotion. Cancelling the canary returns affected clients to the previous revision.
 - Every node computes the bucket from the same namespace, group, key, and client identifier. Identifiers must be 1–200 characters after trimming and cannot contain control characters. Client identifiers and labels provide no authorization.
 - Compare watch cursors for equality only. A canary cursor is `2^52 + request ID` and may decrease after cancellation or promotion. Fetch the value again after a notification and store the revision returned by the read. A watch revision of `0` means the key has been deleted or never existed.
 - Approval is optional by default. With mandatory approval, direct writes, deletions, imports, and restorations return 409. Even administrators must submit requests, which another approver then approves. Enable the setting consistently across all entry nodes using the same business database. Anonymous standalone mode has only one local identity, so it cannot support independent review.
@@ -201,4 +226,4 @@ dotnet test tests/Orbit.UnitTests --no-build -c Release --filter FullyQualifiedN
 python3 -B tests/releases.py
 ```
 
-[Process tests](../tests/releases.py) cover simultaneous approvals on two nodes, approver accounts, canary assignment by percentage, IP, and label, cancellation and promotion, revision conflicts, permission filtering, batch rollback, deleted-key recovery, encryption of existing data, key rotation, and ciphertext integrity. They use temporary SQLite by default. Selecting an external test database skips tests that inspect the SQLite file directly.
+[Process tests](../tests/releases.py) cover simultaneous approvals on two nodes, approver accounts, canary assignment by percentage, IP, and label, priority between several canaries, cancellation and promotion, revision conflicts, permission filtering, batch rollback, deleted-key recovery, encryption of existing data, key rotation, and ciphertext integrity. They use temporary SQLite by default. Selecting an external test database skips tests that inspect the SQLite file directly.

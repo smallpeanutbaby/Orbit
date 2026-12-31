@@ -207,6 +207,73 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.decide(addressed, "promote")["status"], "published")
         self.assertEqual(self.primary.get(CONFIGS, self.key)["content"], "violet")
 
+    def test_several_candidates_follow_priority(self):
+        """同一配置同时灰度三个版本。两个节点上的读取、长轮询和 SSE 结果一致，放量其中一个后其余自动结束。"""
+        keys = new_key()
+        for node in (self.primary, self.peer):
+            node.start(Orbit__ConfigKeys=keys)
+        stable = self.primary.call("PUT", CONFIGS, dict(self.key, content="blue"))
+        revision = stable["revision"]
+        for invalid in (dict(percentage=20, priority=0), dict(percentage=20, priority=101), dict(percentage=100, priority=50)):
+            self.propose("bad", revision, status=400, **invalid)
+
+        broad = self.propose("green", revision, 60)
+        self.assertEqual(broad["priority"], 50)
+        narrow = self.propose("red", revision, 15, priority=70)
+        tagged = self.propose("gold", revision, 0, priority=90, targets=dict(labels=dict(region=["hz"])))
+        for row in (broad, narrow, tagged):
+            self.assertEqual(self.decide(row, "approve", self.peer)["status"], "canary")
+        listed = {row["id"]: row["priority"] for row in self.peer.get(RELEASES, self.ns)["items"]}
+        self.assertEqual([listed[row["id"]] for row in (broad, narrow, tagged)], [50, 70, 90])
+        # 不会有客户端命中的申请不能批准，直接修改仍被阻止。
+        hidden = self.propose("grey", revision, 10, priority=10)
+        self.decide(hidden, "approve", status=409, code="config_canary_active")
+        full = self.propose("full", revision)
+        self.decide(full, "approve", status=409, code="config_canary_active")
+        self.primary.call("PUT", CONFIGS, dict(self.key, content="direct"), status=409, code="config_canary_active")
+
+        expected = {"gold": tagged["id"], "red": narrow["id"], "green": broad["id"], "blue": None}
+        seen = {}
+        for number in range(200):
+            reader = dict(clientId=f"client-{number}")
+            chosen = self.peer.get(CONFIGS, dict(self.key, **reader), token=READER)
+            self.assertEqual(chosen["revision"], revision if chosen["content"] == "blue" else 2 ** 52 + expected[chosen["content"]])
+            seen.setdefault(chosen["content"], (reader, chosen["revision"]))
+            if len(seen) == 3:
+                break
+        self.assertEqual(set(seen), {"blue", "green", "red"})
+        # 带标签的客户端即使也在比例之内，仍读到优先级最高的版本。
+        seen["gold"] = (dict(seen["red"][0], labels="region=hz"), 2 ** 52 + tagged["id"])
+        for node in (self.primary, self.peer):
+            for content, (reader, cursor) in seen.items():
+                chosen = node.get(CONFIGS, dict(self.key, **reader), token=READER)
+                self.assertEqual((chosen["content"], chosen["revision"]), (content, cursor))
+                body = dict(clientId=reader["clientId"], items=[dict(self.key, revision=0)], timeoutMs=0)
+                if "labels" in reader:
+                    body["labels"] = dict(region="hz")
+                self.assertEqual(node.call("POST", WATCH, body, token=READER)["changes"][0]["revision"], cursor)
+                self.assertEqual(self.first_event(node, reader)["revision"], cursor)
+
+        # 撤销优先级高的候选后，它的客户端落到下一个候选，其他客户端不受影响。
+        self.decide(narrow, "cancel", token=WRITER)
+        for content, now in (("red", "green"), ("green", "green"), ("blue", "blue"), ("gold", "gold")):
+            self.assertEqual(self.peer.get(CONFIGS, dict(self.key, **seen[content][0]), token=READER)["content"], now)
+
+        self.primary.stop()
+        self.peer.stop()
+        if os.name == "nt":
+            time.sleep(3.5)
+        self.primary.start(Orbit__ConfigKeys=new_key() + "," + keys)
+        self.assertEqual(self.primary.get(CONFIGS, dict(self.key, **seen["gold"][0]))["content"], "gold")
+        self.assertEqual(self.decide(tagged, "promote")["status"], "published")
+        self.assertEqual({self.primary.get(CONFIGS, dict(self.key, **reader))["content"] for reader, _ in seen.values()}, {"gold"})
+        states = {row["id"]: row["status"] for row in self.primary.get(RELEASES, self.ns)["items"]}
+        self.assertEqual([states[row["id"]] for row in (broad, narrow, tagged)], ["cancelled", "cancelled", "published"])
+        events = self.primary.get(API + "/audit", self.ns)["items"]
+        self.assertIn((f"team/color#{broad['id']}", "admin"),
+                      {(e["target"], e["actor"]) for e in events if e["action"] == "release.cancel"})
+        self.primary.call("PUT", CONFIGS, dict(self.key, content="direct"))
+
     def propose_targets(self, value, baseline, targets, percentage=None, status=200):
         body = dict(self.key, content=value, expectedRevision=baseline, targets=targets)
         if percentage is not None:

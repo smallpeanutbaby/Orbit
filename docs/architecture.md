@@ -135,7 +135,7 @@ sequenceDiagram
 
 **写入条件。** [Change](../src/Orbit.Domain/Configuration/Change.cs) 先核对期望版本，再检查大小、格式和实际变化。内容与格式都未变化时沿用原修订。删除记录占一个历史名额，当前不存在时对客户端表示为 0。批量导入在同一空间、同一事务执行，任一条失败即回滚。
 
-**审批与灰度。** 强制审批时，直接变更入口拒绝写入。申请固定目标键和基线，审批或放量时重新校验。申请人不能审核或放量自己的申请。部分放量只在已有配置上生效。读取和监听共用[分桶规则](../src/Orbit.Domain/Configuration/Canary.cs)，先看客户端是否在[指定的 IP 或标签](../src/Orbit.Domain/Configuration/CanaryTargets.cs)之列，再用配置键与 `clientId` 分桶，选择同一候选版本。灰度游标只用于判断是否变化。撤销灰度无需回写稳定版，游标数值可以减小。完整流程见[配置发布](releases.md)。
+**审批与灰度。** 强制审批时，直接变更入口拒绝写入。申请固定目标键和基线，审批或放量时重新校验。申请人不能审核或放量自己的申请。部分放量只在已有配置上生效。读取和监听共用[分桶规则](../src/Orbit.Domain/Configuration/Canary.cs)和[优先级](../src/Orbit.Domain/Configuration/CanarySet.cs)，先看客户端是否在[指定的 IP 或标签](../src/Orbit.Domain/Configuration/CanaryTargets.cs)之列，再用配置键与 `clientId` 分桶，选择同一候选版本。灰度游标只用于判断是否变化。撤销灰度无需回写稳定版，游标数值可以减小。完整流程见[配置发布](releases.md)。
 
 **等待与通知。** 监听请求与 SSE 共用[变更读取循环](../src/Orbit.Application/Streaming/ClusterFeed.cs)，等待期间不单独查库。循环最多每 400 毫秒用一次查询比较各命名空间的最大审计编号，只重新读取有新提交的空间内被订阅的键。单次最多 256 个键、最长 30 秒。多次变更可以合并为一次通知。消费者成功应用后，应拿实际读取到的修订号继续监听。
 
@@ -184,7 +184,7 @@ PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式�
 | `orbit_spaces` | 显式空间和描述 | 包含 |
 | `orbit_hosts` | 服务、端点、可用区、权重、元数据和最后心跳 | 仅持久实例 |
 | `orbit_versions` | 当前配置、历史和删除记录 | 包含 |
-| `orbit_releases` | 申请正文、基线、比例、指定的 IP 和标签、作者、审批人和状态 | 包含 |
+| `orbit_releases` | 申请正文、基线、比例、指定的 IP 和标签、优先级、作者、审批人和状态 | 包含 |
 | `orbit_accounts` | 账号、凭据摘要、会话版本、授权和使用的角色 | 包含 |
 | `orbit_roles` | 自定义角色的说明、授权和版本 | 包含 |
 | `orbit_events` | 操作者、动作、目标、时间和入口节点 | 包含 |

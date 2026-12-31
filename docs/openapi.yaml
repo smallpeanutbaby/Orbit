@@ -2199,10 +2199,11 @@ components:
         delete: {type: boolean, default: false, description: 删除时请省略 content。}
         percentage: {type: integer, nullable: true, minimum: 0, maximum: 100, description: 省略时，指定了客户端按 0 处理，否则为 100。指定客户端时范围为 0 至 99。}
         targets: {$ref: '#/components/schemas/CanaryTargets'}
+        priority: {type: integer, nullable: true, minimum: 1, maximum: 100, description: 同一配置有多个灰度时，数值大的先判断，相同时后提交的先判断。默认 50，全量申请不能设置。}
         expectedRevision: {type: integer, format: int64, minimum: 0}
     ReleaseSummary:
       type: object
-      required: [id, namespaceId, group, key, format, delete, expectedRevision, percentage, status, author, reviewer, createdAt, updatedAt, targets]
+      required: [id, namespaceId, group, key, format, delete, expectedRevision, percentage, status, author, reviewer, createdAt, updatedAt, targets, priority]
       properties:
         id: {type: integer, format: int64, minimum: 1}
         namespaceId: {type: string}
@@ -2213,6 +2214,7 @@ components:
         expectedRevision: {type: integer, format: int64, minimum: 0}
         percentage: {type: integer, minimum: 0, maximum: 100}
         targets: {$ref: '#/components/schemas/CanaryTargets'}
+        priority: {type: integer, minimum: 1, maximum: 100, description: 灰度的判断顺序，数值大的在前。}
         status: {type: string, enum: [pending, canary, published, rejected, cancelled]}
         author: {type: string}
         reviewer: {type: string, nullable: true}

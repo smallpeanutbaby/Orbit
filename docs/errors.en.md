@@ -65,7 +65,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `release_not_found` | 404 | The release request does not exist |
 | `config_changed` | 409 | The supplied revision is out of date. On creation, the key already exists. Read it again and compare before resubmitting |
 | `config_unchanged` | 409 | The candidate matches the current configuration, so no request is needed |
-| `config_canary_active` | 409 | A canary is active. Promote or cancel it first |
+| `config_canary_active` | 409 | A canary is active, so the configuration cannot be changed directly. Promote or cancel it first. When you approve a canary, this means it conflicts with [another canary](releases.en.md#run-several-canaries-at-once) or the limit is reached. Follow the message |
 | `approval_required` | 409 | This cluster requires approval. [Submit a release request](releases.en.md) instead |
 | `quota_exceeded` | 409 | The key count or total size exceeds the [namespace quota](capacity.en.md) |
 | `release_state_conflict` | 409 | The request is closed or its state does not allow this action. Read it again |

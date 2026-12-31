@@ -135,7 +135,7 @@ sequenceDiagram
 
 **Write conditions.** [Change](../src/Orbit.Domain/Configuration/Change.cs) checks the expected revision before validating size, format, and whether anything changed. Identical content and format preserve the revision. A deletion consumes one history slot. Clients see revision 0 for a missing key. A bulk import runs in one namespace and one transaction. Any failed item rolls back the entire import.
 
-**Approval and canaries.** With mandatory approval enabled, direct changes are rejected. A request fixes the target key and baseline, which Orbit rechecks at approval and rollout. Authors cannot approve or roll out their own requests. Partial rollout requires an existing configuration. Reads and watches use the same [bucketing rule](../src/Orbit.Domain/Configuration/Canary.cs) to select a candidate. It first checks whether the client is among the [targeted IPs or labels](../src/Orbit.Domain/Configuration/CanaryTargets.cs), then assigns a bucket by configuration key and `clientId`. The canary cursor only indicates whether the value changed. Canceling a canary leaves the stable version untouched and may decrease the cursor. See [configuration releases](releases.en.md).
+**Approval and canaries.** With mandatory approval enabled, direct changes are rejected. A request fixes the target key and baseline, which Orbit rechecks at approval and rollout. Authors cannot approve or roll out their own requests. Partial rollout requires an existing configuration. Reads and watches use the same [bucketing rule](../src/Orbit.Domain/Configuration/Canary.cs) and [priority order](../src/Orbit.Domain/Configuration/CanarySet.cs) to select a candidate. It first checks whether the client is among the [targeted IPs or labels](../src/Orbit.Domain/Configuration/CanaryTargets.cs), then assigns a bucket by configuration key and `clientId`. The canary cursor only indicates whether the value changed. Canceling a canary leaves the stable version untouched and may decrease the cursor. See [configuration releases](releases.en.md).
 
 **Waiting and notification.** Watch requests share the [change loop](../src/Orbit.Application/Streaming/ClusterFeed.cs) with SSE and do not query the database on their own while waiting. At intervals of up to 400 milliseconds, the loop runs one query to compare the highest audit ID in each namespace. It then rereads only the subscribed keys in namespaces with new commits. A request covers at most 256 keys and lasts up to 30 seconds. Several changes may produce a single notification. After successfully applying the content, consumers should resume watching from the revision they actually read.
 
@@ -184,7 +184,7 @@ PostgreSQL, MySQL, and SQL Server use read committed for resource writes and rel
 | `orbit_spaces` | Explicit namespaces and descriptions | Included |
 | `orbit_hosts` | Services, endpoints, zones, weights, metadata, and last heartbeat | Persistent instances only |
 | `orbit_versions` | Current configurations, history, and deletions | Included |
-| `orbit_releases` | Requested content, baseline, percentage, targeted IPs and labels, author, reviewer, and status | Included |
+| `orbit_releases` | Requested content, baseline, percentage, targeted IPs and labels, priority, author, reviewer, and status | Included |
 | `orbit_accounts` | Accounts, credential digests, session versions, grants, and assigned roles | Included |
 | `orbit_roles` | Descriptions, grants, and versions of custom roles | Included |
 | `orbit_events` | Actor, action, target, time, and ingress node | Included |

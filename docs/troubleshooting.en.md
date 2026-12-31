@@ -108,7 +108,7 @@ curl -sS -u "$auth" "$base/api/v1/configs?key=orders.json"
 3. Does the application log contain parsing errors? If a value has the wrong type, the application keeps the previous one.
 4. Is the application listed under subscribers in the console? If not, it is not watching or is connected to a different server.
 
-**A canary does not reach the machines you expect.** The client ID decides who is included in a percentage, and small groups can differ from the exact percentage. To choose exactly, [target IPs or labels](releases.en.md#target-ips-or-labels). Behind a proxy, correct IPs depend on the [trusted proxy setting](operations.en.md#access-through-an-https-reverse-proxy).
+**A canary does not reach the machines you expect.** If the configuration has several canaries, check whether one with a [higher priority](releases.en.md#run-several-canaries-at-once) includes them first. The client ID decides who is included in a percentage, and small groups can differ from the exact percentage. To choose exactly, [target IPs or labels](releases.en.md#target-ips-or-labels). Behind a proxy, correct IPs depend on the [trusted proxy setting](operations.en.md#access-through-an-https-reverse-proxy).
 
 **Publishing returns 409.** `config_changed` means that someone else changed it first. Read it again before you submit. `approval_required` means that approval is on and you need to submit a [release request](releases.en.md#revision-and-approval-rules).
 

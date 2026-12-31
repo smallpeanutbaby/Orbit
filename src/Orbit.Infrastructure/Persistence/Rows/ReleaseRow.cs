@@ -20,7 +20,11 @@ internal sealed class ReleaseRow
     public long CreatedAt { get; set; }
     public long UpdatedAt { get; set; }
     public string? Targets { get; set; }
+    public int? Priority { get; set; }
     public int Deleted { get; set; }
+
+    /// <summary>升级前的申请没有保存优先级。</summary>
+    internal int Order => Priority ?? Canary.DefaultPriority;
 
     public ConfigKey Identity() => new(NamespaceId, GroupName, DataId);
 
@@ -28,12 +32,12 @@ internal sealed class ReleaseRow
     public ConfigRelease Map(SqlSessionContext context)
     {
         var key = Identity();
-        var binding = ConfigProtection.Binding(RecordKey.Config(context.Cluster, key), Kind, CreatedAt, Baseline, Percentage, Author, Targets);
+        var binding = ConfigProtection.Binding(RecordKey.Config(context.Cluster, key), Kind, CreatedAt, Baseline, Percentage, Author, Targets, Priority);
         var body = Content is null ? null : context.Protection.Reveal(Content, Digest, binding);
         return new(Id, new Change(key, Kind, body, Baseline), Percentage, State, Author, Reviewer, CreatedAt, UpdatedAt,
-            CanaryTargets.Parse(Targets));
+            CanaryTargets.Parse(Targets), Order);
     }
 
     public ReleaseSummary Summary() => new(Id, NamespaceId, GroupName, DataId, Kind, Deleted != 0,
-        Baseline, Percentage, State, Author, Reviewer, CreatedAt, UpdatedAt, CanaryTargets.Parse(Targets));
+        Baseline, Percentage, State, Author, Reviewer, CreatedAt, UpdatedAt, CanaryTargets.Parse(Targets), Order);
 }

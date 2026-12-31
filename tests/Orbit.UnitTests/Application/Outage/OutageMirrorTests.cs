@@ -59,6 +59,29 @@ public sealed class OutageMirrorTests
         Assert.Equal(("green", null), ((await Read(mirror, Key)).Value.Content, (await Read(mirror, Key)).CapturedAt));
     }
 
+    /// <summary>中断期间仍按优先级选择灰度候选，未命中的客户端读取正式版。</summary>
+    [Fact]
+    public async Task CopyKeepsEveryCanaryCandidate()
+    {
+        Publish(Key, "blue", 1);
+        var stable = await _store.Read("alpha", db => db.Config(Key), default);
+        foreach (var (content, label, priority) in new[] { ("green", "hz", 50), ("gold", "test", 90) })
+        {
+            var targets = CanaryTargets.Create(null, new Dictionary<string, string?[]?> { ["group"] = [label, "both"] });
+            var release = ConfigRelease.Submit(new(Key, "text", content, 1), stable, null, "alice", 1, targets, priority);
+            _store.Change(data => _ = data.ReleaseCommands.Add(release.Decide("approve", "bob", 2)));
+        }
+        var mirror = Mirror();
+        await mirror.RefreshAsync(default);
+        _store.Down = true;
+        foreach (var (label, content) in new[] { ("hz", "green"), ("test", "gold"), ("both", "gold"), ("other", "blue") })
+        {
+            var reader = new ConfigReader(null, null, ClientLabels.Parse($"group={label}"));
+            var copy = await mirror.Config(Scope, Key, reader, ct => _store.Read("alpha", async db => (await db.Config(Key))!, ct), default);
+            Assert.Equal(content, copy.Value.Content);
+        }
+    }
+
     /// <summary>副本中没有的键和令牌报告为数据库不可用。跨集群读取不使用副本。</summary>
     [Fact]
     public async Task MissingEntriesAreReportedAsUnavailable()

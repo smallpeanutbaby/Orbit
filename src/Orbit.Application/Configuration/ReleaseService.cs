@@ -18,15 +18,16 @@ public sealed class ReleaseService(IOrbitStore store)
             await db.Releases.Find(ns, id) ?? throw new Fault(ErrorCode.ReleaseNotFound, "申请不存在。"), ct);
 
     /// <summary>提交仅保存候选，不改变稳定版或通知监听方。</summary>
-    public Task<ConfigRelease> Submit(UserScope scope, Change change, int? percentage, CanaryTargets? targets, CancellationToken ct) =>
-        store.Write(scope.ClusterId, change.Key.NamespaceId, db => Propose(db, scope.Actor, change, percentage, targets), ct);
+    public Task<ConfigRelease> Submit(UserScope scope, Change change, int? percentage, CanaryTargets? targets, CancellationToken ct,
+        int? priority = null) =>
+        store.Write(scope.ClusterId, change.Key.NamespaceId, db => Propose(db, scope.Actor, change, percentage, targets, priority), ct);
 
     /// <summary>普通提交与克隆共享申请路径。提交时预检配额，不预留容量，放量时再检查。</summary>
     internal static async Task<ConfigRelease> Propose(IWriteSession db, string actor, Change change, int? percentage,
-        CanaryTargets? targets = null)
+        CanaryTargets? targets = null, int? priority = null)
     {
         var current = await db.Config(change.Key);
-        var proposal = ConfigRelease.Submit(change, current, percentage, actor, db.Now, targets);
+        var proposal = ConfigRelease.Submit(change, current, percentage, actor, db.Now, targets, priority);
         (await db.Quota(change.Key.NamespaceId))?.Replace(current?.Content, change.Content);
         var stored = await db.ReleaseCommands.Add(proposal);
         await Audit(db, stored, "submit", actor);
@@ -42,11 +43,15 @@ public sealed class ReleaseService(IOrbitStore store)
             var change = decided.Change;
             if (action is "approve" or "promote")
             {
-                if (action == "approve") await ConfigurationCenter.EnsureStable(db, change.Key);
                 if (decided.Status == "published")
+                {
+                    if (action == "approve") await ConfigurationCenter.EnsureStable(db, change.Key);
+                    else await EndOthers(db, decided, scope.Actor);
                     await ConfigurationCenter.Apply(db, scope.Actor, change);
+                }
                 else
                 {
+                    CanarySet.Of(await db.Releases.Canaries([change.Key])).EnsureCanAdd(decided.ToCanary());
                     var current = await db.Config(change.Key);
                     if (!change.ShouldApply(current)) throw new Fault(ErrorCode.ConfigUnchanged, "配置没有变化。");
                     (await db.Quota(ns))?.Replace(current?.Content, change.Content);
@@ -56,6 +61,19 @@ public sealed class ReleaseService(IOrbitStore store)
             await Audit(db, decided, action, scope.Actor);
             return decided;
         }, ct);
+
+    // 放量后正式版改变，其他候选的基线随之过期。留在灰度状态只会阻挡后续发布。
+    private static async Task EndOthers(IWriteSession db, ConfigRelease promoted, string actor)
+    {
+        var key = promoted.Change.Key;
+        foreach (var canary in await db.Releases.Canaries([key]))
+        {
+            if (canary.Id == promoted.Id || await db.Releases.Find(key.NamespaceId, canary.Id) is not { } other) continue;
+            var ended = other.End(db.Now);
+            await db.ReleaseCommands.Update(ended);
+            await Audit(db, ended, "cancel", actor);
+        }
+    }
 
     private static Task Audit(IWriteSession db, ConfigRelease release, string action, string actor)
     {

@@ -32,7 +32,7 @@ internal sealed class FeedTopic(StreamTarget target)
     internal bool Update(StreamSnapshot snapshot, long cursor, long dueAt, long round)
     {
         var changed = _current is not { } previous || previous.Revision != snapshot.Revision ||
-            previous.Canary != snapshot.Canary || previous.Settings != snapshot.Settings || previous.Items.Count != snapshot.Items.Count ||
+            !Equals(previous.Canaries, snapshot.Canaries) || previous.Settings != snapshot.Settings || previous.Items.Count != snapshot.Items.Count ||
             previous.Items.Zip(snapshot.Items).Any(pair => !pair.First.Matches(pair.Second));
         (_current, _cursor, _dueAt, ReadRound) = (snapshot, cursor, dueAt, round);
         return changed;

@@ -196,9 +196,9 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
         {
             ConfigKey[] keys = [.. batch.Select(target => new ConfigKey(target.NamespaceId, target.Group, target.Name))];
             var revisions = await db.Revisions(keys);
-            var canaries = (await db.Releases.Canaries(keys)).ToDictionary(canary => canary.Key);
+            var canaries = (await db.Releases.Canaries(keys)).ToLookup(canary => canary.Key);
             foreach (var (target, key) in batch.Zip(keys))
-                states[target] = (new([], revisions.GetValueOrDefault(key), canaries.GetValueOrDefault(key)), long.MaxValue);
+                states[target] = (new([], revisions.GetValueOrDefault(key), CanarySet.Of(canaries[key])), long.MaxValue);
         }
         return true;
     }

@@ -74,6 +74,7 @@ A **canary release** gives new content to some clients first. Once it works, pub
 - The **client ID** (`ClientId`) decides whether a client is included in a percentage. The same ID always gives the same result, so use a stable instance name.
 - **Labels** (`Labels`) are properties that the application declares, such as `region=hz`. A release can start with clients that carry certain labels.
 - An application that sets neither always reads the published version.
+- One configuration can have [several canaries at once](releases.en.md#run-several-canaries-at-once). Priority decides which one is checked first.
 
 ## Applications
 

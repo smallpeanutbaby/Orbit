@@ -12,7 +12,7 @@ internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseSto
 {
     internal const string Projection = """
         SELECT release_id AS Id,ns AS NamespaceId,grp AS GroupName,data_id AS DataId,kind,
-            baseline,percentage,state,author,reviewer,created_at AS CreatedAt,updated_at AS UpdatedAt,targets
+            baseline,percentage,state,author,reviewer,created_at AS CreatedAt,updated_at AS UpdatedAt,targets,priority
         """;
 
     /// <inheritdoc />
@@ -22,19 +22,19 @@ internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseSto
         var key = change.Key;
         var record = RecordKey.Config(context.Cluster, key);
         var binding = ConfigProtection.Binding(record, change.Format, proposal.CreatedAt,
-            change.ExpectedRevision, proposal.Percentage, proposal.Author, proposal.Targets?.ToString());
+            change.ExpectedRevision, proposal.Percentage, proposal.Author, proposal.Targets?.ToString(), proposal.Priority);
         var args = new
         {
             record, cluster = context.Cluster, ns = key.NamespaceId, grp = key.Group, key.Name, change.Format,
             body = context.Protection.Protect(change.Content, binding), digest = context.Protection.Marker,
             change.ExpectedRevision, proposal.Percentage, proposal.Status, proposal.Author, proposal.CreatedAt,
-            targets = proposal.Targets?.ToString()
+            targets = proposal.Targets?.ToString(), proposal.Priority
         };
         const string insert = """
             INSERT INTO orbit_releases(record_key,cluster_id,ns,grp,data_id,kind,content,digest,
-                baseline,percentage,state,author,created_at,updated_at,targets)
+                baseline,percentage,state,author,created_at,updated_at,targets,priority)
             VALUES(@record,@cluster,@ns,@grp,@Name,@Format,@body,@digest,
-                @ExpectedRevision,@Percentage,@Status,@Author,@CreatedAt,@CreatedAt,@targets)
+                @ExpectedRevision,@Percentage,@Status,@Author,@CreatedAt,@CreatedAt,@targets,@Priority)
             """;
         long id;
         if (context.Dialect.Engine == Engine.MySQL)
@@ -86,9 +86,9 @@ internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseSto
     {
         var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
         var rows = await context.Query<ReleaseRow>("""
-            SELECT release_id AS Id,ns AS NamespaceId,grp AS GroupName,data_id AS DataId,baseline,percentage,targets
+            SELECT release_id AS Id,ns AS NamespaceId,grp AS GroupName,data_id AS DataId,baseline,percentage,targets,priority
             FROM orbit_releases WHERE cluster_id=@cluster AND state='canary' AND record_key
             """ + context.Dialect.AnyKey("@ids") + context.Dialect.SeekRecord("orbit_releases", "ix_releases_active"), new { cluster = context.Cluster, ids });
-        return rows.Select(r => new Canary(r.Identity(), r.Id, r.Percentage, r.Baseline, CanaryTargets.Parse(r.Targets))).ToList();
+        return rows.Select(r => new Canary(r.Identity(), r.Id, r.Percentage, r.Baseline, CanaryTargets.Parse(r.Targets), r.Order)).ToList();
     }
 }

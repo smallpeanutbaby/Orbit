@@ -54,6 +54,39 @@ public sealed class ReleaseServiceTests
         Assert.Equal("release." + action, _db.AuditLog.Last().Action);
     }
 
+    /// <summary>两个候选同时灰度。放量其中一个后，其他候选结束并写入审计，之后可以直接发布。</summary>
+    [Fact]
+    public async Task PromotingOneCandidateEndsTheOthers()
+    {
+        async Task<ConfigRelease> Start(string content, int percentage, int priority)
+        {
+            var submitted = await _service.Submit(Author, Edit with { Content = content }, percentage, null, default, priority);
+            return await _service.Decide(Reviewer, "prod", submitted.Id, "approve", default);
+        }
+        var narrow = await Start("red", 10, 80);
+        var wide = await Start("green", 60, 20);
+        await Assert.ThrowsAsync<Fault>(() => Start("grey", 5, 10));
+        var full = await _service.Submit(Author, Edit with { Content = "full" }, 100, null, default);
+        await Assert.ThrowsAsync<Fault>(() => _service.Decide(Reviewer, "prod", full.Id, "approve", default));
+
+        var seen = new HashSet<string>();
+        for (var i = 0; i < 200; i++)
+        {
+            var reader = new ConfigReader($"device-{i}", null, ClientLabels.None);
+            var chosen = await _center.Get(Author, Key, default, reader);
+            var notified = Assert.Single((await _center.Listen(Author, [new(Key, 0)], 0, default, reader)).Items);
+            Assert.Equal(chosen.Revision, notified.Revision);
+            seen.Add(chosen.Content);
+        }
+        Assert.Equal(["green", "red", "stable"], seen.Order());
+
+        await _service.Decide(Reviewer, "prod", wide.Id, "promote", default);
+        Assert.Equal("cancelled", (await _service.Get(Author, "prod", narrow.Id, default)).Status);
+        Assert.Empty(await _db.Releases.Canaries([Key]));
+        Assert.Contains(_db.AuditLog, entry => entry.Action == "release.cancel" && entry.Target.EndsWith($"#{narrow.Id}"));
+        Assert.NotNull(await _center.Publish(Author, new(Key, "text", "next", 8), default));
+    }
+
     /// <summary>提交之后有并发修改，旧提案审核失败，不更新审批状态和审计。</summary>
     [Fact]
     public async Task ConcurrentChangeInvalidatesPendingRelease()

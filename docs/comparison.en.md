@@ -20,18 +20,17 @@ The table counts 39 selected scenarios. Each requires different effort and has a
 | Area | Implemented | Partial | Missing | Design difference |
 | --- | ---: | ---: | ---: | ---: |
 | [Service discovery and clients](#service-discovery-and-clients) | 4 | 8 | 2 | 0 |
-| [Configuration releases, applications, and access control](#configuration-releases-applications-and-access-control) | 5 | 9 | 1 | 1 |
+| [Configuration releases, applications, and access control](#configuration-releases-applications-and-access-control) | 6 | 8 | 1 | 1 |
 | [Clusters, operations, and deployment](#clusters-operations-and-deployment) | 1 | 5 | 2 | 1 |
-| Total | 10 | 22 | 5 | 2 |
+| Total | 11 | 21 | 5 | 2 |
 
-**Five scenarios have no direct implementation.** They cover service pattern subscriptions, built-in DNS, configuration pattern subscriptions, runtime operational adjustments, and running the console or individual server modules separately. Several canary candidates for one key is an example of a gap in the Partial category.
+**Five scenarios have no direct implementation.** They cover service pattern subscriptions, built-in DNS, configuration pattern subscriptions, runtime operational adjustments, and running the console or individual server modules separately. For partial items, each row describes what is missing.
 
 ## Before choosing a platform
 
 | Requirement | Current impact | Suggested acceptance criteria |
 | --- | --- | --- |
 | Return some instances during a large network failure | The [protection threshold](api.en.md#protection-threshold) is off by default. Ephemeral instances are still removed after the expiry time, and protection no longer helps then | Set a threshold for critical services, choose an expiry time that covers acceptable network interruptions, and rehearse one |
-| Try two new versions of one configuration at the same time | Each key has one canary candidate, which can target IPs, labels, and a percentage | Confirm that one candidate is enough for your release process |
 | Actively redistribute requests after adding ingress capacity | Subscriptions stay on the original endpoint until reconnection | Stop accepting connections, drain by node, and monitor reconnection and push failure rates |
 | Discover new instances during a short shared database outage | Only configuration can be read during the outage. Instances cannot register or renew, and clients keep the list they have | Define acceptable data age and recovery objectives, then rehearse a database outage and switchover |
 
@@ -76,7 +75,7 @@ The [two-node tests](../tests/sdk.py) verify this behavior.
 | --- | --- | --- | --- |
 | Read and write one configuration | Implemented | Namespace, group, and key identify a configuration. Publishing and deletion accept an expected revision. Conflicts return 409. Syntax validation covers JSON, YAML, XML, and Properties | [Change rules](../src/Orbit.Domain/Configuration/Change.cs) · [Release tests](../tests/releases.py) |
 | History, rollback, and recovery after deletion | Partial | Each key retains at most 30 changes including deletion markers. Users can republish historical content and restore items from the recycle bin. The history endpoint skips deletion markers. Approval, canary, and actor details live in separate records. Undo by operation type, unified history pagination, release notes, and source information are missing | [History queries](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) · [Recovery flow](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) |
-| Canary rules | Partial | Supports approval, stable percentage buckets by `clientId`, cancellation, and publishing. Each key allows one active candidate. Can [target IPs, ranges, and labels](releases.en.md#target-ips-or-labels). Multiple candidates per key and match precedence are missing | [Matching rules](../src/Orbit.Domain/Configuration/Canary.cs) · [Approval](../src/Orbit.Application/Configuration/ReleaseService.cs) |
+| Canary rules | Implemented | Supports approval, stable percentage buckets by `clientId`, cancellation, and publishing. Can [target IPs, ranges, and labels](releases.en.md#target-ips-or-labels). A key can have [up to 10 canaries at once](releases.en.md#run-several-canaries-at-once), matched by priority | [Matching rules](../src/Orbit.Domain/Configuration/Canary.cs) · [Approval](../src/Orbit.Application/Configuration/ReleaseService.cs) |
 | Configuration business metadata | Partial | A [description](api.en.md#configuration-descriptions) of up to 400 characters, edited without touching the content or creating a revision, and carried by exports, clones, and backups. No editing of tags, scope, or schema. The application catalog manages ownership separately | [Summary](../src/Orbit.Domain/Configuration/ConfigMetadata.cs) · [Tests](../tests/catalog.py) |
 | Configuration search | Partial | Supports exact groups, key substrings, [text in the content](api.en.md#search-by-content), deleted status, and pagination. Content search also works with encryption, covering at most 5000 entries per search. Missing combined searches by application, type, and tag, and wildcard patterns for groups and keys | [Filters](../src/Orbit.Application/Configuration/ConfigFilter.cs) · [Tests](../tests/catalog.py) |
 | Bulk migration | Partial | Exports paged JSON and imports batches of 1 to 100 items using target revisions. A failure rolls back the whole batch. Supports cloning a single key across namespaces. Missing multi-select export, bulk ZIP processing, batch cloning, conflict skipping, and itemized results | [Catalog endpoints](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) · [Cloning](../src/Orbit.Application/Configuration/ConfigManagement.cs) |

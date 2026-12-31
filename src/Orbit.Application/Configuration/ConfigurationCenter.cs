@@ -16,8 +16,8 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
         {
             var stable = await db.Config(key) ?? throw new Fault(ErrorCode.ConfigNotFound, "配置不存在。");
             if (reader is null || reader.IsAnonymous) return stable;
-            var canary = (await db.Releases.Canaries([key])).SingleOrDefault();
-            if (canary is null || !canary.Matches(reader, stable.Revision)) return stable;
+            var canaries = CanarySet.Of(await db.Releases.Canaries([key]));
+            if (canaries.Match(reader, stable.Revision) is not { } canary) return stable;
             var active = await db.Releases.Find(key.NamespaceId, canary.Id)
                 ?? throw new InvalidDataException("缺少生效中的申请。");
             return active.Replace(stable);
@@ -108,7 +108,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
         }, ct);
     }
 
-    /// <summary>同一键最多有一项生效中的灰度申请，在命名空间写锁内检查。</summary>
+    /// <summary>灰度以正式版为基线，正在灰度的键不能直接改写。在命名空间写锁内检查。</summary>
     internal static async Task EnsureStable(IWriteSession db, ConfigKey key)
     {
         if ((await db.Releases.Canaries([key])).Count > 0) throw new Fault(ErrorCode.ConfigCanaryActive, "请先结束灰度发布。");
