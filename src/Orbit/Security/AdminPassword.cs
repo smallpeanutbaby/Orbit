@@ -25,7 +25,7 @@ internal sealed record AdminPassword(string Value, string Path, bool Created)
     /// <summary>读取已保存的密码，不存在时生成。多个节点同时首次启动时只有一个写入，其余读取它的结果。</summary>
     internal static AdminPassword Load(string directory)
     {
-        Directory.CreateDirectory(directory);
+        PrivateDirectory.Create(directory);
         var path = System.IO.Path.Combine(directory, FileName);
         var created = !File.Exists(path) && Create(path);
         var value = Read(path);

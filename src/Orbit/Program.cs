@@ -55,6 +55,9 @@ await store.Initialize((error, delay) => app.Logger.LogWarning(
 if (settings.Database.ReadsBlockWrites)
     app.Logger.LogWarning("数据库没有开启快照隔离，读取和写入会互相等待。建议由管理员执行 {Statement}，再重启节点。",
         "ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON");
+// 没有启用认证时本机进程本来就有管理权限，不需要提示。
+if (settings.Access.Enabled && settings.Database.Engine == Engine.SQLite && PrivateDirectory.IsExposed(settings.Database.DirectoryPath))
+    app.Logger.LogWarning("本机其他用户可以直接读取数据库文件，不需要令牌。建议执行 chmod 700 {Directory}", settings.Database.DirectoryPath);
 
 // 先还原代理之前的来源，后续校验、限流和 Cookie 才能使用浏览器实际访问的地址。
 app.UseTrustedProxies(settings.TrustedProxies);

@@ -281,6 +281,7 @@ Applications in the cluster use `http://orbit.orbit:8848`. Keep these settings i
 - **`/health/live` for liveness.** It does not touch the database. With `/health`, Kubernetes would keep restarting nodes during a database outage and lose the configuration they hold in memory.
 - **`/health/read` for readiness.** Nodes can still return configuration during a database outage and should stay in the service.
 - **Session affinity on the service.** Each node has its own sign-in keys, so requests from one source must reach the same node.
+- **No extra privileges for the container.** The program directory is read-only. Only `/tmp` and `/var/lib/orbit` are writable. The latter holds the sign-in keys, so users have to sign in to the console again after a pod is replaced.
 
 If an Ingress provides HTTPS, add the network of the Ingress controller to [`Orbit__TrustedProxies`](operations.en.md#access-through-an-https-reverse-proxy). Otherwise, signing in to the console returns 403.
 

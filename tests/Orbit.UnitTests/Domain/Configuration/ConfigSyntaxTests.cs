@@ -50,6 +50,19 @@ public sealed class ConfigSyntaxTests
         Assert.Equal($"YAML 引用了未定义的锚点，行 {line}。", error.Message);
     }
 
+    /// <summary>应用逐层展开正文，三种格式的层数上限相同，避免一份配置让所有读取它的应用退出。</summary>
+    [Theory]
+    [InlineData("json", "[", "]")]
+    [InlineData("yaml", "[", "]")]
+    [InlineData("xml", "<a>", "</a>")]
+    public void NestingStopsAtTheSameDepth(string format, string open, string close)
+    {
+        string Nest(int depth) => string.Concat(Enumerable.Repeat(open, depth)) + string.Concat(Enumerable.Repeat(close, depth));
+        Assert.True(new Change(Key, format, Nest(64), 0).ShouldApply(null));
+        var error = Assert.Throws<Fault>(() => new Change(Key, format, Nest(65), 0).ShouldApply(null));
+        Assert.Equal(ErrorCode.ConfigContentInvalid, error.Code);
+    }
+
     /// <summary>通过校验后写入原始字符串，避免解析器重排键、换行或转义。</summary>
     [Theory]
     [InlineData("json", "{ \"lang\": \"中文\" }\r\n")]

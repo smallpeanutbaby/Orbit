@@ -34,8 +34,11 @@ internal sealed record SqlDialect(Engine Engine)
         _ => "SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER)"
     };
 
-    /// <summary>SQL Server 用表提示锁住读取的实例。其余驱动使用查询尾部的 FOR UPDATE 或写事务。</summary>
-    public string UpdateHint => Engine == Engine.SqlServer ? " WITH (UPDLOCK, HOLDLOCK)" : "";
+    /// <summary>
+    /// SQL Server 用表提示锁住读取的行，条件须包含主键。只锁已有的行，不锁键范围。主键是摘要，范围锁会挡住其他命名空间
+    /// 的写入并造成死锁，而同一个键的并发新增已经由作用域锁串行。其余驱动使用查询尾部的 FOR UPDATE 或写事务。
+    /// </summary>
+    public string UpdateHint => Engine == Engine.SqlServer ? " WITH (UPDLOCK, FORCESEEK)" : "";
 
     /// <summary>
     /// 与定长键列比较的参数。PostgreSQL 会把 CHAR 列转换为文本再与文本参数比较，索引因此失效，每次都扫描全表，
@@ -48,6 +51,17 @@ internal sealed record SqlDialect(Engine Engine)
     public string AnyKey(string parameter, int length = 64) =>
         Engine == Engine.PostgreSQL ? $"=ANY(CAST({parameter} AS CHAR({length})[]))" : $" IN {parameter}";
 
+    /// <summary>
+    /// 附加在查询末尾，指定 SQL Server 按记录键的索引定位。表较小时优化器会改为扫描全表，发布配置因此要等待
+    /// 其他命名空间尚未提交的行，几个发布互相等待就会死锁。其余数据库本来就使用索引，返回空串。
+    /// </summary>
+    public string SeekRecord(string table, string index) => Engine == Engine.SqlServer
+        ? $" OPTION (TABLE HINT({table}, INDEX({index})))" : "";
+
+    /// <summary>与 <see cref="SeekRecord"/> 作用相同，用于更新和删除，写在 WHERE 之前。</summary>
+    public string SeekTarget(string table, string index) => Engine == Engine.SqlServer
+        ? $" FROM {table} WITH (INDEX({index}))" : "";
+
     /// <summary>所有分页调用都须先指定确定的 ORDER BY，页长和偏移量使用参数或固定常量。</summary>
     public string Page(string size, string? offset = null) => Engine == Engine.SqlServer
         ? $" OFFSET {offset ?? "0"} ROWS FETCH NEXT {size} ROWS ONLY"
@@ -56,7 +70,7 @@ internal sealed record SqlDialect(Engine Engine)
     /// <summary>保留目标行。SQL Server 使用键范围锁保护尚未插入的键。</summary>
     public string InsertOnce(string insert, string primaryKey, string table, string predicate) => Engine switch
     {
-        Engine.SqlServer => $"IF NOT EXISTS (SELECT 1 FROM {table}{UpdateHint} WHERE {predicate}) {insert}",
+        Engine.SqlServer => $"IF NOT EXISTS (SELECT 1 FROM {table} WITH (UPDLOCK, HOLDLOCK) WHERE {predicate}) {insert}",
         Engine.MySQL => insert + $" ON DUPLICATE KEY UPDATE {primaryKey}={primaryKey}",
         _ => insert + " ON CONFLICT DO NOTHING"
     };
@@ -65,11 +79,14 @@ internal sealed record SqlDialect(Engine Engine)
     public string Step(int step) => InsertOnce($"INSERT INTO orbit_schema(step_id) VALUES({step})",
         "step_id", "orbit_schema", $"step_id={step}");
 
-    /// <summary>更新不存在的记录时在原事务内插入，避免用受驱动选项影响的行数做跨库判断。</summary>
+    /// <summary>
+    /// 更新不存在的记录时在原事务内插入，避免用受驱动选项影响的行数做跨库判断。
+    /// 调用方须先取得作用域锁或迁移锁，SQL Server 在两条语句之间不会阻止其他事务插入同一个键。
+    /// </summary>
     public string Upsert(string insert, string table, string keyColumns, string predicate, string assignment) =>
         Engine switch
         {
-            Engine.SqlServer => $"UPDATE {table}{UpdateHint} SET {assignment} WHERE {predicate}; IF @@ROWCOUNT=0 {insert}",
+            Engine.SqlServer => $"UPDATE {table} SET {assignment} WHERE {predicate}; IF @@ROWCOUNT=0 {insert}",
             Engine.MySQL => insert + " ON DUPLICATE KEY UPDATE " + assignment,
             _ => insert + $" ON CONFLICT({keyColumns}) DO UPDATE SET " + assignment
         };
@@ -103,8 +120,17 @@ internal sealed record SqlDialect(Engine Engine)
         await db.ExecuteAsync($"ALTER TABLE {table} {add} {column} {Unicode(type)}", transaction: tx);
     }
 
-    /// <summary>MySQL 在建表时一并定义索引，此处只供其余数据库调用。</summary>
-    public string CreateIndex(string table, string index, string columns) => Engine == Engine.SqlServer
+    /// <summary>补建缺失的索引。MySQL 在建表时一并定义索引，此处只供其余数据库调用。</summary>
+    public async Task EnsureIndex(DbConnection db, DbTransaction? tx, string table, string index, string columns)
+    {
+        // PostgreSQL 的 CREATE INDEX IF NOT EXISTS 会先锁住整张表，再判断索引是否存在。
+        // 其他节点正在写入时会被阻塞，甚至因死锁失败，所以先查询，确实缺失时才创建。
+        if (Engine == Engine.PostgreSQL &&
+            await db.ExecuteScalarAsync<bool>($"SELECT to_regclass('{index}') IS NOT NULL", transaction: tx)) return;
+        await db.ExecuteAsync(CreateIndex(table, index, columns), transaction: tx);
+    }
+
+    private string CreateIndex(string table, string index, string columns) => Engine == Engine.SqlServer
         ? $"IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'{table}') AND name=N'{index}') " +
           $"CREATE INDEX {index} ON {table}({columns})"
         : $"CREATE INDEX IF NOT EXISTS {index} ON {table}({columns})";

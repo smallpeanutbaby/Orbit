@@ -134,6 +134,29 @@ Previously on MySQL, the removal of expired instances and a heartbeat at the sam
 
 In the stress test, 5 nodes each ran the cleanup every 300 milliseconds, 20 times as often as by default, while 48 instances sent heartbeats continuously. Before the change, up to 7 deadlocks occurred within 5 seconds. After it, all 8654 heartbeats in 40 seconds succeeded without a deadlock.
 
+### Interrupted writes while a node starts
+
+Every starting node used to run its index creation statements again. Even when an index already exists, PostgreSQL first locks the whole table. Writes on the other nodes paused and occasionally failed with 503 because of a deadlock. This could happen during rolling upgrades and when adding nodes. A starting node now looks up each index first and creates it only if it is missing. MySQL and SQL Server were not affected.
+
+The table compares both versions on the same machine. Eight threads kept publishing configurations and submitting releases while a second node started eight times.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Failed writes | 4 | 0 |
+| Slowest write during startup | 1.16 s | 0.17 s |
+
+### Concurrent writes in several namespaces on SQL Server
+
+On SQL Server, configurations published in several namespaces at the same time used to wait for each other, and most requests returned 503 because of deadlocks. Writes within one namespace already ran one after another and were not affected. There were two causes. While a table is small, SQL Server scans it instead of using the index, so a write waited for uncommitted rows from other namespaces. The range locks taken when saving instances also covered neighboring keys. Writes now [lock only the rows they need](architecture.en.md#transactions-locks-and-health). PostgreSQL and MySQL were not affected.
+
+The table shows results from the same machine. Sixteen threads in 8 namespaces across two clusters published, submitted and approved releases, imported, and deleted configurations for 20 seconds.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Successful requests | 35 | 7897 |
+| Requests that returned 503 | 76 | 0 |
+| Slowest request | 15.15 s | 0.37 s |
+
 ### Index use for fixed-length keys
 
 PostgreSQL previously looked up instances, configurations, tokens, and subscription leases without the primary key index. It scanned the whole table instead, which became slower as data grew. When a `CHAR(64)` column is compared with a text parameter, PostgreSQL converts the column first. Orbit now converts the parameter. The table compares results on the same machine before and after the fix, with the default connection pool and 300 connections allowed in PostgreSQL.

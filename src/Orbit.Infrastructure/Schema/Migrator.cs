@@ -98,7 +98,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             await db.ExecuteAsync(sql.CreateTable(name, fields), transaction: tx);
             if (!mysql)
                 foreach (var (index, columns) in indexes)
-                    await db.ExecuteAsync(sql.CreateIndex(name, index, columns), transaction: tx);
+                    await sql.EnsureIndex(db, tx, name, index, columns);
         }
         const string cluster = "cluster_id VARCHAR(100) NOT NULL";
         const string ns = "ns VARCHAR(200) NOT NULL";

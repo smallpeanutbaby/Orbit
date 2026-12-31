@@ -155,6 +155,7 @@ sequenceDiagram
 | Join, renew, or retire a node and change accounts | Use the empty string as the scope of the cluster administration lock | Serializes changes from different nodes to the same cluster's administration records |
 | Instance heartbeats | Lock the existing instance row directly | Frequent renewals avoid competing for the namespace lock with all other writes |
 | Removal of expired instances and subscriptions | Find candidates without locking, then lock or delete them by primary key | Locks are taken in the same order as for renewals. Deleting by time locks the index first and also locks the neighboring live record, which deadlocks with heartbeats on MySQL |
+| Writes on SQL Server | Look up rows through the primary key or the record key index and lock only the matching rows | SQL Server scans the whole table while it is small, and range locks also cover neighboring keys. Both made writes in different namespaces wait for each other and deadlock |
 | Audit entries | Lock the row for the entry's namespace before assigning an ID. Account changes and node retirement write to `public` and take the cluster lock before the namespace lock | IDs within a namespace rise in commit order, so subscriptions can use the highest ID to detect new commits |
 | Regular reads, total counts, and current pages | Repeatable read on PostgreSQL and MySQL, snapshot isolation on SQL Server (serializable if the database has it turned off), deferred read transactions on SQLite | Queries in one operation see a consistent snapshot |
 

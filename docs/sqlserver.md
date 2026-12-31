@@ -62,7 +62,7 @@ Invoke-RestMethod "$base/api/v1/overview?compact=true" -Headers $headers |
 | --- | --- |
 | 启动并发 | [迁移器](../src/Orbit.Infrastructure/Schema/Migrator.cs)在事务内通过 `sp_getapplock` 串行化表和索引创建。发生迁移锁超时时检查其他启动进程和数据库锁等待 |
 | 标识与编码 | [SQL 方言](../src/Orbit.Infrastructure/Database/SqlDialect.cs)使用 Unicode 文本列及 `Latin1_General_100_BIN2` 排序规则。分组、服务和配置键区分大小写 |
-| 跨节点写入 | 通过 `UPDLOCK`、`HOLDLOCK` 保护关键行，业务变更和审计共用事务。在压力测试中关注热点空间的等待时间 |
+| 跨节点写入 | 通过 `UPDLOCK` 保护关键行，业务变更和审计共用事务。同一命名空间的写入依次执行，不同命名空间[互不等待](performance.md#sql-server-多个命名空间同时写入)。在压力测试中关注热点空间的等待时间 |
 | 读取 | 使用[快照隔离](https://learn.microsoft.com/sql/connect/ado-net/sql/snapshot-isolation-sql-server)，会占用一部分 tempdb 空间。没有开启时改用可串行化事务，遇到死锁自动重试 |
 | 数据库重启或中断 | Orbit 默认关闭连接池的失败等待，恢复后立即重新连接。需要保留驱动的默认行为时，在连接串中指定 `Pool Blocking Period=AlwaysBlock` |
 | 容量 | 单台 4 核机器上，3000 个实例以内运行正常，5000 个时心跳和通知明显变慢，见[压测结果](performance.md#千级实例压测) |
