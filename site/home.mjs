@@ -187,12 +187,13 @@ function sky(t) {
 </div></div>`;
 }
 
-// 截图上要看的位置，按截图宽高的百分比。mark 是高亮框，view 是窄屏上取景的起点和宽度。
+// 截图上要看的位置，按截图宽高的百分比。mark 是高亮框，由 screenshots.mjs 输出，view 是窄屏上取景的起点和宽度。
+// 英文服务列表的表头多一行，所以两种语言的高亮框分开记录。
 const shots = [
   ['overview', { mark: [42.9, 48.4, 6.3, 4.7], view: [17.2, 35.4, 33.5] }],
-  ['services', { mark: [19, 72.2, 77.6, 7.9], view: [18.4, 51, 41] }],
-  ['topology', { mark: [21.3, 53.8, 18.4, 25.5], view: [19.4, 43.8, 33.5] }],
-  ['canary', { mark: [25.2, 58.8, 49.6, 8.3], view: [24.2, 41, 33.5] }],
+  ['services', { mark: { zh: [19, 81.2, 77.6, 7.9], en: [19, 83.5, 77.6, 7.9] }, view: [18.4, 51, 41] }],
+  ['topology', { mark: [21.3, 53.8, 18.4, 25.6], view: [19.4, 43.8, 33.5] }],
+  ['canary', { mark: [25.1, 58.8, 49.7, 8.5], view: [24.2, 41, 33.5] }],
 ];
 
 // 60 个客户端排成三圈，返回相对舞台的位置。稳定版和候选版用同一组位置。
@@ -239,7 +240,7 @@ export function home(lang, { base, version, highlight, bucket, icon }) {
 <section class="band" id="trace"><h2>${t.trace}</h2>
   <ol class="trace">${t.steps.map(([title, body, alt], i) => {
     const [name, { mark, view }] = shots[i];
-    const [left, top, width, height] = mark;
+    const [left, top, width, height] = mark[lang] ?? mark;
     return `<li><input type="radio" name="step" id="step-${name}"${i ? '' : ' checked'}><div class="step"><h3><label for="step-${name}">${title}</label></h3><p>${names(body)}</p></div>
     <figure><div class="view" style="--x:${view[0]}%;--y:${view[1]}%;--w:${view[2]}"><img src="${base}images/${name}.${lang}.webp" width="1440" height="900" alt="${alt}"${i ? ' loading="lazy"' : ''}><i style="left:${left}%;top:${top}%;width:${width}%;height:${height}%"></i></div></figure></li>`;
   }).join('')}</ol>

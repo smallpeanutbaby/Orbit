@@ -1,10 +1,10 @@
-# Orbit 0.0.1 工程复查
+# Orbit 工程复查
 
 **简体中文** · [English](review.en.md)
 
-[0.4 基线](https://github.com/smallpeanutbaby/Orbit/commit/8be8a2113518023bc518ed1c4e676caa8ed3a0b2) · [构建与测试](testing.md) · [本仓库的 CI 结果](https://github.com/smallpeanutbaby/Orbit/actions)
+[功能对照](comparison.md) · [构建与测试](testing.md) · [本仓库的 CI 结果](https://github.com/smallpeanutbaby/Orbit/actions)
 
-本轮按应用归属、配置治理、长连接、写入共识和 SQL Server 五个方向验收。对接使用 Orbit 自己的 HTTP 和 .NET 接口。文中的 0.3、0.4 和 0.5.0 是 0.0.1 之前的开发版编号。
+本文对应 Orbit 0.0.2，说明主要功能怎样复核、修复过哪些问题，以及上线前要确认什么。
 
 | 功能和复查点 | 如何复核 |
 | --- | --- |
@@ -14,22 +14,43 @@
 | 共识可选启用。停止三成员组的领导者后检查新任期，停止第二台后确认业务回滚。恢复多数后将写入身份交给独立备库，再检查旧主持有者被拒绝 | [边界与步骤](consensus.md) · [真实故障演练](../tests/consensus.py) |
 | SQL Server 增加独立的建表、锁、更新、分页与自增键恢复处理。变更原有数据库也要验证应用和配额能随快照迁移 | [SQL Server](sqlserver.md) · [Windows 本机测试](../tests/sqlserver.ps1) · [跨库往返](../tests/portable.py) |
 
-本轮还检查了 SQL Server 读取连接分页期间的并发新增，使用可串行化事务保持页与总数一致。移除空间会清除限额。读取旧快照时清空新表，避免保留前一份快照的应用或配额。多数派确认后的本地事务仍可能失败，重试前应查当前状态。
+分页读取期间有新增数据时，页与总数仍保持一致。SQL Server 用快照隔离保证，没有开启时改用可串行化事务。移除空间会清除限额。读取旧快照时清空新表，避免保留前一份快照的应用或配额。多数派确认后的本地事务仍可能失败，重试前应查当前状态。
 
-## 0.0.1 回归记录
+## 0.0.2 之后修复的问题
 
-完整能力差距见[功能对照](comparison.md)。以下问题在 0.5.0 基线复现。
+以下修复尚未发布，0.0.2 仍受影响。
+
+| 场景 | 处理和复核 |
+| --- | --- |
+| 数据库恰好在返回当前时间之前失去响应，超过租约后恢复，健康的临时实例仍会被当作过期，要等客户端重新注册 | 取得数据库时间后再判断租约是否应暂停。[中断用例](../tests/outage.py)让数据库正好停在这条查询上，在 PostgreSQL 和 MySQL 上复核 |
+
+## 0.0.2 修复的问题
+
+以下问题在 0.0.1 中存在。第一项的压测使用一台 4 核机器、256 并发、持续 8 秒，中途强制结束两个业务实例中的一个。断网和断电的测试环境见[断电与断网实测](performance.md#断电与断网实测)。
+
+| 场景 | 处理和复核 |
+| --- | --- |
+| 业务实例崩溃后，网关在租约到期前继续向它转发。YARP 有 18% 的请求失败，Ocelot 有 29% | 无法连接时换实例重试，并在 10 秒内避开故障实例。失败降到 0.05% 和 0.14%，主要是崩溃瞬间已经发出的请求。[YARP 用例](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) · [Ocelot 用例](../tests/Orbit.GatewayTests/Ocelot/OcelotFailoverTests.cs) |
+| 配置中的数字误写成文字，发布后运行中的应用每次读取选项都抛出异常 | 新版本生效前先试算应用的选项，无法创建时保留当前值并记录错误。[单元测试](../tests/Orbit.UnitTests/Extensions/OptionsCheckTests.cs) · [进程测试](../tests/hosting.py) |
+| 集群节点崩溃后立即重启，因旧租约未到期而退出，没有自动重启策略时不再恢复 | 旧记录没有续约时等待到期后接管，与运行中的节点重名仍会报错退出。[集群用例](../tests/cluster.py) |
+| 机房断网或业务服务器断电时，YARP 等待连接 15 秒，请求在此之前已经超时。断网 60 秒期间，一个调用方有 268 次请求失败 | Orbit 集群最多等待 3 秒，然后换实例。同样条件下失败 5 次。[YARP 用例](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) |
+| 数据库主备切换后，实例要二十多秒才能全部重新注册。客户端只保留原有地址 10 秒，随后报告没有可用实例 | 重连后保留 30 秒，已经下线的实例由换实例机制避开。同样条件下不再出现。[断电与断网实测](performance.md#断电与断网实测) |
+| DNS 不可用时，PostgreSQL 每条新连接多等约 12 秒，节点可能无法启动。原因是驱动默认先尝试 Kerberos 加密 | 默认关闭这项尝试，新连接只需几毫秒。需要时在连接字符串中设置 `GSS Encryption Mode`。[连接设置](../src/Orbit.Infrastructure/Database/DatabaseOptions.cs) |
+| 数据库中断超过租约后，仍在运行的实例一起过期，恢复后服务列表短时变空 | 所有节点都无法续约时租约暂停计时，恢复后健康的实例重新获得完整租约。[中断用例](../tests/outage.py) |
+| SQL Server 并发写入时，读取发生死锁并中断订阅 | 改用快照隔离读取，发生死锁的读取自动重试。[开启方法](sqlserver.md#准备数据库) |
+| SQL Server 恢复后，连接池在最长 60 秒内继续返回之前的错误 | 默认关闭驱动的这一行为。[连接设置](../src/Orbit.Infrastructure/Database/DatabaseOptions.cs) |
+
+## 首次公开之前修复的问题
+
+以下问题在 0.0.1 发布之前已经修复，保留在这里说明各项测试的由来。已有测试覆盖特定的状态和故障顺序，无法证明任意负载、网络或部署配置下都正确。
+
+### 客户端、控制台与代理
 
 | 场景 | 处理和复核 |
 | --- | --- |
 | 运维调权改变状态标记，托管实例续约冲突后过期 | 注册时由服务端分配托管标识。冲突后复查持有关系并使用条件更新，旧进程不能续约或注销同地址的新实例。[域规则](../src/Orbit.Domain/Naming/InstancePatch.cs) · [双节点用例](../tests/sdk.py) |
 | 页内条数合规，序列化后的导入请求超过 1 MiB | 控制台按目标空间和请求编码重新计量，提示分批下载。每份文件单独提交。[边界测试](../tests/config-transfer.test.cjs) |
 | 概览只显示色条，同区多实例时无法直接读出可用数 | 各格显示可用数与总数，保留逐地址详情。空空间展示可访问的入口。[矩阵](../src/Orbit/wwwroot/overview.js) · [用例](../tests/frontend-overview.test.cjs) |
-
-以下问题在 [d7ab0bf](https://github.com/smallpeanutbaby/Orbit/commit/d7ab0bf) 复现。
-
-| 场景 | 处理和复核 |
-| --- | --- |
 | 心跳收到一次 500 或 429，托管会话永久停止，实例随后过期 | 限流、停机和服务端错误按退避重试，并换用其他节点。权限和冲突仍立即停止。[单元测试](../tests/Orbit.UnitTests/Client/ManagedServiceTests.cs) |
 | 删除命名空间后重建同名空间，新成员能读到旧配置正文 | 删除时在同一事务内清除历史和已结束的申请，保留审计。[集群用例](../tests/cluster.py) |
 | 进程崩溃后用相同地址重启，旧租约到期前注册一直返回 409 | `MaintainAsync` 可指定等待上限，旧租约结束后再注册，不覆盖活跃实例。[SDK 说明](client.md) |
@@ -37,31 +58,9 @@
 | 配置订阅的首次通知删除仍有效的离线快照，服务端不可用时重启应用读不到配置 | 修订号一致时保留快照，更新或删除时作废。示例改为先用 `ReadAsync` 读取。[单元测试](../tests/Orbit.UnitTests/Client/SnapshotTests.cs) |
 | 由反向代理提供 HTTPS 时控制台登录返回 403，同一代理后的用户还共用登录次数 | 登记代理后按浏览器实际使用的协议和来源 IP 校验与限流，未登记的转发头一律忽略。[代理用例](../tests/proxy.py) · [配置方法](operations.md) |
 
-以下问题在 0.0.1 版本 [77420d7](https://github.com/smallpeanutbaby/Orbit/commit/77420d7) 复现。压测为同一台 4 核机器、256 并发、持续 8 秒，中途强制结束两个业务实例中的一个。
+### 权限、恢复与运维
 
-| 场景 | 处理和复核 |
-| --- | --- |
-| 业务实例崩溃后，网关在租约到期前继续向它转发。YARP 有 18% 的请求失败，Ocelot 有 29% | 无法连接时换实例重试，并在 10 秒内避开故障实例。失败降到 0.05% 和 0.14%，主要是崩溃瞬间已经发出的请求。[YARP 用例](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) · [Ocelot 用例](../tests/Orbit.GatewayTests/Ocelot/OcelotFailoverTests.cs) |
-| 配置中的数字误写成文字，发布后运行中的应用每次读取选项都抛出异常 | 新版本生效前先试算应用的选项，无法创建时保留当前值并记录错误。[单元测试](../tests/Orbit.UnitTests/Extensions/OptionsCheckTests.cs) · [进程测试](../tests/hosting.py) |
-| 集群节点崩溃后立即重启，因旧租约未到期而退出，没有自动重启策略时不再恢复 | 旧记录没有续约时等待到期后接管，与运行中的节点重名仍会报错退出。[集群用例](../tests/cluster.py) |
-
-以下问题在 [5435ca9](https://github.com/smallpeanutbaby/Orbit/commit/5435ca9) 复现，环境见[断电与断网实测](performance.md#断电与断网实测)。
-
-| 场景 | 处理和复核 |
-| --- | --- |
-| 机房断网或业务服务器断电时，YARP 等待连接 15 秒，请求在此之前已经超时。断网 60 秒期间，一个调用方有 268 次请求失败 | Orbit 集群最多等待 3 秒，然后换实例。同样条件下失败 5 次。[YARP 用例](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) |
-| 数据库主备切换后，实例要二十多秒才能全部重新注册。客户端只保留原有地址 10 秒，随后报告没有可用实例 | 重连后保留 30 秒，已经下线的实例由换实例机制避开。同样条件下不再出现。[断电与断网实测](performance.md#断电与断网实测) |
-| DNS 不可用时，PostgreSQL 每条新连接多等约 12 秒，节点可能无法启动。原因是驱动默认先尝试 Kerberos 加密 | 默认关闭这项尝试，新连接只需几毫秒。需要时在连接字符串中设置 `GSS Encryption Mode`。[连接设置](../src/Orbit.Infrastructure/Database/DatabaseOptions.cs) |
-
-## 0.4 基线的修复记录
-
-[0.3 基线](https://github.com/smallpeanutbaby/Orbit/commit/e72c97ec941aeabe7db82f185d1fa1c43800626a) · [原始缺口](https://github.com/smallpeanutbaby/Orbit/blob/e72c97ec941aeabe7db82f185d1fa1c43800626a/docs/review.md) · [验证命令](testing.md)
-
-这次按实际调用路径复查了服务端四层、C# 客户端、控制台、演示程序、数据库脚本、测试、部署与文档。每项结论都列出实现位置或复现入口。已有测试覆盖特定的状态和故障顺序，无法证明任意负载、网络或部署配置下都正确。
-
-### 0.3 至 0.4 的变化
-
-| 上次的问题 | 这版的处理 | 如何复核 |
+| 问题 | 处理 | 如何复核 |
 | --- | --- | --- |
 | 团队共用角色，无法细分权限和追溯 | 个人与服务账号、授权版本、按空间、分组、资源和操作授权。管理员轮换、停用与撤销能使旧票据失效。审计记录用户名 | [权限规则](../src/Orbit.Domain/Identity/Permissions.cs) · [三节点授权用例](../tests/identity.py) |
 | 配置正文默认出现在概览和历史表 | 概览只读元数据，正文、历史、导出、审批详情和监听逐项授权。可选 AES-GCM 正文密钥环，支持旧数据迁移和轮换 | [正文保护](../src/Orbit.Infrastructure/Persistence/ConfigProtection.cs) · [轮换和回收站](../tests/releases.py) |
@@ -72,7 +71,7 @@
 | 旧库一次读取全部数据，缺少结构检查和调整租约的流程 | 分批导入、迁移步骤和必需列类型校验、停机租约变更。跨引擎通过快照导入独立目标库 | [升级清单](upgrade.md) · [历史迁移](../tests/migration.py) |
 | 发布缺少复核、灰度和恢复，审计只显示最近 100 条 | 审批与灰度状态机、格式校验、批量导入导出、删除恢复和审计游标。变更和审计在同一事务内提交 | [发布流程](releases.md) · [审计查询](../src/Orbit.Infrastructure/Persistence/AuditRepository.cs) |
 
-### 0.4 复查中修正的问题
+### 并发与数据一致性
 
 | 复现条件 | 预期结果和改动 |
 | --- | --- |
