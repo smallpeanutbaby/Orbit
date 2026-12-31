@@ -26,7 +26,7 @@ Server=tcp:db.example.internal,1433;Database=orbit;Integrated Security=true;Encr
 
 ## 启动和验收
 
-以下 PowerShell 示例从仓库根目录运行。由部署平台预先设置 `ORBIT_SQLSERVER_DSN` 与 `ORBIT_ADMIN_TOKEN`，命令只绑定本机回环地址。
+使用容器时，按 [Docker 使用外部数据库](deployment.md#docker-使用外部数据库)操作。以下 PowerShell 示例从仓库根目录运行。由部署平台预先设置 `ORBIT_SQLSERVER_DSN` 与 `ORBIT_ADMIN_TOKEN`，命令只绑定本机回环地址。
 
 ```powershell
 if (-not $env:ORBIT_SQLSERVER_DSN -or -not $env:ORBIT_ADMIN_TOKEN) {

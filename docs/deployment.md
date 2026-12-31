@@ -9,6 +9,7 @@ Orbit 是一个进程，控制台包含在内，不需要单独部署前端。�
 | 方式 | 适合 | 数据库 | 一个节点停机时 |
 | --- | --- | --- | --- |
 | [Docker 单机](#docker-单机) | 试用、开发和测试环境 | SQLite | 服务中断，应用沿用已有的配置和实例列表 |
+| [Docker 使用外部数据库](#docker-使用外部数据库) | 单台服务器，希望使用团队已有的数据库 | PostgreSQL、MySQL 或 SQL Server | 服务中断，应用沿用已有的配置和实例列表 |
 | [systemd](#systemd) | 不使用容器的 Linux 服务器 | SQLite 或外部数据库 | 取决于节点数量 |
 | [Docker Compose 多节点](../deploy/README.md) | 在一台机器上体验多节点和多集群 | 随附的 PostgreSQL | 其他节点继续服务 |
 | [Kubernetes](#kubernetes) | 已有 Kubernetes 集群的生产环境 | 外部数据库 | 其他节点继续服务，自动补充节点 |
@@ -63,7 +64,123 @@ curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/he
 
 返回 `"status":"UP"` 后，打开 <http://127.0.0.1:8848>，用账号 `admin` 和 `orbit.env` 中 `Orbit__AdminToken` 的值登录。使用 SQLite 时也可以不设置它，由 Orbit 生成密码，用 `docker logs orbit` 查看。数据保存在 `orbit-data` 卷中，删除容器后重新创建不会丢失。
 
-改用外部数据库时，在 `orbit.env` 中加入 `Orbit__Provider` 和 `Orbit__ConnectionString`，写法见 [PostgreSQL](postgresql.md)、[MySQL](mysql.md) 和 [SQL Server](sqlserver.md)。
+这种方式使用 SQLite。需要 PostgreSQL、MySQL 或 SQL Server 时，按下一节设置。
+
+## Docker 使用外部数据库
+
+数据库由两个参数决定。`Orbit__Provider` 选择种类，`Orbit__ConnectionString` 填写连接字符串。两项都不写时使用 SQLite。
+
+### 连接已有的数据库
+
+先创建空的数据库和专用账号，步骤见 [PostgreSQL](postgresql.md#准备数据库)、[MySQL](mysql.md#准备数据库) 或 [SQL Server](sqlserver.md#准备数据库)。表由 Orbit 自动创建。
+
+把下面的内容保存为 `orbit.env`，换成自己的地址和密码。每行的值不要加引号，Docker 会把引号当作内容。密码可以用 `openssl rand -hex 32` 生成，避免出现分号等特殊字符。
+
+```text
+Orbit__AllowRemote=true
+Orbit__AdminToken=替换为至少 24 位的随机字符
+Orbit__NodeId=orbit-1
+Orbit__Provider=PostgreSQL
+Orbit__ConnectionString=Host=host.docker.internal;Port=5432;Database=orbit;Username=orbit;Password=替换为数据库密码;Maximum Pool Size=30
+```
+
+使用 MySQL 时，把最后两行换成：
+
+```text
+Orbit__Provider=MySQL
+Orbit__ConnectionString=Server=host.docker.internal;Port=3306;Database=orbit;User ID=orbit;Password=替换为数据库密码;SSL Mode=Required;Maximum Pool Size=30
+```
+
+使用 SQL Server 时换成下面两行。`TrustServerCertificate=true` 不校验证书，只适合本机的数据库。
+
+```text
+Orbit__Provider=SqlServer
+Orbit__ConnectionString=Server=host.docker.internal,1433;Database=orbit;User ID=orbit;Password=替换为数据库密码;Encrypt=true;TrustServerCertificate=true;Max Pool Size=30
+```
+
+然后启动：
+
+```bash
+chmod 600 orbit.env
+docker run -d --name orbit --restart unless-stopped \
+  --add-host host.docker.internal:host-gateway \
+  -p 127.0.0.1:8848:8848 --env-file orbit.env \
+  -v orbit-data:/var/lib/orbit orbit
+curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/health
+```
+
+填写数据库地址时注意：
+
+- **数据库在同一台机器上**　使用 `host.docker.internal`，不能写 `127.0.0.1` 或 `localhost`。在容器里，这两个地址指向容器自己。数据库还需要监听容器能访问的地址，并允许这个账号从容器网段登录。
+- **数据库在另一个容器里**　让两个容器加入同一个 Docker 网络，地址填写数据库容器的名称，端口填写容器内的端口。
+- **数据库在其他机器上**　填写它的主机名，并校验证书。把 CA 证书挂载到容器中，例如 `-v "$PWD/ca.pem:/etc/orbit/ca.pem:ro"`，再按 [PostgreSQL](postgresql.md#连接字符串) 或 [MySQL](mysql.md#连接字符串) 的说明设置 `SSL Mode`。SQL Server 要去掉 `TrustServerCertificate=true`。
+
+`Orbit__NodeId` 要固定。不设置时使用容器的机器名，每次重新创建容器都会变化，控制台会留下离线的旧节点。
+
+### 连同数据库一起启动
+
+还没有数据库时，用 Docker Compose 同时启动 MySQL 和 Orbit。新建一个目录，把下面的内容保存为 `compose.yaml`。
+
+```yaml
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_bin
+    environment:
+      MYSQL_DATABASE: orbit
+      MYSQL_USER: orbit
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uorbit -p$$MYSQL_PASSWORD"]
+      interval: 5s
+      retries: 20
+
+  orbit:
+    image: orbit
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      Orbit__AllowRemote: "true"
+      Orbit__AdminToken: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      Orbit__NodeId: orbit-1
+      Orbit__Provider: MySQL
+      Orbit__ConnectionString: "Server=mysql;Port=3306;Database=orbit;User ID=orbit;Password=${DB_PASSWORD};SSL Mode=Required;Maximum Pool Size=30"
+    ports:
+      - "127.0.0.1:8848:8848"
+    volumes:
+      - orbit-keys:/var/lib/orbit/keys
+
+volumes:
+  mysql-data:
+  orbit-keys:
+```
+
+在同一目录生成密码并启动：
+
+```bash
+umask 077
+printf 'DB_PASSWORD=%s\nADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
+docker compose up -d --wait
+curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/health
+```
+
+数据保存在 `mysql-data` 卷中。`docker compose down` 会保留它，加上 `-v` 则会一起删除。密码只在第一次启动时写入数据库，之后修改 `.env` 中的 `DB_PASSWORD` 不会改变数据库里的密码。
+
+使用 PostgreSQL 或者需要多个节点时，参考[多节点示例](../deploy/README.md)。
+
+### 确认和更换
+
+用账号 `admin` 和自己设置的管理员密码登录。Compose 示例的密码在 `.env` 的 `ADMIN_PASSWORD` 中。控制台左下角显示正在使用的数据库种类。无法启动时，用 `docker logs orbit` 或 `docker compose logs orbit` 查看原因，再对照[故障排查](troubleshooting.md#服务端无法启动)。
+
+修改 `orbit.env` 后，要先用 `docker rm -f orbit` 删除容器，再重新执行 `docker run`。只重启容器不会读取新的内容。`orbit-data` 卷不受影响。
+
+更换数据库不会带走原来的数据。已经在 SQLite 中保存过内容时，先[导出再导入](databases.md#更换数据库)。
 
 ## systemd
 

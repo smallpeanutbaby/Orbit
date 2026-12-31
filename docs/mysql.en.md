@@ -34,7 +34,7 @@ Certificates that MySQL generates by itself do not contain a host name and only 
 
 ## Start and verify
 
-Pass the connection string and administrator password through environment variables. Keep them out of command lines and source control.
+For containers, follow [Docker with an external database](deployment.en.md#docker-with-an-external-database). The commands below start Orbit from source. Pass the connection string and administrator password through environment variables. Keep them out of command lines and source control.
 
 ```bash
 export Orbit__Provider=MySQL
