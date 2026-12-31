@@ -42,6 +42,7 @@ The new features need no extra settings:
 
 Behavior that changes after the upgrade:
 
+- **Nodes start faster.** Startup no longer checks [all historical versions](performance.en.md#large-data-sets). It still does when you first enable encryption or change the key, which takes minutes with many versions.
 - **Large services recover faster.** When a client accepts gzip, subscription content is [compressed](streams.en.md#compression-and-reconnecting). Do not let a reverse proxy compress or buffer these responses again.
 - **Clients spread out their reconnects.** With the updated client packages and SDKs, the first reconnect waits a random 0.1 to 2 seconds instead of about 0.1 seconds. Older clients still work.
 - **You can approve another canary while one is running.** Previously this always returned 409 with `config_canary_active`. Now it does so only if the new canary would leave another one without any clients, or if 10 canaries are already running.

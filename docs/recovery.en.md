@@ -87,6 +87,8 @@ Orbit__Recovery__Action=follow Orbit__Recovery__IntervalSeconds=10 dotnet Orbit.
 
 Each snapshot comes from a consistent database read transaction. The receiver validates the file, frame order, source, mode, and leases, and checks configuration keys before and after applying the snapshot. Incomplete transfers and failed transactions leave the last successfully applied data intact. Duplicate timestamps are skipped and older ones rejected. For large snapshots, reserve enough space for the read snapshot, transaction logs, received file, and temporary files.
 
+Every snapshot contains all data, and the standby replaces its copy as a whole. With a lot of data, exporting and importing each take [tens of seconds to several minutes](performance.en.md#large-data-sets). Set the backup interval longer than both together, and set `MaxAgeSeconds` longer than the backup interval, transfer, and import combined. Otherwise the snapshot is already too old to promote when the standby finishes importing it.
+
 ## Respond to a primary database outage
 
 1. Stop new writes. Isolate the old primary and its nodes using database permissions, network controls, or shutdown. Verify that they can no longer accept writes. **Do not promote if you cannot confirm isolation.** Orbit has no cross-database arbitration.

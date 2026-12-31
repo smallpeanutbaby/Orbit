@@ -13,7 +13,7 @@ Orbit 支持四种数据库，功能相同，用 `Orbit__Provider` 选择。只�
 | 数据库中断时读取配置 | 不适用，数据库在本机 | [支持](operations.md#数据库中断时继续读取配置) | 支持 | 支持 |
 | 测试过的版本 | 随程序附带 | 16、17 | 8.0、8.4 | 2022 |
 | 压测中运行正常的规模 | 5000 个实例 | 5000 个实例 | 5000 个实例 | 3000 个实例，5000 个时明显变慢 |
-| 自动切换主备 | 不适用 | [已验证 Patroni 方案](operations.md#数据库主备自动切换) | [已验证 InnoDB Cluster 方案](operations.md#mysql-主备切换) | [已验证切换过程](operations.md#sql-server-主备切换)，没有验证集群管理软件 |
+| 自动切换主备 | 不适用 | [已验证 Patroni 方案](operations.md#数据库主备自动切换) | [已验证 InnoDB Cluster 方案](operations.md#mysql-主备切换) | [已验证 Pacemaker 方案](operations.md#sql-server-主备切换)，没有验证 Windows 故障转移群集 |
 | 使用前的准备 | 指定数据目录 | [创建数据库和账号](postgresql.md#准备数据库) | [创建数据库和账号](mysql.md#准备数据库) | [创建数据库，开启快照隔离](sqlserver.md#准备数据库) |
 
 压测的压力端、Orbit 和数据库在同一台 4 核机器上，分开部署时的结果会更好，详见[性能记录](performance.md#千级实例压测)。其他版本没有测试过，使用前请先运行各页面最后的验收测试。
@@ -73,4 +73,4 @@ Orbit 支持四种数据库，功能相同，用 `Orbit__Provider` 选择。只�
 
 4. 用新数据库启动节点，核对配置、历史和持久实例，再把应用指向新节点。
 
-快照不包含临时实例，应用连接新节点后会自动重新注册。原来启用了配置加密时，新节点要使用相同的 `Orbit__ConfigKeys`。`promote` 要求快照在 5 分钟内生成，超过时重新导出。
+快照不包含临时实例，应用连接新节点后会自动重新注册。原来启用了配置加密时，新节点要使用相同的 `Orbit__ConfigKeys`。`promote` 默认要求快照在 5 分钟内生成，超过时重新导出。数据很多时导入本身就要几分钟，请按[实测时间](performance.md#大数据量)调大 `Orbit__Recovery__MaxAgeSeconds`。

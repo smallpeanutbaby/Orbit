@@ -91,6 +91,21 @@ No run had a failed request, dropped a subscription, missed a change, or marked 
 - **SQL Server.** On the same machine it handled about 1000 to 1200 heartbeats per second, less than half of PostgreSQL. Up to 3000 instances ran well. At 5000 the processor was almost fully used, the heartbeat p95 was about 1.5 seconds, and rolling deployment notifications took more than 5 seconds. For more instances, give SQL Server its own machine and benchmark it first, or use PostgreSQL.
 - **Two nodes.** With 5000 instances spread over two nodes, rolling deployment notifications took 81 / 200 / 314 milliseconds. Both nodes shared the same machine, so this run shows only that several nodes work, not how well they scale.
 
+### 0.0.5 compared with 0.0.4
+
+The test ran on 2026-12-31 with PostgreSQL 17, MySQL 8.4, and SQL Server 2022. The speed of the cloud machine was unstable. The same calculation could take twice as long from one moment to the next, so numbers measured at different times cannot be compared. Both versions therefore ran the same load **at the same time** on one machine. Each had its own empty database and one node with 1500 instances, and the start order alternated. The table shows the average of all rounds.
+
+| Database | Rounds | Registrations per second, 0.0.4 | Registrations per second, 0.0.5 | Heartbeats per second, 0.0.4 | Heartbeats per second, 0.0.5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PostgreSQL | 5 | 95 | 100 | 986 | 945 |
+| MySQL | 5 | 85 | 85 | 802 | 766 |
+| SQLite | 3 | 419 | 421 | 1220 | 1211 |
+| SQL Server | 3 | 65 | 63 | 402 | 448 |
+
+The differences are within 5%, except for SQL Server heartbeats, which were 11% higher. All of them are smaller than the variation between rounds. Both versions shared the processor, so these numbers are lower than what one version reaches on its own.
+
+Another test alternated four rounds of each version with 3000 instances, 300 services, and 3000 subscribers. The median p95 of rolling deployment notifications went from 207 to 165 milliseconds on PostgreSQL, from 329 to 317 on MySQL, and from 108 to 106 on SQLite. No round had a failed request or a misjudged instance.
+
 ### Known limits
 
 - **First list of a large service.** Every new connection receives the complete list once. From 0.0.5, the SDKs receive a compressed list and spread out their reconnects. See [Mass reconnects to a large service](#mass-reconnects-to-a-large-service). Your own client still gets uncompressed content if it does not send `Accept-Encoding: gzip`.
@@ -140,6 +155,34 @@ The table compares results before and after the change on one 4-core machine, sh
 | | Heartbeats meanwhile | Not measured | 809 / 1380 / 1463 |
 
 SQL Server recovers most slowly. Most of the time goes to registering subscriptions one after another within a namespace. No run had failed requests or wrong instance states. The load generator is a single thread and used about 0.8 cores itself when it received uncompressed content, so part of the time before the change comes from the generator. It decompresses a sample of the complete lists to check them. The four other-language SDKs have their own [acceptance tests](../tests/sdks.py).
+
+### Large data sets
+
+On 2026-12-31, the same 4-core machine was tested with 600,000 configuration versions (20,000 configurations with 30 versions each, about 2 KB per version), 100,000 release requests, and 500,000 audit records. The database and system caches were emptied before every start. Configurations, history, accounts, canaries, and requests were compared item by item before and after the upgrade, with no differences.
+
+| Item | SQLite | PostgreSQL | MySQL | SQL Server |
+| --- | ---: | ---: | ---: | ---: |
+| Start 0.0.4, seconds | 2.6 | 1.4 | 18.1 | 11.4 |
+| Upgrade to 0.0.5, seconds | 1.6 | 1.3 | 4.6 | 2.0 |
+| Every later start, seconds | 1.7 | 1.2 | 3.2 | 2.0 |
+| Read, history, and release, ms | 7–10 | 8–14 | 11–21 | 11–30 |
+| First and last page of the configuration list, ms | 9 and 10 | 11 and 19 | 25 and 85 | 22 and 73 |
+| Search by content, ms | 22 | 21 | 53 | 87 |
+| Node memory, MiB | 125 | 229 | 195 | 182 |
+
+- **Startup no longer checks every version.** Version 0.0.4 read all content on every start to confirm its encryption state. With MySQL, this once took longer than the 15-second limit, and the node did not start. Version 0.0.5 checks only when you first enable encryption or change the key.
+- **Encrypting for the first time takes minutes.** Encrypting all 700,000 pieces of content took 340 seconds on PostgreSQL and 310 seconds on MySQL, and the node did not listen on its port meanwhile. Changing the key takes about as long, 353 seconds on PostgreSQL. Later starts are back to 1.2 seconds.
+
+The same data was used to test the [off-site standby](recovery.en.md). The backup file was 1,479 MiB, and the process used no more than 130 MiB of memory while exporting or importing. Times are in seconds.
+
+| Step | PostgreSQL | MySQL | SQL Server |
+| --- | ---: | ---: | ---: |
+| Export the backup | 18 | 23 | 31 |
+| First import into an empty database | 61 | 78 | 180 |
+| Replace it with a newer backup | 66 | 110 | 164 |
+| Promote to primary | 1 | 4 | 7 |
+
+Version 0.0.4 wrote row by row, and the first import took about 328 seconds on both PostgreSQL and MySQL, longer than the 5 minutes that promotion allows by default. One statement now writes several rows. When a backup is replaced, PostgreSQL and SQL Server empty whole tables instead of deleting row by row. The import is still one transaction, so a damaged file or a lost connection leaves the previous data in place. SQL Server is slower because it transfers content as UTF-16, which doubles the size of English text. With even more data, [raise the age limit](settings.en.md).
 
 ### Queued SQLite writes
 

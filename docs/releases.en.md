@@ -212,6 +212,8 @@ Content may be an empty string but cannot contain null characters. The `json` pa
 
 1. Back up the database and original keys, pause writes, and stop nodes using the old key configuration. Avoid running with differently ordered key rings at the same time.
 2. When enabling encryption for the first time, supply only the new key. When rotating, put the new key first, for example `Orbit__ConfigKeys="$newKey,$oldKey"`. Start one node and wait for `/health` to return 200. Startup migration covers only that node's server cluster. It rewrites entries encrypted with a different key or stored as plaintext in batches of up to 32 within the migration transaction.
+   - **With many historical versions, this step takes minutes.** The node does not listen on its port until it finishes. See the [measured times](performance.en.md#large-data-sets). On Kubernetes, raise the `startupProbe` limit first. Otherwise the node is restarted before it finishes and starts over every time.
+   - Rewriting happens only when you first enable encryption or change the first key. With an unchanged key, startup does not check the historical versions again.
 3. Confirm that older versions, pending requests, and current values are readable and revisions have not changed. Migrate each other cluster sharing the database separately. If you enable cross-cluster administration, make sure every entry node has access to the target cluster's keys.
 4. Start the other nodes with the same key ring. After migration, confirm that no writer still uses the old key and remove it from the live configuration. Older backups still require the old key. Keep backups and keys separate. If keys are missing, restore the original key ring before starting the server.
 

@@ -207,7 +207,7 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 | --- | --- | --- |
 | `Orbit__Recovery__Action` | `serve` | 支持下表六个动作，忽略大小写 |
 | `Orbit__Recovery__IntervalSeconds` | 0 | 0 到 86400。serve 下 0 关闭周期备份。follow 下必须为正数 |
-| `Orbit__Recovery__MaxAgeSeconds` | 300 | 至少 1。备库快照超过此时效时拒绝提升 |
+| `Orbit__Recovery__MaxAgeSeconds` | 300 | 至少 1。备库快照超过此时效时拒绝提升。数据很多时按[导入时间](recovery.md#接入跨区文件通道)调大 |
 | `Orbit__Recovery__Path` | `backup/latest.orbit` | 指向静态资源目录之外的文件，扩展名须为小写 `.orbit` |
 | `Orbit__Recovery__Key` | 未设置 | 独立的 32 字节密钥，使用 Base64 编码。写入或读取快照时必需 |
 

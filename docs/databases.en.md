@@ -13,7 +13,7 @@ Orbit supports four databases with the same features. Choose one with `Orbit__Pr
 | Configuration reads during an outage | Not applicable. The database is local | [Supported](operations.en.md#keep-reading-configuration-during-a-database-outage) | Supported | Supported |
 | Tested versions | Included with Orbit | 16 and 17 | 8.0 and 8.4 | 2022 |
 | Ran well in benchmarks | 5,000 instances | 5,000 instances | 5,000 instances | 3,000 instances. Much slower at 5,000 |
-| Automatic failover | Not applicable | [Verified with Patroni](operations.en.md#fail-over-the-database-automatically) | [Verified with InnoDB Cluster](operations.en.md#fail-over-mysql) | [Failover verified](operations.en.md#fail-over-sql-server), cluster managers not verified |
+| Automatic failover | Not applicable | [Verified with Patroni](operations.en.md#fail-over-the-database-automatically) | [Verified with InnoDB Cluster](operations.en.md#fail-over-mysql) | [Verified with Pacemaker](operations.en.md#fail-over-sql-server), Windows Server Failover Clustering not verified |
 | Preparation | Choose a data directory | [Create a database and account](postgresql.en.md#prepare-the-database) | [Create a database and account](mysql.en.md#prepare-the-database) | [Create a database and turn on snapshot isolation](sqlserver.en.md#prepare-the-database) |
 
 The benchmarks ran the load generator, Orbit, and the database on one 4-core machine, so separate machines should do better. See [Performance](performance.en.md#benchmark-with-thousands-of-instances). Other versions have not been tested. Run the acceptance tests at the end of each database page before you use one.
@@ -73,4 +73,4 @@ Changing `Orbit__Provider` or the connection string only changes the target. It 
 
 4. Start a node on the new database. Check the configuration, history, and persistent instances, then point your applications at it.
 
-A snapshot does not include ephemeral instances. Applications register again when they connect to the new node. If configuration encryption was on, the new node needs the same `Orbit__ConfigKeys`. `promote` requires a snapshot that is less than 5 minutes old. If it is older, export it again.
+A snapshot does not include ephemeral instances. Applications register again when they connect to the new node. If configuration encryption was on, the new node needs the same `Orbit__ConfigKeys`. By default, `promote` requires a snapshot that is less than 5 minutes old. If it is older, export it again. With a lot of data, the import itself takes minutes, so raise `Orbit__Recovery__MaxAgeSeconds` according to the [measured times](performance.en.md#large-data-sets).
