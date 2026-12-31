@@ -17,19 +17,20 @@ dotnet restore Orbit.slnx --locked-mode
 dotnet run --project src/Orbit -c Release --no-restore
 ```
 
-Open the [local console](http://127.0.0.1:8848). Orbit uses SQLite by default and stores data in `src/Orbit/data/orbit.db`. A fresh installation accepts only local requests. **Every local process has administrator access.** [Configure accounts and permissions](identity.en.md) before deploying in a shared environment.
+Open the [local console](http://127.0.0.1:8848). Orbit uses SQLite by default and stores data in `src/Orbit/data/orbit.db`. The username is `admin`. The password is generated on first start. You can find it in the startup log and in `src/Orbit/data/admin-password`. A fresh installation accepts only local requests. Before other people use it, [create an account for each of them](identity.en.md).
 
 ## Register and discover an instance
 
-Leave the server running. Open another terminal and run the following commands. This example registers a persistent instance so you can inspect it in the console. It does not start an orders server or bind port 9080.
+Leave the server running. Open another terminal in the repository directory and run the following commands. Every request needs a username and password. These use the administrator account. This example registers a persistent instance so you can inspect it in the console. It does not start an orders server or bind port 9080.
 
 ```bash
 base=http://127.0.0.1:8848
 api=$base/api/v1
+auth="admin:$(cat src/Orbit/data/admin-password)"
 curl -fsS "$base/health"
-curl -fsS -X POST "$api/instances" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X POST "$api/instances" -H 'Content-Type: application/json' \
   -d '{"service":"orders-demo","ip":"127.0.0.1","port":9080,"zone":"east","ephemeral":false}'
-curl -fsS "$api/services/instances?service=orders-demo&zones=east&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=orders-demo&zones=east&availableOnly=true"
 ```
 
 The first request returns `"status":"UP"`. Registration returns HTTP 201. The final response contains one address, `127.0.0.1:9080`, in `items`. Open **Service discovery → orders-demo**, disable the instance, and repeat the final request. It now returns `{"items":[],"protected":false}`. Enable the instance to make it appear again.
@@ -41,16 +42,16 @@ The first request returns `"status":"UP"`. Registration returns HTTP 201. The fi
 In the same terminal, publish the first configuration. Orbit uses `public` and `DEFAULT_GROUP` when you omit the namespace and group.
 
 ```bash
-curl -fsS -X PUT "$api/configs" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X PUT "$api/configs" -H 'Content-Type: application/json' \
   -d '{"key":"orders-demo.yaml","format":"yaml","content":"timeoutMs: 1500","expectedRevision":0}'
-curl -fsS "$api/configs?key=orders-demo.yaml"
+curl -fsS -u "$auth" "$api/configs?key=orders-demo.yaml"
 ```
 
 Note the `revision` in the response. Revision numbers increase across the entire database, so the first version of this key may have a revision greater than 1. The next command prompts for that number, then waits up to 30 seconds.
 
 ```bash
 read -r -p 'Enter the revision number and press Enter to start watching ' rev
-curl -fsS -X POST "$api/configs/watch" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X POST "$api/configs/watch" -H 'Content-Type: application/json' \
   -d "{\"items\":[{\"key\":\"orders-demo.yaml\",\"revision\":$rev}],\"timeoutMs\":30000}"
 ```
 
@@ -69,8 +70,8 @@ The [complete example](applications.en.md) includes two linked applications, HTT
 Delete only the two resources you created here. If you repeat registration or initial publication and see HTTP 409, verify that the existing resource belongs to this demo first.
 
 ```bash
-curl -fsS -X DELETE "$api/instances?service=orders-demo&ip=127.0.0.1&port=9080&zone=east"
-curl -fsS -X DELETE "$api/configs?key=orders-demo.yaml"
+curl -fsS -u "$auth" -X DELETE "$api/instances?service=orders-demo&ip=127.0.0.1&port=9080&zone=east"
+curl -fsS -u "$auth" -X DELETE "$api/configs?key=orders-demo.yaml"
 ```
 
 Both successful deletions return HTTP 204 with no response body. After deleting the configuration, you can still view retained history in the recycle bin. Press Ctrl+C in the server terminal to stop Orbit.

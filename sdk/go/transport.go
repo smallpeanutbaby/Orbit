@@ -30,14 +30,18 @@ const (
 // transport 按顺序尝试各节点，并记住最近成功的一个。
 type transport struct {
 	nodes     []string
-	token     string
+	username  string
+	password  string
 	timeout   time.Duration
 	client    *http.Client
 	preferred atomic.Int64
 }
 
-func newTransport(nodes []string, token string, timeout time.Duration) (*transport, error) {
-	t := &transport{token: token, timeout: timeout}
+func newTransport(nodes []string, username, password string, timeout time.Duration) (*transport, error) {
+	if (username == "") != (password == "") {
+		return nil, errors.New("orbit: 账号和密码须同时提供")
+	}
+	t := &transport{username: username, password: password, timeout: timeout}
 	seen := map[string]bool{}
 	for _, node := range nodes {
 		parsed, err := url.Parse(node)
@@ -54,7 +58,7 @@ func newTransport(nodes []string, token string, timeout time.Duration) (*transpo
 	if len(t.nodes) == 0 {
 		return nil, errors.New("orbit: 至少需要一个节点地址")
 	}
-	// 不跟随重定向，避免把令牌带到其他地址。
+	// 不跟随重定向，避免把密码带到其他地址。
 	t.client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return t, nil
 }
@@ -161,8 +165,8 @@ func (t *transport) try(ctx context.Context, method, target string, payload []by
 	if err != nil {
 		return true, err
 	}
-	if t.token != "" {
-		request.Header.Set("Authorization", "Bearer "+t.token)
+	if t.username != "" {
+		request.SetBasicAuth(t.username, t.password)
 	}
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")

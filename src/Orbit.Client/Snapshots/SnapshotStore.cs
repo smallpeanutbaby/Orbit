@@ -18,10 +18,10 @@ internal sealed class SnapshotStore
     private long _generation;
     private volatile bool _disabled;
 
-    internal SnapshotStore(SnapshotOptions options, string cluster, string? token)
+    internal SnapshotStore(SnapshotOptions options, string cluster, string? password)
     {
         _options = options;
-        _scope = HMACSHA256.HashData(options.Secret, JsonProtocol.Encode(new { cluster, token }));
+        _scope = HMACSHA256.HashData(options.Secret, JsonProtocol.Encode(new { cluster, password }));
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(options.Folder);
         else Directory.CreateDirectory(options.Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }

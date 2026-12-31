@@ -8,7 +8,7 @@ The gateway owns routes, authentication, protocols and load balancing. Orbit sup
 
 ## Choose one package
 
-These packages were tested with .NET 10 and Orbit server 0.0.2. All packages use client version 0.0.1. The server has its own release cycle.
+These packages were tested with .NET 10 and Orbit server 0.0.3. All packages use client version 0.0.1. The server has its own release cycle.
 
 | Application | Direct reference | Dependencies installed by NuGet | Example |
 | --- | --- | --- | --- |
@@ -39,11 +39,11 @@ builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowA
 });
 builder.Services.AddSingleton(sp => new OrbitClient(sp.GetRequiredService<HttpClient>(),
     [new Uri(config["ORBIT_URL"] ?? "http://127.0.0.1:8848")],
-    config["ORBIT_TOKEN"], expectedClusterId: config["ORBIT_CLUSTER_ID"] ?? "default"));
+    config["ORBIT_USERNAME"], config["ORBIT_PASSWORD"], expectedClusterId: config["ORBIT_CLUSTER_ID"] ?? "default"));
 var target = new OrbitServiceTarget("orders");
 ```
 
-The examples also read `ORBIT_NAMESPACE`, `ORBIT_GROUP` and `ORBIT_ZONES`. Defaults are `public`, `DEFAULT_GROUP` and all zones. Separate zones with commas, such as `east,west`. Set `ORBIT_URL` to one trusted root address. For multiple endpoints in the same cluster, pass an array as described in the [client guide](client.en.md). When authentication is enabled, inject an `ORBIT_TOKEN` with read access to the target service. The gateway keeps the registry token separate from downstream requests.
+The examples also read `ORBIT_NAMESPACE`, `ORBIT_GROUP` and `ORBIT_ZONES`. Defaults are `public`, `DEFAULT_GROUP` and all zones. Separate zones with commas, such as `east,west`. Set `ORBIT_URL` to one trusted root address. For multiple endpoints in the same cluster, pass an array as described in the [client guide](client.en.md). Set `ORBIT_USERNAME` and `ORBIT_PASSWORD` to an account with read access to the target service. Proxied requests never carry them.
 
 ### YARP
 
@@ -138,10 +138,12 @@ python3 -m http.server 18080 --bind 127.0.0.1 --directory "$demo"
 **3. Run one gateway.** Choose one command.
 
 ```bash
+export ORBIT_USERNAME=admin ORBIT_PASSWORD="$(cat src/Orbit/data/admin-password)"
 ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/YarpGateway --no-launch-profile
 ```
 
 ```bash
+export ORBIT_USERNAME=admin ORBIT_PASSWORD="$(cat src/Orbit/data/admin-password)"
 ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/OcelotGateway --no-launch-profile
 ```
 
@@ -149,14 +151,15 @@ ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/OcelotGatewa
 
 ```bash
 api=http://127.0.0.1:8848/api/v1/instances
+auth="admin:$(cat src/Orbit/data/admin-password)"
 url='http://127.0.0.1:5081/orders/ping?foo=bar'
-curl -fsS "$api" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" "$api" -H 'Content-Type: application/json' \
   -d '{"service":"orders","ip":"127.0.0.1","port":18080,"ephemeral":false}'
 curl -fsS --retry 10 --retry-all-errors --retry-delay 1 "$url"
 ```
 
 ```bash
-curl -fsS -X DELETE "$api?service=orders&ip=127.0.0.1&port=18080"
+curl -fsS -u "$auth" -X DELETE "$api?service=orders&ip=127.0.0.1&port=18080"
 curl -i "$url"
 ```
 

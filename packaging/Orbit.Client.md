@@ -31,7 +31,8 @@ using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = fals
     Timeout = TimeSpan.FromSeconds(5)
 };
 var orbit = new OrbitClient(http, [new Uri("http://127.0.0.1:8848")],
-    Environment.GetEnvironmentVariable("ORBIT_TOKEN"), expectedClusterId: "default");
+    Environment.GetEnvironmentVariable("ORBIT_USERNAME"), Environment.GetEnvironmentVariable("ORBIT_PASSWORD"),
+    expectedClusterId: "default");
 using var stop = new CancellationTokenSource();
 var ct = stop.Token;
 ```
@@ -41,7 +42,7 @@ var ct = stop.Token;
 - 整个进程共用一个 `OrbitClient`，不要为每次请求新建。
 - 同一集群有多个节点时，把根地址都放进数组，读取和心跳会自动切换节点。
 - `expectedClusterId` 须与服务端的集群标识一致，用来防止连错环境。
-- 服务端没有启用认证时，令牌为空即可。生产环境使用 HTTPS，并关闭自动重定向，避免令牌被带到其他主机。
+- 用户名和密码是应用在 Orbit 中的服务账号，在控制台的“账号与授权”中创建。生产环境使用 HTTPS，并关闭自动重定向，避免密码被带到其他主机。
 - 参与灰度时传入稳定的 `clientId`。传入 `appId` 可以在订阅目录中找到这个应用。
 
 ## 注册实例
@@ -142,10 +143,10 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigChanged)
 | --- | --- | --- |
 | 节点无法连接、超时，或返回 502、503、504 | 读取和心跳自动切换到其他节点 | 所有节点都失败时会抛出异常，稍后重试 |
 | 写入的结果不确定 | 不会自动重发 | 先查询当前状态，再决定是否重试 |
-| 401、403 | 抛出异常，订阅也会停止 | 检查令牌和授权。令牌轮换后重新创建 `OrbitClient` |
+| 401、403 | 抛出异常，订阅也会停止 | 检查账号、密码和授权。更换密码后重新创建 `OrbitClient` |
 | 409 | 抛出异常 | 重新读取并比较，再提交 |
 
-异常消息只含状态码和错误码，可以写入日志。不要记录令牌、配置正文或 `Detail`。
+异常消息只含状态码和错误码，可以写入日志。不要记录密码、配置正文或 `Detail`。
 
 ## 断网时使用本地快照
 
@@ -154,7 +155,8 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigChanged)
 ```csharp
 var key = Convert.FromBase64String(Environment.GetEnvironmentVariable("ORBIT_SNAPSHOT_KEY")!);
 var offline = new OrbitClient(http, [new Uri("http://127.0.0.1:8848")],
-    Environment.GetEnvironmentVariable("ORBIT_TOKEN"), expectedClusterId: "default",
+    Environment.GetEnvironmentVariable("ORBIT_USERNAME"), Environment.GetEnvironmentVariable("ORBIT_PASSWORD"),
+    expectedClusterId: "default",
     snapshots: new Orbit.Client.Snapshots.SnapshotOptions("./private/orbit", key, TimeSpan.FromHours(1)));
 var latest = await offline.Configs.ReadAsync(config, ct);
 Console.WriteLine($"Stale: {latest.IsStale}, captured at {latest.CapturedAt:O}");
@@ -198,7 +200,8 @@ using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = fals
     Timeout = TimeSpan.FromSeconds(5)
 };
 var orbit = new OrbitClient(http, [new Uri("http://127.0.0.1:8848")],
-    Environment.GetEnvironmentVariable("ORBIT_TOKEN"), expectedClusterId: "default");
+    Environment.GetEnvironmentVariable("ORBIT_USERNAME"), Environment.GetEnvironmentVariable("ORBIT_PASSWORD"),
+    expectedClusterId: "default");
 using var stop = new CancellationTokenSource();
 var ct = stop.Token;
 ```
@@ -208,7 +211,7 @@ The snippets below share this `orbit` and `ct`.
 - Share one `OrbitClient` across the process. Do not create one per request.
 - List every node of the cluster in the array. Reads and heartbeats fail over between them.
 - `expectedClusterId` must match the server's cluster ID. It guards against connecting to the wrong environment.
-- The token can be empty if the server does not require authentication. In production, use HTTPS and keep automatic redirects off so the token never reaches another host.
+- The username and password belong to the application's service account in Orbit. Create it in the console under Accounts & access. In production, use HTTPS and keep automatic redirects off so the password never reaches another host.
 - Pass a stable `clientId` to take part in canary releases. Pass `appId` to find this app in the subscription directory.
 
 ## Register an instance
@@ -309,10 +312,10 @@ Server errors surface as `OrbitException`. Check `Code` first against `OrbitErro
 | --- | --- | --- |
 | A node is unreachable, times out, or returns 502, 503 or 504 | Reads and heartbeats move to another node | If every node fails it throws. Retry later |
 | The outcome of a write is unknown | Never resends it | Read the current state before retrying |
-| 401, 403 | Throws. Subscriptions stop too | Check the token and its grants. Create a new `OrbitClient` after rotating the token |
+| 401, 403 | Throws. Subscriptions stop too | Check the username, password and grants. Create a new `OrbitClient` after changing the password |
 | 409 | Throws | Read again, compare, then submit |
 
-Exception messages contain only the status and error code and are safe to log. Do not log tokens, configuration content or `Detail`.
+Exception messages contain only the status and error code and are safe to log. Do not log passwords, configuration content or `Detail`.
 
 ## Local snapshots for outages
 
@@ -321,7 +324,8 @@ Nothing is stored locally by default. If your app can accept older data, pass `s
 ```csharp
 var key = Convert.FromBase64String(Environment.GetEnvironmentVariable("ORBIT_SNAPSHOT_KEY")!);
 var offline = new OrbitClient(http, [new Uri("http://127.0.0.1:8848")],
-    Environment.GetEnvironmentVariable("ORBIT_TOKEN"), expectedClusterId: "default",
+    Environment.GetEnvironmentVariable("ORBIT_USERNAME"), Environment.GetEnvironmentVariable("ORBIT_PASSWORD"),
+    expectedClusterId: "default",
     snapshots: new Orbit.Client.Snapshots.SnapshotOptions("./private/orbit", key, TimeSpan.FromHours(1)));
 var latest = await offline.Configs.ReadAsync(config, ct);
 Console.WriteLine($"Stale: {latest.IsStale}, captured at {latest.CapturedAt:O}");

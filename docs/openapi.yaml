@@ -1,11 +1,12 @@
 openapi: 3.0.3
 info:
   title: Orbit 服务注册与配置中心
-  version: 0.0.2
-  description: 默认按启用认证的部署描述。未配置令牌的本机模式无需认证。部署角色按 reader、writer、admin 区分。动态账号逐空间、分组、类型和资源名检查授权。配置直写受审批策略限制。响应头 X-Trace-Id 用于关联请求和服务日志。请求体上限 1 MiB。JSON 不接受未知字段，数字与布尔值使用原生类型。
+  version: 0.0.3
+  description: 除标明的接口外，请求都要提供账号和密码。服务端设置 Orbit__AllowAnonymous=true 时除外。部署角色按 reader、writer、admin 区分。动态账号逐空间、分组、类型和资源名检查授权。配置直写受审批策略限制。响应头 X-Trace-Id 用于关联请求和服务日志。请求体上限 1 MiB。JSON 不接受未知字段，数字与布尔值使用原生类型。
 servers:
   - {url: 'http://127.0.0.1:8848', description: 本机默认节点}
 security:
+  - {Basic: []}
   - {Bearer: []}
   - {Cookie: []}
 paths:
@@ -58,7 +59,7 @@ paths:
       operationId: login
       tags: [会话]
       summary: 登录控制台
-      description: 仅在启用认证时可用。部署角色和个人账号可登录，服务账号只支持 Bearer。签发当前集群的 HttpOnly 会话票据，固定有效期 4 小时。
+      description: 仅在启用认证时可用。部署角色和个人账号可登录，服务账号不能登录。签发当前集群的 HttpOnly 会话票据，固定有效期 4 小时。
       security: []
       requestBody:
         required: true
@@ -88,7 +89,7 @@ paths:
       security: []
       responses:
         '204':
-          description: 清除当前浏览器会话，保留账号令牌。
+          description: 清除当前浏览器会话，账号密码不变。
           headers:
             Set-Cookie:
               description: 写入或清除当前集群的登录票据。
@@ -687,7 +688,7 @@ paths:
       operationId: listAccounts
       tags: [账号]
       summary: 列出个人和服务账号
-      description: 仅认证管理员可用。返回账号授权及版本，省略令牌和摘要。
+      description: 仅认证管理员可用。返回账号授权及版本，省略密码和摘要。
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
       responses:
@@ -704,8 +705,8 @@ paths:
     post:
       operationId: createAccount
       tags: [账号]
-      summary: 创建账号并签发令牌
-      description: 仅认证管理员可用。令牌只展示一次。
+      summary: 创建账号并生成密码
+      description: 仅认证管理员可用。密码只返回一次。
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -715,7 +716,7 @@ paths:
           application/json: {schema: {$ref: '#/components/schemas/CreateAccount'}}
       responses:
         '201':
-          description: 创建账号并签发令牌成功。
+          description: 创建账号并生成密码成功。
           content:
             application/json: {schema: {$ref: '#/components/schemas/IssuedCredential'}}
         '400': {$ref: '#/components/responses/Invalid'}
@@ -759,7 +760,7 @@ paths:
     post:
       operationId: rotateAccount
       tags: [账号]
-      summary: 轮换令牌并撤销原会话
+      summary: 更换密码并撤销原会话
       description: 仅认证管理员可用。以当前 version 为变更条件。
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
@@ -771,7 +772,7 @@ paths:
           application/json: {schema: {$ref: '#/components/schemas/AccountVersion'}}
       responses:
         '200':
-          description: 轮换令牌并撤销原会话成功。
+          description: 更换密码并撤销原会话成功。
           content:
             application/json: {schema: {$ref: '#/components/schemas/IssuedCredential'}}
         '400': {$ref: '#/components/responses/Invalid'}
@@ -787,7 +788,7 @@ paths:
     post:
       operationId: revokeAccount
       tags: [账号]
-      summary: 撤销所有令牌与会话
+      summary: 撤销密码与所有会话
       description: 仅认证管理员可用。以当前 version 为变更条件。
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
@@ -799,7 +800,7 @@ paths:
           application/json: {schema: {$ref: '#/components/schemas/AccountVersion'}}
       responses:
         '200':
-          description: 撤销所有令牌与会话成功。
+          description: 撤销密码与所有会话成功。
           content:
             application/json: {schema: {$ref: '#/components/schemas/Account'}}
         '400': {$ref: '#/components/responses/Invalid'}
@@ -1322,7 +1323,8 @@ paths:
         '503': {$ref: '#/components/responses/Unavailable'}
 components:
   securitySchemes:
-    Bearer: {type: http, scheme: bearer, description: 部署令牌或动态账号的令牌。显式 Authorization 头优先于浏览器会话。}
+    Basic: {type: http, scheme: basic, description: 账号名和密码，须属于同一个账号。显式 Authorization 头优先于浏览器会话。}
+    Bearer: {type: http, scheme: bearer, description: 只提供密码，适合只能填写一个值的工具。显式 Authorization 头优先于浏览器会话。}
     Cookie:
       type: apiKey
       in: cookie
@@ -1339,7 +1341,7 @@ components:
       name: X-Orbit
       in: header
       required: false
-      description: 用 Cookie 调用受保护的非 GET 操作时必填。使用 Bearer 时可省略。
+      description: 用 Cookie 调用受保护的非 GET 操作时必填。使用 Authorization 头时可省略。
       schema: {type: string, enum: [console]}
     Namespace:
       name: namespaceId
@@ -1866,7 +1868,7 @@ components:
       required: [account, token]
       properties:
         account: {$ref: '#/components/schemas/Account'}
-        token: {type: string, format: password, description: 仅本次响应返回，请勿记录到日志。}
+        token: {type: string, format: password, description: 账号的密码。仅本次响应返回，请勿记录到日志。}
     ConfigMetadata:
       type: object
       required: [namespaceId, group, key, format, revision, modifiedAt]

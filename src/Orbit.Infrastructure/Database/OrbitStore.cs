@@ -144,8 +144,9 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         }
         // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
         var own = cluster == server.ClusterId;
+        // 续约时刻须早于本次读取的快照，否则会漏掉快照中还没有顺延的租约。
         var renewed = Interlocked.Read(ref _renewed);
-        var session = await SqlSession.Open(context, server, own &&
+        var session = await SqlSession.Open(context, server, () => own &&
             (renewed == 0 || Stopwatch.GetElapsedTime(renewed).TotalMilliseconds >= server.OutageAfterMs));
         var result = await work(session);
         if (write) await ConsensusRepository.Confirm(context, consensus, cancel, ready: ready);

@@ -8,7 +8,7 @@ Suppose the orders service needs to renew its own instances in the `shop` namesp
 
 ## Verify grants and revocation in one terminal
 
-Run this example from the repository root with Bash, Python 3, curl, and the .NET 10 SDK. The test node listens only on local port 18848 and uses a temporary SQLite directory. Start in a terminal with no other `Orbit__*` variables set and complete a Release build first. Orbit returns the service token only once, when creation or rotation succeeds. The demo holds it in process memory and removes test data on exit.
+Run this example from the repository root with Bash, Python 3, curl, and the .NET 10 SDK. The test node listens only on local port 18848 and uses a temporary SQLite directory. Start in a terminal with no other `Orbit__*` variables set and complete a Release build first. Orbit returns an account password only once, when the account is created or its password is changed. It is in the `token` field of the response. The demo holds it in process memory and removes test data on exit.
 
 ```bash
 dotnet build src/Orbit/Orbit.csproj -c Release
@@ -23,16 +23,17 @@ dotnet build src/Orbit/Orbit.csproj -c Release
   trap 'kill "$server" 2>/dev/null || true; wait "$server" || true; rm -rf "$work"' EXIT
   curl -fs --retry 30 --retry-connrefused --retry-delay 1 "$ASPNETCORE_URLS/health"
   python3 - <<'PY'
-import json, os
+import base64, json, os
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 admin = os.environ["Orbit__AdminToken"]
 base = os.environ["ASPNETCORE_URLS"] + "/api/v1"
 
-def call(method, path, body=None, token=admin, expected=200):
+def call(method, path, body=None, account=("admin", admin), expected=200):
     payload = None if body is None else json.dumps(body).encode()
-    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    basic = base64.b64encode(":".join(account).encode()).decode()
+    headers = {"Authorization": "Basic " + basic, "Content-Type": "application/json"}
     try:
         response = urlopen(Request(base + path, payload, headers, method=method), timeout=5)
     except HTTPError as error:
@@ -53,21 +54,21 @@ issued = call("POST", "/accounts", {
         dict(scope, resource="config", name="limits", access="read")
     ]
 }, expected=201)
-token = issued["token"]
+worker = ("order-worker", issued["token"])
 host = dict(scope, service="orders", ip="127.0.0.1", port=9000)
-call("POST", "/instances", host, token, 201)
-call("POST", "/instances/heartbeat", host, token)
-value = call("GET", "/configs?namespaceId=shop&group=production&key=limits", token=token)
+call("POST", "/instances", host, worker, 201)
+call("POST", "/instances/heartbeat", host, worker)
+value = call("GET", "/configs?namespaceId=shop&group=production&key=limits", account=worker)
 assert value["content"] == "50"
-call("PUT", "/configs", limits, token, 403)
-call("POST", "/instances", dict(host, service="billing"), token, 403)
+call("PUT", "/configs", limits, worker, 403)
+call("POST", "/instances", dict(host, service="billing"), worker, 403)
 call("POST", "/accounts/order-worker/revoke", {"version": issued["account"]["version"]})
-call("GET", "/overview", token=token, expected=401)
+call("GET", "/overview", account=worker, expected=401)
 PY
 )
 ```
 
-The first 403 shows that the account has only read access to configuration. The second 403 indicates that the service name does not match. After revocation, the next call returns 401. If you change the account to `kind: person`, you can log in to the console with the username and issued token. Service accounts accept only Bearer requests.
+The first 403 shows that the account has only read access to configuration. The second 403 indicates that the service name does not match. After revocation, the next call returns 401. If you change the account to `kind: person`, you can sign in to the console with the username and password. Service accounts can only call the API.
 
 ## Define grants
 
@@ -89,25 +90,47 @@ Every condition within a rule must match. Multiple rules grant the union of thei
 
 `overview.role` reflects the highest permission granted. If any rule allows writes, the console displays `writer`. Orbit still checks each operation against the specific resource. Imports and batch watches check every key and reject the entire request if any key falls outside the caller's grants. The overview and lists filter by permission. The service catalog applies filters before counting. For dynamic accounts, omitting `namespaceId` on the overview selects the first granted namespace. Other business APIs still default to `public`. Grants refer to namespace names, so recreating a deleted namespace with the same name also restores a match for old rules. Remove associated grants when retiring a namespace.
 
-## Manage tokens and sessions
+## Administrator account
 
-To manage accounts, configure `Orbit__AdminToken` and sign in as `admin`. Account management is unavailable in unauthenticated local mode. Dynamic accounts belong to the target cluster. Authentication looks them up only in the entry cluster that receives the request. An authenticated administrator can use `X-Orbit-Cluster` to manage another cluster in the same database. A dynamic token works only in its own cluster.
+The administrator username is always `admin`. The password comes from the first of these that applies:
+
+1. If `Orbit__AdminToken` is set, its value is the password. Nodes that use an external database must set it, with the same value on each node.
+2. Otherwise, with SQLite, the server generates a password on first start, writes it to the startup log, and saves it in the `admin-password` file in the data directory. Later starts keep using the file and do not print the password.
+
+To change the administrator password, change `Orbit__AdminToken` or the contents of `admin-password`, then restart the node. The password must be 24 to 512 non-whitespace ASCII characters. If you delete the file, the next start generates a new password. Anyone who can read this file has administrator access. Keep it readable only by the server's user, and protect backups of the data directory in the same way.
+
+## Supply the username and password in an application
+
+Create a service account for each application, then give the application its username and password:
+
+| Integration | Where to set them |
+| --- | --- |
+| `Orbit.Extensions` | The `OrbitClient__Username` and `OrbitClient__Password` environment variables |
+| Other .NET code, Java, Go, Python, or Node.js | Pass them when you create the client. See the [C# client](client.en.md) and [other SDKs](sdks.en.md) |
+| Direct HTTP calls | Standard HTTP Basic authentication, for example `curl -u "username:password"` |
+| Tools that accept a single value, such as Prometheus | `Authorization: Bearer <password>`, without a username |
+
+The username and password must belong to the same account. Otherwise the server returns 401.
+
+## Manage passwords and sessions
+
+To manage accounts, sign in as `admin`. Account management is unavailable when [authentication is turned off](settings.en.md#authentication-authorization-and-approval). Dynamic accounts belong to the target cluster. Authentication looks them up only in the entry cluster that receives the request. An authenticated administrator can use `X-Orbit-Cluster` to manage another cluster in the same database. A dynamic account works only in its own cluster.
 
 | Path (prefix `/api/v1`) | Input | Result |
 | --- | --- | --- |
-| GET `/accounts` | None | `items` lists accounts and their current `version` without tokens or digests |
-| POST `/accounts` | `username`, `kind`, `grants` | 201 with `account` and `token` |
+| GET `/accounts` | None | `items` lists accounts and their current `version` without passwords or digests |
+| POST `/accounts` | `username`, `kind`, `grants` | 201 with `account` and the password in `token` |
 | PUT `/accounts/{username}` | `version`, `enabled`, the complete `grants` list | Replaces grants and returns the updated account. Existing browser tickets expire immediately |
-| POST `/accounts/{username}/rotate` | `version` | Returns `account` and a new `token`. Invalidates old tokens and tickets |
-| POST `/accounts/{username}/revoke` | `version` | Returns the account profile and invalidates all tokens and tickets. Grants remain intact |
+| POST `/accounts/{username}/rotate` | `version` | Returns `account` and the new password in `token`. Invalidates the old password and tickets |
+| POST `/accounts/{username}/revoke` | `version` | Returns the account profile and invalidates the password and all tickets. Grants remain intact |
 
 Usernames must contain 1–64 lowercase ASCII letters, digits, periods, underscores, or hyphens, starting with a letter or digit. The deployment reserves `admin`, `writer`, and `reader`. Account names and types are immutable. Keeping disabled accounts prevents name reuse from making audit history ambiguous. Account changes check the version. On 409, read the account again and compare grants.
 
-- **Grant changes only.** The current Bearer token remains valid. Orbit applies the new permissions to the next request. In-flight requests that already passed authorization may complete.
-- **Disabling an account** clears its token digest. After reactivation, `hasCredential` remains false. Call `rotate` before using the account again.
-- **Browser sessions** have a fixed four-hour lifetime. Signing out clears the current browser's cookie only. To share sessions across nodes, use the same cluster name and deployment tokens, and share `Orbit__KeyDirectory`. Every request rechecks the account version. When changing a deployment token, update and restart all nodes together. Updated nodes reject older tickets.
-- **Audit records** identify business operations by username. Orbit records account management actions in the target cluster's `public` namespace. Query them with `GET /api/v1/audit?namespaceId=public`. A deployment role token provides attribution only to that role. The optional `Orbit__WriterToken` and `Orbit__ReaderToken` cover the entire entry cluster. Remove those shared tokens when isolating teams.
-- **Credential delivery.** Send the token shown once over a protected channel. Dynamic tokens contain 32 random bytes. The database stores only a SHA-256 digest. Account profiles and audit records contain no tokens. Restoring an older database backup also restores the grants and digests from that point in time. Review account deactivations and rotate affected credentials before reopening traffic.
+- **Grant changes only.** The current password remains valid. Orbit applies the new permissions to the next request. In-flight requests that already passed authorization may complete.
+- **Disabling an account** clears its password digest. After reactivation, `hasCredential` remains false. Call `rotate` before using the account again.
+- **Browser sessions** have a fixed four-hour lifetime. Signing out clears the current browser's cookie only. To share sessions across nodes, use the same cluster name and administrator password, and share `Orbit__KeyDirectory`. Every request rechecks the account version. When changing the administrator password, update and restart all nodes together. Updated nodes reject older tickets.
+- **Audit records** identify business operations by username. Orbit records account management actions in the target cluster's `public` namespace. Query them with `GET /api/v1/audit?namespaceId=public`. Requests made with a deployment role can be traced only to that role. The optional `Orbit__WriterToken` and `Orbit__ReaderToken` cover the entire entry cluster. Remove those shared roles when isolating teams.
+- **Password delivery.** The password is shown once. Send it over a protected channel. The server generates it from 32 random bytes, and you cannot choose it yourself. The database stores only a SHA-256 digest. Account profiles and audit records contain no passwords. Restoring an older database backup also restores the grants and digests from that point in time. Review account deactivations and rotate affected credentials before reopening traffic.
 
 ## Implementation and regression tests
 

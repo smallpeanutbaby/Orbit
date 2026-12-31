@@ -45,7 +45,8 @@ dotnet run --project src/Orbit
 ```
 
 ```sh
-export ORBIT_CLUSTER_ID=default
+export ORBIT_CLUSTER_ID=default ORBIT_USERNAME=admin
+export ORBIT_PASSWORD="$(cat src/Orbit/data/admin-password)"
 dotnet run --project examples/DemoClient -- --managed
 ```
 
@@ -59,7 +60,7 @@ dotnet run --project examples/DemoClient -- --managed
 | `--watch` | 示例自己调用心跳，发布 `orders.json`，打印“心跳成功，发现 1 个健康实例”。退出时仅清理本次创建且未被修改的版本。 |
 | 不传参数 | 手工模式执行一轮后清理退出，适合本地冒烟测试。 |
 
-启用认证时，从环境注入 `ORBIT_TOKEN` 原值。示例会生成随机空间，需要有对应写权限。强制审批模式下请使用 `--managed`，手工模式中的直接发布会被拒绝。[双集群示例](../deploy/README.md)使用 `ORBIT_CLUSTER_ID=alpha` 和 `ORBIT_URL=http://127.0.0.1:8848,http://127.0.0.1:8849`。
+上面使用自动生成的管理员密码。改用其他账号时，把 `ORBIT_USERNAME` 和 `ORBIT_PASSWORD` 换成它的用户名和密码。示例会生成随机空间，需要有对应写权限。强制审批模式下请使用 `--managed`，手工模式中的直接发布会被拒绝。[双集群示例](../deploy/README.md)使用 `ORBIT_CLUSTER_ID=alpha` 和 `ORBIT_URL=http://127.0.0.1:8848,http://127.0.0.1:8849`。
 
 ## 在应用里建立连接
 
@@ -81,13 +82,14 @@ using Orbit.Client.Snapshots;
 var urls = Environment.GetEnvironmentVariable("ORBIT_URL") ?? "http://127.0.0.1:8848";
 var nodes = urls.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
     .Select(url => new Uri(url, UriKind.Absolute)).ToArray();
-var token = Environment.GetEnvironmentVariable("ORBIT_TOKEN");
+var username = Environment.GetEnvironmentVariable("ORBIT_USERNAME");
+var password = Environment.GetEnvironmentVariable("ORBIT_PASSWORD");
 var cluster = Environment.GetEnvironmentVariable("ORBIT_CLUSTER_ID") ?? "default";
 using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
 {
     Timeout = TimeSpan.FromSeconds(4)
 };
-var orbit = new OrbitClient(http, nodes, token, expectedClusterId: cluster,
+var orbit = new OrbitClient(http, nodes, username, password, expectedClusterId: cluster,
     clientId: Environment.GetEnvironmentVariable("ORBIT_CLIENT_ID"),
     appId: Environment.GetEnvironmentVariable("ORBIT_APP_ID"));
 using var stop = new CancellationTokenSource();
@@ -95,10 +97,10 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 var ct = stop.Token;
 ```
 
-- 只填写可信的 HTTP(S) 根地址。生产环境使用 HTTPS，禁用自动重定向和外层写重试。身份探测本身会携带令牌，不能把陌生地址加入列表。
+- 只填写可信的 HTTP(S) 根地址。生产环境使用 HTTPS，禁用自动重定向和外层写重试。身份探测本身会携带账号和密码，不能把陌生地址加入列表。
 - 提供 `expectedClusterId` 后，每次发送业务请求前先读取该节点的 `GET /api/v1/identity`，跳过集群不匹配的地址。所有节点都不匹配会抛出 `InvalidDataException`。省略该参数时直接信任地址列表。代理后端也要指向同一集群。
 - `appId` 填[应用中心](applications.md)里的应用编码，便于管理员从订阅目录定位应用。它不参与授权。
-- `clientId` 是灰度分流使用的稳定标识，建议每个部署单元分配一个。它与注册实例的端口、可用区和认证令牌相互独立。令牌轮换后重新构造客户端。
+- `clientId` 是灰度分流使用的稳定标识，建议每个部署单元分配一个。它与注册实例的端口、可用区和接入账号相互独立。更换密码后重新构造客户端。
 - `labels` 用于[按标签灰度](releases.md#指定-ip-或标签)，例如 `new Dictionary<string, string> { ["region"] = "hz" }`。读取和监听会自动带上。
 - `HttpClient.Timeout` 限制一次 HTTP 往返。可用链接的取消令牌为整次操作设置预算。多节点和身份探测可能产生多次往返，超时应结合心跳频率调整。
 
@@ -124,7 +126,7 @@ await using var lease = await orbit.Services.MaintainAsync(key, settings: null,
 
 SDK 约每秒只读查询一次，确认旧实例过期或注销后才重新注册，不会覆盖仍在续约的进程。超过上限仍被占用时抛出原始 409，持久实例不会过期，立即抛出。上限应大于 `ExpireAfterMs`，等待期间本实例尚未进入服务列表。
 
-**运维调权与注销**　0.0.1 在临时实例的元数据中使用服务端分配的 `orbit.registration` 标识本次注册。标识公开可见，不提供授权能力。应用不要自行传入此键。
+**运维调权与注销**　Orbit 在临时实例的元数据中使用服务端分配的 `orbit.registration` 标识本次注册。标识公开可见，不提供授权能力。应用不要自行传入此键。
 
 - 调权、停用或替换业务元数据会改变状态标记。遇到 409 时，新 SDK 重新查询该实例。只有实例键、临时类型和原注册标识都匹配，才会用最新的 `stateTag` 续约。管理员的改动在当前租约有效期内保留。过期后重新注册使用最初传给 SDK 的设置。
 - 删除后在相同地址重新注册会更换标识。旧会话不能续约或清理新注册。旧服务器只回显请求值，SDK 无法确认注册归属时仍停止续约。
@@ -210,14 +212,14 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
 - `GetAsync` 和 `WatchAsync` 自动使用同一个 `clientId`。省略时读取正式版。灰度转正式或撤销时修订号可能减小，只比较相等性。监听超时返回空集合，删除时对应游标重置为 0。应用成功切换配置后再推进游标。
 - 直接发布允许时，使用 `PutAsync(key, content, "json", expectedRevision: 0)` 仅创建。更新或删除时传入正式版修订号。冲突后重新读取并比较，避免覆盖别人的修改。历史通过 `HistoryAsync` 获取。审批、导入导出入口见 [HTTP 文档](api.md)。
 - GET 和心跳遇到连接、DNS、传输中断、超时或 502、503、504 时切换节点。每个不同地址单轮只尝试一次，后续优先上次成功的节点。节点[用内存副本响应](operations.md#数据库中断时继续读取配置)时，先询问其他节点，都只有副本时返回最新的一份，并在 `CapturedAt` 中给出副本的时间。写入和单次监听发送后不自动重放。遇到不确定的写入结果先查询实际状态。
-- 非成功响应抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)。按 `Code` 判断具体原因，例如 `OrbitErrorCodes.ConfigChanged`，取值见[错误码](errors.md)。旧版服务端和代理返回的错误没有 `Code`，此时按 `StatusCode` 处理。异常消息只含状态码和错误码，可以写入日志。避免记录令牌、正文或 `Detail`。
+- 非成功响应抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)。按 `Code` 判断具体原因，例如 `OrbitErrorCodes.ConfigChanged`，取值见[错误码](errors.md)。旧版服务端和代理返回的错误没有 `Code`，此时按 `StatusCode` 处理。异常消息只含状态码和错误码，可以写入日志。避免记录密码、正文或 `Detail`。
 
 ## 克隆配置、管理容量与查询在线订阅
 
 以下示例使用管理员身份，假设 `dev` 空间中已有 `shop/orders.json`。克隆按稳定版修订号执行，读取来源时请使用未设置 `clientId` 的客户端，避免读到灰度版本。普通账号拥有来源读取和目标写入权限也能克隆。
 
 ```csharp
-var management = new OrbitClient(http, nodes, token, expectedClusterId: cluster);
+var management = new OrbitClient(http, nodes, username, password, expectedClusterId: cluster);
 var sourceKey = new ConfigKey("orders.json", "dev", "shop");
 var targetKey = sourceKey with { NamespaceId = "staging" };
 var sourceVersion = await management.Configs.GetAsync(sourceKey, ct);
@@ -245,12 +247,12 @@ Console.WriteLine($"匹配的在线监听共 {connections.Total} 条");
 var secret = Convert.FromBase64String(Environment.GetEnvironmentVariable("ORBIT_SNAPSHOT_KEY")
     ?? throw new InvalidOperationException("未配置快照密钥"));
 var policy = new SnapshotOptions("./private/orbit", secret, TimeSpan.FromSeconds(30));
-var offline = new OrbitClient(http, nodes, token, expectedClusterId: cluster, snapshots: policy);
+var offline = new OrbitClient(http, nodes, username, password, expectedClusterId: cluster, snapshots: policy);
 var hosts = await offline.Services.ReadAsync("orders", ct: ct);
 Console.WriteLine($"离线数据 {hosts.IsStale}，采集于 {hosts.CapturedAt:O}");
 ```
 
-`Services.ReadAsync`、`Services.SubscribeAsync` 和 `Configs.ReadAsync` 会先请求远端。成功后使用 AES-GCM 加密并原子替换快照。快照按集群、令牌和查询条件隔离，包括配置的灰度标识。应用重启后可以复用相同目录与密钥。
+`Services.ReadAsync`、`Services.SubscribeAsync` 和 `Configs.ReadAsync` 会先请求远端。成功后使用 AES-GCM 加密并原子替换快照。快照按集群、密码和查询条件隔离，包括配置的灰度标识。应用重启后可以复用相同目录与密钥。
 
 `Configs.StreamAsync` 和 `WatchAsync` 报告的修订号与本地快照相同时，快照保留。版本已更新或配置已删除时，快照立即作废，下次 `ReadAsync` 成功后重新生成。有效期从最近一次成功读取算起，通知不会延长。配置长期不变时，按应用能接受的最长时间设置有效期，或定期调用 `ReadAsync`。
 

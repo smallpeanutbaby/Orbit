@@ -15,15 +15,15 @@ SERVICES = API + "/services"
 class OrbitClient:
     """访问一个 Orbit 集群。可以在多个线程中共用。"""
 
-    def __init__(self, nodes: Union[str, Sequence[str]], token: Optional[str] = None, *, namespace: str = "public",
-                 group: str = "DEFAULT_GROUP", client_id: Optional[str] = None, labels: Optional[Dict[str, str]] = None,
-                 app_id: Optional[str] = None, timeout: float = 5.0):
+    def __init__(self, nodes: Union[str, Sequence[str]], username: Optional[str] = None, password: Optional[str] = None,
+                 *, namespace: str = "public", group: str = "DEFAULT_GROUP", client_id: Optional[str] = None,
+                 labels: Optional[Dict[str, str]] = None, app_id: Optional[str] = None, timeout: float = 5.0):
         """
-        nodes 为同一集群的一个或多个根地址。client_id 和 labels 决定灰度发布时读到哪个版本，
-        client_id 应在重启后保持不变。timeout 是单个节点的请求超时秒数。
+        nodes 为同一集群的一个或多个根地址。username 和 password 是管理员为应用创建的账号和密码。
+        client_id 和 labels 决定灰度发布时读到哪个版本，client_id 应在重启后保持不变。timeout 是单个节点的请求超时秒数。
         """
         self.namespace, self.group = namespace, group
-        self._transport = Transport([nodes] if isinstance(nodes, str) else list(nodes), token, timeout)
+        self._transport = Transport([nodes] if isinstance(nodes, str) else list(nodes), username, password, timeout)
         self._reader = {"clientId": client_id, "labels": _labels(labels)}
         self._app_id = app_id
 

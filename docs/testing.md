@@ -30,6 +30,7 @@ node --test tests/*.test.cjs
 | 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、集群隔离、停机和重启 |
 | 越权与攻击输入 | [security.py](../tests/security.py) | 文档中的每个接口都要求令牌、受限账号无法读写其他资源、异常编码和恶意正文、登录失败记录、数据目录权限 |
 | 反向代理与登录来源 | [proxy.py](../tests/proxy.py) | 同源校验、Secure Cookie、按客户端限流、伪造转发头和错误配置 |
+| 默认认证 | [authentication.py](../tests/authentication.py) | 自动生成管理员密码、账号和密码须匹配、多进程同时首次启动、外部数据库与匿名访问的启动限制 |
 | 身份与配置治理 | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | 票据撤销、授权分页、审批竞态、加密轮换、导入回滚 |
 | 运行保障 | [operations.py](../tests/operations.py) | 精简概览、审计游标、探活切换、告警、退役、跨集群策略和跟踪 |
 | C# 接入 | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | 冷启动、重连、实例重建和保留用户编辑。暂停进程的测试依赖 POSIX 信号 |
@@ -109,6 +110,6 @@ python3 tests/soak.py --minutes 60
 
 ## 可单独复现的检查
 
-- `python3 tests/documentation.py` 检查仓库相对链接、代码块、首页版本号和截图。它不会向外部网站发送请求。
+- `python3 tests/documentation.py` 检查仓库相对链接、代码块、各指南的版本号和截图。它不会向外部网站发送请求。
 - `python3 tests/migration_load.py` 在本机生成 2 万条旧格式配置修订。测试只使用临时目录，耗时取决于磁盘和并发负载。
 - `promtool check rules deploy/prometheus/orbit.rules.yml` 解析四条告警规则。规则通过语法检查后仍需在实际采集环境调试阈值和通知。

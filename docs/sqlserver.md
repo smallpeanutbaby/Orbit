@@ -30,7 +30,7 @@ Server=tcp:db.example.internal,1433;Database=orbit;Integrated Security=true;Encr
 
 ```powershell
 if (-not $env:ORBIT_SQLSERVER_DSN -or -not $env:ORBIT_ADMIN_TOKEN) {
-    throw '请先注入专用数据库连接字符串和管理员令牌'
+    throw '请先注入专用数据库连接字符串和管理员密码'
 }
 $env:Orbit__Provider = 'SqlServer'
 $env:Orbit__ConnectionString = $env:ORBIT_SQLSERVER_DSN
@@ -44,7 +44,7 @@ if ($LASTEXITCODE -ne 0) { throw '依赖还原失败' }
 dotnet run --project src/Orbit --no-restore -c Release
 ```
 
-在同样已注入管理员令牌的第二个终端中检查实际连接的提供程序和目标集群。健康检查返回 `UP`，概览应显示 `SqlServer`、`shop`、`shop-1`。
+在同样已注入管理员密码的第二个终端中检查实际连接的提供程序和目标集群。健康检查返回 `UP`，概览应显示 `SqlServer`、`shop`、`shop-1`。
 
 ```powershell
 $base = 'http://127.0.0.1:8848'
@@ -65,7 +65,7 @@ Invoke-RestMethod "$base/api/v1/overview?compact=true" -Headers $headers |
 | 跨节点写入 | 通过 `UPDLOCK` 保护关键行，业务变更和审计共用事务。同一命名空间的写入依次执行，不同命名空间[互不等待](performance.md#sql-server-多个命名空间同时写入)。在压力测试中关注热点空间的等待时间 |
 | 读取 | 使用[快照隔离](https://learn.microsoft.com/sql/connect/ado-net/sql/snapshot-isolation-sql-server)，会占用一部分 tempdb 空间。没有开启时改用可串行化事务，遇到死锁自动重试 |
 | 数据库重启或中断 | Orbit 默认关闭连接池的失败等待，恢复后立即重新连接。需要保留驱动的默认行为时，在连接串中指定 `Pool Blocking Period=AlwaysBlock` |
-| 容量 | 单台 4 核机器上，2000 个实例以内运行正常，3000 个时心跳明显变慢，见[压测结果](performance.md#千级实例压测) |
+| 容量 | 单台 4 核机器上，3000 个实例以内运行正常，5000 个时心跳和通知明显变慢，见[压测结果](performance.md#千级实例压测) |
 | 备库恢复 | [备库导入](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs)用 `IDENTITY_INSERT` 保留修订、审批和审计编号。恢复身份需要拥有相应表或具备 [ALTER 权限](https://learn.microsoft.com/sql/t-sql/statements/set-identity-insert-transact-sql) |
 | 跨库存量迁移 | 更换连接串只会切换目标。迁入已有数据时，按[恢复手册](recovery.md)把加密快照导入全新的独占目标库，核对状态并隔离旧主后再提升 |
 

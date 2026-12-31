@@ -1,5 +1,6 @@
 """HTTP 请求、节点切换和事件流。"""
 
+import base64
 import http.client
 import json
 import socket
@@ -17,7 +18,7 @@ STREAM_TIMEOUT = 18
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    """不跟随重定向，避免把令牌带到其他地址。"""
+    """不跟随重定向，避免把密码带到其他地址。"""
 
     def redirect_request(self, *args, **kwargs):
         return None
@@ -26,7 +27,7 @@ class _NoRedirect(HTTPRedirectHandler):
 class Transport:
     """按顺序尝试各节点，并记住最近成功的一个。"""
 
-    def __init__(self, nodes: List[str], token: Optional[str], timeout: float):
+    def __init__(self, nodes: List[str], username: Optional[str], password: Optional[str], timeout: float):
         self.nodes = list(dict.fromkeys(node.rstrip("/") for node in nodes))
         for node in self.nodes:
             parts = urlsplit(node)
@@ -34,7 +35,11 @@ class Transport:
                 raise ValueError(f"节点地址须为 HTTP(S) 根地址：{node}")
         if not self.nodes:
             raise ValueError("至少需要一个节点地址。")
-        self._headers = {"Authorization": "Bearer " + token} if token else {}
+        if bool(username) != bool(password):
+            raise ValueError("账号和密码须同时提供。")
+        self._headers = {}
+        if username:
+            self._headers["Authorization"] = "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
         self._timeout = timeout
         self._preferred = 0
         self._opener = build_opener(_NoRedirect)

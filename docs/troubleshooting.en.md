@@ -4,7 +4,13 @@
 
 [Operations guide](operations.en.md) · [Error codes](errors.en.md) · [Server settings](settings.en.md) · [Core concepts](concepts.en.md)
 
-Find the section that matches what you see. Each one explains how to confirm the cause and then what to do. The commands assume that the server is at `http://127.0.0.1:8848`. If authentication is on, add `-H "Authorization: Bearer $ORBIT_TOKEN"`.
+Find the section that matches what you see. Each one explains how to confirm the cause and then what to do. The commands assume that the server is at `http://127.0.0.1:8848`. First set the username and password in the same terminal:
+
+```bash
+auth="username:password"
+```
+
+The administrator is `admin`. To find its password, see [Forgotten administrator password](#forgotten-administrator-password).
 
 ## Start with three checks
 
@@ -30,8 +36,9 @@ The first exception in the log is the cause. Server messages are in Chinese.
 
 | Message in the log | What to do |
 | --- | --- |
-| `监听地址不符合要求` | By default, Orbit only listens on the local machine. To serve others, set `Orbit__AllowRemote=true` and an administrator token |
-| `允许远程连接时必须设置 Orbit__AdminToken` | Set a random token of at least 24 characters, for example from `openssl rand -hex 32` |
+| `监听地址不符合要求` | By default, Orbit only listens on the local machine. To serve others, set `Orbit__AllowRemote=true` |
+| `使用外部数据库时必须设置 Orbit__AdminToken` | An external database requires `Orbit__AdminToken`. Set a random password of at least 24 characters, for example from `openssl rand -hex 32`, and use the same value on all nodes of the cluster |
+| `Orbit__AllowAnonymous=true 只能用于本机访问` | A server without authentication cannot accept remote connections. Remove `Orbit__AllowAnonymous` and use accounts |
 | `同一集群内已有同名在线节点` | Another node with this name is online. Change `Orbit__NodeId` or stop the other node |
 | `上次运行没有正常退出` | Not a failure. The node waits for its old lease to expire and then continues, after 10 seconds at most |
 | `server.lock` is used by another process | Another process uses the same SQLite directory. Stop it, or use a different directory |
@@ -44,7 +51,9 @@ The first exception in the log is the cause. Server messages are in Chinese.
 
 ## Sign-in and permissions
 
-**401.** The token is wrong or revoked, or the account is disabled. Changing an account ends its existing sessions at once. Sign in again.
+**401.** The request has no username and password, or they are wrong, the password was revoked, or the account is disabled. The `detail` field in the response tells you whether they were missing or not accepted. The username and password must belong to the same account. Changing an account ends its existing sessions at once. Sign in again.
+
+**All applications get 401 after an upgrade.** Authentication is on by default since 0.0.3. See the [upgrade notes](upgrade.en.md#003).
 
 **403.** Look at `code` in the response:
 
@@ -53,17 +62,21 @@ The first exception in the log is the cause. Server messages are in Chinese.
 | `permission_denied` | The account has no access to this resource. Check the namespace, group, and read or write permission in [Define grants](identity.en.md#define-grants) |
 | `local_access_only` | The server only accepts local requests. Set `Orbit__AllowRemote` |
 | `proxy_not_trusted` | The request came through an HTTPS proxy that is not [registered as trusted](operations.en.md#access-through-an-https-reverse-proxy) |
-| `cross_site_request` | The request came from another site or used a cookie to call the API. Programs should use a bearer token |
+| `cross_site_request` | The request came from another site or used a cookie to call the API. Programs should use a username and password |
 
 **The console keeps asking you to sign in.** The load balancer sends your requests to different nodes, and each node has its own sign-in keys. Share `Orbit__KeyDirectory` between nodes or turn on session affinity.
+
+### Forgotten administrator password
+
+If you set `Orbit__AdminToken`, its value is the password. Otherwise it is in the `admin-password` file in the data directory: `src/Orbit/data/admin-password` when you run from source, or `/var/lib/orbit/data/admin-password` in the container. To change it, delete the file and restart. The new password appears in the startup log.
 
 ## Service discovery
 
 List all instances, then only the available ones. The difference is the cause:
 
 ```bash
-curl -sS "$base/api/v1/services/instances?service=orders"
-curl -sS "$base/api/v1/services/instances?service=orders&availableOnly=true"
+curl -sS -u "$auth" "$base/api/v1/services/instances?service=orders"
+curl -sS -u "$auth" "$base/api/v1/services/instances?service=orders&availableOnly=true"
 ```
 
 | Symptom | Cause and action |
@@ -83,7 +96,7 @@ curl -sS "$base/api/v1/services/instances?service=orders&availableOnly=true"
 Check what the server returns before you look at the application:
 
 ```bash
-curl -sS "$base/api/v1/configs?key=orders.json"
+curl -sS -u "$auth" "$base/api/v1/configs?key=orders.json"
 ```
 
 **The server returns 404.** Check the key, namespace, and group. Keys are case-sensitive.
@@ -125,4 +138,4 @@ After a 503, the SDK sends reads and heartbeats to another node. It does not ret
 
 ## Getting help
 
-When you open an [issue](https://github.com/smallpeanutbaby/Orbit/issues), include the Orbit version, the kind of database, how it is deployed, the steps to reproduce the problem, and the server log from startup. Remove tokens, connection strings, and internal addresses from the log first.
+When you open an [issue](https://github.com/smallpeanutbaby/Orbit/issues), include the Orbit version, the kind of database, how it is deployed, the steps to reproduce the problem, and the server log from startup. Remove passwords, connection strings, and internal addresses from the log first.

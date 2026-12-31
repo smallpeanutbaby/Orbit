@@ -19,7 +19,7 @@ internal sealed class OrbitSession : IHostedService, IDisposable
     {
         if (options.Endpoints.Count == 0)
             throw new InvalidOperationException($"请在 {OrbitOptions.SectionName}:Endpoints 中配置至少一个 Orbit 地址。");
-        // 定期重建连接以跟随 DNS 变化。重定向可能把令牌带到其他主机，必须关闭。
+        // 定期重建连接以跟随 DNS 变化。重定向可能把密码带到其他主机，必须关闭。
         _http = new(options.Handler ?? new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -27,7 +27,7 @@ internal sealed class OrbitSession : IHostedService, IDisposable
             PooledConnectionLifetime = TimeSpan.FromMinutes(5)
         })
         { Timeout = options.Timeout };
-        Client = new(_http, options.Endpoints, options.Token, options.ClusterId, options.Snapshots,
+        Client = new(_http, options.Endpoints, options.Username, options.Password, options.ClusterId, options.Snapshots,
             options.ClientId, options.AppId, options.Labels);
     }
 

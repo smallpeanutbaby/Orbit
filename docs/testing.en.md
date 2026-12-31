@@ -30,6 +30,7 @@ The first command clears external application and test database environment vari
 | Multi-process service registry | [cluster.py](../tests/cluster.py) | Cross-node renewal, concurrent writes against the same revision, cluster isolation, shutdown, and restart |
 | Access control and hostile input | [security.py](../tests/security.py) | Every documented operation needs a token, scoped accounts cannot reach other resources, bad encodings and hostile documents, sign-in failure records, data directory permissions |
 | Reverse proxy and sign-in origin | [proxy.py](../tests/proxy.py) | Same-origin checks, Secure cookies, per-client limits, forged forwarded headers, and invalid settings |
+| Default authentication | [authentication.py](../tests/authentication.py) | Generated administrator password, matching username and password, several processes starting for the first time together, and startup limits for external databases and anonymous access |
 | Identity and configuration controls | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | Session ticket revocation, grant-aware pagination, approval races, key rotation, and import rollback |
 | Operations | [operations.py](../tests/operations.py) | Compact overview, audit cursors, health transitions, alerts, node retirement, cross-cluster policies, and tracing |
 | C# integration | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | Cold start, reconnection, instance recreation, and preservation of user edits. Tests that pause processes require POSIX signals |
@@ -109,6 +110,6 @@ python3 tests/soak.py --minutes 60
 
 ## Standalone checks
 
-- `python3 tests/documentation.py` checks relative links, code blocks, README versions, and screenshots without sending requests to external websites.
+- `python3 tests/documentation.py` checks relative links, code blocks, versions in the guides, and screenshots without sending requests to external websites.
 - `python3 tests/migration_load.py` creates 20,000 legacy configuration revisions locally. It uses only temporary directories. Duration depends on disk performance and concurrent workload.
 - `promtool check rules deploy/prometheus/orbit.rules.yml` parses the four alerting rules. After checking syntax, tune thresholds and notifications in the actual monitoring environment.

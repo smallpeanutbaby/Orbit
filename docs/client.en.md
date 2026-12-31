@@ -45,7 +45,8 @@ dotnet run --project src/Orbit
 ```
 
 ```sh
-export ORBIT_CLUSTER_ID=default
+export ORBIT_CLUSTER_ID=default ORBIT_USERNAME=admin
+export ORBIT_PASSWORD="$(cat src/Orbit/data/admin-password)"
 dotnet run --project examples/DemoClient -- --managed
 ```
 
@@ -59,7 +60,7 @@ Stop the server. The demo reports a disconnected stream. Keep the same data dire
 | `--watch` | The demo sends its own heartbeats, publishes `orders.json`, and reports a successful heartbeat with one healthy instance. On exit it removes the configuration only if this run created it and the revision is still unchanged |
 | No argument | Manual mode runs one cycle, cleans up, and exits. Use it for a local smoke test |
 
-With authentication enabled, supply the raw token in `ORBIT_TOKEN` through the environment. The demo generates a random namespace, so the account needs write access to it. If approvals are mandatory, use `--managed` because manual mode publishes directly and will be rejected. The [two-cluster example](../deploy/README.en.md) uses `ORBIT_CLUSTER_ID=alpha` and `ORBIT_URL=http://127.0.0.1:8848,http://127.0.0.1:8849`.
+The commands above use the generated administrator password. To use another account, set `ORBIT_USERNAME` and `ORBIT_PASSWORD` to its username and password. The demo generates a random namespace, so the account needs write access to it. If approvals are mandatory, use `--managed` because manual mode publishes directly and will be rejected. The [two-cluster example](../deploy/README.en.md) uses `ORBIT_CLUSTER_ID=alpha` and `ORBIT_URL=http://127.0.0.1:8848,http://127.0.0.1:8849`.
 
 ## Connect from your application
 
@@ -81,13 +82,14 @@ using Orbit.Client.Snapshots;
 var urls = Environment.GetEnvironmentVariable("ORBIT_URL") ?? "http://127.0.0.1:8848";
 var nodes = urls.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
     .Select(url => new Uri(url, UriKind.Absolute)).ToArray();
-var token = Environment.GetEnvironmentVariable("ORBIT_TOKEN");
+var username = Environment.GetEnvironmentVariable("ORBIT_USERNAME");
+var password = Environment.GetEnvironmentVariable("ORBIT_PASSWORD");
 var cluster = Environment.GetEnvironmentVariable("ORBIT_CLUSTER_ID") ?? "default";
 using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
 {
     Timeout = TimeSpan.FromSeconds(4)
 };
-var orbit = new OrbitClient(http, nodes, token, expectedClusterId: cluster,
+var orbit = new OrbitClient(http, nodes, username, password, expectedClusterId: cluster,
     clientId: Environment.GetEnvironmentVariable("ORBIT_CLIENT_ID"),
     appId: Environment.GetEnvironmentVariable("ORBIT_APP_ID"));
 using var stop = new CancellationTokenSource();
@@ -95,10 +97,10 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 var ct = stop.Token;
 ```
 
-- Supply only trusted HTTP(S) base URLs. Use HTTPS in production, disable automatic redirects, and avoid wrapping writes in external retries. Identity probes send the token, so never add an untrusted address.
+- Supply only trusted HTTP(S) base URLs. Use HTTPS in production, disable automatic redirects, and avoid wrapping writes in external retries. Identity probes send the username and password, so never add an untrusted address.
 - With `expectedClusterId` set, the SDK calls `GET /api/v1/identity` on the selected node before each business request and skips addresses in the wrong cluster. If every node has the wrong cluster ID, the SDK throws `InvalidDataException`. If you omit the parameter, the SDK trusts the address list. All backends behind a proxy should point to the same cluster as well.
 - Set `appId` to the application code in [Applications](applications.en.md) so administrators can locate the application in the subscription directory. This value plays no part in authorization.
-- `clientId` is the stable identifier used for canary assignment. Assign one to each deployment unit. This identifier is independent of the registered instance's port, availability zone, and authentication token. Recreate the client after rotating the token.
+- `clientId` is the stable identifier used for canary assignment. Assign one to each deployment unit. This identifier is independent of the registered instance's port, availability zone, and account. Recreate the client after changing the password.
 - `labels` is used by [canaries that target labels](releases.en.md#target-ips-or-labels), for example `new Dictionary<string, string> { ["region"] = "hz" }`. Reads and watches send it automatically.
 - `HttpClient.Timeout` applies to a single HTTP round trip. Use a linked cancellation token to limit the duration of an entire operation. Multiple nodes and identity probes can require several round trips. Tune timeouts in relation to heartbeat frequency.
 
@@ -124,7 +126,7 @@ await using var lease = await orbit.Services.MaintainAsync(key, settings: null,
 
 The SDK checks about once per second with a read-only request. It registers again only after the old instance expires or is deregistered, and never overwrites a process that is still renewing. If the address is still occupied when the wait ends, the original 409 is thrown. A persistent instance never expires, so the 409 is thrown immediately. Set the limit above `ExpireAfterMs`. The instance stays out of the service list while waiting.
 
-**Changing weights and deregistering instances.** In 0.0.1 the server assigns an `orbit.registration` ID in ephemeral instance metadata to identify the current registration. This public ID grants no permissions. Leave the reserved key out of your application metadata.
+**Changing weights and deregistering instances.** The server assigns an `orbit.registration` ID in ephemeral instance metadata to identify the current registration. This public ID grants no permissions. Leave the reserved key out of your application metadata.
 
 - Changing weight, disabling an instance, or replacing application metadata changes the state tag. After a 409, the new SDK fetches the instance again. It uses the latest `stateTag` for renewal only if the instance key, ephemeral type, and original registration ID still match. Administrator edits persist for the current lease. After expiration the SDK registers again using the original settings.
 - Deleting and registering again at the same address creates a different ID. The previous session cannot renew or remove the new registration. Older servers echo the value in the request. When the SDK cannot confirm ownership, it stops renewing.
@@ -210,14 +212,14 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
 - `GetAsync` and `WatchAsync` automatically use the same `clientId`. Omit it for stable versions. Revision numbers can decrease after canary promotion or cancellation. Compare only for equality. A watch timeout returns an empty collection. Deletion resets the corresponding cursor to 0. Advance the cursor only after successfully applying the new configuration.
 - When direct publication is allowed, use `PutAsync(key, content, "json", expectedRevision: 0)` to create a key only if absent. Supply the stable revision when updating or deleting. After a conflict, read the current value and compare changes to avoid overwriting someone else's work. Get history through `HistoryAsync`. See the [HTTP guide](api.en.md) for approvals, import, and export.
 - GET requests and heartbeats switch nodes on connection errors, DNS errors, interrupted transfers, timeouts, and HTTP 502, 503, or 504. Each pass tries each distinct address once. Subsequent calls prefer the last successful node. If a node [answers from its in-memory copy](operations.en.md#keep-reading-configuration-during-a-database-outage), the SDK asks the other nodes first. If they all have only copies, it returns the newest one with its time in `CapturedAt`. The SDK never automatically replays writes or a single watch request once sent. If the write outcome is uncertain, query the actual state first.
-- An unsuccessful response throws [OrbitException](../src/Orbit.Client/OrbitException.cs). Use `Code` to identify the cause, for example `OrbitErrorCodes.ConfigChanged`. See [error codes](errors.en.md) for all values. Errors from older servers and proxies have no `Code`, so fall back to `StatusCode`. The exception message contains only the status and error code and is safe to log. Keep tokens, content, and `Detail` out of logs.
+- An unsuccessful response throws [OrbitException](../src/Orbit.Client/OrbitException.cs). Use `Code` to identify the cause, for example `OrbitErrorCodes.ConfigChanged`. See [error codes](errors.en.md) for all values. Errors from older servers and proxies have no `Code`, so fall back to `StatusCode`. The exception message contains only the status and error code and is safe to log. Keep passwords, content, and `Detail` out of logs.
 
 ## Clone configurations, manage quotas, and inspect subscriptions
 
 The following example uses an administrator account and assumes `shop/orders.json` exists in namespace `dev`. Cloning checks the stable revision, so read the source using a client without a `clientId` to avoid retrieving a canary candidate. An ordinary account with source read access and target write access can clone configurations too.
 
 ```csharp
-var management = new OrbitClient(http, nodes, token, expectedClusterId: cluster);
+var management = new OrbitClient(http, nodes, username, password, expectedClusterId: cluster);
 var sourceKey = new ConfigKey("orders.json", "dev", "shop");
 var targetKey = sourceKey with { NamespaceId = "staging" };
 var sourceVersion = await management.Configs.GetAsync(sourceKey, ct);
@@ -245,12 +247,12 @@ The SDK writes no snapshots to disk by default. Enable them only when the applic
 var secret = Convert.FromBase64String(Environment.GetEnvironmentVariable("ORBIT_SNAPSHOT_KEY")
     ?? throw new InvalidOperationException("Snapshot key is missing"));
 var policy = new SnapshotOptions("./private/orbit", secret, TimeSpan.FromSeconds(30));
-var offline = new OrbitClient(http, nodes, token, expectedClusterId: cluster, snapshots: policy);
+var offline = new OrbitClient(http, nodes, username, password, expectedClusterId: cluster, snapshots: policy);
 var hosts = await offline.Services.ReadAsync("orders", ct: ct);
 Console.WriteLine($"Stale: {hosts.IsStale}, captured at {hosts.CapturedAt:O}");
 ```
 
-`Services.ReadAsync`, `Services.SubscribeAsync`, and `Configs.ReadAsync` first query the server. After a successful read, the SDK encrypts the snapshot with AES-GCM and replaces the file atomically. Snapshots are isolated by cluster, token, and query criteria, including the configuration canary identifier. You can reuse the same directory and key after an application restart.
+`Services.ReadAsync`, `Services.SubscribeAsync`, and `Configs.ReadAsync` first query the server. After a successful read, the SDK encrypts the snapshot with AES-GCM and replaces the file atomically. Snapshots are isolated by cluster, password, and query criteria, including the configuration canary identifier. You can reuse the same directory and key after an application restart.
 
 When `Configs.StreamAsync` or `WatchAsync` reports the same revision as the local snapshot, the snapshot stays. When the revision has changed or the configuration was deleted, the snapshot is discarded at once and rebuilt by the next successful `ReadAsync`. The expiry counts from the last successful read, and notifications do not extend it. For a configuration that rarely changes, set the expiry to the longest age your application can accept, or call `ReadAsync` periodically.
 

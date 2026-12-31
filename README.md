@@ -19,7 +19,7 @@ Orbit 帮 .NET 团队管理两件事：服务现在有哪些可用的实例，�
 
 它还把应用的负责人、上下游、服务实例、配置和发布记录关联在一起。订单服务出问题时，可以先从应用拓扑找到受影响的上游，再按可用区定位异常实例，最后对照最近一次配置变更。
 
-**服务端 0.0.2**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+**服务端 0.0.3**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
 **NuGet 0.0.1**　Orbit.Extensions · Orbit.Client · Orbit.Yarp · Orbit.Ocelot，均采用 MIT 许可证
 
@@ -62,12 +62,12 @@ dotnet restore Orbit.slnx --locked-mode
 dotnet run --project src/Orbit -c Release --no-restore
 ```
 
-打开 [控制台](http://127.0.0.1:8848)，或检查 [服务就绪状态](http://127.0.0.1:8848/health)，返回 `"status":"UP"` 表示可以使用。界面默认是中文，点击登录页或顶栏的 **English** 切换语言。本页截图使用独立的演示数据，首次启动时控制台是空的。
+打开 [控制台](http://127.0.0.1:8848)，或检查 [服务就绪状态](http://127.0.0.1:8848/health)，返回 `"status":"UP"` 表示可以使用。用户名是 `admin`，密码在首次启动时自动生成，显示在启动日志里，也保存在 `src/Orbit/data/admin-password`。界面默认是中文，点击登录页或顶栏的 **English** 切换语言。本页截图使用独立的演示数据，首次启动时控制台是空的。
 
 | 首次启动的默认设置 | 默认值 | 修改方式 |
 | --- | --- | --- |
 | 监听地址 | `http://127.0.0.1:8848`，只接受本机请求 | `ASPNETCORE_URLS`、`Orbit__AllowRemote` |
-| 登录 | 不需要，本机请求具有管理权限 | `Orbit__AdminToken` |
+| 登录 | 控制台和接口都需要。用户名 `admin`，密码自动生成 | `Orbit__AdminToken` |
 | 数据库 | SQLite，文件为 `src/Orbit/data/orbit.db` | `Orbit__Provider`、`Orbit__DataDirectory` |
 | 命名空间和分组 | `public`、`DEFAULT_GROUP` | 在控制台新建，或由客户端指定 |
 | 实例租约 | 15 秒没有心跳标记为不健康，30 秒后移除 | `Orbit__UnhealthyAfterMs`、`Orbit__ExpireAfterMs` |
@@ -76,9 +76,11 @@ dotnet run --project src/Orbit -c Release --no-restore
 
 ### 2. 注册一个示例服务
 
-保持服务端运行，另开一个终端进入仓库目录，运行托管注册示例。SDK 会注册 `demo-orders` 并自动续约。示例只登记地址 `127.0.0.1:18080`，不会在该端口启动订单服务。
+保持服务端运行，另开一个终端进入仓库目录，运行托管注册示例。SDK 会注册 `demo-orders` 并自动续约。示例只登记地址 `127.0.0.1:18080`，不会在该端口启动订单服务。应用接入同样需要账号和密码，这里直接使用管理员账号。
 
 ```bash
+export ORBIT_USERNAME=admin
+export ORBIT_PASSWORD="$(cat src/Orbit/data/admin-password)"
 dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 ```
 
@@ -146,7 +148,14 @@ dotnet add package Orbit.Extensions --version 0.0.1
 }
 ```
 
-服务端启用认证后，用环境变量 `OrbitClient__Token` 提供令牌，不要写进这个文件。
+再为应用创建账号。在控制台打开 **账号与授权 → 新建账号**，用户名填 `orders-api`，类型选 **服务账号**，添加两条规则：读取配置 `orders.json`，读写服务 `orders`。保存后会显示一次密码，通过环境变量交给应用，不要写进 `appsettings.json`。
+
+```bash
+export OrbitClient__Username=orders-api
+export OrbitClient__Password='<password>'
+```
+
+PowerShell 使用 `$env:OrbitClient__Username = 'orders-api'` 的写法。
 
 ### 4. 修改 Program.cs
 
@@ -196,7 +205,7 @@ dotnet run
 builder.Services.AddHttpClient("inventory").AddOrbitDiscovery("inventory");
 ```
 
-之后的请求会自动发到 `inventory` 的某个可用实例，调用代码里不需要出现 IP 和端口。
+之后的请求会自动发到 `inventory` 的某个可用实例，调用代码里不需要出现 IP 和端口。应用的账号需要有服务 `inventory` 的读取权限。
 
 ```csharp
 app.MapGet("/stock", (IHttpClientFactory clients, CancellationToken ct) =>
@@ -246,7 +255,8 @@ await app.RunAsync();
 Java、Go、Python 和 Node.js 有[功能相同的 SDK](docs/sdks.md)，可以注册实例、发现服务、读取和监听配置。没有 SDK 的语言直接调用 HTTP 接口，例如查询 `orders` 的可用实例：
 
 ```bash
-curl -fsS "http://127.0.0.1:8848/api/v1/services/instances?service=orders&availableOnly=true"
+curl -fsS -u "$ORBIT_USERNAME:$ORBIT_PASSWORD" \
+  "http://127.0.0.1:8848/api/v1/services/instances?service=orders&availableOnly=true"
 ```
 
 注册、心跳、配置和订阅的请求示例见 [HTTP API](docs/api.md)，完整定义见 [OpenAPI](docs/openapi.yaml)。
@@ -302,7 +312,7 @@ Docker、systemd 和 Kubernetes 的安装步骤见[部署](docs/deployment.md)�
 
 ### 上线前检查
 
-1. **启用认证。** 设置 `Orbit__AdminToken`，再为每个人和每个应用创建[独立账号](docs/identity.md)，不要共用管理员令牌。
+1. **分开使用账号。** 为每个人和每个应用创建[独立账号](docs/identity.md)，不要共用管理员密码。多节点部署时设置 `Orbit__AdminToken`，各节点使用相同的值。
 2. **使用 HTTPS。** 由反向代理提供 HTTPS 时，还要[登记代理地址](docs/operations.md#通过-https-反向代理访问)，否则无法登录控制台。
 3. **加密敏感配置。** 配置正文默认以明文保存，设置 `Orbit__ConfigKeys` 后[加密存储](docs/releases.md)。密钥需要单独备份，丢失后无法读取已加密的内容。
 4. **限制连接池。** 多节点部署时，让所有节点的连接数合计低于数据库上限，见[设置数据库连接池](docs/operations.md#设置数据库连接池)。
@@ -323,7 +333,7 @@ Docker、systemd 和 Kubernetes 的安装步骤见[部署](docs/deployment.md)�
 <details>
 <summary>应用启动失败，提示配置不存在</summary>
 
-`AddConfig` 默认要求配置存在。请核对配置键、命名空间和分组，默认是 `public` 和 `DEFAULT_GROUP`。启用认证后，还要确认令牌有这项配置的读取权限。允许配置暂时不存在时，传入 `optional: true`。
+`AddConfig` 默认要求配置存在。请核对配置键、命名空间和分组，默认是 `public` 和 `DEFAULT_GROUP`。还要确认应用的账号有这项配置的读取权限。允许配置暂时不存在时，传入 `optional: true`。
 
 </details>
 

@@ -38,9 +38,7 @@
 
 ## 官网
 
-首页源码在 [site](site)，文档页由 `docs` 中的指南生成。仓库公开时，主分支更新后由[发布流程](.github/workflows/pages.yml)自动部署到 GitHub Pages。仓库私有时，该流程只检查能否生成，不部署。
-
-首次上线先公开仓库，再在 **Settings → Pages** 把 Source 选为 **GitHub Actions**，然后在 Actions 中手动运行一次 Website 流程。
+首页源码在 [site](site)，文档页由 `docs` 中的指南生成。主分支更新后，[发布流程](.github/workflows/pages.yml)自动部署到 [GitHub Pages](https://smallpeanutbaby.github.io/Orbit/)。合并请求只检查能否生成，不部署。
 
 ```bash
 cd site
@@ -52,15 +50,22 @@ python3 -m http.server 8080 -d dist
 - **官网对所有人公开。** 公开哪些指南由 [build.mjs](site/build.mjs) 的 `groups` 决定，新指南加入清单后才会发布。
 - 本地生成的页面默认不含仓库链接，指向源码的链接只保留文字。设置 `REPOSITORY_URL` 可以预览部署后的链接。
 - 站内链接、图片或标题锚点失效时，构建会失败并列出位置。
-- 首页图标取自控制台的 `index.html`。首页截图在 `site/images`，中英文各一套，使用深色主题、1440×900 窗口和 2 倍缩放。控制台界面变化后重新截图，并核对 [home.mjs](site/home.mjs) 中 `shots` 记录的高亮位置。
+- 首页图标取自控制台的 `index.html`。首页截图在 `site/images`，中英文各一套，使用深色主题、1440×900 窗口和 2 倍缩放。控制台界面变化或服务端升版本后重新截图。
+- [screenshots.mjs](site/screenshots.mjs) 会启动临时的 Orbit，写入演示数据，更新 `docs/images` 和 `site/images` 中的全部截图。它需要 Release 构建、etcd 3.5 以上版本和 Playwright。结束时输出高亮位置，与 [home.mjs](site/home.mjs) 的 `shots` 不一致时按输出修改。
+
+```bash
+npm install --no-save playwright
+npx playwright install chromium
+ORBIT_ETCD=/path/to/etcd node screenshots.mjs
+```
 
 ## 发布 NuGet 包
 
 四个类库以 MIT 许可证发布，版本号取自 [Directory.Build.props](Directory.Build.props) 的 `OrbitPackageVersion`。nuget.org 上的版本不能覆盖或删除，内容有变化时先提高版本号。
 
-[packaging](packaging) 中的说明随包发布，发布后同样不能修改。仓库是私有的，说明和包信息中不要放指向仓库的链接。每份说明先中文后英文，两部分的代码保持一致，由 [文档测试](tests/documentation.py)检查。
+[packaging](packaging) 中的说明随包发布，发布后同样不能修改。说明和包信息中不要放指向仓库的链接。每份说明先中文后英文，两部分的代码保持一致，由 [文档测试](tests/documentation.py)检查。
 
-1. 首次发布前，登录 nuget.org，在用户菜单的 Trusted Publishing 中添加策略。仓库所有者填 `smallpeanutbaby`，仓库填 `Orbit`，流程文件填 `publish.yml`，环境留空。私有仓库的策略先生效 7 天，期间成功发布一次后长期有效。
+1. 首次发布前，登录 nuget.org，在用户菜单的 Trusted Publishing 中添加策略。仓库所有者填 `smallpeanutbaby`，仓库填 `Orbit`，流程文件填 `publish.yml`，环境留空。
 2. 等待主分支最新提交的验证流程通过。
 3. 在 GitHub Actions 中选择 [Publish NuGet packages](.github/workflows/publish.yml)，从 `main` 运行，填写版本号和 nuget.org 用户名。
 
@@ -73,11 +78,20 @@ python3 -m http.server 8080 -d dist
 1. 等待主分支最新提交的验证流程通过。
 2. 在 GitHub Actions 中选择 [Publish server image](.github/workflows/publish-image.yml)，从 `main` 运行，无须填写参数。
 3. 再运行 [Release server image](.github/workflows/release-image.yml)，填写刚发布的版本号。
-4. 更新[部署手册](docs/deployment.md#准备镜像)中的下载版本号。
+4. 运行 [Publish server image to Docker Hub](.github/workflows/publish-dockerhub.yml)，填写同一个版本号。首次运行前先完成下面的准备。
+5. 更新[部署手册](docs/deployment.md#准备镜像)中的下载版本号。
 
-发布流程重新构建该提交的 linux/amd64 镜像，启动并通过健康检查后推送版本标签，再更新 `latest`。推送使用本次运行的临时令牌，仓库不保存长期密钥。
+发布流程重新构建该提交的 linux/amd64 镜像，启动并通过健康检查后推送版本标签，再更新 `latest`。推送到 `ghcr.io` 使用本次运行的临时令牌，不需要另外保存密钥。
 
 第 3 步把已发布的镜像原样导出，作为 GitHub Release 的附件，任何人不登录就能下载。标签 `v<版本号>` 指向构建镜像的提交。
+
+第 4 步把同一个镜像复制到 Docker Hub，两处的摘要相同，其他人可以直接 `docker pull`。首次运行前需要准备：
+
+- 在 Docker Hub 创建名为 `orbit` 的公开仓库。
+- 在 Docker 账号设置的 Personal access tokens 中创建令牌，权限选 Repo Read & Write。
+- 在 GitHub 仓库的 Settings → Secrets and variables → Actions 中添加密钥 `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN`。
+
+流程最后会退出登录再读取镜像，仓库不是公开的就会报错。
 
 首次发布的镜像默认私有。拉取前用具有 `read:packages` 权限的 GitHub 个人访问令牌（classic）登录，密码处填写令牌。
 
@@ -90,5 +104,5 @@ docker pull ghcr.io/smallpeanutbaby/orbit:latest
 
 - 只读路径使用 `IReleaseQueries`。追加和更新申请只能经写会话的 `ReleaseCommands`。配置基线、审批状态与审计需要同一笔事务。
 - 调整持久列时同步核对 [启动结构检查](src/Orbit.Infrastructure/Schema/SchemaCheck.cs) 和 [快照格式](src/Orbit.Infrastructure/Recovery/SnapshotTable.cs)。跨库快照保留表和字段顺序，格式变更应提供版本判定及回退方案。
-- 修改控制台路由、字段和分页时更新 OpenAPI 及前端请求测试。更换首页截图请用独立演示库和真实页面，避免拍入令牌、真实用户和业务配置。
+- 修改控制台路由、字段和分页时更新 OpenAPI 及前端请求测试。更换截图请运行 [screenshots.mjs](site/screenshots.mjs)，避免拍入密码、真实用户和业务配置。
 - 新增控制台文案时同步维护 [英文词表](src/Orbit/wwwroot/messages.en.js)，运行 [语言测试](tests/frontend-language.test.cjs)。改动指南或接口说明时同步更新同名 `.en.md` 或 `docs/openapi.en.yaml`，保持双向语言链接和字段定义一致。

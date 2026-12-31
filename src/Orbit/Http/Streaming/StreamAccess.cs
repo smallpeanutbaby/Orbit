@@ -18,9 +18,8 @@ internal sealed class StreamAccess(HttpRequest request, Func<Permissions, bool> 
         var services = context.RequestServices;
         if (!services.GetRequiredService<ServerOptions>().Access.Enabled) return true;
         var auth = services.GetRequiredService<RequestAuthenticator>();
-        // 入口中间件已严格校验 Bearer 头。
         var current = request.Headers.TryGetValue("Authorization", out var header)
-            ? await auth.Token(header.ToString()[7..], false, ct)
+            ? await auth.Header(header.ToString(), ct)
             : await TicketValid() ? await auth.Session(context) : null;
         _verified = current is not null && current.Username == request.Scope().Actor && check(current.Permissions) ? current : null;
         return _verified is not null;

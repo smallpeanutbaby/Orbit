@@ -68,7 +68,9 @@ export interface Registration {
 export interface OrbitOptions extends Scope {
   /** 同一集群的一个或多个根地址。 */
   nodes: string | string[];
-  token?: string;
+  /** 管理员为应用创建的账号，与 password 同时提供。 */
+  username?: string;
+  password?: string;
   /** 灰度标识，应在重启后保持不变。 */
   clientId?: string;
   /** 灰度标签，例如 {region: 'hz'}。 */

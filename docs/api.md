@@ -23,7 +23,7 @@
 
 - GET 与 DELETE 使用查询串。包含请求体时发送 UTF-8 的 `application/json` 对象。数字和布尔值要用 JSON 原生类型。服务端会拒绝未知字段，提交修改时只传命令允许的字段。
 - 单次请求体最大 1 MiB。时间戳为 Unix 毫秒。业务标识去掉首尾空白后长度为 1 到 200，禁止控制字符。含空格、加号等特殊字符的查询值应分别编码，可使用 `curl -G --data-urlencode`。
-- 认证开启时，程序通过 `Authorization: Bearer <令牌>` 访问。显式提供认证头时，即使无效也不会回退到浏览器会话。浏览器使用 HttpOnly Cookie，发出受保护的非 GET 请求还须带 `X-Orbit: console`。
+- 程序用 HTTP Basic 认证提供账号和密码，curl 写作 `-u "用户名:密码"`。也可以只用密码，写作 `Authorization: Bearer <密码>`。显式提供认证头时，即使无效也不会回退到浏览器会话。浏览器使用 HttpOnly Cookie，发出受保护的非 GET 请求还须带 `X-Orbit: console`。
 - 下表中的服务端集群与可用区彼此独立。切换集群不会改变实际处理请求的入口节点。
 
 | 字段 | 缺省值 | 用途 |
@@ -33,14 +33,15 @@
 | `group` | `DEFAULT_GROUP` | 配置列表和导出省略时查询全部授权分组 |
 | `zone` | `DEFAULT` | 实例所在的可用区，名称不能包含逗号 |
 
-下面的本机 Bash 示例可连续执行，需 curl、Python 3 和一个按默认参数启动的本机节点。使用随机空间，避免覆盖已有业务键。审批示例需另行开启认证。
+下面的本机 Bash 示例可连续执行，需 curl、Python 3 和一个按默认参数启动的本机节点。请在仓库根目录执行，示例从 `src/Orbit/data/admin-password` 读取自动生成的管理员密码。使用随机空间，避免覆盖已有业务键。
 
 ```bash
 set -e
 base=http://127.0.0.1:8848/api/v1
+auth="admin:$(cat src/Orbit/data/admin-password)"
 ns="api-$(date +%s)-$$"
 json='Content-Type: application/json'
-curl -fsS "$base/identity"
+curl -fsS -u "$auth" "$base/identity"
 ```
 
 ## 注册与发现
@@ -50,11 +51,11 @@ curl -fsS "$base/identity"
 ```bash
 body="{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"zone\":\"east\",\"ip\":\"127.0.0.1\",\"port\":18081}"
 target="namespaceId=$ns&service=orders&zone=east&ip=127.0.0.1&port=18081"
-created=$(curl -fsS "$base/instances" -H "$json" -d "$body")
+created=$(curl -fsS -u "$auth" "$base/instances" -H "$json" -d "$body")
 tag=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["stateTag"])')
-curl -fsS "$base/instances/heartbeat" -H "$json" -d "$body"
-curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&zones=east,west&availableOnly=true"
-curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
+curl -fsS -u "$auth" "$base/instances/heartbeat" -H "$json" -d "$body"
+curl -fsS -u "$auth" "$base/services/instances?namespaceId=$ns&service=orders&zones=east,west&availableOnly=true"
+curl -fsS -u "$auth" -X DELETE "$base/instances?$target&expectedState=$tag"
 ```
 
 | 方法与资源 | 输入 | 成功结果 |
@@ -80,10 +81,10 @@ curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
 一次提交可以处理同一空间的 1 到 100 个实例，要么全部生效，要么全部不生效。错误消息以“第 N 项”开头，指出哪一项有问题。同一批中不能重复出现同一个实例。
 
 ```bash
-curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"register\",\"items\":[
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"register\",\"items\":[
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"ephemeral\":false},
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080,\"ephemeral\":false}]}"
-curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"update\",\"items\":[
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"update\",\"items\":[
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"weight\":5},
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080,\"healthy\":false}]}"
 ```
@@ -95,11 +96,11 @@ curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"update\",\"items\
 大量实例同时变得不健康，往往是网络或注册中心一侧的问题，应用本身仍能工作。这时如果只返回剩下的少数健康实例，全部流量会把它们压垮。为服务设置保护阈值后，健康实例的占比一旦低于阈值，`availableOnly=true` 的查询和订阅会同时返回不健康的实例，并给出 `protected: true`。
 
 ```bash
-curl -fsS -X PUT "$base/services/settings" -H "$json" \
+curl -fsS -u "$auth" -X PUT "$base/services/settings" -H "$json" \
   -d "{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"protectThreshold\":0.6,\"description\":\"订单服务\"}"
-curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&availableOnly=true"
-curl -fsS -X DELETE "$base/services/settings?namespaceId=$ns&service=orders"
-curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"remove\",\"items\":[
+curl -fsS -u "$auth" "$base/services/instances?namespaceId=$ns&service=orders&availableOnly=true"
+curl -fsS -u "$auth" -X DELETE "$base/services/settings?namespaceId=$ns&service=orders"
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"remove\",\"items\":[
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080},
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080}]}"
 ```
@@ -127,14 +128,14 @@ curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"remove\",\"items\
 下面用 0 作为监听起点检查新建的键。删除时提交刚得到的版本号，找回时将历史版本号作为来源，另传 0 防止覆盖已经重建的配置。
 
 ```bash
-created=$(curl -fsS -X PUT "$base/configs" -H "$json" \
+created=$(curl -fsS -u "$auth" -X PUT "$base/configs" -H "$json" \
   -d "{\"namespaceId\":\"$ns\",\"key\":\"color\",\"content\":\"blue\",\"expectedRevision\":0}")
 rev=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
-curl -fsS "$base/configs/watch" -H "$json" \
+curl -fsS -u "$auth" "$base/configs/watch" -H "$json" \
   -d "{\"items\":[{\"namespaceId\":\"$ns\",\"key\":\"color\",\"revision\":0}],\"timeoutMs\":0}"
-curl -fsS -X DELETE "$base/configs?namespaceId=$ns&key=color&expectedRevision=$rev"
-curl -fsS "$base/configs/list?namespaceId=$ns&deleted=true"
-curl -fsS "$base/configs/restore" -H "$json" \
+curl -fsS -u "$auth" -X DELETE "$base/configs?namespaceId=$ns&key=color&expectedRevision=$rev"
+curl -fsS -u "$auth" "$base/configs/list?namespaceId=$ns&deleted=true"
+curl -fsS -u "$auth" "$base/configs/restore" -H "$json" \
   -d "{\"namespaceId\":\"$ns\",\"key\":\"color\",\"revision\":$rev,\"expectedRevision\":0}"
 ```
 
@@ -156,10 +157,10 @@ curl -fsS "$base/configs/restore" -H "$json" \
 
 ```bash
 set -o pipefail
-curl -fsS "$base/configs/export?namespaceId=$ns&pageSize=10" |
+curl -fsS -u "$auth" "$base/configs/export?namespaceId=$ns&pageSize=10" |
   python3 -c 'import json,sys; d=json.load(sys.stdin); d["namespaceId"]+="-copy"; print(json.dumps(d))' |
-  curl -fsS "$base/configs/import" -H "$json" --data-binary @-
-curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
+  curl -fsS -u "$auth" "$base/configs/import" -H "$json" --data-binary @-
+curl -fsS -u "$auth" "$base/configs?namespaceId=$ns-copy&key=color"
 ```
 
 ## 审批与灰度
@@ -178,14 +179,14 @@ curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
 
 四个状态变更操作通过查询串传 `namespaceId`，无需正文。审核和放量都会重新校验稳定版，基线过期应重新核对变更后提交申请。一个键同时只能有一个生效中的灰度。查询和监听使用相同的 `clientId` 和 `labels` 才能命中相同的灰度结果。两者都省略时使用稳定版。灰度修订号仅用于相等比较，撤销或全量发布后数值可能变小。
 
-以下独立示例使用启用认证的测试节点。将 `ORBIT_WRITER` 设为可写入 `public` 下默认分组的非管理员令牌，`ORBIT_ADMIN` 设为管理员令牌。先审批新建，再审批 10% 灰度并撤销，最后审批删除演示键。
+以下示例需要两个账号。将 `ORBIT_WRITER` 设为可写入 `public` 下默认分组的非管理员密码，`ORBIT_ADMIN` 设为管理员密码。先审批新建，再审批 10% 灰度并撤销，最后审批删除演示键。
 
 ```bash
 set -e
 base=http://127.0.0.1:8848/api/v1
 key="sample-$(date +%s)-$$"
-writer="Authorization: Bearer ${ORBIT_WRITER:?请设置写入令牌}"
-admin="Authorization: Bearer ${ORBIT_ADMIN:?请设置管理员令牌}"
+writer="Authorization: Bearer ${ORBIT_WRITER:?请设置写入账号的密码}"
+admin="Authorization: Bearer ${ORBIT_ADMIN:?请设置管理员密码}"
 submit_release() {
   curl -fsS "$base/configs/releases" -H "$writer" -H 'Content-Type: application/json' \
     -d "{\"key\":\"$key\",$1}" |
@@ -209,12 +210,12 @@ curl -fsS -X POST "$base/configs/releases/$cleanup/approve" -H "$admin"
 | --- | --- |
 | POST `/session` | 个人或部署账号提交 `username` 和 `password`。返回用户名与角色，设置四小时 Cookie。每来源 IP 每分钟最多 12 次 |
 | DELETE `/session` | 清除当前浏览器 Cookie，返回 204 |
-| GET、POST `/accounts` | 已认证管理员查询账号或创建个人、服务身份，创建时返回 201 和新令牌 |
+| GET、POST `/accounts` | 已认证管理员查询账号或创建个人、服务身份，创建时返回 201 和新密码 |
 | PUT `/accounts/{username}` | 按账号 `version` 整体替换授权和启用状态 |
-| POST `/accounts/{username}/rotate` | 以 `version` 轮换令牌并撤销旧会话 |
-| POST `/accounts/{username}/revoke` | 以 `version` 撤销全部凭据和会话 |
+| POST `/accounts/{username}/rotate` | 以 `version` 更换密码并撤销旧会话 |
+| POST `/accounts/{username}/revoke` | 以 `version` 撤销密码和全部会话 |
 
-账号授权按空间、分组、资源类型和名称组合。服务账号仅支持 Bearer。完整请求示例和禁用后重新启用的步骤见[账号与授权](identity.md)。
+账号授权按空间、分组、资源类型和名称组合。服务账号只能调用接口，不能登录控制台。完整请求示例和禁用后重新启用的步骤见[账号与授权](identity.md)。
 
 ## 运行与管理
 
@@ -239,7 +240,7 @@ curl -fsS -X POST "$base/configs/releases/$cleanup/approve" -H "$admin"
 | 状态 | 下一步 |
 | --- | --- |
 | 400、413、415 | 检查参数与语法、字节上限、Content-Type |
-| 401、403 | 401 重新认证。403 核对资源授权、目标集群、请求来源及控制台标识。经 HTTPS 代理访问时还须[登记代理](operations.md#通过-https-反向代理访问) |
+| 401、403 | 401 核对账号和密码。403 核对资源授权、目标集群、请求来源及控制台标识。经 HTTPS 代理访问时还须[登记代理](operations.md#通过-https-反向代理访问) |
 | 404、405 | 检查资源是否存在、临时实例是否过期、方法是否正确 |
 | 409 | 重新读取当前修订、实例设置、账号版本或申请状态，检查审批策略和空间非空约束 |
 | 429、503 | 登录限流时等候下一窗口，节点未就绪或存储异常时检查健康和告警 |

@@ -4,7 +4,13 @@
 
 [运行手册](operations.md) · [错误码](errors.md) · [服务端参数](settings.md) · [核心概念](concepts.md)
 
-按现象找到对应的一节。每一节先说怎样确认原因，再说怎样处理。下面的命令假设服务端在 `http://127.0.0.1:8848`，启用认证时需要加上 `-H "Authorization: Bearer $ORBIT_TOKEN"`。
+按现象找到对应的一节。每一节先说怎样确认原因，再说怎样处理。下面的命令假设服务端在 `http://127.0.0.1:8848`。先在同一个终端中设置账号和密码：
+
+```bash
+auth="用户名:密码"
+```
+
+使用管理员账号时，用户名是 `admin`，密码的位置见[忘记管理员密码](#忘记管理员密码)。
 
 ## 先做三项检查
 
@@ -30,8 +36,9 @@ curl -sS -w '\n%{http_code}\n' "$base/health/read"
 
 | 日志中的提示 | 处理 |
 | --- | --- |
-| `监听地址不符合要求` | 默认只能监听本机。对外提供服务须设置 `Orbit__AllowRemote=true` 和管理员令牌 |
-| `允许远程连接时必须设置 Orbit__AdminToken` | 设置至少 24 位的随机令牌，可以用 `openssl rand -hex 32` 生成 |
+| `监听地址不符合要求` | 默认只能监听本机。对外提供服务须设置 `Orbit__AllowRemote=true` |
+| `使用外部数据库时必须设置 Orbit__AdminToken` | 设置至少 24 位的随机密码，可以用 `openssl rand -hex 32` 生成。同一集群的各节点使用相同的值 |
+| `Orbit__AllowAnonymous=true 只能用于本机访问` | 关闭认证后不能对外提供服务。去掉 `Orbit__AllowAnonymous`，用账号和密码访问 |
 | `同一集群内已有同名在线节点` | 换一个 `Orbit__NodeId`，或先停止另一个同名节点 |
 | `上次运行没有正常退出` | 不是故障。节点会等旧租约到期后继续启动，最多约 10 秒 |
 | `server.lock` 被其他进程使用 | 另一个进程正在使用同一个 SQLite 目录。停止它，或换一个目录 |
@@ -44,7 +51,9 @@ curl -sS -w '\n%{http_code}\n' "$base/health/read"
 
 ## 登录和权限
 
-**返回 401。** 令牌不正确、已被吊销，或者账号已停用。修改账号后，原来的会话会立即失效，重新登录即可。
+**返回 401。** 请求没有提供账号和密码，或者账号、密码不正确，密码已被撤销，账号已停用。响应中的 `detail` 会区分没有提供和不正确这两种情况。账号名和密码须属于同一个账号。修改账号后，原来的会话会立即失效，重新登录即可。
+
+**升级后应用全部返回 401。** 从 0.0.3 开始默认启用认证，见[升级说明](upgrade.md#003)。
 
 **返回 403。** 查看响应中的 `code`：
 
@@ -53,17 +62,21 @@ curl -sS -w '\n%{http_code}\n' "$base/health/read"
 | `permission_denied` | 账号没有这项资源的权限。核对命名空间、分组和读写权限，见[如何填写授权](identity.md#如何填写授权) |
 | `local_access_only` | 服务端只接受本机请求，需要设置 `Orbit__AllowRemote` |
 | `proxy_not_trusted` | 通过 HTTPS 代理访问，但没有[登记可信代理](operations.md#通过-https-反向代理访问) |
-| `cross_site_request` | 请求来自其他网站，或使用 Cookie 调用接口。程序请改用 Bearer 令牌 |
+| `cross_site_request` | 请求来自其他网站，或使用 Cookie 调用接口。程序请改用账号和密码 |
 
 **控制台反复要求登录。** 负载均衡把请求分到了不同的节点，而各节点的登录密钥不同。让各节点共享 `Orbit__KeyDirectory`，或开启会话保持。
+
+### 忘记管理员密码
+
+设置过 `Orbit__AdminToken` 时，它的值就是密码。没有设置时，密码保存在数据目录的 `admin-password` 文件中，从源码运行时是 `src/Orbit/data/admin-password`，在容器中是 `/var/lib/orbit/data/admin-password`。需要更换时，删除这个文件再重启，新密码会显示在启动日志里。
 
 ## 服务发现
 
 先看全部实例，再看可用实例，差别就是原因：
 
 ```bash
-curl -sS "$base/api/v1/services/instances?service=orders"
-curl -sS "$base/api/v1/services/instances?service=orders&availableOnly=true"
+curl -sS -u "$auth" "$base/api/v1/services/instances?service=orders"
+curl -sS -u "$auth" "$base/api/v1/services/instances?service=orders&availableOnly=true"
 ```
 
 | 现象 | 原因和处理 |
@@ -83,7 +96,7 @@ curl -sS "$base/api/v1/services/instances?service=orders&availableOnly=true"
 先确认服务端返回的内容，再检查应用：
 
 ```bash
-curl -sS "$base/api/v1/configs?key=orders.json"
+curl -sS -u "$auth" "$base/api/v1/configs?key=orders.json"
 ```
 
 **服务端返回 404。** 核对键、命名空间和分组。键区分大小写。
@@ -125,4 +138,4 @@ SDK 遇到 503 时，会让读取和心跳自动换用其他节点。发布等�
 
 ## 需要帮助时
 
-提交 [Issue](https://github.com/smallpeanutbaby/Orbit/issues) 时，请附上 Orbit 的版本、数据库种类、部署方式、复现步骤，以及从启动开始的服务端日志。提交前删除日志中的令牌、连接字符串和内部地址。
+提交 [Issue](https://github.com/smallpeanutbaby/Orbit/issues) 时，请附上 Orbit 的版本、数据库种类、部署方式、复现步骤，以及从启动开始的服务端日志。提交前删除日志中的密码、连接字符串和内部地址。

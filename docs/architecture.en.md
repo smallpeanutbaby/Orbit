@@ -1,4 +1,4 @@
-# Orbit 0.0.2 architecture and code guide
+# Orbit 0.0.3 architecture and code guide
 
 [简体中文](architecture.md) · **English**
 
@@ -100,11 +100,11 @@ Read each row from left to right. Each module separates HTTP parameters, applica
 ### How a request gets its identity
 
 1. When trusted proxies are set, [TrustedProxyExtensions](../src/Orbit/Http/TrustedProxyExtensions.cs) first restores the browser's scheme and source IP. [RequestBoundary](../src/Orbit/Http/RequestBoundary.cs) then checks the connection source and same-origin requirements, then sets response headers and `X-Trace-Id`. If the response has not started, it converts business errors to Problem Details with an [error code](errors.en.md). [ErrorCode](../src/Orbit.Domain/Common/ErrorCode.cs) in the domain layer defines business codes, and [ApiErrorCode](../src/Orbit/Http/ApiErrorCode.cs) defines authentication and transport codes.
-2. Once routing selects an endpoint, [ScopeMiddleware](../src/Orbit/Security/ScopeMiddleware.cs) checks route metadata. An explicit Bearer header takes precedence. Cookie-authenticated writes to protected resources require a console marker. For dynamic accounts, Orbit reloads grants from the ingress cluster on every request and checks that the login ticket matches the current account version.
+2. Once routing selects an endpoint, [ScopeMiddleware](../src/Orbit/Security/ScopeMiddleware.cs) checks route metadata. An explicit username and password take precedence over the cookie. Cookie-authenticated writes to protected resources require a console marker. For dynamic accounts, Orbit reloads grants from the ingress cluster on every request and checks that the login ticket matches the current account version.
 3. After checking whether an administrator may switch clusters, the ingress node creates a `UserScope` for the target cluster and actual actor, with a separate `Permissions` object. Endpoints parse the resource key once and use it for authorization and execution. An account's highest role alone cannot authorize access to individual resources.
 4. Bulk writes and watch requests check each item separately. The database filters service listings and paged configuration queries by visibility before counting results. The overview reads only configuration metadata, filters instances, configurations, and namespaces by permission, and loads nodes and audit events only for administrators.
 
-A dedicated identity repository handles dynamic account creation, permission changes, and token updates. It looks up credentials by digest. Account profiles can be returned directly in management responses. Changes compare the current version and append audit records in the same transaction. Disabling an account or revoking a credential clears old credentials. Already authorized requests in flight may finish. See [identity and session lifecycle](identity.en.md).
+A dedicated identity repository handles dynamic account creation, permission changes, and password changes. It looks up credentials by digest. Account profiles can be returned directly in management responses. Changes compare the current version and append audit records in the same transaction. Disabling an account or revoking a credential clears old credentials. Already authorized requests in flight may finish. See [identity and session lifecycle](identity.en.md).
 
 ## How configuration changes reach other nodes
 
@@ -139,7 +139,7 @@ sequenceDiagram
 
 **Waiting and notification.** Watch requests share the [change loop](../src/Orbit.Application/Streaming/ClusterFeed.cs) with SSE and do not query the database on their own while waiting. At intervals of up to 400 milliseconds, the loop runs one query to compare the highest audit ID in each namespace. It then rereads only the subscribed keys in namespaces with new commits. A request covers at most 256 keys and lasts up to 30 seconds. Several changes may produce a single notification. After successfully applying the content, consumers should resume watching from the revision they actually read.
 
-**Reads during a database outage.** Nodes with an external database check their [copy](../src/Orbit.Application/Outage/OutageMirror.cs) every 3 seconds and reread only the namespaces that have new commits. Reading one configuration still goes to the database first. The copy is used only if that fails or takes longer than 3 seconds. A configuration or token that is missing from the copy counts as a database outage. The copy exists only in memory, and encrypted content is decrypted only when it is used.
+**Reads during a database outage.** Nodes with an external database check their [copy](../src/Orbit.Application/Outage/OutageMirror.cs) every 3 seconds and reread only the namespaces that have new commits. Reading one configuration still goes to the database first. The copy is used only if that fails or takes longer than 3 seconds. A configuration or password that is missing from the copy counts as a database outage. The copy exists only in memory, and encrypted content is decrypted only when it is used.
 
 **Protection threshold.** Queries and subscriptions share [one filter](../src/Orbit.Application/Streaming/InstanceFilter.cs). It calculates the healthy share and decides whether to include unhealthy instances, so both always return the same result.
 

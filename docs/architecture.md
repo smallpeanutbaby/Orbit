@@ -1,4 +1,4 @@
-# Orbit 0.0.2 架构与代码导航
+# Orbit 0.0.3 架构与代码导航
 
 **简体中文** · [English](architecture.en.md)
 
@@ -100,11 +100,11 @@ flowchart TD
 ### 请求如何获得身份
 
 1. 设置了可信代理时，[TrustedProxyExtensions](../src/Orbit/Http/TrustedProxyExtensions.cs) 先还原浏览器使用的协议和来源 IP。[RequestBoundary](../src/Orbit/Http/RequestBoundary.cs) 再核对连接来源和同源条件，设置响应头与 `X-Trace-Id`。未写出响应时，它把业务失败转换为 Problem Details，并附上[错误码](errors.md)。业务错误码由领域层的 [ErrorCode](../src/Orbit.Domain/Common/ErrorCode.cs) 定义，认证和传输错误码由 [ApiErrorCode](../src/Orbit/Http/ApiErrorCode.cs) 定义。
-2. 端点匹配后，[ScopeMiddleware](../src/Orbit/Security/ScopeMiddleware.cs) 检查路由元数据。显式 Bearer 头优先。Cookie 访问受保护的写操作需要控制台标识。动态账号每次访问都重新读取入口集群内的授权，登录票据还要匹配当前账号版本。
+2. 端点匹配后，[ScopeMiddleware](../src/Orbit/Security/ScopeMiddleware.cs) 检查路由元数据。显式提供的账号和密码优先于 Cookie。Cookie 访问受保护的写操作需要控制台标识。动态账号每次访问都重新读取入口集群内的授权，登录票据还要匹配当前账号版本。
 3. 校验管理员切换集群的资格后，入口创建 `UserScope` 保存目标集群和实际操作人，同时保存独立的 `Permissions`。业务端点先把输入解析成资源键，再对同一份键授权和调用用例。账号的最高角色不能替代逐资源授权。
 4. 批量写入和监听逐项检查。服务目录和配置分页查询先在数据库限定可见范围，再计算总数。概览只取配置元数据，按权限筛选实例、配置和空间，只有管理员会加载节点及审计。
 
-动态账号的创建、改权和令牌变更使用独立的身份仓储。凭据以摘要查找，账号资料可直接用于管理响应。变更时按当前版本比较并在同一事务追加审计。禁用和撤销清除旧凭据，已完成授权的在途请求可能继续执行。详见[身份与会话生命周期](identity.md)。
+动态账号的创建、改权和更换密码使用独立的身份仓储。凭据以摘要查找，账号资料可直接用于管理响应。变更时按当前版本比较并在同一事务追加审计。禁用和撤销清除旧凭据，已完成授权的在途请求可能继续执行。详见[身份与会话生命周期](identity.md)。
 
 ## 一次配置变更如何跨节点生效
 
@@ -139,7 +139,7 @@ sequenceDiagram
 
 **等待与通知。** 监听请求与 SSE 共用[变更读取循环](../src/Orbit.Application/Streaming/ClusterFeed.cs)，等待期间不单独查库。循环最多每 400 毫秒用一次查询比较各命名空间的最大审计编号，只重新读取有新提交的空间内被订阅的键。单次最多 256 个键、最长 30 秒。多次变更可以合并为一次通知。消费者成功应用后，应拿实际读取到的修订号继续监听。
 
-**数据库中断时的读取。** 使用外部数据库的节点每 3 秒用[副本](../src/Orbit.Application/Outage/OutageMirror.cs)与数据库核对一次，只重新读取有提交的命名空间。读取单个配置时仍先访问数据库，失败或 3 秒没有响应才使用副本。副本中查不到的配置和令牌一律按数据库不可用处理。副本只在内存中，密文到使用时才解密。
+**数据库中断时的读取。** 使用外部数据库的节点每 3 秒用[副本](../src/Orbit.Application/Outage/OutageMirror.cs)与数据库核对一次，只重新读取有提交的命名空间。读取单个配置时仍先访问数据库，失败或 3 秒没有响应才使用副本。副本中查不到的配置和密码一律按数据库不可用处理。副本只在内存中，密文到使用时才解密。
 
 **保护阈值。** 查询和订阅共用[同一个筛选器](../src/Orbit.Application/Streaming/InstanceFilter.cs)，由它计算健康占比并决定是否返回不健康的实例，两种入口的结果始终一致。
 

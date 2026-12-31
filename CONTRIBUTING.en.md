@@ -38,9 +38,7 @@ Review the [API contract](docs/openapi.en.yaml), [HTTP guide](docs/api.en.md), [
 
 ## Website
 
-The home page source is in [site](site). Documentation pages are generated from the guides in `docs`. When the repository is public, the [website workflow](.github/workflows/pages.yml) deploys to GitHub Pages when the main branch changes. While the repository is private, the workflow only checks that the site builds.
-
-To launch the site, make the repository public, set the source to **GitHub Actions** in **Settings → Pages**, and run the Website workflow once from the Actions tab.
+The home page source is in [site](site). Documentation pages are generated from the guides in `docs`. When the main branch changes, the [website workflow](.github/workflows/pages.yml) deploys to [GitHub Pages](https://smallpeanutbaby.github.io/Orbit/). Pull requests only check that the site builds.
 
 ```bash
 cd site
@@ -52,15 +50,22 @@ python3 -m http.server 8080 -d dist
 - **The website is public.** The `groups` list in [build.mjs](site/build.mjs) decides which guides are published. A new guide stays off the site until you add it there.
 - Local builds omit repository links by default and show links to source files as plain text. Set `REPOSITORY_URL` to preview the deployed links.
 - The build fails and lists each location if a site link, image, or heading anchor is broken.
-- Home page icons come from the console's `index.html`. Home page screenshots are in `site/images`, one set per language, taken in the dark theme at 1440×900 with 2x scaling. When the console changes, retake them and check the highlight positions in `shots` in [home.mjs](site/home.mjs).
+- Home page icons come from the console's `index.html`. Home page screenshots are in `site/images`, one set per language, taken in the dark theme at 1440×900 with 2x scaling. Retake them when the console or the server version changes.
+- [screenshots.mjs](site/screenshots.mjs) starts a temporary Orbit server, adds demo data, and updates every screenshot in `docs/images` and `site/images`. It needs a Release build, etcd 3.5 or later, and Playwright. It prints the highlight positions at the end. If they differ from `shots` in [home.mjs](site/home.mjs), update that file.
+
+```bash
+npm install --no-save playwright
+npx playwright install chromium
+ORBIT_ETCD=/path/to/etcd node screenshots.mjs
+```
 
 ## Publishing NuGet packages
 
 The four libraries are published under the MIT license. Their version comes from `OrbitPackageVersion` in [Directory.Build.props](Directory.Build.props). A version on nuget.org cannot be replaced or deleted, so raise the version whenever the contents change.
 
-The readmes in [packaging](packaging) ship inside the packages and cannot be changed after publication either. This repository is private, so keep links to it out of the readmes and package metadata. Each readme has the full Chinese guide first and the English one second. Their code samples must match, which the [documentation tests](tests/documentation.py) check.
+The readmes in [packaging](packaging) ship inside the packages and cannot be changed after publication either. Keep links to this repository out of the readmes and package metadata. Each readme has the full Chinese guide first and the English one second. Their code samples must match, which the [documentation tests](tests/documentation.py) check.
 
-1. Before the first release, sign in to nuget.org and add a policy under Trusted Publishing in the user menu. Use `smallpeanutbaby` as the repository owner, `Orbit` as the repository, and `publish.yml` as the workflow file. Leave the environment empty. For a private repository the policy is active for 7 days at first and becomes permanent after a successful release.
+1. Before the first release, sign in to nuget.org and add a policy under Trusted Publishing in the user menu. Use `smallpeanutbaby` as the repository owner, `Orbit` as the repository, and `publish.yml` as the workflow file. Leave the environment empty.
 2. Wait for verification to pass on the latest commit to `main`.
 3. In GitHub Actions, run [Publish NuGet packages](.github/workflows/publish.yml) from `main` with the version and your nuget.org username.
 
@@ -73,11 +78,20 @@ The server image is published to `ghcr.io/smallpeanutbaby/orbit`. Its version co
 1. Wait for verification to pass on the latest commit to `main`.
 2. In GitHub Actions, run [Publish server image](.github/workflows/publish-image.yml) from `main`. It takes no parameters.
 3. Then run [Release server image](.github/workflows/release-image.yml) with the version you just published.
-4. Update the download version in the [deployment guide](docs/deployment.en.md#get-the-image).
+4. Run [Publish server image to Docker Hub](.github/workflows/publish-dockerhub.yml) with the same version. Complete the setup below before the first run.
+5. Update the download version in the [deployment guide](docs/deployment.en.md#get-the-image).
 
-The publishing workflow rebuilds the linux/amd64 image for that commit, starts it, and checks its health. It then pushes the version tag and updates `latest`. It signs in with the temporary token of the run, and the repository stores no long-lived secret.
+The publishing workflow rebuilds the linux/amd64 image for that commit, starts it, and checks its health. It then pushes the version tag and updates `latest`. It signs in to `ghcr.io` with the temporary token of the run, so no extra secret is needed.
 
 Step 3 exports the published image unchanged and attaches it to a GitHub release, where anyone can download it without signing in. The tag `v<version>` points to the commit the image was built from.
+
+Step 4 copies the same image to Docker Hub with an identical digest, so that others can use `docker pull` directly. Before the first run:
+
+- Create a public repository named `orbit` on Docker Hub.
+- Create a token under Personal access tokens in your Docker account settings, with the Repo Read & Write permission.
+- In the GitHub repository, add the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` under Settings → Secrets and variables → Actions.
+
+At the end, the workflow signs out and reads the image again. It reports an error if the repository is not public.
 
 The image is private when first published. Before pulling it, sign in with a GitHub personal access token (classic) that has the `read:packages` scope. Enter the token as the password.
 
@@ -90,5 +104,5 @@ docker pull ghcr.io/smallpeanutbaby/orbit:latest
 
 - Use `IReleaseQueries` on read-only paths. Create and update requests only through the write session’s `ReleaseCommands`. Keep the configuration baseline, approval state, and audit event in one transaction.
 - When changing persisted columns, review both [startup schema checks](src/Orbit.Infrastructure/Schema/SchemaCheck.cs) and the [snapshot format](src/Orbit.Infrastructure/Recovery/SnapshotTable.cs). Cross-database snapshots preserve table and field order. Include version detection and a rollback plan for format changes.
-- Update OpenAPI and frontend request tests when changing console routes, fields, or pagination. Take README screenshots from the live UI using an isolated demo database. Keep tokens, actual users, and business configuration out of screenshots.
+- Update OpenAPI and frontend request tests when changing console routes, fields, or pagination. Take screenshots with [screenshots.mjs](site/screenshots.mjs) to keep passwords, actual users, and business configuration out of them.
 - When adding console text, update the [English catalog](src/Orbit/wwwroot/messages.en.js) and run the [language tests](tests/frontend-language.test.cjs). Change both versions of a guide or API reference together. Keep language links reciprocal and match the field definitions in both OpenAPI files.

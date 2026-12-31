@@ -2,17 +2,17 @@ using Orbit.Application.Identity;
 
 namespace Orbit.Security;
 
-/// <summary>管理员按目标集群管理动态账号。只有创建和轮换会返回新令牌。</summary>
+/// <summary>管理员按目标集群管理动态账号。只有创建和更换密码会返回新密码。</summary>
 internal static class AccountManagementEndpoints
 {
     internal static void MapAccountManagement(this RouteGroupBuilder api)
     {
         var accounts = api.MapGroup("/accounts").WithMetadata(new AdminOnly());
-        // 本机模式没有管理员登录过程，禁止在此模式下修改后续启用认证时生效的共享账号。
+        // 关闭认证时没有管理员登录过程，禁止在此模式下修改后续启用认证时生效的共享账号。
         accounts.AddEndpointFilter(async (context, next) =>
         {
             if (!context.HttpContext.RequestServices.GetRequiredService<ServerOptions>().Access.Enabled)
-                throw new ApiError(ApiErrorCode.AdminRequired, "账号管理需要启用管理员认证。");
+                throw new ApiError(ApiErrorCode.AdminRequired, "服务端已关闭认证，启用后才能管理账号。");
             return await next(context);
         });
         accounts.MapGet("", List);

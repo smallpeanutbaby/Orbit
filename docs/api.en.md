@@ -23,7 +23,7 @@ Each request selects a server cluster first, then identifies resources by namesp
 
 - GET and DELETE accept query parameters. For requests with a body, send a UTF-8 `application/json` object with native JSON numbers and booleans. The server rejects unknown fields. Send only the fields the command accepts.
 - Request bodies are limited to 1 MiB. Timestamps are Unix milliseconds. Resource identifiers must be 1–200 characters after trimming and cannot contain control characters. Encode each query value separately, including spaces and plus signs. For example, use `curl -G --data-urlencode`.
-- With authentication enabled, programs send `Authorization: Bearer <token>`. An explicit authorization header takes precedence over a browser session even if the header is invalid. Browsers use an HttpOnly cookie and must also send `X-Orbit: console` on protected requests other than GET.
+- Programs send a username and password with HTTP Basic authentication. In curl, use `-u "username:password"`. The password alone also works as `Authorization: Bearer <password>`. An explicit authorization header takes precedence over a browser session even if the header is invalid. Browsers use an HttpOnly cookie and must also send `X-Orbit: console` on protected requests other than GET.
 - Server clusters and availability zones are independent. Changing the target cluster leaves the request on the same entry node.
 
 | Field | Default | Purpose |
@@ -33,14 +33,15 @@ Each request selects a server cluster first, then identifies resources by namesp
 | `group` | `DEFAULT_GROUP` | Omitting this parameter when listing or exporting configurations selects all authorized groups |
 | `zone` | `DEFAULT` | Instance availability zone. Names cannot contain commas |
 
-Run the following Bash examples in order with curl, Python 3, and a local node using its default settings. They use a unique namespace to avoid overwriting existing keys. The approvals example requires a separate setup with authentication enabled.
+Run the following Bash examples in order with curl, Python 3, and a local node using its default settings. Run them from the repository root, because they read the generated administrator password from `src/Orbit/data/admin-password`. They use a unique namespace to avoid overwriting existing keys.
 
 ```bash
 set -e
 base=http://127.0.0.1:8848/api/v1
+auth="admin:$(cat src/Orbit/data/admin-password)"
 ns="api-$(date +%s)-$$"
 json='Content-Type: application/json'
-curl -fsS "$base/identity"
+curl -fsS -u "$auth" "$base/identity"
 ```
 
 ## Registration and discovery
@@ -50,11 +51,11 @@ The instance key consists of `namespaceId`, `group`, `service`, `zone`, `ip`, an
 ```bash
 body="{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"zone\":\"east\",\"ip\":\"127.0.0.1\",\"port\":18081}"
 target="namespaceId=$ns&service=orders&zone=east&ip=127.0.0.1&port=18081"
-created=$(curl -fsS "$base/instances" -H "$json" -d "$body")
+created=$(curl -fsS -u "$auth" "$base/instances" -H "$json" -d "$body")
 tag=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["stateTag"])')
-curl -fsS "$base/instances/heartbeat" -H "$json" -d "$body"
-curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&zones=east,west&availableOnly=true"
-curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
+curl -fsS -u "$auth" "$base/instances/heartbeat" -H "$json" -d "$body"
+curl -fsS -u "$auth" "$base/services/instances?namespaceId=$ns&service=orders&zones=east,west&availableOnly=true"
+curl -fsS -u "$auth" -X DELETE "$base/instances?$target&expectedState=$tag"
 ```
 
 | Method and path | Input | Result |
@@ -80,10 +81,10 @@ curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
 One request can handle 1–100 instances in the same namespace. Either all changes take effect or none do. The error message starts with the position of the entry that failed. A batch cannot contain the same instance twice.
 
 ```bash
-curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"register\",\"items\":[
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"register\",\"items\":[
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"ephemeral\":false},
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080,\"ephemeral\":false}]}"
-curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"update\",\"items\":[
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"update\",\"items\":[
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"weight\":5},
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080,\"healthy\":false}]}"
 ```
@@ -95,11 +96,11 @@ curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"update\",\"items\
 When many instances turn unhealthy at once, the cause is often the network or the registry, and the applications still work. Returning only the few healthy instances would send them all the traffic and overload them. Set a protection threshold for the service to avoid this. When the share of healthy instances falls below the threshold, queries and subscriptions with `availableOnly=true` also return unhealthy instances and set `protected: true`.
 
 ```bash
-curl -fsS -X PUT "$base/services/settings" -H "$json" \
+curl -fsS -u "$auth" -X PUT "$base/services/settings" -H "$json" \
   -d "{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"protectThreshold\":0.6,\"description\":\"Order service\"}"
-curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&availableOnly=true"
-curl -fsS -X DELETE "$base/services/settings?namespaceId=$ns&service=orders"
-curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"remove\",\"items\":[
+curl -fsS -u "$auth" "$base/services/instances?namespaceId=$ns&service=orders&availableOnly=true"
+curl -fsS -u "$auth" -X DELETE "$base/services/settings?namespaceId=$ns&service=orders"
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"remove\",\"items\":[
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080},
   {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080}]}"
 ```
@@ -127,14 +128,14 @@ A configuration key consists of `namespaceId`, `group`, and `key`. A snapshot co
 The example watches a newly created key from revision 0. It supplies the returned revision when deleting the key and uses that same historical revision as the restore source. Setting `expectedRevision` to 0 on restore prevents overwriting a key that someone has already recreated.
 
 ```bash
-created=$(curl -fsS -X PUT "$base/configs" -H "$json" \
+created=$(curl -fsS -u "$auth" -X PUT "$base/configs" -H "$json" \
   -d "{\"namespaceId\":\"$ns\",\"key\":\"color\",\"content\":\"blue\",\"expectedRevision\":0}")
 rev=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
-curl -fsS "$base/configs/watch" -H "$json" \
+curl -fsS -u "$auth" "$base/configs/watch" -H "$json" \
   -d "{\"items\":[{\"namespaceId\":\"$ns\",\"key\":\"color\",\"revision\":0}],\"timeoutMs\":0}"
-curl -fsS -X DELETE "$base/configs?namespaceId=$ns&key=color&expectedRevision=$rev"
-curl -fsS "$base/configs/list?namespaceId=$ns&deleted=true"
-curl -fsS "$base/configs/restore" -H "$json" \
+curl -fsS -u "$auth" -X DELETE "$base/configs?namespaceId=$ns&key=color&expectedRevision=$rev"
+curl -fsS -u "$auth" "$base/configs/list?namespaceId=$ns&deleted=true"
+curl -fsS -u "$auth" "$base/configs/restore" -H "$json" \
   -d "{\"namespaceId\":\"$ns\",\"key\":\"color\",\"revision\":$rev,\"expectedRevision\":0}"
 ```
 
@@ -156,10 +157,10 @@ Listing and export start at page 1 and accept at most 100 entries per page. Expo
 
 ```bash
 set -o pipefail
-curl -fsS "$base/configs/export?namespaceId=$ns&pageSize=10" |
+curl -fsS -u "$auth" "$base/configs/export?namespaceId=$ns&pageSize=10" |
   python3 -c 'import json,sys; d=json.load(sys.stdin); d["namespaceId"]+="-copy"; print(json.dumps(d))' |
-  curl -fsS "$base/configs/import" -H "$json" --data-binary @-
-curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
+  curl -fsS -u "$auth" "$base/configs/import" -H "$json" --data-binary @-
+curl -fsS -u "$auth" "$base/configs?namespaceId=$ns-copy&key=color"
 ```
 
 ## Approvals and canaries
@@ -178,14 +179,14 @@ curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
 
 For all four state transitions, pass `namespaceId` in the query string and omit the body. Approval and promotion recheck the stable version. If the baseline is stale, review the changes and submit a new request. Only one canary can be active per key. Use the same `clientId` and `labels` for reads and watches to get the same canary assignment. Omitting both selects the stable version. Compare canary revision numbers only for equality. The value can decrease after cancellation or promotion.
 
-This standalone example uses a test node with authentication enabled. Set `ORBIT_WRITER` to a non-administrator token that can write to the default group in `public` and `ORBIT_ADMIN` to an administrator token. The example approves a new key, approves and cancels a 10% canary, then approves deletion of the example key.
+This example needs two accounts. Set `ORBIT_WRITER` to the password of a non-administrator that can write to the default group in `public`, and `ORBIT_ADMIN` to the administrator password. The example approves a new key, approves and cancels a 10% canary, then approves deletion of the example key.
 
 ```bash
 set -e
 base=http://127.0.0.1:8848/api/v1
 key="sample-$(date +%s)-$$"
-writer="Authorization: Bearer ${ORBIT_WRITER:?Set the writer token}"
-admin="Authorization: Bearer ${ORBIT_ADMIN:?Set the administrator token}"
+writer="Authorization: Bearer ${ORBIT_WRITER:?Set the writer password}"
+admin="Authorization: Bearer ${ORBIT_ADMIN:?Set the administrator password}"
 submit_release() {
   curl -fsS "$base/configs/releases" -H "$writer" -H 'Content-Type: application/json' \
     -d "{\"key\":\"$key\",$1}" |
@@ -209,12 +210,12 @@ curl -fsS -X POST "$base/configs/releases/$cleanup/approve" -H "$admin"
 | --- | --- |
 | POST `/session` | Personal and deployment accounts submit `username` and `password`. Returns the username and role and sets a four-hour cookie. Limited to 12 attempts per source IP per minute |
 | DELETE `/session` | Clears the current browser cookie and returns 204 |
-| GET, POST `/accounts` | Authenticated administrators list accounts or create personal and service accounts. Creation returns 201 with the new token |
+| GET, POST `/accounts` | Authenticated administrators list accounts or create personal and service accounts. Creation returns 201 with the new password |
 | PUT `/accounts/{username}` | Replace all grants and the enabled state using the account `version` |
-| POST `/accounts/{username}/rotate` | Rotate the token and revoke old sessions using `version` |
-| POST `/accounts/{username}/revoke` | Revoke all credentials and sessions using `version` |
+| POST `/accounts/{username}/rotate` | Change the password and revoke old sessions using `version` |
+| POST `/accounts/{username}/revoke` | Revoke the password and all sessions using `version` |
 
-Grants combine namespace, group, resource type, and name. Service accounts use Bearer authentication exclusively. See [Accounts & access](identity.en.md) for complete request examples and instructions for reactivating a disabled account.
+Grants combine namespace, group, resource type, and name. Service accounts can only call the API and cannot sign in to the console. See [Accounts & access](identity.en.md) for complete request examples and instructions for reactivating a disabled account.
 
 ## Operations and administration
 
@@ -239,7 +240,7 @@ Use the `X-Trace-Id` response header to correlate requests with server logs. Err
 | Status | Next step |
 | --- | --- |
 | 400, 413, 415 | Check parameters and syntax, byte limits, and Content-Type |
-| 401, 403 | For 401, authenticate again. For 403, check resource grants, the target cluster, request origin, and console header. Behind an HTTPS proxy, also [register the proxy](operations.en.md#access-through-an-https-reverse-proxy) |
+| 401, 403 | For 401, check the username and password. For 403, check resource grants, the target cluster, request origin, and console header. Behind an HTTPS proxy, also [register the proxy](operations.en.md#access-through-an-https-reverse-proxy) |
 | 404, 405 | Confirm that the resource exists, the ephemeral instance has not expired, and the method is correct |
 | 409 | Read the latest revision, instance settings, account version, or request state again. Check the approval policy and whether a namespace must be empty |
 | 429, 503 | Wait for the next login window after rate limiting. Check readiness and alerts for an unavailable node or storage failure |

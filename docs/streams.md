@@ -10,18 +10,20 @@
 
 ## 在本机观察一次变更
 
-按[首页](../README.md)启动本机模式，打开终端执行下面的命令。加上 `-N` 防止 curl 缓冲事件。若启用认证，需在业务请求中带上有相应读取或写入权限的 Bearer 令牌，目录查询另需管理员身份。
+按[首页](../README.md)启动服务端，在仓库根目录另开一个终端执行下面的命令。加上 `-N` 防止 curl 缓冲事件。示例使用管理员账号。其他账号需要有相应的读取或写入权限，目录查询只对管理员开放。
 
 ```bash
-curl -fsSN 'http://127.0.0.1:8848/api/v1/configs/stream?key=checkout&appId=shop-web&clientId=web-01'
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/configs/stream?key=checkout&appId=shop-web&clientId=web-01'
 ```
 
 若配置尚不存在，第一帧中 `revision` 为 0，`deleted` 为 true。保持窗口开启，使用另一个终端查看订阅目录，然后创建配置。
 
 ```bash
 api=http://127.0.0.1:8848/api/v1
-curl -fsS "$api/subscriptions?kind=config&appId=shop-web"
-curl -fsS -X PUT "$api/configs" -H 'Content-Type: application/json' \
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsS -u "$auth" "$api/subscriptions?kind=config&appId=shop-web"
+curl -fsS -u "$auth" -X PUT "$api/configs" -H 'Content-Type: application/json' \
   -d '{"key":"checkout","expectedRevision":0,"content":"enabled"}'
 ```
 
@@ -30,7 +32,8 @@ curl -fsS -X PUT "$api/configs" -H 'Content-Type: application/json' \
 服务订阅可另开一个窗口观察。向 Orbit 登记、启停或注销 `orders` 的实例后，对比首帧和变更帧的 `items`。
 
 ```bash
-curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&appId=shop-web&availableOnly=true'
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&appId=shop-web&availableOnly=true'
 ```
 
 ## 只接收变化的实例
@@ -38,7 +41,8 @@ curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&appId=sh
 默认情况下，每次变化都推送完整的实例列表。实例或订阅者较多时，加上 `incremental=true` 只接收变化的部分。C# SDK 已默认使用，无须设置。
 
 ```bash
-curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&availableOnly=true&incremental=true'
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&availableOnly=true&incremental=true'
 ```
 
 每条连接的首个事件仍是 `service`，带有完整列表。之后的变化用 `service-changes` 推送。
@@ -113,7 +117,7 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 
 ## 部署与诊断
 
-- 反向代理需允许长响应并关闭缓存与缓冲。服务端每隔 4 到 5 秒用 `ping` 事件保活。设置空闲超时时须考虑数据库与网络抖动。不要将访问令牌写入查询字符串。
+- 反向代理需允许长响应并关闭缓存与缓冲。服务端每隔 4 到 5 秒用 `ping` 事件保活。设置空闲超时时须考虑数据库与网络抖动。不要将密码写入查询字符串。
 - 每个节点对每个集群只运行一个变更读取循环，SSE 和配置长轮询共用。循环最多每 400 毫秒用一次查询检查各命名空间有无新提交，本机提交后立即检查。没有变更时，查库量不随资源数和连接数增长。
 - 有新提交时，只重新读取该空间内被订阅的资源。实例失联和过期按租约时间检查。失联实例在恢复或过期之前，每轮都会重新读取。直接修改数据库不产生审计记录，最多约 40 秒后由定期核对发现。压测时应关注单个空间的写入频率和其中被订阅的资源数。
 - 筛选条件相同的订阅者共用一份推送内容，只序列化一次。接收完整列表的连接会限速，间隔按列表大小乘以本节点订阅该服务的连接数计算，约为每秒 100 MiB，最长 5 秒，期间的变更合并为一次。小服务感觉不到限速，大服务请使用增量推送。

@@ -22,7 +22,8 @@ final class Driver {
     private Driver() {
     }
 
-    private record Options(String[] nodes, String token, String namespace, String group, String clientId, Map<String, String> labels) {
+    private record Options(String[] nodes, String username, String password, String namespace, String group, String clientId,
+                           Map<String, String> labels) {
     }
 
     private record Command(int id, String op, String name, String key, String content, String format, Long expected, String service,
@@ -106,7 +107,7 @@ final class Driver {
     public static void main(String[] args) throws IOException {
         var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         var options = JSON.fromJson(input.readLine(), Options.class);
-        var builder = OrbitClient.builder(options.nodes).token(options.token).scope(options.namespace, options.group)
+        var builder = OrbitClient.builder(options.nodes).credentials(options.username, options.password).scope(options.namespace, options.group)
             .clientId(options.clientId).timeout(Duration.ofSeconds(2));
         if (options.labels != null) options.labels.forEach(builder::label);
         var client = builder.build();

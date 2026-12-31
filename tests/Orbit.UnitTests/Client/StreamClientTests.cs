@@ -38,7 +38,7 @@ public sealed class StreamClientTests
         var frames = new Frames(i => i == 1 ? Change(30) : Change(30) + "event: ping\ndata: {}\n\n" + Change(9) + Change(0));
         using var http = new HttpClient(frames);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-        var client = new OrbitClient(http, Nodes, "sample", clientId: "gray 1", appId: "sales-web",
+        var client = new OrbitClient(http, Nodes, "sample", "secret", clientId: "gray 1", appId: "sales-web",
             labels: new Dictionary<string, string> { ["region"] = "hz", ["env"] = "测试" });
         await using var iter = client.Configs.StreamAsync(new("orders"), stop.Token).GetAsyncEnumerator();
         foreach (var revision in new long[] { 30, 9, 0 })
@@ -50,7 +50,7 @@ public sealed class StreamClientTests
         Assert.Equal(new[] { "one.local", "two.local" }, frames.Calls.Select(c => c.Uri.Host));
         Assert.All(frames.Calls, call =>
         {
-            Assert.Equal("Bearer sample", call.Auth);
+            Assert.Equal("Basic c2FtcGxlOnNlY3JldA==", call.Auth);
             Assert.Equal("text/event-stream", call.MediaType);
             Assert.Equal("/api/v1/configs/stream", call.Uri.AbsolutePath);
             Assert.Contains("appId=sales-web", call.Uri.Query);

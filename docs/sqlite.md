@@ -15,7 +15,7 @@ Orbit__DataDirectory=/var/lib/orbit/data dotnet Orbit.dll
 ```
 
 - 运行 Orbit 的账号需要读写这个目录，目录不能位于 `wwwroot` 内。
-- 能打开 `orbit.db` 的本机用户不需要令牌就能读到全部数据。Orbit 新建目录时只授权给运行账号，自己创建的目录请执行 `chmod 700`。启用认证后，如果其他用户可以进入该目录，启动日志会给出提示。
+- 能打开 `orbit.db` 的本机用户不需要密码就能读到全部数据。Orbit 新建目录时只授权给运行账号，自己创建的目录请执行 `chmod 700`。如果其他用户可以进入该目录，启动日志会给出提示。
 - 放在本机磁盘上。NFS、SMB 等网络文件系统的文件锁不可靠，可能损坏数据库。
 - 不能设置 `Orbit__ConnectionString`，位置只由数据目录决定。
 

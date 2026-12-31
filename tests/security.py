@@ -1,5 +1,6 @@
 """构建 Release 后运行 python3 tests/security.py。用例扮演攻击者，检查越权、异常输入、登录记录和本机文件权限。"""
 
+from base64 import b64encode
 from http.client import HTTPConnection
 import os
 from pathlib import Path
@@ -28,6 +29,10 @@ def raw(node, method, path, body=None, **headers):
         return response.status, response.read()
     finally:
         connection.close()
+
+
+def basic(username, password):
+    return dict(Authorization="Basic " + b64encode(f"{username}:{password}".encode()).decode())
 
 
 def grant(resource, name, access="write"):
@@ -62,11 +67,27 @@ class SecurityTests(unittest.TestCase):
                     continue
                 target = re.sub(r"\{\w+\}", "1", path)
                 for name, headers in (("匿名", {}), ("伪造", dict(Authorization="Bearer orb_" + "0" * 64)),
-                                      ("空令牌", dict(Authorization="Bearer ")), ("其他方案", dict(Authorization="Basic " + ADMIN))):
+                                      ("空令牌", dict(Authorization="Bearer ")), ("没有编码", dict(Authorization="Basic " + ADMIN)),
+                                      ("密码错误", basic("admin", "x" * 48)), ("账号与密码不匹配", basic("admin", READER)),
+                                      ("其他方案", dict(Authorization="Digest " + ADMIN))):
                     with self.subTest(method=method, path=path, token=name):
                         self.assertEqual(raw(self.node, method, target, **headers)[0], 401)
                 checked += 1
         self.assertGreater(checked, 45)
+
+    def test_malformed_passwords_are_rejected(self):
+        encode = lambda value: b64encode(value).decode()
+        for value in ("", " ", "=", "%%%", encode(b""), encode(b":"), encode(b"admin"), encode(b":" + ADMIN.encode()),
+                      encode(b"admin:"), encode(b"\xff\xfe:\xff"), encode(b"admin\0:" + ADMIN.encode()), encode(b"admin:" + ADMIN.encode() + b"\n"),
+                      encode(b"ADMIN:" + ADMIN.encode()), encode(b"admin:" + b"x" * 6000), encode(b"admin:" + ADMIN.encode())[:-3]):
+            with self.subTest(value=value[:40]):
+                self.assertEqual(raw(self.node, "GET", API + "/overview", Authorization="Basic " + value)[0], 401)
+        self.assertEqual(raw(self.node, "GET", API + "/overview", **basic("admin", ADMIN))[0], 200)
+        # 收到认证要求后，浏览器会保存密码并自动附加到以后的请求，其他网站就能借此冒用登录状态。
+        connection = HTTPConnection(urlsplit(self.node.base).netloc, timeout=10)
+        self.addCleanup(connection.close)
+        connection.request("GET", API + "/overview")
+        self.assertIsNone(connection.getresponse().getheader("WWW-Authenticate"))
 
     def test_scoped_accounts_cannot_reach_other_resources(self):
         call = self.node.call

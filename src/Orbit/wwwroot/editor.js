@@ -297,7 +297,7 @@ editor.onsubmit = async event => {
   try {
     const message = await dialogAction(Object.fromEntries(new FormData(editor)));
     if (typeof message === 'function') {
-      // 创建或轮换令牌后直接替换弹窗，避免关闭事件误删新展示的凭据。
+      // 创建账号或更换密码后直接替换弹窗，避免关闭事件误删新展示的凭据。
       message();
       refresh(true);
     } else {

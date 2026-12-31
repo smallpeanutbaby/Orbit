@@ -17,12 +17,19 @@ For production, run at least two nodes with an external database, and set up [au
 
 ## Get the image
 
-For container deployments, download a ready-made image or build one from source. It runs as an unprivileged user with user ID 1654.
+For container deployments, use the ready-made image or build one from source. It runs as an unprivileged user with user ID 1654.
 
-Downloads from [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) need no sign-in. Only linux/amd64 is available for now:
+Pull it from [Docker Hub](https://hub.docker.com/r/hzt07240038/orbit) without signing in. Only linux/amd64 is available for now:
 
 ```bash
-version=0.0.2
+docker pull hzt07240038/orbit:0.0.3
+docker tag hzt07240038/orbit:0.0.3 orbit
+```
+
+If you cannot reach Docker Hub, download the same image from [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) and import it:
+
+```bash
+version=0.0.3
 file="orbit-server-$version-linux-amd64.tar.gz"
 url="https://github.com/smallpeanutbaby/Orbit/releases/download/v$version/$file"
 curl -fL -O "$url" -O "$url.sha256"
@@ -39,11 +46,11 @@ cd Orbit
 docker build -t orbit .
 ```
 
-To use it on several machines or in Kubernetes, push it to your own registry and change the image name in the examples below.
+To use it on several machines or in Kubernetes, change the image name in the examples below to `hzt07240038/orbit:0.0.3`, or push it to your own registry and use that address.
 
 ## Single Docker container
 
-The container receives requests from the host, so `Orbit__AllowRemote` and an administrator token are required. The port is bound to the local machine only. [Set up HTTPS](operations.en.md#access-through-an-https-reverse-proxy) before you open it to others.
+The container receives requests from the host, so `Orbit__AllowRemote` is required. This example also sets the administrator password with `Orbit__AdminToken`. The port is bound to the local machine only. [Set up HTTPS](operations.en.md#access-through-an-https-reverse-proxy) before you open it to others.
 
 ```bash
 umask 077
@@ -54,7 +61,7 @@ docker run -d --name orbit --restart unless-stopped \
 curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/health
 ```
 
-Once it returns `"status":"UP"`, open <http://127.0.0.1:8848> and sign in as `admin` with the token from `orbit.env`. Data is stored in the `orbit-data` volume and survives removing and recreating the container.
+Once it returns `"status":"UP"`, open <http://127.0.0.1:8848> and sign in as `admin` with the value of `Orbit__AdminToken` from `orbit.env`. With SQLite you can leave it out and let Orbit generate a password. Read it with `docker logs orbit`. Data is stored in the `orbit-data` volume and survives removing and recreating the container.
 
 To use an external database, add `Orbit__Provider` and `Orbit__ConnectionString` to `orbit.env`. See [PostgreSQL](postgresql.en.md), [MySQL](mysql.en.md), and [SQL Server](sqlserver.en.md) for the format.
 
@@ -123,7 +130,7 @@ To form a cluster, install Orbit this way on every server, point them all at one
 | `Orbit__ClusterId` | Same | Decides which cluster a node belongs to |
 | `Orbit__NodeId` | Different | Use a fixed name such as `orbit-1` |
 | `Orbit__AdvertisedAddress` | Different | The address shown in the node list of the console |
-| `Orbit__AdminToken`, `Orbit__ConfigKeys`, `Orbit__RequireApproval` | Same | If the token, encryption keys, or approval setting differ, nodes refuse to start or return different results |
+| `Orbit__AdminToken`, `Orbit__ConfigKeys`, `Orbit__RequireApproval` | Same | If the administrator password, encryption keys, or approval setting differ, nodes refuse to start or return different results |
 | `Orbit__UnhealthyAfterMs`, `Orbit__ExpireAfterMs` | Same | The whole cluster shares one set of instance lease times |
 | `Orbit__KeyDirectory` | One shared directory | Holds the sign-in keys. If you cannot share it, make the load balancer keep each user on one node |
 
@@ -133,7 +140,7 @@ If you do use a load balancer, make `/health/read` its health check, so that nod
 
 ## Kubernetes
 
-The repository includes an [example manifest](../deploy/kubernetes.yaml) with two nodes and a service in front of them, using an external PostgreSQL database. First push the image to a registry that the cluster can reach, and change `image` in the manifest.
+The repository includes an [example manifest](../deploy/kubernetes.yaml) with two nodes and a service in front of them, using an external PostgreSQL database. Change `image` in the manifest to an [image address](#get-the-image) that the cluster can reach.
 
 ```bash
 kubectl create namespace orbit
@@ -144,7 +151,7 @@ kubectl -n orbit apply -f deploy/kubernetes.yaml
 kubectl -n orbit rollout status statefulset/orbit
 ```
 
-Print the administrator token and open the console on your machine:
+Print the administrator password and open the console on your machine:
 
 ```bash
 kubectl -n orbit get secret orbit -o jsonpath='{.data.admin-token}' | base64 -d; echo
@@ -163,8 +170,8 @@ If an Ingress provides HTTPS, add the network of the Ingress controller to [`Orb
 
 ## Before you go live
 
-1. **Turn on authentication.** Set an administrator token, then create a [separate account](identity.en.md) for each person and application.
-2. **Use HTTPS.** Tokens travel in request headers. Do not use plain HTTP over public networks.
+1. **Use separate accounts.** Do not share the administrator password. Create a [separate account](identity.en.md) for each person and application.
+2. **Use HTTPS.** Usernames and passwords travel in request headers. Do not use plain HTTP over public networks.
 3. **Encrypt sensitive configuration.** Content is stored in plain text by default. Set [`Orbit__ConfigKeys`](releases.en.md#storage-keys-and-rotation) to encrypt it, and back up the keys separately.
 4. **Schedule backups.** Export snapshots as described in [Backups and failover](recovery.en.md), and practice a restore.
 5. **Set up monitoring.** Collect `/metrics` and [configure alerts](operations.en.md#prometheus-and-request-tracing).

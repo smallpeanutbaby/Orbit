@@ -6,7 +6,7 @@ namespace Orbit.Client;
 /// </summary>
 public static class OrbitErrorCodes
 {
-    /// <summary>HTTP 400。服务端未启用认证，无须登录。</summary>
+    /// <summary>HTTP 400。服务端已关闭认证，无须登录。</summary>
     public const string AuthenticationDisabled = "authentication_disabled";
 
     /// <summary>HTTP 400。参数缺失、格式错误或超出取值范围。</summary>
@@ -18,7 +18,7 @@ public static class OrbitErrorCodes
     /// <summary>HTTP 401。缺少有效凭据，或会话已失效。</summary>
     public const string AuthenticationRequired = "authentication_required";
 
-    /// <summary>HTTP 401。登录账号或口令不正确。</summary>
+    /// <summary>HTTP 401。登录用户名或密码不正确。</summary>
     public const string InvalidCredentials = "invalid_credentials";
 
     /// <summary>HTTP 403。账号没有目标资源的相应权限。</summary>

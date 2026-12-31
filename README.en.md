@@ -19,7 +19,7 @@ Orbit answers two questions for .NET teams: which instances of a service are ava
 
 Orbit also links each application’s owner, dependencies, instances, configuration, and release history. If your orders service starts failing, you can see which callers are affected in the dependency graph, locate the unhealthy instances by availability zone, and check what changed in the last configuration release.
 
-**Server 0.0.2** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+**Server 0.0.3** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
 **NuGet 0.0.1** · Orbit.Extensions · Orbit.Client · Orbit.Yarp · Orbit.Ocelot, all under the MIT license
 
@@ -62,12 +62,12 @@ dotnet restore Orbit.slnx --locked-mode
 dotnet run --project src/Orbit -c Release --no-restore
 ```
 
-Open the [console](http://127.0.0.1:8848), or check [server readiness](http://127.0.0.1:8848/health). The server is ready when the response contains `"status":"UP"`. The console starts in Chinese. Select **English** on the sign-in page or in the toolbar to switch. The screenshots on this page use sample data, so your console will be empty at first.
+Open the [console](http://127.0.0.1:8848), or check [server readiness](http://127.0.0.1:8848/health). The server is ready when the response contains `"status":"UP"`. The username is `admin`. The password is generated on first start. You can find it in the startup log and in `src/Orbit/data/admin-password`. The console starts in Chinese. Select **English** on the sign-in page or in the toolbar to switch. The screenshots on this page use sample data, so your console will be empty at first.
 
 | Setting on first start | Default | How to change it |
 | --- | --- | --- |
 | Address | `http://127.0.0.1:8848`, local requests only | `ASPNETCORE_URLS`, `Orbit__AllowRemote` |
-| Sign-in | Not required. Local requests have administrator access | `Orbit__AdminToken` |
+| Sign-in | Required for the console and the API. Username `admin`, generated password | `Orbit__AdminToken` |
 | Database | SQLite, stored in `src/Orbit/data/orbit.db` | `Orbit__Provider`, `Orbit__DataDirectory` |
 | Namespace and group | `public`, `DEFAULT_GROUP` | Create more in the console, or set them in the client |
 | Instance lease | Unhealthy after 15 seconds without a heartbeat, removed after 30 | `Orbit__UnhealthyAfterMs`, `Orbit__ExpireAfterMs` |
@@ -76,9 +76,11 @@ Open the [console](http://127.0.0.1:8848), or check [server readiness](http://12
 
 ### 2. Register a sample service
 
-Keep the server running. In a second terminal, run the demo from the repository root. The SDK registers `demo-orders` and renews its lease automatically. The demo registers the address `127.0.0.1:18080` without starting an orders server on that port.
+Keep the server running. In a second terminal, run the demo from the repository root. The SDK registers `demo-orders` and renews its lease automatically. The demo registers the address `127.0.0.1:18080` without starting an orders server on that port. Applications also need a username and password. The demo uses the administrator account.
 
 ```bash
+export ORBIT_USERNAME=admin
+export ORBIT_PASSWORD="$(cat src/Orbit/data/admin-password)"
 dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 ```
 
@@ -146,7 +148,14 @@ Replace `appsettings.json` with the following content. `Endpoints` is required. 
 }
 ```
 
-If the server requires authentication, supply the token through the `OrbitClient__Token` environment variable. Don’t put it in this file.
+Then create an account for the application. In the console, open **Accounts & access → New account**. Enter `orders-api` as the username, choose **Service account**, and add two grants: read the configuration `orders.json`, and read and write the service `orders`. The password is shown once when you save. Pass it to the application through environment variables. Don’t put it in `appsettings.json`.
+
+```bash
+export OrbitClient__Username=orders-api
+export OrbitClient__Password='<password>'
+```
+
+In PowerShell, use the form `$env:OrbitClient__Username = 'orders-api'`.
 
 ### 4. Update Program.cs
 
@@ -196,7 +205,7 @@ Add service discovery to an `HttpClient` before `builder.Build()`:
 builder.Services.AddHttpClient("inventory").AddOrbitDiscovery("inventory");
 ```
 
-Requests now go to an available `inventory` instance, with no IP address or port in your code.
+Requests now go to an available `inventory` instance, with no IP address or port in your code. The application’s account needs read access to the service `inventory`.
 
 ```csharp
 app.MapGet("/stock", (IHttpClientFactory clients, CancellationToken ct) =>
@@ -246,7 +255,8 @@ The first argument of `AddOrbitCluster` is the YARP cluster ID used by your rout
 Java, Go, Python, and Node.js have [SDKs with the same features](docs/sdks.en.md): register instances, discover services, and read and watch configuration. In any other language, call the HTTP API. For example, list the available `orders` instances:
 
 ```bash
-curl -fsS "http://127.0.0.1:8848/api/v1/services/instances?service=orders&availableOnly=true"
+curl -fsS -u "$ORBIT_USERNAME:$ORBIT_PASSWORD" \
+  "http://127.0.0.1:8848/api/v1/services/instances?service=orders&availableOnly=true"
 ```
 
 See the [HTTP API guide](docs/api.en.md) for registration, heartbeat, configuration, and subscription requests, and the [OpenAPI document](docs/openapi.en.yaml) for the full definition.
@@ -302,7 +312,7 @@ For installation with Docker, systemd, or Kubernetes, see [Deployment](docs/depl
 
 ### Before you go live
 
-1. **Enable authentication.** Set `Orbit__AdminToken`, then create a [separate account](docs/identity.en.md) for each person and application. Don’t share the administrator token.
+1. **Use separate accounts.** Create an [account](docs/identity.en.md) for each person and application, and don’t share the administrator password. With several nodes, set `Orbit__AdminToken` to the same value on each of them.
 2. **Use HTTPS.** If a reverse proxy provides HTTPS, also [register its address](docs/operations.en.md#access-through-an-https-reverse-proxy). Console sign-in fails without it.
 3. **Encrypt sensitive configuration.** Content is stored in plain text by default. Set `Orbit__ConfigKeys` to [encrypt it](docs/releases.en.md). Back up the keys separately. Encrypted content can’t be read without them.
 4. **Limit connection pools.** With multiple nodes, keep the combined number of connections below the database limit. See [database connection pools](docs/operations.en.md#set-the-database-connection-pool).
@@ -323,7 +333,7 @@ Until 0.0.1 is published to nuget.org, [build the packages and add the local sou
 <details>
 <summary>The application fails to start because a configuration is missing</summary>
 
-`AddConfig` requires the configuration to exist. Check the key, namespace, and group, which default to `public` and `DEFAULT_GROUP`. If authentication is enabled, also check that the token can read it. Pass `optional: true` if the configuration may be absent for a while.
+`AddConfig` requires the configuration to exist. Check the key, namespace, and group, which default to `public` and `DEFAULT_GROUP`. Also check that the application’s account can read it. Pass `optional: true` if the configuration may be absent for a while.
 
 </details>
 

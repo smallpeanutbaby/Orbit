@@ -17,7 +17,8 @@ builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowA
 });
 builder.Services.AddSingleton(sp => new OrbitClient(sp.GetRequiredService<HttpClient>(),
     [new Uri(settings["ORBIT_URL"] ?? "http://127.0.0.1:8848")],
-    settings["ORBIT_TOKEN"], expectedClusterId: settings["ORBIT_CLUSTER_ID"] ?? "default", appId: "yarp-gateway"));
+    settings["ORBIT_USERNAME"], settings["ORBIT_PASSWORD"],
+    expectedClusterId: settings["ORBIT_CLUSTER_ID"] ?? "default", appId: "yarp-gateway"));
 
 // 路径和查询字符串原样转发。只允许显式声明的路由使用注册中心中的服务。
 builder.Services.AddReverseProxy()

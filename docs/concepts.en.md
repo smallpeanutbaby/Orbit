@@ -79,12 +79,13 @@ A **canary release** gives new content to some clients first. Once it works, pub
 
 An **application** is a record in the [application center](applications.en.md) that lists owners, version, upstream and downstream applications, and the services and configurations it uses. It does not affect discovery or configuration reads. It helps you find out quickly whom to contact and what is affected when something goes wrong. Registering a service does not create an application.
 
-## Accounts and tokens
+## Accounts and passwords
 
-Without an administrator token, Orbit does not require sign-in and only accepts requests from the local machine. Once a token is set, every request must be authenticated:
+The console and the API require a username and password:
 
+- The administrator username is `admin`. With SQLite, the password is generated on first start.
 - People sign in to the console with **personal accounts**.
-- Applications connect with the token of a **service account**. Give each application its own account with only the permissions it needs.
+- Applications connect with the username and password of a **service account**. Give each application its own account with only the permissions it needs.
 - Grants can cover a namespace, a group, or a name, with separate read and write permissions. See [Accounts and access](identity.en.md).
 
 ## Next steps

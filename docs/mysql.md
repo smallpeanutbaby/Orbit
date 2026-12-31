@@ -34,12 +34,12 @@ MySQL 自动生成的证书不包含主机名，只能用 `VerifyCA` 校验。�
 
 ## 启动和验证
 
-通过环境变量传入连接字符串和令牌，不要写在命令行或代码仓库里。
+通过环境变量传入连接字符串和管理员密码，不要写在命令行或代码仓库里。
 
 ```bash
 export Orbit__Provider=MySQL
 export Orbit__ConnectionString="${ORBIT_DATABASE:?请提供数据库连接字符串}"
-export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?请提供管理员令牌}"
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?请提供管理员密码}"
 export Orbit__ClusterId=shop Orbit__NodeId=shop-1
 export ASPNETCORE_URLS=http://127.0.0.1:8848
 dotnet run --project src/Orbit -c Release
@@ -54,7 +54,7 @@ curl -fsS -H "Authorization: Bearer $ORBIT_ADMIN_TOKEN" "$base/api/v1/overview?c
   python3 -c 'import json,sys; o=json.load(sys.stdin); print(o["provider"], o["clusterId"], [n["nodeId"] for n in o["nodes"]])'
 ```
 
-第二条应输出 `MySQL shop ['shop-1']`。再启动一个节点时，保持数据库、集群 ID 和令牌不变，把节点名改为 `shop-2`，端口改为 `8849`。生产环境的安装方式见[部署](deployment.md)。
+第二条应输出 `MySQL shop ['shop-1']`。再启动一个节点时，保持数据库、集群 ID 和管理员密码不变，把节点名改为 `shop-2`，端口改为 `8849`。生产环境的安装方式见[部署](deployment.md)。
 
 ## 存储行为
 

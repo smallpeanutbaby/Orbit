@@ -14,7 +14,7 @@
 
 1. 打开 **应用中心 → 新建应用**，创建编码为 `inventory` 的库存中心。填写负责人并保存。
 2. 再创建 `orders`，录入订单中心负责人、团队和业务版本。勾选依赖的库存中心。
-3. 从已有资源中选择服务与配置，或手动录入 `DEFAULT_GROUP` 下的服务 `order-api` 和配置 `order.json`。启用认证后还可以选择已有的服务账号。
+3. 从已有资源中选择服务与配置，或手动录入 `DEFAULT_GROUP` 下的服务 `order-api` 和配置 `order.json`。还可以选择已有的服务账号。
 4. 保存后，订单详情页的下游有库存中心。点击库存中心，订单中心会出现在上游。若双方相互调用，图上分别列出两个方向。
 5. 到 **服务发现** 注册 `order-api` 的实例，到 **配置中心** 发布 `order.json`。回到订单详情页，即可看到运行地址和正式修订号。撤销实例不会删除应用声明。
 
@@ -29,16 +29,17 @@
 
 ## 用 HTTP 复现
 
-按[快速入门](quickstart.md)启动本机默认节点。以下命令在独立的 `shop-demo` 空间创建数据。已启用认证的节点需为写请求添加管理员 Bearer 令牌。
+按[快速入门](quickstart.md)启动本机默认节点。以下命令在独立的 `shop-demo` 空间创建数据。请在仓库根目录执行，命令使用自动生成的管理员密码。
 
 ```bash
 api=http://127.0.0.1:8848/api/v1
-curl -fsS -X PUT "$api/applications" -H 'Content-Type: application/json' \
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsS -u "$auth" -X PUT "$api/applications" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"shop-demo","code":"inventory","name":"库存中心","owner":"小林"}'
-curl -fsS -X PUT "$api/applications" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X PUT "$api/applications" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"shop-demo","code":"orders","name":"订单中心","owner":"李敏","team":"交易","version":"1.2.0","dependsOn":["inventory"],"services":[{"group":"DEFAULT_GROUP","service":"order-api"}],"configs":[{"group":"DEFAULT_GROUP","key":"order.json"}]}'
-curl -fsS "$api/applications?namespaceId=shop-demo"
-curl -fsS "$api/applications/orders?namespaceId=shop-demo"
+curl -fsS -u "$auth" "$api/applications?namespaceId=shop-demo"
+curl -fsS -u "$auth" "$api/applications/orders?namespaceId=shop-demo"
 ```
 
 列表返回的 `edges` 应包含 `{"source":"orders","target":"inventory"}`。详情里 `application.services` 存放声明，`instances` 展示实际运行实例。刚创建的空间还没有注册实例时，后者为空。
@@ -54,14 +55,14 @@ curl -fsS "$api/applications/orders?namespaceId=shop-demo"
 
 ## 在 C# 项目中维护应用
 
-引用 [Orbit.Client](../src/Orbit.Client) 后，将下列示例放入 .NET 10 控制台程序。先执行上方两个 HTTP 写入命令。这里使用本机默认节点，启用认证后由运行环境注入管理员令牌。
+引用 [Orbit.Client](../src/Orbit.Client) 后，将下列示例放入 .NET 10 控制台程序。先执行上方两个 HTTP 写入命令。这里使用本机默认节点，用环境变量 `ORBIT_USERNAME` 和 `ORBIT_PASSWORD` 提供管理员的用户名和密码。
 
 ```csharp
 using Orbit.Client;
 
 using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
 var client = new OrbitClient(http, [new Uri("http://127.0.0.1:8848")],
-    token: Environment.GetEnvironmentVariable("ORBIT_TOKEN"),
+    Environment.GetEnvironmentVariable("ORBIT_USERNAME"), Environment.GetEnvironmentVariable("ORBIT_PASSWORD"),
     expectedClusterId: "default", appId: "orders");
 var detail = await client.Applications.GetAsync("orders", "shop-demo");
 var updated = await client.Applications.SaveAsync(detail.Application with { Version = "1.2.1" });

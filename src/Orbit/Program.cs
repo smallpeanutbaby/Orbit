@@ -29,6 +29,8 @@ if (plan.Action != "serve")
     await RecoveryCommands.Run(plan, settings, protection, consensus);
     return;
 }
+// 锁定密码之后才能注册登录服务。恢复命令不接受请求，不需要密码。
+var password = AdminPassword.Prepare(settings);
 var metrics = new RuntimeMetrics();
 builder.Services.AddSingleton<Orbit.Application.Clusters.IWriteConsensus>(consensus);
 builder.Services.AddSingleton(metrics);
@@ -96,9 +98,18 @@ api.MapManagement();
 api.MapOperations();
 app.MapGet("/metrics", Prometheus.Render).WithMetadata(new AdminOnly());
 app.Lifetime.ApplicationStarted.Register(() =>
+{
     app.Logger.LogInformation("Orbit {Version} {Cluster}/{Node} · {Provider} · {Urls}",
         settings.Server.Version, settings.Server.ClusterId, settings.Server.NodeId,
-        settings.Server.Provider, string.Join(", ", app.Urls)));
+        settings.Server.Provider, string.Join(", ", app.Urls));
+    // 密码只在生成时输出一次，之后的日志只提示保存位置。
+    if (password is { Created: true })
+        app.Logger.LogWarning("已生成管理员密码。用户名 admin，密码 {Password}，保存在 {Path}。", password.Value, password.Path);
+    else if (password is not null)
+        app.Logger.LogInformation("管理员用户名为 admin，密码保存在 {Path}。", password.Path);
+    else if (!settings.Access.Enabled)
+        app.Logger.LogWarning("已通过 Orbit__AllowAnonymous 关闭认证，本机的所有请求都有管理权限。");
+});
 // 宿主结束后不能再读取 Lifetime，需要提前保存。
 var stopping = app.Lifetime.ApplicationStopping;
 try { await app.RunAsync(); }

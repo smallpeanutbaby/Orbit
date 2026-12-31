@@ -8,6 +8,7 @@
 
 ```bash
 api=http://127.0.0.1:8848/api/v1
+auth="admin:$(cat src/Orbit/data/admin-password)"
 json='Content-Type: application/json'
 ```
 
@@ -22,9 +23,9 @@ builder.AddOrbit().AddRegistration("orders", port: 8080);
 不能接入 SDK 的目标，例如第三方接口，用控制台或 HTTP 登记为持久实例：
 
 ```bash
-curl -fsS "$api/instances" -H "$json" \
+curl -fsS -u "$auth" "$api/instances" -H "$json" \
   -d '{"service":"guide-orders","ip":"10.0.0.1","port":8080,"zone":"east","ephemeral":false}'
-curl -fsS "$api/instances" -H "$json" \
+curl -fsS -u "$auth" "$api/instances" -H "$json" \
   -d '{"service":"guide-orders","ip":"10.0.0.2","port":8080,"zone":"west","ephemeral":false}'
 ```
 
@@ -57,8 +58,8 @@ stateDiagram-v2
 调用方通常只需要能接收流量的实例，加上 `availableOnly=true`：
 
 ```bash
-curl -fsS "$api/services/instances?service=guide-orders&availableOnly=true"
-curl -fsS "$api/services/instances?service=guide-orders&zones=east&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&zones=east&availableOnly=true"
 ```
 
 它返回同时满足以下条件的实例：**已启用**、**健康**、**权重大于 0**。不加这个参数时，还会返回停用和不健康的实例，便于管理和排查。
@@ -76,11 +77,11 @@ SDK 用[订阅](streams.md)代替反复查询，实例变化后立即收到更�
 | `enabled` 设为 false | 不再接收新请求，控制台显示已停用 | 维护、排查故障 |
 
 ```bash
-curl -fsS -X PATCH "$api/instances" -H "$json" \
+curl -fsS -u "$auth" -X PATCH "$api/instances" -H "$json" \
   -d '{"service":"guide-orders","ip":"10.0.0.1","port":8080,"zone":"east","weight":9}'
-curl -fsS -X PATCH "$api/instances" -H "$json" \
+curl -fsS -u "$auth" -X PATCH "$api/instances" -H "$json" \
   -d '{"service":"guide-orders","ip":"10.0.0.2","port":8080,"zone":"west","enabled":false}'
-curl -fsS "$api/services/instances?service=guide-orders&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&availableOnly=true"
 ```
 
 最后一条只返回 `10.0.0.1`。权重由 SDK 和[网关](gateways.md)在选择实例时使用，直接调用 HTTP 接口的程序需要自己按权重选择。
@@ -99,8 +100,8 @@ curl -fsS "$api/services/instances?service=guide-orders&availableOnly=true"
 注册时填写 `zone`，查询时用 `zones` 选择一个或多个可用区，多个值用逗号分隔。例如优先调用同机房的实例，没有可用实例时再查询全部：
 
 ```bash
-curl -fsS "$api/services/instances?service=guide-orders&zones=west&availableOnly=true"
-curl -fsS "$api/services/instances?service=guide-orders&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&zones=west&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&availableOnly=true"
 ```
 
 上一节停用了 `west` 的实例，所以第一条返回空列表，第二条返回 `east` 的实例。Orbit 不会自动跨区切换，是否切换由调用方决定。
@@ -110,9 +111,9 @@ curl -fsS "$api/services/instances?service=guide-orders&availableOnly=true"
 一次网络故障可能让大部分实例同时变得不健康，剩下的少数实例会接收全部流量。为核心服务设置[保护阈值](api.md#保护阈值)，健康比例低于它时，查询会同时返回不健康的实例。
 
 ```bash
-curl -fsS -X PUT "$api/services/settings" -H "$json" \
+curl -fsS -u "$auth" -X PUT "$api/services/settings" -H "$json" \
   -d '{"service":"guide-orders","protectThreshold":0.5,"description":"订单服务"}'
-curl -fsS "$api/services/settings?service=guide-orders"
+curl -fsS -u "$auth" "$api/services/settings?service=guide-orders"
 ```
 
 默认值是 0，不保护。可以从 0.5 开始，并确认调用方在请求失败时会换一个实例重试。启用前提是不健康的实例多半仍能工作，如果实例经常真的不可用，不要设置得太高。
@@ -122,7 +123,7 @@ curl -fsS "$api/services/settings?service=guide-orders"
 扩容或维护时，可以在一次请求中处理最多 100 个实例，要么全部生效，要么全部不生效。控制台的服务详情页也支持勾选多个实例后批量操作。
 
 ```bash
-curl -fsS "$api/instances/batch" -H "$json" -d '{"action":"update","items":[
+curl -fsS -u "$auth" "$api/instances/batch" -H "$json" -d '{"action":"update","items":[
   {"service":"guide-orders","ip":"10.0.0.1","port":8080,"zone":"east","weight":1},
   {"service":"guide-orders","ip":"10.0.0.2","port":8080,"zone":"west","enabled":true}]}'
 ```
@@ -130,10 +131,10 @@ curl -fsS "$api/instances/batch" -H "$json" -d '{"action":"update","items":[
 ## 清理示例
 
 ```bash
-curl -fsS "$api/instances/batch" -H "$json" -d '{"action":"remove","items":[
+curl -fsS -u "$auth" "$api/instances/batch" -H "$json" -d '{"action":"remove","items":[
   {"service":"guide-orders","ip":"10.0.0.1","port":8080,"zone":"east"},
   {"service":"guide-orders","ip":"10.0.0.2","port":8080,"zone":"west"}]}'
-curl -fsS -X DELETE "$api/services/settings?service=guide-orders"
+curl -fsS -u "$auth" -X DELETE "$api/services/settings?service=guide-orders"
 ```
 
 ## 找不到实例时

@@ -26,7 +26,7 @@ class Failover(unittest.TestCase):
             self.addCleanup(node.stop)
             node.start()
         a.stop()
-        env = dict(os.environ, ORBIT_URL=f"{a.base},{b.base}", ORBIT_TOKEN=WRITER)
+        env = dict(os.environ, ORBIT_URL=f"{a.base},{b.base}", ORBIT_USERNAME="writer", ORBIT_PASSWORD=WRITER)
         with subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DEMO), "--watch"],
                               env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               encoding="utf-8") as demo:
@@ -70,7 +70,7 @@ class Failover(unittest.TestCase):
             node.start()
 
         # 两个服务端进程与示例客户端共用同一网络，不依赖固定端口。
-        env = dict(os.environ, ORBIT_URL=f"{a.base},{b.base}", ORBIT_TOKEN=WRITER)
+        env = dict(os.environ, ORBIT_URL=f"{a.base},{b.base}", ORBIT_USERNAME="writer", ORBIT_PASSWORD=WRITER)
         demo = subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DEMO), "--watch"],
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 encoding="utf-8")

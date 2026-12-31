@@ -17,12 +17,19 @@ Orbit 是一个进程，控制台包含在内，不需要单独部署前端。�
 
 ## 准备镜像
 
-容器部署可以下载现成的镜像，也可以从源码构建。镜像使用非特权用户运行，用户 ID 是 1654。
+容器部署可以使用现成的镜像，也可以从源码构建。镜像使用非特权用户运行，用户 ID 是 1654。
 
-从 [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) 下载不需要登录，目前只提供 linux/amd64：
+从 [Docker Hub](https://hub.docker.com/r/hzt07240038/orbit) 拉取，不需要登录，目前只提供 linux/amd64：
 
 ```bash
-version=0.0.2
+docker pull hzt07240038/orbit:0.0.3
+docker tag hzt07240038/orbit:0.0.3 orbit
+```
+
+连不上 Docker Hub 时，从 [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) 下载同一个镜像再导入：
+
+```bash
+version=0.0.3
 file="orbit-server-$version-linux-amd64.tar.gz"
 url="https://github.com/smallpeanutbaby/Orbit/releases/download/v$version/$file"
 curl -fL -O "$url" -O "$url.sha256"
@@ -39,11 +46,11 @@ cd Orbit
 docker build -t orbit .
 ```
 
-在多台机器或 Kubernetes 中使用时，把它推送到自己的镜像仓库，并相应修改后文中的镜像名。
+在多台机器或 Kubernetes 中使用时，把后文中的镜像名换成 `hzt07240038/orbit:0.0.3`，或者推送到自己的镜像仓库后换成对应的地址。
 
 ## Docker 单机
 
-容器需要接收来自宿主机的请求，所以必须开启 `Orbit__AllowRemote`，并设置管理员令牌。端口只绑定到本机，对外提供服务前先[配置 HTTPS](operations.md#通过-https-反向代理访问)。
+容器需要接收来自宿主机的请求，所以必须开启 `Orbit__AllowRemote`。这里同时用 `Orbit__AdminToken` 指定管理员密码。端口只绑定到本机，对外提供服务前先[配置 HTTPS](operations.md#通过-https-反向代理访问)。
 
 ```bash
 umask 077
@@ -54,7 +61,7 @@ docker run -d --name orbit --restart unless-stopped \
 curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:8848/health
 ```
 
-返回 `"status":"UP"` 后，打开 <http://127.0.0.1:8848>，用账号 `admin` 和 `orbit.env` 中的令牌登录。数据保存在 `orbit-data` 卷中，删除容器后重新创建不会丢失。
+返回 `"status":"UP"` 后，打开 <http://127.0.0.1:8848>，用账号 `admin` 和 `orbit.env` 中 `Orbit__AdminToken` 的值登录。使用 SQLite 时也可以不设置它，由 Orbit 生成密码，用 `docker logs orbit` 查看。数据保存在 `orbit-data` 卷中，删除容器后重新创建不会丢失。
 
 改用外部数据库时，在 `orbit.env` 中加入 `Orbit__Provider` 和 `Orbit__ConnectionString`，写法见 [PostgreSQL](postgresql.md)、[MySQL](mysql.md) 和 [SQL Server](sqlserver.md)。
 
@@ -123,7 +130,7 @@ journalctl -u orbit -n 50 --no-pager
 | `Orbit__ClusterId` | 相同 | 决定节点属于哪个集群 |
 | `Orbit__NodeId` | 不同 | 建议使用固定的名称，例如 `orbit-1` |
 | `Orbit__AdvertisedAddress` | 不同 | 显示在控制台节点列表中的地址 |
-| `Orbit__AdminToken`、`Orbit__ConfigKeys`、`Orbit__RequireApproval` | 相同 | 令牌、加密密钥和审批开关不一致时，节点会拒绝启动或返回不同结果 |
+| `Orbit__AdminToken`、`Orbit__ConfigKeys`、`Orbit__RequireApproval` | 相同 | 管理员密码、加密密钥和审批开关不一致时，节点会拒绝启动或返回不同结果 |
 | `Orbit__UnhealthyAfterMs`、`Orbit__ExpireAfterMs` | 相同 | 实例租约由整个集群共用 |
 | `Orbit__KeyDirectory` | 共享同一目录 | 保存登录密钥。无法共享时，让负载均衡把同一用户固定到一个节点 |
 
@@ -133,7 +140,7 @@ journalctl -u orbit -n 50 --no-pager
 
 ## Kubernetes
 
-仓库提供了[示例清单](../deploy/kubernetes.yaml)，包含两个节点和访问它们的服务，使用外部 PostgreSQL。先把镜像推送到集群能访问的仓库，并修改清单中的 `image`。
+仓库提供了[示例清单](../deploy/kubernetes.yaml)，包含两个节点和访问它们的服务，使用外部 PostgreSQL。先把清单中的 `image` 改为集群能访问的[镜像地址](#准备镜像)。
 
 ```bash
 kubectl create namespace orbit
@@ -144,7 +151,7 @@ kubectl -n orbit apply -f deploy/kubernetes.yaml
 kubectl -n orbit rollout status statefulset/orbit
 ```
 
-查看管理员令牌，并在本机打开控制台：
+查看管理员密码，并在本机打开控制台：
 
 ```bash
 kubectl -n orbit get secret orbit -o jsonpath='{.data.admin-token}' | base64 -d; echo
@@ -163,8 +170,8 @@ kubectl -n orbit port-forward service/orbit 8848:8848
 
 ## 上线前检查
 
-1. **启用认证。** 设置管理员令牌，再为每个人和每个应用创建[独立账号](identity.md)。
-2. **使用 HTTPS。** 令牌通过请求头传输，不要在公网使用 HTTP。
+1. **分开使用账号。** 不要共用管理员密码，为每个人和每个应用创建[独立账号](identity.md)。
+2. **使用 HTTPS。** 账号和密码通过请求头传输，不要在公网使用 HTTP。
 3. **加密敏感配置。** 正文默认以明文保存，设置 [`Orbit__ConfigKeys`](releases.md#存储密钥和轮换) 后加密存储，并单独备份密钥。
 4. **安排备份。** 按[备份与切主](recovery.md)导出快照，并实际演练一次恢复。
 5. **接入监控。** 采集 `/metrics` 并[配置告警](operations.md#prometheus-与请求跟踪)。

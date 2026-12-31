@@ -1,16 +1,16 @@
-# Orbit 0.0.2 服务端参数
+# Orbit 0.0.3 服务端参数
 
 **简体中文** · [English](settings.en.md)
 
 [首页](../README.md) · [部署](deployment.md) · [选择数据库](databases.md) · [账号与授权](identity.md) · [运行维护](operations.md) · [备份与恢复](recovery.md)
 
-直接运行 `dotnet run --project src/Orbit` 会启动一个仅本机可访问的 SQLite 节点，地址为 `http://127.0.0.1:8848`。默认不要求登录，能访问该端口的本机进程具有当前集群的业务管理权限。配置正文默认以明文保存。
+直接运行 `dotnet run --project src/Orbit` 会启动一个仅本机可访问的 SQLite 节点，地址为 `http://127.0.0.1:8848`。控制台和接口都要求账号和密码，管理员用户名是 `admin`，密码在首次启动时自动生成并写入启动日志。配置正文默认以明文保存。
 
 | 场景 | 需要决定的参数 |
 | --- | --- |
-| 一台机器试用 | 选择可长期保留的 `DataDirectory`。多人共用这台机器时启用 `AdminToken` |
+| 一台机器试用 | 选择可长期保留的 `DataDirectory`，自动生成的管理员密码也保存在这里 |
 | 两个节点提供同一组服务 | 使用同一可写数据库、同一 `ClusterId` 和相同的实例租约。每个节点分配不同的 `NodeId` |
-| 通过控制台分配团队权限 | 设置 `AdminToken`，通过账号管理授权。多节点共享 `KeyDirectory` |
+| 通过控制台分配团队权限 | 以 `admin` 登录，通过账号管理授权。多节点使用相同的 `AdminToken` 并共享 `KeyDirectory` |
 | 保存敏感配置 | 部署 `ConfigKeys` 并规划轮换，校验所有能操作该集群的节点都能读取现有密文 |
 | 定时备份和维护备库 | 指定一个备份发布节点，设置 `Recovery` 下的路径、独立密钥和周期 |
 
@@ -18,7 +18,7 @@
 
 服务端启动时读取 [appsettings.json](../src/Orbit/appsettings.json)、环境变量和命令行配置。同一参数按命令行、环境变量、应用配置文件的顺序优先取值。变更这些参数后需重启进程。通过账号 API 改权、发布业务配置等运行期操作无需重启。
 
-以下三种写法将节点名设置为 `alpha-1`。环境变量用两个下划线表示配置层级。连接字符串、令牌和密钥应由部署环境注入，避免写入版本库、命令行参数或日志。
+以下三种写法将节点名设置为 `alpha-1`。环境变量用两个下划线表示配置层级。连接字符串、密码和密钥应由部署环境注入，避免写入版本库、命令行参数或日志。
 
 | 位置 | 示例 |
 | --- | --- |
@@ -34,7 +34,7 @@
 {
   "Orbit": {
     "AllowRemote": true,
-    "AdminToken": "<random-admin-token>",
+    "AdminToken": "<random-admin-password>",
     "ClusterId": "prod",
     "NodeId": "prod-1",
     "Provider": "PostgreSQL",
@@ -43,7 +43,7 @@
 }
 ```
 
-从仓库根目录构建镜像并启动容器。使用已发布的镜像时跳过构建，把最后的 `orbit` 换成镜像地址。
+从仓库根目录构建镜像并启动容器。使用已发布的镜像时跳过构建，把最后的 `orbit` 换成[镜像地址](deployment.md#准备镜像)。
 
 ```bash
 docker build --tag orbit .
@@ -55,7 +55,7 @@ docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
 ```
 
 - **环境变量优先**　镜像已经用环境变量设置了监听地址、数据目录和密钥目录，在文件中修改这三项不会生效，请改用 `--env`。
-- **文件权限**　容器使用非特权用户运行，必须能读取这个文件。先用 `docker run --rm --entrypoint id orbit -u` 查询用户 ID，再把文件所有者设为该 ID，权限设为 `0400`。文件中含有令牌和密码，不要提交到版本库。
+- **文件权限**　容器使用非特权用户运行，必须能读取这个文件。先用 `docker run --rm --entrypoint id orbit -u` 查询用户 ID，再把文件所有者设为该 ID，权限设为 `0400`。文件中含有密码，不要提交到版本库。
 - **重启生效**　修改文件后运行 `docker restart orbit`。
 - **只用于服务端参数**　应用的业务配置保存在数据库中，请在启动后通过控制台或[批量导入接口](api.md)写入。
 
@@ -64,7 +64,7 @@ docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
 | 环境变量 | 默认值 | 规则 |
 | --- | --- | --- |
 | `ASPNETCORE_URLS` | `http://127.0.0.1:8848` | 使用宿主的 `urls` 配置。多个 HTTP(S) 绝对地址用分号分隔，地址中不得含用户信息 |
-| `Orbit__AllowRemote` | `false` | 关闭时只允许回环监听，访问来源须为回环地址，Host 须为 localhost 或回环 IP。开启时必须配置管理员令牌 |
+| `Orbit__AllowRemote` | `false` | 关闭时只允许回环监听，访问来源须为回环地址，Host 须为 localhost 或回环 IP。开启时不能关闭认证 |
 | `Orbit__TrustedProxies` | 未设置 | 可提交 `X-Forwarded-For` 和 `X-Forwarded-Proto` 的代理，用逗号分隔 IP 或 CIDR 网段。未设置时忽略所有转发头。须同时开启 `Orbit__AllowRemote`，不接受 `/0` 和域名 |
 | `Orbit__ClusterId` | `default` | 同一数据库内的数据范围。可用 ASCII 字母、数字、点、下划线和连字符，共 1 到 100 个字符 |
 | `Orbit__NodeId` | 机器名加连字符和首个监听端口 | 字符规则同集群 ID。同一集群内不能与在线节点重名 |
@@ -72,7 +72,7 @@ docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
 
 允许其他主机连接时，还需显式配置非回环监听地址。使用 HTTPS 时需同时为宿主或网关提供证书。浏览器请求带有 `Origin` 时，其协议、主机和端口必须与应用收到的请求一致。由代理提供 HTTPS 时须[登记代理地址](operations.md#通过-https-反向代理访问)，部署后先验证登录、写操作和 Cookie 传递。
 
-[Dockerfile](../Dockerfile) 将监听地址改为 `http://0.0.0.0:8848`，数据与票据密钥目录分别为 `/var/lib/orbit/data` 和 `/var/lib/orbit/keys`。使用此监听地址时还应显式提供 `Orbit__AllowRemote=true` 和管理员令牌。[Compose 示例](../deploy/compose.yaml) 已声明这两个参数，宿主映射仅绑定回环地址。
+[Dockerfile](../Dockerfile) 将监听地址改为 `http://0.0.0.0:8848`，数据与票据密钥目录分别为 `/var/lib/orbit/data` 和 `/var/lib/orbit/keys`。使用此监听地址时还应显式提供 `Orbit__AllowRemote=true`。[Compose 示例](../deploy/compose.yaml) 已声明这个参数和管理员密码，宿主映射仅绑定回环地址。
 
 ## 存储与运行模式
 
@@ -100,7 +100,7 @@ docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
 
 **修改驱动、连接字符串或集群 ID 只会切换目标，不会搬迁现有数据。** 跨库搬迁请使用[快照恢复流程](recovery.md)。
 
-下面三条 Bash 命令各自启动一个节点，按实际部署任选其一。示例仅监听回环地址。外部库示例假定平台已注入对应的驱动连接字符串和管理员令牌。首次试用请选择专用的空数据库。
+下面三条 Bash 命令各自启动一个节点，按实际部署任选其一。示例仅监听回环地址。外部库示例假定平台已注入对应的驱动连接字符串和管理员密码。首次试用请选择专用的空数据库。
 
 ```bash
 # SQLite 单机
@@ -108,12 +108,12 @@ Orbit__DataDirectory="$PWD/.orbit-local" dotnet run --project src/Orbit
 
 # PostgreSQL 连接字符串使用 Host、Port、Database、Username、Password 等字段
 Orbit__Provider=PostgreSQL Orbit__ConnectionString="${ORBIT_PG_DSN:?未提供 PostgreSQL 连接字符串}" \
-  Orbit__ClusterId=alpha Orbit__NodeId=alpha-1 Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?未提供管理员令牌}" \
+  Orbit__ClusterId=alpha Orbit__NodeId=alpha-1 Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?未提供管理员密码}" \
   dotnet run --project src/Orbit
 
 # MySQL 连接字符串使用 Server、Port、Database、User ID、Password 等字段
 Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQL 连接字符串}" \
-  Orbit__ClusterId=beta Orbit__NodeId=beta-1 Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?未提供管理员令牌}" \
+  Orbit__ClusterId=beta Orbit__NodeId=beta-1 Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?未提供管理员密码}" \
   dotnet run --project src/Orbit
 ```
 
@@ -147,16 +147,17 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 
 | 环境变量 | 默认值 | 行为 |
 | --- | --- | --- |
-| `Orbit__AdminToken` | 未设置 | 启用 `admin`，可管理账号、命名空间、离线节点及同库其他集群，审核他人申请 |
-| `Orbit__WriterToken` | 未设置 | 可选的共享 `writer`，可读写入口集群内所有业务资源，不能执行管理员操作 |
-| `Orbit__ReaderToken` | 未设置 | 可选的共享 `reader`，可读入口集群内所有业务资源并监听配置 |
+| `Orbit__AdminToken` | SQLite 自动生成，外部数据库必填 | 管理员 `admin` 的密码。管理员可管理账号、命名空间、离线节点及同库其他集群，审核他人申请 |
+| `Orbit__WriterToken` | 未设置 | 可选的共享账号 `writer` 的密码，可读写入口集群内所有业务资源，不能执行管理员操作 |
+| `Orbit__ReaderToken` | 未设置 | 可选的共享账号 `reader` 的密码，可读入口集群内所有业务资源并监听配置 |
+| `Orbit__AllowAnonymous` | `false` | 设为 `true` 时关闭认证，控制台和接口都不需要账号，本机的所有请求都有管理权限。只适合隔离的本机测试，不能与 `Orbit__AllowRemote=true` 或角色密码同时设置 |
 | `Orbit__KeyDirectory` | 未设置 | 默认仅在当前进程保留 Cookie 保护密钥。配置后需具备目录读写权限 |
-| `Orbit__RequireApproval` | `false` | 开启前必须启用认证。直接发布、删除、导入和恢复配置返回 409，改走申请与审批接口 |
+| `Orbit__RequireApproval` | `false` | 须保持认证开启。直接发布、删除、导入和恢复配置返回 409，改走申请与审批接口 |
 | `Orbit__ConfigKeys` | 未设置 | 默认正文不加密。启用后保护稳定配置、历史修订和发布申请中的正文 |
 
-三个部署令牌须互不相同，每个长度 24 到 512 个非空白可打印 ASCII 字符。配置任一角色都必须同时设置管理员令牌。全部留空会关闭认证，本机模式下不能管理动态账号或切换同库其他集群。团队隔离时保留管理员令牌并创建[个人和服务账号](identity.md)，不要向业务方分发覆盖全入口集群的共享令牌。
+三个密码须互不相同，每个长度 24 到 512 个非空白可打印 ASCII 字符。设置 `writer` 或 `reader` 时必须同时设置 `Orbit__AdminToken`。使用 SQLite 且没有设置时，首次启动生成管理员密码，写入启动日志，并保存在数据目录的 `admin-password` 文件中，见[管理员账号](identity.md#管理员账号)。关闭认证后不能管理动态账号或切换同库其他集群。团队隔离时只由管理员使用 `admin`，并创建[个人和服务账号](identity.md)，不要向业务方分发覆盖全入口集群的共享账号。
 
-控制台 Cookie 名为 `orbit.<ClusterId>`，启用 HttpOnly、SameSite=Strict，Secure 在应用直接收到 HTTPS 请求，或已登记的代理报告 HTTPS 时启用。会话固定四小时，访问不续期。多节点需共享密钥目录、集群 ID 和部署令牌。部署令牌轮换并重启后，已更新的节点会拒绝用旧令牌签发的票据。动态账号更改授权或撤销后，其他节点在下一次请求重新核对账号版本。
+控制台 Cookie 名为 `orbit.<ClusterId>`，启用 HttpOnly、SameSite=Strict，Secure 在应用直接收到 HTTPS 请求，或已登记的代理报告 HTTPS 时启用。会话固定四小时，访问不续期。多节点需共享密钥目录、集群 ID 和管理员密码。更换密码并重启后，已更新的节点会拒绝用旧密码签发的票据。动态账号更改授权或撤销后，其他节点在下一次请求重新核对账号版本。
 
 **正文密钥。** `Orbit__ConfigKeys` 接受以逗号分隔的 Base64 字符串，每项解码为 32 字节且不能重复。首项用于 AES-256-GCM 新写入，其余项读取旧版本。启动时按本节点所属集群分批重写尚未使用首个密钥的配置和申请正文，保留修订号。已有密文时必须提供相应密钥。旧 SQLite 导入源表、元数据、审计、控制台导出文件和其他备份仍需独立保护。
 

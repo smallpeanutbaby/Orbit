@@ -8,20 +8,20 @@
 
 容器、systemd 和 Kubernetes 的安装步骤见[部署](deployment.md)。先为 Orbit 准备独立的 [PostgreSQL](postgresql.md#准备数据库)、[MySQL](mysql.md#准备数据库) 或 [SQL Server](sqlserver.md#准备数据库) 库。建表和迁移需要 DDL 权限，日常读取与写入需要相应的表和序列权限。避免将数据库凭据放入命令历史或代码仓库。
 
-以 PostgreSQL 为例，下面的服务监听本机，数据库连接串、管理员令牌和配置密钥由运行环境注入。MySQL 使用 `Orbit__Provider=MySQL` 和对应的 MySqlConnector 连接串。参数细节见[部署设置](settings.md)。
+以 PostgreSQL 为例，下面的服务监听本机，数据库连接串、管理员密码和配置密钥由运行环境注入。MySQL 使用 `Orbit__Provider=MySQL` 和对应的 MySqlConnector 连接串。参数细节见[部署设置](settings.md)。
 
 ```bash
 export Orbit__Provider=PostgreSQL Orbit__Mode=Cluster
 export Orbit__ClusterId=orders Orbit__NodeId=orders-01
 export Orbit__ConnectionString="${ORBIT_DATABASE:?missing database connection}"
-export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin token}"
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin password}"
 export Orbit__ConfigKeys="${ORBIT_CONFIG_KEYS:?missing config keyring}"
 export Orbit__AdvertisedAddress=http://127.0.0.1:8848
 dotnet run --project src/Orbit -c Release --no-restore
 ```
 
 1. 启动一个节点，等待 `/health` 返回 200。核对身份、数据库、版本及目标业务数据。建表失败时先看启动日志，避免循环重启。
-2. 增加节点时共用数据库、集群 ID、租期、令牌、审批策略和正文密钥。每个节点单独设置 `NodeId`、监听地址和对外展示地址。需要跨节点复用浏览器会话时，持久化并共享同集群的 `KeyDirectory`。
+2. 增加节点时共用数据库、集群 ID、租期、管理员密码、审批策略和正文密钥。每个节点单独设置 `NodeId`、监听地址和对外展示地址。需要跨节点复用浏览器会话时，持久化并共享同集群的 `KeyDirectory`。
 3. 需要远程连接时，显式开启 `Orbit__AllowRemote=true`，使用管理网络和 TLS。由代理提供 HTTPS 时，按[下一节](#通过-https-反向代理访问)登记代理地址，否则控制台登录返回 403。
 4. 从不同节点分别登记和读取同一个测试实例。再关停一个节点，确认客户端能从其他节点发现实例。数据库不可用时，同库所有节点都可能同时失去就绪状态，按[容灾手册](recovery.md)处理。
 
@@ -32,7 +32,7 @@ dotnet run --project src/Orbit -c Release --no-restore
 ```bash
 export ASPNETCORE_URLS=http://127.0.0.1:8848
 export Orbit__AllowRemote=true
-export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin token}"
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin password}"
 export Orbit__TrustedProxies=127.0.0.1
 ```
 
@@ -68,7 +68,7 @@ server {
 | --- | --- |
 | 读取单个配置 | 返回副本中的内容，灰度规则照常生效。响应头 `X-Orbit-Captured-At` 是副本最后一次核对的时间 |
 | 读取副本中没有的配置 | 返回 503，不会返回 404，避免应用误以为配置已被删除 |
-| 已有账号的令牌 | 用副本中的账号和授权核对。副本中没有的令牌返回 503 |
+| 已有账号的访问 | 用副本中的账号和授权核对。副本中查不到的密码返回 503 |
 | 发布、注册、心跳、服务发现、监听和控制台中的其他操作 | 返回 503。SDK 会沿用已有的实例列表，并自动重试 |
 
 - **中断时间不计入实例租约。** 恢复后，中断前健康的临时实例重新获得一个完整的租约，有时间续约，服务列表不会突然变空。中断前已经失联的实例仍会移除。
@@ -112,7 +112,7 @@ export Orbit__HealthChecks__0__Successes=2
 
 ### Prometheus 与请求跟踪
 
-把 [orbit.rules.yml](../deploy/prometheus/orbit.rules.yml) 复制到 Prometheus 的规则目录。在现有配置中合并下面的段落。例中采集进程与 Orbit 在同一主机，使用受限文件注入管理员令牌，远端采集请改用实际 HTTPS 地址。管理令牌还能修改业务数据，需限制读取范围。
+把 [orbit.rules.yml](../deploy/prometheus/orbit.rules.yml) 复制到 Prometheus 的规则目录。在现有配置中合并下面的段落。例中采集进程与 Orbit 在同一主机，使用受限文件注入管理员密码，远端采集请改用实际 HTTPS 地址。管理员密码还能用来修改业务数据，需限制读取范围。
 
 ```yaml
 rule_files:
@@ -132,7 +132,7 @@ scrape_configs:
 | 数据库连接变慢还是整个事务变慢 | 比较 `orbit_connection_seconds` 与 `orbit_database_seconds` 直方图。前者包含打开连接和等待连接池的时间 |
 | 发布冲突与请求失败 | 对 `orbit_conflicts_total`、`orbit_server_errors_total`、`orbit_requests_total` 使用 `rate` |
 | 节点续约、探活或快照异常 | 查看 `orbit_renewal_failures_total`、`orbit_probe_failure_total`、`orbit_backup_failure_total` 和 `orbit_alerts` |
-| 是否有人反复尝试登录 | 对 `orbit_login_failures_total` 使用 `rate`，日志中的“登录失败”记录来源地址。令牌可能被误填为用户名，因此不记录用户名 |
+| 是否有人反复尝试登录 | 对 `orbit_login_failures_total` 使用 `rate`，日志中的“登录失败”记录来源地址。密码可能被误填为用户名，因此不记录用户名 |
 | 是否正在用副本响应配置读取 | 查看 `orbit_outage_reads_total` 和告警 `outage`。`orbit_outage_copy_age_seconds` 是距上次核对的秒数，正常时只有几秒 |
 | 监听变慢 | `orbit_watch_seconds` 含正常长轮询等待。实际发布到通知耗时用[压测脚本](performance.md)分开测量 |
 
@@ -224,7 +224,7 @@ Orbit__Recovery__Action=lease dotnet Orbit.dll
 | --- | --- | --- |
 | 启动时反复提示暂时无法连接数据库 | 数据库是否已启动、地址和端口、防火墙。SQL Server 另查库名 | 数据库就绪后自动继续。约一分钟后仍连不上会退出，修正后重新启动 |
 | 节点启动即退出 | 数据库账号、密码和证书、节点名与运行中的节点重复、运行模式、列类型、迁移版本、备库角色 | 先定位同名节点或数据库版本，避免手工删表。备库需按切主步骤操作 |
-| 401 或 403 | 账号是否仍有效、目标集群、命名空间、资源授权、请求来源 | 核对控制台登录身份和授权版本。服务账号用 Bearer |
+| 401 或 403 | 账号是否仍有效、目标集群、命名空间、资源授权、请求来源 | 核对控制台登录身份和授权版本。应用核对账号名和密码 |
 | 409 | `expectedRevision`、`expectedState`、审批或灰度状态、目标集群发布策略 | 重新读取并对比，确认变更后再提交。批量导入省略版本只允许新建 |
 | 服务的部分实例不健康，仍被返回 | 响应中的 `protected` 是否为 true，服务的[保护阈值](api.md#保护阈值) | 先查明实例为何同时不健康。确认实例确实不可用时停用它们，或把阈值改为 0 |
 | 就绪返回 503 | 主库读写能力、[连接数上限](#设置数据库连接池)、节点时钟、会话是否已被替换 | 暂停向故障节点分流。恢复后用身份和读写请求验证 |
