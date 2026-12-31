@@ -99,7 +99,7 @@ test('克隆分别判断源读取和目标写入权限，优先列出其他环�
   profile.grants[0].access = 'metadata';
   assert.deepEqual(cloneTargets(profile,source,spaces),[]);
   assert.deepEqual(cloneTargets({role:'admin'},source,spaces),['stage','prod','dev']);
-  assert.deepEqual(cloneTargets({role:'admin',requireApproval:true},source,spaces),[]);
+  assert.deepEqual(cloneTargets({role:'admin',requireApproval:true},source,spaces),['stage','prod','dev']);
   assert.deepEqual(cloneTargets({role:'reader'},source,spaces),[]);
 });
 

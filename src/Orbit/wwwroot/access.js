@@ -6,13 +6,20 @@ function hasAccess(profile, resource, access, target = {}) {
   if (!profile) return false;
   if (!profile.grants?.length)
     return access !== 'write' || profile.role === 'admin' || profile.role === 'writer';
-  const levels = {metadata: 1, read: 2, write: 3};
+  const levels = {metadata: 1, read: 2, approve: 2, write: 3};
   const name = resource === 'service' ? target.service ?? target.name : target.key;
   return profile.grants.some(rule =>
     rule.namespaceId === (target.namespaceId ?? profile.namespaceId) &&
     rule.resource === resource && levels[rule.access] >= levels[access] &&
     (!target.group || rule.group === '*' || rule.group === target.group) &&
     (!name || rule.name === '*' || rule.name === name));
+}
+
+// 审批权限与写入权限相互独立，可以同时授予。部署账号中只有 admin 能审批。
+function mayApprove(profile, target) {
+  if (!profile.grants?.length) return profile.role === 'admin';
+  return profile.grants.some(rule => rule.access === 'approve' && rule.namespaceId === target.namespaceId &&
+    (rule.group === '*' || rule.group === target.group) && (rule.name === '*' || rule.name === target.key));
 }
 
 // 后端独立校验所有请求。这些约束只控制导航可见性和客户端交互提示。
@@ -31,27 +38,24 @@ function pageVisible(profile, page) {
   }
 }
 
-// 只有部署账号 admin 能审批。强制复核时，由另一个有写权限的成员提交，避免管理员自审。
-function maySubmitConfig(profile, target) {
-  return hasAccess(profile, 'config', 'write', target) && !(profile.requireApproval && profile.role === 'admin');
-}
-
 // 可见操作与申请状态共同决定按钮。提交者不能批准自己的申请。
 function releaseActions(profile, release) {
   const actions = [];
   const pending = release.status === 'pending', canary = release.status === 'canary';
-  if (profile.role === 'admin' && profile.username !== release.author) {
+  const approver = mayApprove(profile, release);
+  if (approver && profile.username !== release.author) {
     if (pending) actions.push('approve', 'reject');
     if (canary) actions.push('promote');
   }
-  if ((pending || canary) && (profile.username === release.author || profile.username === release.reviewer))
+  if ((pending || canary) && (approver || hasAccess(profile, 'config', 'write', release)) &&
+      (profile.username === release.author || profile.username === release.reviewer))
     actions.push('cancel');
   return actions;
 }
 
 // 克隆需要源正文读权限。目标空间单独检查写权限，避免误用源空间的角色。
 function cloneTargets(profile, source, ids) {
-  if (!hasAccess(profile,'config','read',source) || (profile.requireApproval && profile.role === 'admin')) return [];
+  if (!hasAccess(profile,'config','read',source)) return [];
   const allowed = ids.filter(namespaceId => hasAccess(profile,'config','write',{namespaceId}));
   // 有其他可写空间时优先跨环境克隆。仅有当前空间时仍可复制到新的分组或键。
   return allowed.filter(id => id !== source.namespaceId).concat(allowed.filter(id => id === source.namespaceId));
@@ -77,4 +81,4 @@ function describeTargets({ips,labels}) {
 }
 
 if (typeof module !== 'undefined' && module.exports)
-  module.exports = {hasAccess, pageVisible, releaseActions, maySubmitConfig, cloneTargets, canaryScope, describeTargets};
+  module.exports = {hasAccess, pageVisible, releaseActions, mayApprove, cloneTargets, canaryScope, describeTargets};

@@ -179,7 +179,7 @@ function removeHost(h) {
 }
 // 只读成员可查看原文。写入时固定现有配置的键和分组，防止编辑时意外创建另一条配置。
 function configDialog(c) {
-  if (!maySubmitConfig(data,c)) {
+  if (!writable('config',c)) {
     dialog(tr('查看配置'), [
       el('strong','',c.key),hint([ns.value,c.group,c.format,tr('版本 ') + c.revision].join(' / ')),
       field(tr('配置内容'),'content',c.content,{tag:'textarea',css:'content',attrs:{readOnly:true}})
@@ -247,7 +247,7 @@ async function historyDialog(c, deleted = false) {
   try {
     const [history,active] = await Promise.all([api.configHistory(c),deleted ? null : api.config(c)]);
     const revision = active?.revision ?? 0;
-    const canRestore = maySubmitConfig(data,c);
+    const canRestore = writable('config',c);
     // 历史请求结束时用户可能已关闭窗口或开始其他编辑，不能覆盖新表单。
     if (!loader.isConnected || !modal.open) return;
     if (!history.length) { loader.textContent = tr('暂无历史版本。'); return; }

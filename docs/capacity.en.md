@@ -43,7 +43,7 @@ curl -fsS -u "$auth" -X PUT "$api/configs/quota" -H 'Content-Type: application/j
 | `targetGroup` or `targetKey` omitted | Reuse the source group or key name. `targetNamespaceId` is required |
 | The target exists | The default `expectedRevision=0` returns 409. Read the target, confirm the overwrite, and pass its current revision |
 | Direct publication allowed | `revision` is the stable revision at the target and `approvalId` is 0. Identical content and format preserve the revision |
-| Approval required | `approvalId` is the request ID in the target namespace and `revision` is 0. Another administrator must approve the request. Orbit rejects proposals identical to the target |
+| Approval required | `approvalId` is the request ID in the target namespace and `revision` is 0. Another approver must approve the request. Orbit rejects proposals identical to the target |
 | An active canary or insufficient capacity at the target | Returns 409. End the canary or free up capacity, then fetch the new baseline |
 
 ## Quota accounting

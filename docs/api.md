@@ -165,17 +165,17 @@ curl -fsS -u "$auth" "$base/configs?namespaceId=$ns-copy&key=color"
 
 ## 审批与灰度
 
-`GET /identity` 返回入口集群的 `requireApproval`。启用强制审批后，直接发布、删除、导入、恢复均返回 409。先由具有目标键写权限的人提交申请，再由另一身份的管理员审核。管理员自行提交的申请不能由本人审批，因此常规流程应由个人或服务账号提交。
+`GET /identity` 返回入口集群的 `requireApproval`。启用强制审批后，直接发布、删除、导入、恢复均返回 409。先由具有目标键写权限的账号提交申请，再由另一个审批人处理。审批人是 `admin`，或对该键有 [`approve` 权限](identity.md#设置审批人)的账号。任何人都不能审批自己提交的申请。
 
 | 方法与资源 | 输入与约束 |
 | --- | --- |
 | POST `/configs/releases` | 发布内容与必填的 `expectedRevision`。删除时传 `delete:true` 并省略 `content`。默认 `percentage=100`，只有更新已有键时可指定 1 到 99。`targets` 指定[优先命中的 IP 和标签](releases.md#指定-ip-或标签)，此时 `percentage` 可以是 0 到 99，默认 0 |
 | GET `/configs/releases` | 指定 `namespaceId`，按编号倒序返回可读申请摘要 `items`。最多 50 条，下一页传 `before=<上一页最后的 id>` |
 | GET `/configs/releases/{id}` | 指定 `namespaceId`，返回申请详情和候选正文 |
-| POST `/configs/releases/{id}/approve` | 管理员批准待审申请。全量申请直接生效，灰度申请进入 `canary` |
-| POST `/configs/releases/{id}/reject` | 管理员驳回待审申请 |
-| POST `/configs/releases/{id}/promote` | 管理员将灰度版本转为稳定版 |
-| POST `/configs/releases/{id}/cancel` | 有写权限的原作者或原审核者可撤销待审或灰度申请。灰度期间稳定版保持原值 |
+| POST `/configs/releases/{id}/approve` | 审批人批准待审申请。全量申请直接生效，灰度申请进入 `canary` |
+| POST `/configs/releases/{id}/reject` | 审批人驳回待审申请 |
+| POST `/configs/releases/{id}/promote` | 审批人将灰度版本转为稳定版 |
+| POST `/configs/releases/{id}/cancel` | 原作者或原审核者可撤销待审或灰度申请，须仍有写权限或审批权限。灰度期间稳定版保持原值 |
 
 四个状态变更操作通过查询串传 `namespaceId`，无需正文。审核和放量都会重新校验稳定版，基线过期应重新核对变更后提交申请。一个键同时只能有一个生效中的灰度。查询和监听使用相同的 `clientId` 和 `labels` 才能命中相同的灰度结果。两者都省略时使用稳定版。灰度修订号仅用于相等比较，撤销或全量发布后数值可能变小。
 

@@ -10,7 +10,7 @@ Choose how to publish changes. Direct publication works well for a single develo
 
 ## Try a 20% canary
 
-Run this example from the repository root with Bash, the .NET 10 SDK, curl, jq, and OpenSSL. It uses an isolated temporary database. For the walkthrough, you switch between two accounts in one terminal. In a team deployment, give the administrator password to a separate reviewer and create a personal account for each author with write access to the target configuration.
+Run this example from the repository root with Bash, the .NET 10 SDK, curl, jq, and OpenSSL. It uses an isolated temporary database. For the walkthrough, you switch between two accounts in one terminal. In a team deployment, create a personal account for each person. Authors need write access to the target configuration, and approvers need [approval access](identity.en.md#set-up-approvers).
 
 ```bash
 set -euo pipefail
@@ -102,16 +102,18 @@ Clients declare their own labels. Set them for an application in `appsettings.js
 - A key with an active canary cannot start another canary, publish directly, restore, or delete. An approved candidate enters stable history only after promotion. Cancelling the canary returns affected clients to the previous revision.
 - Every node computes the bucket from the same namespace, group, key, and client identifier. Identifiers must be 1–200 characters after trimming and cannot contain control characters. Client identifiers and labels provide no authorization.
 - Compare watch cursors for equality only. A canary cursor is `2^52 + request ID` and may decrease after cancellation or promotion. Fetch the value again after a notification and store the revision returned by the read. A watch revision of `0` means the key has been deleted or never existed.
-- Approval is optional by default. With mandatory approval, direct writes, deletions, imports, and restorations return 409. Even administrators must submit requests. Enable the setting consistently across all entry nodes using the same business database. Anonymous standalone mode has only one local identity, so it cannot support independent review.
+- Approval is optional by default. With mandatory approval, direct writes, deletions, imports, and restorations return 409. Even administrators must submit requests, which another approver then approves. Enable the setting consistently across all entry nodes using the same business database. Anonymous standalone mode has only one local identity, so it cannot support independent review.
 
 | Initial state | Action | Actor | Result |
 | --- | --- | --- | --- |
 | None | Submit | Writer for the target key | `pending` |
-| `pending` | `approve` | Administrator other than the author | `canary` below 100% or with `targets`, otherwise `published` |
-| `pending` | `reject` | Administrator other than the author | `rejected` |
+| `pending` | `approve` | An approver other than the author | `canary` below 100% or with `targets`, otherwise `published` |
+| `pending` | `reject` | An approver other than the author | `rejected` |
 | `pending` | `cancel` | Author | `cancelled` |
-| `canary` | `promote` | Administrator other than the author | `published` |
+| `canary` | `promote` | An approver other than the author | `published` |
 | `canary` | `cancel` | Author or original reviewer | `cancelled` |
+
+An approver is `admin` or an account with [`approve` access](identity.en.md#set-up-approvers) to the configuration.
 
 ## Restore a deleted configuration
 
@@ -199,4 +201,4 @@ dotnet test tests/Orbit.UnitTests --no-build -c Release --filter FullyQualifiedN
 python3 -B tests/releases.py
 ```
 
-[Process tests](../tests/releases.py) cover simultaneous approvals on two nodes, canary assignment by percentage, IP, and label, cancellation and promotion, revision conflicts, permission filtering, batch rollback, deleted-key recovery, encryption of existing data, key rotation, and ciphertext integrity. They use temporary SQLite by default. Selecting an external test database skips tests that inspect the SQLite file directly.
+[Process tests](../tests/releases.py) cover simultaneous approvals on two nodes, approver accounts, canary assignment by percentage, IP, and label, cancellation and promotion, revision conflicts, permission filtering, batch rollback, deleted-key recovery, encryption of existing data, key rotation, and ciphertext integrity. They use temporary SQLite by default. Selecting an external test database skips tests that inspect the SQLite file directly.

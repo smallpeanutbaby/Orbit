@@ -14,27 +14,33 @@ async function openConfig(item) {
 
 // 灰度仅适用于已有配置。新建、删除和恢复可以申请审批，但必须一次全量发布。
 function releaseFields(canary, remove = false) {
-  if (!data.authEnabled || isAdmin()) {
-    return hint(tr('管理员直接提交生效。如需复核或灰度，请由另一个有写权限的成员提交申请。'));
-  }
+  if (!data.authEnabled) return hint(tr('提交后直接生效。启用认证后可以使用审批和灰度。'));
   const options = [[tr('全量审批'),'review']];
   if (!data.requireApproval) options.unshift([remove ? tr('直接删除') : tr('直接发布'),'direct']);
   if (canary) options.push([tr('灰度审批'),'canary']);
   const method = optionField(tr('发布方式'),'method',options,options[0][1]);
-  if (!canary) return method;
+  // 提交人不能处理自己的申请，选择审批时说明由谁批准。
+  const note = hint(tr('提交后不会立即生效，须由其他有审批权限的账号批准。'));
+  const select = method.querySelector('select');
+  const explain = () => { note.hidden = select.value === 'direct'; };
+  if (!canary) {
+    select.onchange = explain;
+    explain();
+    return el('div','release-fields',method,note);
+  }
   const percent = field(tr('灰度比例（%）'),'percentage','10',{attrs:{type:'number',min:0,max:99}});
   const ips = field(tr('指定 IP 或网段'),'targetIps','',{attrs:{required:false,placeholder:'10.0.1.8, 10.0.3.0/24'}});
   const labels = field(tr('指定标签'),'targetLabels','',{attrs:{required:false,placeholder:'region=hz|sh, env=test'}});
   const scope = el('div','canary-scope',pair(ips,labels),
     hint(tr('指定的客户端直接生效，比例再从其余客户端中选取。应用须设置 clientId 或标签才参与灰度。')));
-  const select = method.querySelector('select');
   select.onchange = () => {
+    explain();
     const off = select.value !== 'canary';
     percent.hidden = scope.hidden = off;
     for (const input of [percent,ips,labels].map(item => item.querySelector('input'))) input.disabled = off;
   };
   select.onchange();
-  return el('div','release-fields',pair(method,percent),scope);
+  return el('div','release-fields',pair(method,percent),scope,note);
 }
 
 // 列表只显示数量，详情列出全部指定的地址和标签。
@@ -77,8 +83,7 @@ async function reviewDialog(item) {
     if (detail.targets) nodes.push(hint(tr('指定客户端 · ') + describeTargets(detail.targets)));
     if (current) nodes.push(hint(tr('当前正式版 v{0} 与候选版的差异',current.revision)),
       lineDiff(current.content, detail.content || ''));
-    const choices = writable('config',detail) ? releaseActions(data,detail)
-      .filter(action => !stale || !['approve','promote'].includes(action)) : [];
+    const choices = releaseActions(data,detail).filter(action => !stale || !['approve','promote'].includes(action));
     if (stale && ['pending','canary'].includes(detail.status)) nodes.push(hint(tr('正式版已经变化，请撤销或驳回此申请。')));
     if (choices.length) nodes.push(optionField(tr('处理方式'),'decision',
       [[tr('选择处理方式'),''],...choices.map(a => [actionTitles()[a],a])],''));

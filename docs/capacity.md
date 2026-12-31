@@ -43,7 +43,7 @@ curl -fsS -u "$auth" -X PUT "$api/configs/quota" -H 'Content-Type: application/j
 | 未填 `targetGroup` 或 `targetKey` | 沿用源分组或源键名。必须指定 `targetNamespaceId` |
 | 目标已经存在 | 默认 `expectedRevision=0` 会返回 409。先读目标，确认覆盖后传入目标当前修订号 |
 | 允许直发 | `revision` 为目标正式版编号，`approvalId` 为 0。相同正文和格式复用原版本 |
-| 强制审批 | `approvalId` 为目标空间的申请编号，`revision` 为 0。需另一名管理员审阅才能生效。与目标相同的提案会被拒绝 |
+| 强制审批 | `approvalId` 为目标空间的申请编号，`revision` 为 0。需另一位审批人批准才能生效。与目标相同的提案会被拒绝 |
 | 目标有活动灰度或容量不足 | 返回 409。先结束灰度或释放容量，再读取新基线 |
 
 ## 容量计算

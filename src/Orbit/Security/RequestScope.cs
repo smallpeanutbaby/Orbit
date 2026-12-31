@@ -19,6 +19,14 @@ public static class RequestScope
     public static void Demand(this HttpRequest request, ConfigKey key, bool write = false) =>
         Require(request.Permissions().Allows(key, write));
 
+    /// <summary>批准、驳回和全量发布须有审批权限。撤销只要求能写入或审批，能否撤销由申请核对操作人。</summary>
+    public static void DemandDecision(this HttpRequest request, ConfigKey key, string action)
+    {
+        var permissions = request.Permissions();
+        if (!permissions.AllowsApproval(key) && !(action == "cancel" && permissions.Allows(key, write: true)))
+            throw new ApiError(ApiErrorCode.PermissionDenied, "没有审批此配置的权限。");
+    }
+
     /// <summary>实例操作统一按所属服务进行授权，包括心跳和注销。</summary>
     public static void Demand(this HttpRequest request, ServiceKey key, bool write = false) =>
         Require(request.Permissions().Allows(key, write));

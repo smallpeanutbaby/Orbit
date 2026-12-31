@@ -191,7 +191,7 @@ test('导入仅使用选定的目标空间，回收站找回要求当前键不�
   assert.deepEqual(calls[3].body,{...key,expectedRevision:0,revision:12});
 });
 
-const {hasAccess,pageVisible,releaseActions} = require('../src/Orbit/wwwroot/access.js');
+const {hasAccess,pageVisible,releaseActions,mayApprove} = require('../src/Orbit/wwwroot/access.js');
 
 test('跨资源授权按目标判断，元数据账号不显示配置正文和高权限导航', () => {
   const user = {username:'ops',role:'writer',namespaceId:'lab',grants:[
@@ -219,12 +219,27 @@ test('发布审批排除作者和已结束的申请，灰度审核人允许全�
   assert.deepEqual(releaseActions(admin,{...release,status:'published'}),[]);
 });
 
-test('强制审批时由可写成员发起申请，管理员仅负责复核', () => {
-  const {maySubmitConfig} = require('../src/Orbit/wwwroot/access.js');
-  assert.equal(maySubmitConfig({role:'admin',requireApproval:true}),false);
-  assert.equal(maySubmitConfig({role:'writer',requireApproval:true}),true);
-  assert.equal(maySubmitConfig({role:'reader',requireApproval:false}),false);
-  assert.equal(maySubmitConfig({role:'admin',requireApproval:false}),true);
+test('审批授权只作用于命中的配置，写入与审批互不包含', () => {
+  const rule = {namespaceId:'lab',resource:'config',group:'core',name:'*',access:'approve'};
+  const approver = {username:'li',role:'approver',namespaceId:'lab',grants:[rule]};
+  const release = {...key,namespaceId:'lab',group:'core',author:'wang',status:'pending'};
+  assert.equal(pageVisible(approver,'releases'),true);
+  assert.equal(hasAccess(approver,'config','read',release),true);
+  assert.equal(hasAccess(approver,'config','write',release),false);
+  assert.deepEqual(releaseActions(approver,release),['approve','reject']);
+  assert.deepEqual(releaseActions(approver,{...release,status:'canary',reviewer:'li'}),['promote','cancel']);
+  assert.deepEqual(releaseActions(approver,{...release,status:'canary',reviewer:'admin'}),['promote']);
+  for (const other of [{namespaceId:'prod'},{group:'other'}]) {
+    assert.equal(mayApprove(approver,{...release,...other}),false);
+    assert.deepEqual(releaseActions(approver,{...release,...other}),[]);
+  }
+  const writer = {...approver,role:'writer',grants:[{...rule,access:'write'}]};
+  assert.deepEqual(releaseActions(writer,release),[]);
+  assert.deepEqual(releaseActions(writer,{...release,author:'li'}),['cancel']);
+  const both = {...writer,grants:[...writer.grants,rule]};
+  assert.deepEqual(releaseActions(both,release),['approve','reject']);
+  assert.deepEqual(releaseActions(both,{...release,author:'li'}),['cancel']);
+  assert.deepEqual(releaseActions({role:'writer',username:'writer'},release),[]);
 });
 
 const {fetchCatalog} = require('../src/Orbit/wwwroot/catalog.js');

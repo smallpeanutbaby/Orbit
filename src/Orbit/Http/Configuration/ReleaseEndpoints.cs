@@ -3,7 +3,7 @@ using Orbit.Domain.Configuration;
 
 namespace Orbit.Http.Configuration;
 
-/// <summary>发布申请按空间和编号定位。审核与放量需要管理员，提交或撤销需要目标键写权限。</summary>
+/// <summary>发布申请按空间和编号定位。审核与放量需要目标键的审批权限，提交需要写权限。</summary>
 internal static class ReleaseEndpoints
 {
     internal static void MapReleases(this RouteGroupBuilder configs)
@@ -13,12 +13,9 @@ internal static class ReleaseEndpoints
         releases.MapGet("", List);
         releases.MapGet("/{id:long}", Get);
         foreach (var action in new[] { "approve", "reject", "promote", "cancel" })
-        {
-            var route = releases.MapPost("/{id:long}/" + action,
+            releases.MapPost("/{id:long}/" + action,
                 (long id, HttpRequest request, ReleaseService service, CancellationToken ct) =>
                     Decide(id, action, request, service, ct));
-            if (action != "cancel") route.WithMetadata(new AdminOnly());
-        }
     }
 
     private static string Namespace(HttpRequest request)
@@ -58,7 +55,7 @@ internal static class ReleaseEndpoints
         var ns = Namespace(request);
         // 申请的配置键不可编辑。权限检查后仍由写事务核对最新状态，避免重复审批。
         var current = await service.Get(request.Scope(), ns, id, ct);
-        request.Demand(current.Change.Key, write: true);
+        request.DemandDecision(current.Change.Key, action);
         return Detail(await service.Decide(request.Scope(), ns, id, action, ct));
     }
 
