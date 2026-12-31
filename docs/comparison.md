@@ -1,10 +1,10 @@
-# Orbit 0.0.1 功能差距审查
+# Orbit 与 Nacos 功能对照
 
 **简体中文** · [English](comparison.en.md)
 
 [项目首页](../README.md) · [工程复查与上线条件](review.md) · [测试矩阵](testing.md) · [接口清单](openapi.yaml)
 
-本次对比以 [Nacos 3.3.1 开源发行版](https://github.com/alibaba/nacos/releases/tag/3.3.1)和 3.3 系列官方手册为准。Orbit 从 [开发版 0.5.0 的代码](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8)复查，表内包含本轮修正。官网 `latest` 链接会随版本变化。
+本文对比 Orbit 0.0.2 和 [Nacos 3.3.1 开源发行版](https://github.com/alibaba/nacos/releases/tag/3.3.1)。Nacos 的能力以 3.3 系列官方手册为准，其中的 `latest` 链接会随版本变化。
 
 按用户能完成的操作比对，保留 Orbit 的独立 API、客户端和数据库架构。排除 AI、MCP、插件体系和商业版。生态工具与实验功能单列。依据包括公开契约、服务端实现、客户端、控制台、自动化测试和针对性复现。未运行 Nacos 对照集群，未覆盖所有参数组合或生产负载。
 
@@ -45,7 +45,7 @@
 | 临时与持久生命周期 | 部分 | [持久性](../src/Orbit.Domain/Naming/Instance.cs)按实例设置，同一服务可混用两种实例。Nacos 按服务约束类型。Orbit 用共享库时间和集群统一租期，缺少单实例续约参数、连接关闭即回收的托管模式。 |
 | 批量实例管理 | 已实现 | [批量接口](../src/Orbit/Http/Naming/InstanceEndpoints.cs)一次注册、更新或注销最多 100 个实例，整批成功或全部回滚，控制台可以勾选后操作。元数据按实例整体替换，不能只改一批实例中的某个键。 |
 | 持久实例探活 | 部分 | [探测目标](../src/Orbit/Hosting/ProbeTarget.cs)由部署方逐地址配置 HTTP(S)，支持连续成功与失败阈值。缺 TCP、MySQL 检查和可用区级探测策略。 |
-| 运维元数据与摘流 | 部分 | [实例补丁](../src/Orbit.Domain/Naming/InstancePatch.cs)提供字典整体替换。没有独立的运维覆盖层、同名键优先级与撤销覆盖后恢复原值的机制。托管租约和运维编辑的冲突见下文。 |
+| 运维元数据与摘流 | 部分 | [实例补丁](../src/Orbit.Domain/Naming/InstancePatch.cs)提供字典整体替换。没有独立的运维覆盖层、同名键优先级与撤销覆盖后恢复原值的机制。自动续约遇到运维修改时的处理见[下文](#运维修改与自动续约)。 |
 | 服务保护阈值 | 已实现 | [服务设置](../src/Orbit.Domain/Naming/ServiceSettings.cs)可按服务指定健康比例，低于阈值时查询和订阅会同时返回不健康的实例，并标明保护已生效。停用和零权重的实例始终不返回。 |
 | 选址与订阅过滤 | 部分 | [客户端](../src/Orbit.Client/Services/ServiceSelector.cs)按可用区和可用性筛选，按权重选择一个实例，并暂时避开连接失败的地址。YARP、Ocelot 和 `HttpClient` 也可按权重分流，连接失败时自动换实例。缺少按 IP 模式、元数据条件筛选回调的能力。 |
 | 精确订阅与重连 | 已实现 | [服务流](../src/Orbit/Http/Streaming/StreamEndpoints.cs)发送首次快照与后续变更，[SDK](../src/Orbit.Client/Http/EventStream.cs)在断线后退避重连。慢连接只保留最新快照，不能据此回放全部历史。 |
@@ -55,11 +55,15 @@
 | 节点寻址与客户端指标 | 部分 | [传输层](../src/Orbit.Client/Http/OrbitTransport.cs)对固定地址列表进行集群校验与切换。缺动态地址服务器刷新、客户端订阅数及发现请求失败数等专用指标。 |
 | DNS 服务发现 | 未实现 | [发现接口](../src/Orbit/Http/Naming/ServiceEndpoints.cs)输出 HTTP 数据。没有内置 UDP/TCP 解析服务，也不能通过 A、AAAA、SRV 查询实例。 |
 
-### 已复现的运维冲突与修复
+### 运维修改与自动续约
 
-在开发版 0.5.0 的 [8c4e75d](https://github.com/smallpeanutbaby/Orbit/commit/8c4e75d5179655638a76e868d4aec8f38809d6b8) 基线，使用临时 SQLite 库和真实 [DemoClient](../examples/DemoClient) 启动 `--managed`，对已注册的 `demo-orders` 保留地址与元数据，只把权重改为 17。下一次条件心跳返回 HTTP 409，演示程序退出码为 1。测试配置的 4.5 秒租期结束后，发现列表为空。
+管理员修改权重、启用状态或元数据后，实例的状态标记随之变化，应用的下一次续约会遇到冲突。此时 [SDK](../src/Orbit.Client/Services/ServiceRegistration.cs) 先核对实例地址和服务端分配的注册标识，确认仍是自己的注册，再用新的状态标记继续续约，不会覆盖管理员的修改。
 
-0.0.1 为新托管注册分配服务端标识。遇到编辑冲突后，[SDK](../src/Orbit.Client/Services/ServiceRegistration.cs) 只在核对实例键和注册标识后使用新状态标记续约，不会覆盖管理员的修改。删除后在相同地址重建会更换标识，旧会话会停止。参见[双节点回归](../tests/sdk.py)与[升级条件](upgrade.md)。手工注册没有此项托管保障。租约过期后重新注册使用 SDK 初始设置，之前的运维覆盖不会自动恢复。
+- 实例被删除后又在相同地址重建时，注册标识会更换，旧进程停止续约，不会影响新实例。
+- 租约过期后重新注册，会使用应用启动时的设置，之前的运维修改不会自动恢复。
+- 自行调用 HTTP 接口注册的实例没有这项保护，需要自己处理冲突。
+
+以上行为由[双节点测试](../tests/sdk.py)验证。
 
 ### 服务与客户端核对依据
 
@@ -90,7 +94,7 @@
 
 ### 实测边界
 
-- 在隔离的 SQLite 实例上写入 5 份各 220 KiB 的文本，导出后指定空的目标空间。一次回灌的 JSON 请求约 1.07 MiB，超过 [宿主的 1 MiB 请求上限](../src/Orbit/Program.cs)，返回 413。0.0.1 的[控制台](../src/Orbit/wwwroot/config-text.js)按实际 JSON 请求大小拆分，复测生成两份文件，逐份导入后 5 条正文均与源数据一致。直接 HTTP 提交仍有同样限制，跨文件不保证原子性。
+- 在隔离的 SQLite 实例上写入 5 份各 220 KiB 的文本，导出后指定空的目标空间。一次回灌的 JSON 请求约 1.07 MiB，超过 [宿主的 1 MiB 请求上限](../src/Orbit/Program.cs)，返回 413。[控制台](../src/Orbit/wwwroot/config-text.js)按实际 JSON 请求大小拆分，测试中生成两份文件，逐份导入后 5 条正文均与源数据一致。直接 HTTP 提交仍有同样限制，跨文件不保证原子性。
 - 设空间总量为 6 字节，两份现有配置分别为 2、4 字节。用当前修订号导入，先把第一份扩大至 4 字节再将第二份缩至 2 字节，返回 409 且未改变原数据。先缩后扩返回 200。该行为符合[逐项计量规则](capacity.md)。
 
 ### 配置与权限核对依据
@@ -112,7 +116,7 @@
 | [探针与可观测性](https://nacos.io/docs/latest/manual/admin/monitor/) | 部分。已有 Prometheus、告警规则、跟踪号、数据库与长轮询耗时。就绪、存活和可读取分别有[独立探针](operations.md#数据库中断时继续读取配置)。缺推送次数和失败率、通知耗时、活跃连接与订阅指标 | 无法直接从指标判断推送是否延迟。[Readiness](../src/Orbit/Hosting/Readiness.cs) · [指标清单](../src/Orbit/Http/Management/Prometheus.cs) · [测试](../tests/operations.py) |
 | [独立控制台](https://nacos.io/docs/latest/manual/admin/deployment/deployment-independent/)和[按模块启动](https://nacos.io/docs/latest/manual/admin/system-configurations/) | 未实现。缺独立控制台进程、仅启 API、仅启注册或配置的运行模式 | 前端静态资源与 API 同宿主，隔离管理流量需要额外部署措施。[程序入口](../src/Orbit/Program.cs) |
 | [客户端寻址](https://nacos.io/docs/latest/manual/user/addressing/)和[运维 SDK](https://nacos.io/docs/latest/manual/admin/maintainer-sdk/) | 部分。C# SDK 可在固定地址间切换，缺地址服务器动态刷新和节点、连接等完整运维接口 | 入口扩缩容需借助稳定域名、负载均衡或重建客户端。[客户端](../src/Orbit.Client/OrbitClient.cs) · [传输层](../src/Orbit.Client/Http/OrbitTransport.cs) |
-| [Kubernetes 部署](https://nacos.io/docs/latest/manual/admin/deployment/deployment-cluster/)和[配置 CLI](https://nacos.io/docs/latest/manual/admin/nacos-cli/) | 部分。提供 Dockerfile、Compose 和备份、恢复、提升等维护命令，未附 Kubernetes 部署清单、扩容演练及支持多环境的配置查询 CLI | 集群发布需自备编排，配置查询可使用 HTTP 或 SDK。[部署目录](../deploy/) · [维护命令](../src/Orbit/Hosting/RecoveryCommands.cs) |
+| [Kubernetes 部署](https://nacos.io/docs/latest/manual/admin/deployment/deployment-cluster/)和[配置 CLI](https://nacos.io/docs/latest/manual/admin/nacos-cli/) | 部分。提供 Dockerfile、Compose、[Kubernetes 示例清单](../deploy/kubernetes.yaml)和备份、恢复、提升等维护命令。缺 Helm Chart、Operator、自动扩缩容和支持多环境的配置查询 CLI | 按[部署说明](deployment.md#kubernetes)修改清单后使用，配置查询可使用 HTTP 或 SDK。[部署目录](../deploy/) · [维护命令](../src/Orbit/Hosting/RecoveryCommands.cs) |
 
 ### 容灾、实验与生态能力
 

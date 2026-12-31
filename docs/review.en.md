@@ -1,10 +1,10 @@
-# Orbit 0.0.1 engineering review
+# Orbit engineering review
 
 [简体中文](review.md) · **English**
 
-[0.4 baseline](https://github.com/smallpeanutbaby/Orbit/commit/8be8a2113518023bc518ed1c4e676caa8ed3a0b2) · [Build and test](testing.en.md) · [CI results for this repository](https://github.com/smallpeanutbaby/Orbit/actions)
+[Feature comparison](comparison.en.md) · [Build and test](testing.en.md) · [CI results for this repository](https://github.com/smallpeanutbaby/Orbit/actions)
 
-This review covers application ownership, configuration management, long-lived connections, write consensus, and SQL Server. Integrations use Orbit's own HTTP and .NET interfaces. The numbers 0.3, 0.4, and 0.5.0 below refer to development builds that came before 0.0.1.
+This page applies to Orbit 0.0.2. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
 
 | Feature and review criteria | How to verify |
 | --- | --- |
@@ -14,22 +14,43 @@ This review covers application ownership, configuration management, long-lived c
 | Consensus is optional. Stop the leader of a three-member group and verify the new term. Stop a second member and check for rollback. Restore a majority, hand off writer identity to an independent standby, and confirm rejection of the former holder | [Limits and procedure](consensus.en.md) · [Live failure drill](../tests/consensus.py) |
 | SQL Server has dedicated handling for table creation, locking, updates, pagination, and identity column restoration. Changes to other database providers also require verifying that applications and quotas migrate with the snapshot | [SQL Server](sqlserver.en.md) · [Local Windows tests](../tests/sqlserver.ps1) · [Cross-database round trip](../tests/portable.py) |
 
-The review also checked concurrent inserts while SQL Server paged through connections. Serializable transactions keep page results and counts consistent. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
+Page results and counts stay consistent while rows are being added. SQL Server uses snapshot isolation for this, or serializable transactions if snapshot isolation is off. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
 
-## 0.0.1 regression tests
+## Fixed after 0.0.2
 
-See the [feature comparison](comparison.en.md) for the complete gap assessment. The following issues were reproduced on the 0.5.0 baseline.
+This fix has not been released yet, so 0.0.2 is still affected.
+
+| Scenario | Fix and verification |
+| --- | --- |
+| If the database stopped responding just before it returned the current time and recovered after the lease had passed, healthy ephemeral instances were still treated as expired until clients registered again | Orbit now decides whether leases should pause after it has the database time. The [outage tests](../tests/outage.py) stall the database at exactly this query on PostgreSQL and MySQL |
+
+## Fixed in 0.0.2
+
+The following issues exist in 0.0.1. The load test in the first row ran for 8 seconds at 256 connections on one 4-core machine, and one of two backend instances was killed partway through. For the environment used to cut the network and power, see [Power loss and network partition tests](performance.en.md#power-loss-and-network-partitions).
+
+| Scenario | Fix and verification |
+| --- | --- |
+| After a backend instance crashes, gateways keep forwarding to it until its lease expires. 18% of requests failed with YARP and 29% with Ocelot | A request that cannot connect moves to another instance, and the failed one is avoided for 10 seconds. Failures dropped to 0.05% and 0.14%, mostly requests already sent at the moment of the crash. [YARP tests](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) · [Ocelot tests](../tests/Orbit.GatewayTests/Ocelot/OcelotFailoverTests.cs) |
+| A number released as text makes running applications throw every time they read the option | Each new revision is tried against the application's options before it takes effect. If one can no longer be created, the current values stay and an error is logged. [Unit tests](../tests/Orbit.UnitTests/Extensions/OptionsCheckTests.cs) · [Process test](../tests/hosting.py) |
+| A cluster node that restarts right after a crash exits because its old lease has not expired. Without a restart policy it stays down | If the old record is no longer renewed, the node waits for it to expire and takes over. A name used by a running node is still rejected. [Cluster test](../tests/cluster.py) |
+| When a datacenter was cut off or a backend server lost power, YARP waited 15 seconds for a connection, longer than the callers were willing to wait. 268 calls from one caller failed during a 60-second partition | Orbit clusters wait at most 3 seconds and then try another instance. 5 calls failed under the same conditions. [YARP tests](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) |
+| After a database failover, it took more than 20 seconds for all instances to register again. Clients kept the previous addresses for only 10 seconds and then reported that no instance was available | Previous addresses are kept for 30 seconds after reconnecting, and requests move past instances that are gone. The error no longer occurred under the same conditions. [Power loss and network partition tests](performance.en.md#power-loss-and-network-partitions) |
+| Without working DNS, every new PostgreSQL connection took about 12 seconds longer, and a node could fail to start. By default the driver tries Kerberos encryption first | This attempt is now off by default, and a new connection takes a few milliseconds. Set `GSS Encryption Mode` in the connection string if you need it. [Connection settings](../src/Orbit.Infrastructure/Database/DatabaseOptions.cs) |
+| When a database outage lasted longer than the lease, instances that were still running expired together, and service lists were briefly empty after recovery | Leases pause while no node can renew them, and healthy instances get a full new lease after recovery. [Outage tests](../tests/outage.py) |
+| With concurrent writes on SQL Server, reads deadlocked and ended subscriptions | Reads use snapshot isolation, and a deadlocked read is retried automatically. [How to turn it on](sqlserver.en.md#prepare-the-database) |
+| After SQL Server recovered, the connection pool kept returning the earlier error for up to 60 seconds | This driver behavior is now off by default. [Connection settings](../src/Orbit.Infrastructure/Database/DatabaseOptions.cs) |
+
+## Fixed before the first public release
+
+The following issues were fixed before 0.0.1 was released. They stay here to explain where the tests come from. The tests cover specific states and failure sequences. They cannot establish correctness under every load, network condition, or deployment configuration.
+
+### Clients, console, and proxies
 
 | Scenario | Fix and verification |
 | --- | --- |
 | An operator changes the weight, invalidating the state tag. A managed instance expires after a renewal conflict | The server assigns an identifier at registration. After a conflict the client verifies ownership and uses a conditional update. The old process cannot renew or deregister a new instance at the same address. [Domain rules](../src/Orbit.Domain/Naming/InstancePatch.cs) · [Two-node scenario](../tests/sdk.py) |
 | The page fits the item limit but the serialized import exceeds 1 MiB | The console recalculates size for the target namespace and request encoding and offers split downloads. Each file commits independently. [Boundary tests](../tests/config-transfer.test.cjs) |
 | The overview showed only color bars, obscuring availability counts for multiple instances in one zone | Each cell shows available and total counts with details for individual addresses. Empty namespaces display available actions. [Matrix](../src/Orbit/wwwroot/overview.js) · [Tests](../tests/frontend-overview.test.cjs) |
-
-The following issues were reproduced at [d7ab0bf](https://github.com/smallpeanutbaby/Orbit/commit/d7ab0bf).
-
-| Scenario | Fix and verification |
-| --- | --- |
 | A single 500 or 429 on a heartbeat permanently stops the managed session, and the instance then expires | Rate limiting, shutdown, and server errors are retried with backoff on another node. Permission failures and conflicts still stop immediately. [Unit tests](../tests/Orbit.UnitTests/Client/ManagedServiceTests.cs) |
 | After a namespace is deleted and recreated with the same name, new members can read the old configuration content | Deletion clears history and finished requests in the same transaction and keeps audit entries. [Cluster test](../tests/cluster.py) |
 | A process that crashes and restarts at the same address gets 409 on registration until the old lease expires | `MaintainAsync` accepts a maximum wait. It registers after the old lease ends and never overwrites an active instance. [SDK guide](client.en.md) |
@@ -37,31 +58,9 @@ The following issues were reproduced at [d7ab0bf](https://github.com/smallpeanut
 | The first configuration notification deletes a valid offline snapshot, so an application restarted during an outage cannot read its configuration | The snapshot stays when the revision matches and is discarded after an update or deletion. The example now reads with `ReadAsync` first. [Unit tests](../tests/Orbit.UnitTests/Client/SnapshotTests.cs) |
 | Console sign-in returns 403 when a reverse proxy provides HTTPS, and everyone behind the same proxy shares one sign-in allowance | Once the proxy is registered, origin checks and limits use the browser's actual scheme and source IP. Unregistered forwarded headers are ignored. [Proxy tests](../tests/proxy.py) · [Setup](operations.en.md) |
 
-The following issues were reproduced in version 0.0.1 at [77420d7](https://github.com/smallpeanutbaby/Orbit/commit/77420d7). Each load test ran for 8 seconds at 256 connections on one 4-core machine, and one of two backend instances was killed partway through.
+### Permissions, recovery, and operations
 
-| Scenario | Fix and verification |
-| --- | --- |
-| After a backend instance crashes, gateways keep forwarding to it until its lease expires. 18% of requests failed with YARP and 29% with Ocelot | A request that cannot connect moves to another instance, and the failed one is avoided for 10 seconds. Failures dropped to 0.05% and 0.14%, mostly requests already sent at the moment of the crash. [YARP tests](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) · [Ocelot tests](../tests/Orbit.GatewayTests/Ocelot/OcelotFailoverTests.cs) |
-| A number released as text makes running applications throw every time they read the option | Each new revision is tried against the application's options before it takes effect. If one can no longer be created, the current values stay and an error is logged. [Unit tests](../tests/Orbit.UnitTests/Extensions/OptionsCheckTests.cs) · [Process test](../tests/hosting.py) |
-| A cluster node that restarts right after a crash exits because its old lease has not expired. Without a restart policy it stays down | If the old record is no longer renewed, the node waits for it to expire and takes over. A name used by a running node is still rejected. [Cluster test](../tests/cluster.py) |
-
-The following issues were reproduced at [5435ca9](https://github.com/smallpeanutbaby/Orbit/commit/5435ca9) in the environment described in [Power loss and network partition tests](performance.en.md#power-loss-and-network-partitions).
-
-| Scenario | Fix and verification |
-| --- | --- |
-| When a datacenter was cut off or a backend server lost power, YARP waited 15 seconds for a connection, longer than the callers were willing to wait. 268 calls from one caller failed during a 60-second partition | Orbit clusters wait at most 3 seconds and then try another instance. 5 calls failed under the same conditions. [YARP tests](../tests/Orbit.GatewayTests/Yarp/YarpFailoverTests.cs) |
-| After a database failover, it took more than 20 seconds for all instances to register again. Clients kept the previous addresses for only 10 seconds and then reported that no instance was available | Previous addresses are kept for 30 seconds after reconnecting, and requests move past instances that are gone. The error no longer occurred under the same conditions. [Power loss and network partition tests](performance.en.md#power-loss-and-network-partitions) |
-| Without working DNS, every new PostgreSQL connection took about 12 seconds longer, and a node could fail to start. By default the driver tries Kerberos encryption first | This attempt is now off by default, and a new connection takes a few milliseconds. Set `GSS Encryption Mode` in the connection string if you need it. [Connection settings](../src/Orbit.Infrastructure/Database/DatabaseOptions.cs) |
-
-## Fixes in the 0.4 baseline
-
-[0.3 baseline](https://github.com/smallpeanutbaby/Orbit/commit/e72c97ec941aeabe7db82f185d1fa1c43800626a) · [Original gaps](https://github.com/smallpeanutbaby/Orbit/blob/e72c97ec941aeabe7db82f185d1fa1c43800626a/docs/review.md) · [Verification commands](testing.en.md)
-
-This review followed real request paths through the four server layers, C# client, console, demo, database scripts, tests, deployment, and documentation. Each finding links to its implementation or a reproduction path. The tests cover specific states and failure sequences. They cannot establish correctness under every load, network condition, or deployment configuration.
-
-### Changes from 0.3 to 0.4
-
-| Earlier issue | Changes | How to verify |
+| Issue | Fix | How to verify |
 | --- | --- | --- |
 | Shared team roles prevented fine-grained permissions and attribution | Personal and service accounts, grant versions, and permissions scoped by namespace, group, resource, and action. Administrators can rotate credentials, disable accounts, and revoke access to invalidate old tickets. Audit events record usernames | [Permission rules](../src/Orbit.Domain/Identity/Permissions.cs) · [Three-node permission tests](../tests/identity.py) |
 | Configuration content appeared in the overview and history table by default | The overview reads metadata only. Content, history, exports, approval details, and watches require item-level authorization. An optional AES-GCM key ring supports legacy data migration and rotation | [Content protection](../src/Orbit.Infrastructure/Persistence/ConfigProtection.cs) · [Rotation and recycle bin](../tests/releases.py) |
@@ -72,7 +71,7 @@ This review followed real request paths through the four server layers, C# clien
 | Legacy imports loaded everything at once. Schema checks and lease changes lacked a procedure | Batched import, migration steps, required column type checks, and offline lease changes. Cross-engine migration imports snapshots into a separate target database | [Upgrade checklist](upgrade.en.md) · [Historical data migration](../tests/migration.py) |
 | Releases lacked review, canaries, and recovery. Audit exposed only the last 100 events | Approval and canary state transitions, format validation, bulk import and export, deletion recovery, and audit cursors. A change and its audit event commit together | [Release process](releases.en.md) · [Audit queries](../src/Orbit.Infrastructure/Persistence/AuditRepository.cs) |
 
-### Fixes during the 0.4 review
+### Concurrency and data consistency
 
 | Reproduction | Expected behavior and changes |
 | --- | --- |

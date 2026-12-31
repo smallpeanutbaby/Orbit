@@ -12,7 +12,7 @@ Orbit supports four databases with the same features. Choose one with `Orbit__Pr
 | Nodes on several machines | Not supported | Supported | Supported | Supported |
 | Configuration reads during an outage | Not applicable. The database is local | [Supported](operations.en.md#keep-reading-configuration-during-a-database-outage) | Supported | Supported |
 | Tested versions | Included with Orbit | 16 and 17 | 8.0 and 8.4 | 2022 |
-| Ran well in benchmarks | 5,000 instances | 5,000 instances | 5,000 instances | 2,000 instances. Much slower at 3,000 |
+| Ran well in benchmarks | 5,000 instances | 5,000 instances | 5,000 instances | 3,000 instances. Much slower at 5,000 |
 | Automatic failover | Not applicable | [Verified with Patroni](operations.en.md#fail-over-the-database-automatically) | Not verified | Not verified |
 | Preparation | Choose a data directory | [Create a database and account](postgresql.en.md#prepare-the-database) | [Create a database and account](mysql.en.md#prepare-the-database) | [Create a database and turn on snapshot isolation](sqlserver.en.md#prepare-the-database) |
 

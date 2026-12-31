@@ -108,6 +108,6 @@ python3 tests/soak.py --minutes 60
 
 ## Standalone checks
 
-- `python3 tests/documentation.py` checks relative links, code blocks, README versions, and screenshots without sending requests to external websites.
+- `python3 tests/documentation.py` checks relative links, code blocks, versions in the guides, and screenshots without sending requests to external websites.
 - `python3 tests/migration_load.py` creates 20,000 legacy configuration revisions locally. It uses only temporary directories. Duration depends on disk performance and concurrent workload.
 - `promtool check rules deploy/prometheus/orbit.rules.yml` parses the four alerting rules. After checking syntax, tune thresholds and notifications in the actual monitoring environment.

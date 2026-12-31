@@ -124,7 +124,7 @@ await using var lease = await orbit.Services.MaintainAsync(key, settings: null,
 
 The SDK checks about once per second with a read-only request. It registers again only after the old instance expires or is deregistered, and never overwrites a process that is still renewing. If the address is still occupied when the wait ends, the original 409 is thrown. A persistent instance never expires, so the 409 is thrown immediately. Set the limit above `ExpireAfterMs`. The instance stays out of the service list while waiting.
 
-**Changing weights and deregistering instances.** In 0.0.1 the server assigns an `orbit.registration` ID in ephemeral instance metadata to identify the current registration. This public ID grants no permissions. Leave the reserved key out of your application metadata.
+**Changing weights and deregistering instances.** The server assigns an `orbit.registration` ID in ephemeral instance metadata to identify the current registration. This public ID grants no permissions. Leave the reserved key out of your application metadata.
 
 - Changing weight, disabling an instance, or replacing application metadata changes the state tag. After a 409, the new SDK fetches the instance again. It uses the latest `stateTag` for renewal only if the instance key, ephemeral type, and original registration ID still match. Administrator edits persist for the current lease. After expiration the SDK registers again using the original settings.
 - Deleting and registering again at the same address creates a different ID. The previous session cannot renew or remove the new registration. Older servers echo the value in the request. When the SDK cannot confirm ownership, it stops renewing.

@@ -85,15 +85,16 @@ internal sealed class SqlSession : IWriteSession
     /// <summary>在已取得必要锁的事务中读取一次时钟。跨集群请求使用目标集群的租约，审计记录入口节点。</summary>
     /// <param name="context">本次事务。</param>
     /// <param name="server">入口节点的部署信息。</param>
-    /// <param name="overdue">本节点已经连续几轮没有续约成功，需要确认集群是否中断过。</param>
-    public static async Task<SqlSession> Open(SqlSessionContext context, Deployment server, bool overdue)
+    /// <param name="overdue">判断本节点是否已经连续几轮没有续约成功，需要确认集群是否中断过。取得数据库时间后才调用。</param>
+    public static async Task<SqlSession> Open(SqlSessionContext context, Deployment server, Func<bool> overdue)
     {
         var now = await context.Scalar<long>(context.Dialect.Clock);
         var nodes = new NodeRepository(context);
         var lease = context.Cluster == server.ClusterId && !context.ClusterLocked
             ? server.Lease : await nodes.ReadLease();
+        // 数据库可能在返回时间之前停止响应，等待期间也算中断，所以取得时间后再判断。
         // 其他节点仍在续约时，应用可以改用它们，租约照常计时。
-        long? healthySince = overdue && await nodes.LastSeen() is > 0 and var seen && now - seen >= server.OutageAfterMs
+        long? healthySince = overdue() && await nodes.LastSeen() is > 0 and var seen && now - seen >= server.OutageAfterMs
             ? seen - lease.UnhealthyAfterMs : null;
         return new SqlSession(context, nodes, server.NodeId, now, lease, healthySince);
     }

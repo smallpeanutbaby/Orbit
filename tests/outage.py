@@ -27,6 +27,8 @@ class Forwarder:
     """在本机端口与数据库之间转发，up 正常，down 拒绝，hung 接受连接但不再传输。"""
     def __init__(self, target):
         self.target, self.state, self.links = target, "up", set()
+        # 设置后，转发器收到含有此内容的查询时停止响应，让中断正好发生在这条查询上。
+        self.freeze_on = None
         self.server = socket.create_server(("127.0.0.1", 0))
         self.port = self.server.getsockname()[1]
         threading.Thread(target=self.accept, daemon=True).start()
@@ -61,6 +63,8 @@ class Forwarder:
     def copy(self, source, sink):
         try:
             while data := source.recv(65536):
+                if self.freeze_on and self.freeze_on in data:
+                    self.freeze_on, self.state = None, "hung"
                 while self.state == "hung":
                     time.sleep(0.05)
                 sink.sendall(data)
@@ -250,6 +254,40 @@ class Outage(unittest.TestCase):
                 self.node.call("POST", HEARTBEAT, self.instance("orders", 8001), status=404)
                 eventually(lambda: self.ports(self.node) == [], "恢复后没有继续计时", timeout=6)
                 eventually(lambda: not self.node.get(DISCOVERY, dict(namespaceId=self.ns, service="orders"))["items"], "没有过期", timeout=6)
+
+    def test_leases_pause_when_the_clock_query_stalls(self):
+        """数据库恰好在返回当前时间之前失去响应。这次查询恢复后得到的是新时间，仍不能把健康的实例当作过期。"""
+        provider = os.environ["ORBIT_TEST_PROVIDER"].lower()
+        clock = dict(postgresql=b"clock_timestamp()", mysql=b"UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))").get(provider)
+        if not clock:
+            self.skipTest("SQL Server 的查询内容经过加密，无法定位")
+        if provider == "mysql":
+            self.node.stop()
+            connection = re.sub(r"SSL Mode=\w+", "", self.settings["Orbit__ConnectionString"])
+            self.settings["Orbit__ConnectionString"] = connection.rstrip(";") + ";SSL Mode=None;AllowPublicKeyRetrieval=True"
+            self.node.start(url=self.node.base, **self.settings)
+        query = dict(namespaceId=self.ns, service="orders", availableOnly="true")
+        seen, stop = [], threading.Event()
+
+        def discover():
+            while not stop.is_set():
+                seen.append([item["port"] for item in self.node.get(DISCOVERY, query)["items"]])
+
+        self.node.call("POST", INSTANCES, self.instance("orders", 8005), status=201)
+        readers = [threading.Thread(target=discover, daemon=True) for _ in range(4)]
+        for reader in readers:
+            reader.start()
+        # 持续查询的数量远多于后台任务，中断基本都落在查询实例的请求上。
+        self.link.freeze_on = clock
+        eventually(lambda: self.link.state == "hung", "没有等到读取时间的查询")
+        time.sleep(6)
+        # 只检查恢复前发出的请求，之后租约会照常过期。
+        stop.set()
+        self.link.switch("up")
+        for reader in readers:
+            reader.join(10)
+        self.assertEqual(self.ports(self.node), [8005])
+        self.assertEqual([ports for ports in seen if ports != [8005]], [])
 
     def test_leases_continue_while_another_node_works(self):
         """只有一个节点连不上数据库时，应用可以改用其他节点，租约照常到期。"""

@@ -38,9 +38,7 @@
 
 ## 官网
 
-首页源码在 [site](site)，文档页由 `docs` 中的指南生成。仓库公开时，主分支更新后由[发布流程](.github/workflows/pages.yml)自动部署到 GitHub Pages。仓库私有时，该流程只检查能否生成，不部署。
-
-首次上线先公开仓库，再在 **Settings → Pages** 把 Source 选为 **GitHub Actions**，然后在 Actions 中手动运行一次 Website 流程。
+首页源码在 [site](site)，文档页由 `docs` 中的指南生成。主分支更新后，[发布流程](.github/workflows/pages.yml)自动部署到 [GitHub Pages](https://smallpeanutbaby.github.io/Orbit/)。合并请求只检查能否生成，不部署。
 
 ```bash
 cd site
@@ -52,15 +50,22 @@ python3 -m http.server 8080 -d dist
 - **官网对所有人公开。** 公开哪些指南由 [build.mjs](site/build.mjs) 的 `groups` 决定，新指南加入清单后才会发布。
 - 本地生成的页面默认不含仓库链接，指向源码的链接只保留文字。设置 `REPOSITORY_URL` 可以预览部署后的链接。
 - 站内链接、图片或标题锚点失效时，构建会失败并列出位置。
-- 首页图标取自控制台的 `index.html`。首页截图在 `site/images`，中英文各一套，使用深色主题、1440×900 窗口和 2 倍缩放。控制台界面变化后重新截图，并核对 [home.mjs](site/home.mjs) 中 `shots` 记录的高亮位置。
+- 首页图标取自控制台的 `index.html`。首页截图在 `site/images`，中英文各一套，使用深色主题、1440×900 窗口和 2 倍缩放。控制台界面变化或服务端升版本后重新截图。
+- [screenshots.mjs](site/screenshots.mjs) 会启动临时的 Orbit，写入演示数据，更新 `docs/images` 和 `site/images` 中的全部截图。它需要 Release 构建、etcd 3.5 以上版本和 Playwright。结束时输出高亮位置，与 [home.mjs](site/home.mjs) 的 `shots` 不一致时按输出修改。
+
+```bash
+npm install --no-save playwright
+npx playwright install chromium
+ORBIT_ETCD=/path/to/etcd node screenshots.mjs
+```
 
 ## 发布 NuGet 包
 
 四个类库以 MIT 许可证发布，版本号取自 [Directory.Build.props](Directory.Build.props) 的 `OrbitPackageVersion`。nuget.org 上的版本不能覆盖或删除，内容有变化时先提高版本号。
 
-[packaging](packaging) 中的说明随包发布，发布后同样不能修改。仓库是私有的，说明和包信息中不要放指向仓库的链接。每份说明先中文后英文，两部分的代码保持一致，由 [文档测试](tests/documentation.py)检查。
+[packaging](packaging) 中的说明随包发布，发布后同样不能修改。说明和包信息中不要放指向仓库的链接。每份说明先中文后英文，两部分的代码保持一致，由 [文档测试](tests/documentation.py)检查。
 
-1. 首次发布前，登录 nuget.org，在用户菜单的 Trusted Publishing 中添加策略。仓库所有者填 `smallpeanutbaby`，仓库填 `Orbit`，流程文件填 `publish.yml`，环境留空。私有仓库的策略先生效 7 天，期间成功发布一次后长期有效。
+1. 首次发布前，登录 nuget.org，在用户菜单的 Trusted Publishing 中添加策略。仓库所有者填 `smallpeanutbaby`，仓库填 `Orbit`，流程文件填 `publish.yml`，环境留空。
 2. 等待主分支最新提交的验证流程通过。
 3. 在 GitHub Actions 中选择 [Publish NuGet packages](.github/workflows/publish.yml)，从 `main` 运行，填写版本号和 nuget.org 用户名。
 
@@ -99,5 +104,5 @@ docker pull ghcr.io/smallpeanutbaby/orbit:latest
 
 - 只读路径使用 `IReleaseQueries`。追加和更新申请只能经写会话的 `ReleaseCommands`。配置基线、审批状态与审计需要同一笔事务。
 - 调整持久列时同步核对 [启动结构检查](src/Orbit.Infrastructure/Schema/SchemaCheck.cs) 和 [快照格式](src/Orbit.Infrastructure/Recovery/SnapshotTable.cs)。跨库快照保留表和字段顺序，格式变更应提供版本判定及回退方案。
-- 修改控制台路由、字段和分页时更新 OpenAPI 及前端请求测试。更换首页截图请用独立演示库和真实页面，避免拍入令牌、真实用户和业务配置。
+- 修改控制台路由、字段和分页时更新 OpenAPI 及前端请求测试。更换截图请运行 [screenshots.mjs](site/screenshots.mjs)，避免拍入令牌、真实用户和业务配置。
 - 新增控制台文案时同步维护 [英文词表](src/Orbit/wwwroot/messages.en.js)，运行 [语言测试](tests/frontend-language.test.cjs)。改动指南或接口说明时同步更新同名 `.en.md` 或 `docs/openapi.en.yaml`，保持双向语言链接和字段定义一致。
