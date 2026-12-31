@@ -52,7 +52,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
                 await RegisterCluster(db, tx);
                 await ClusterProfile.Record(db, tx, server.ClusterId, policy, sql);
             }
-            foreach (var step in new[] { 4, 5, 6 })
+            foreach (var step in new[] { 4, 5, 6, 7 })
                 await db.ExecuteAsync(sql.Step(step), transaction: tx);
             if (tx is not null) await tx.CommitAsync(cancel);
         }
@@ -103,7 +103,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
         const string cluster = "cluster_id VARCHAR(100) NOT NULL";
         const string ns = "ns VARCHAR(200) NOT NULL";
         await Table("orbit_schema", "step_id INTEGER PRIMARY KEY");
-        if (await db.ExecuteScalarAsync<int>("SELECT COALESCE(MAX(step_id),0) FROM orbit_schema", transaction: tx) > 6)
+        if (await db.ExecuteScalarAsync<int>("SELECT COALESCE(MAX(step_id),0) FROM orbit_schema", transaction: tx) > 7)
             throw new InvalidOperationException("数据库版本高于当前服务，请使用匹配的版本。");
         await Table("orbit_replica", "slot_id INTEGER PRIMARY KEY, role_name VARCHAR(16) NOT NULL, source_id VARCHAR(100) NOT NULL, snapshot_at BIGINT NOT NULL");
         await Table("orbit_candidate", "slot_id INTEGER PRIMARY KEY, candidate_id CHAR(32) NOT NULL");
@@ -143,6 +143,10 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             data_id VARCHAR(200) NOT NULL, kind VARCHAR(20) NOT NULL, content {sql.Body},
             modified BIGINT NOT NULL, digest VARCHAR(32) NOT NULL, live INTEGER NOT NULL
             """, ("ix_versions_key","record_key,revision"), ("ix_versions_current","cluster_id,ns,live"));
+        await Table("orbit_descriptions", $"""
+            record_key CHAR(64) PRIMARY KEY, {cluster}, {ns}, grp VARCHAR(200) NOT NULL,
+            data_id VARCHAR(200) NOT NULL, description VARCHAR(400) NOT NULL
+            """, ("ix_descriptions_ns","cluster_id,ns"));
         await Table("orbit_events", $"""
             event_id {sql.Identity}, {cluster}, {ns}, event_name VARCHAR(64) NOT NULL,
             target TEXT NOT NULL, actor VARCHAR(100) NOT NULL, created_at BIGINT NOT NULL, node_id VARCHAR(100) NOT NULL

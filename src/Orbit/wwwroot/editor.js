@@ -182,28 +182,42 @@ function configDialog(c) {
   if (!writable('config',c)) {
     dialog(tr('查看配置'), [
       el('strong','',c.key),hint([ns.value,c.group,c.format,tr('版本 ') + c.revision].join(' / ')),
+      ...(c.description ? [hint(c.description)] : []),
       field(tr('配置内容'),'content',c.content,{tag:'textarea',css:'content',attrs:{readOnly:true}})
     ], '', null, {wide:true});
     return;
   }
   const namespaceId = ns.value;
   const formats = [...new Set(['text','json','yaml','properties','xml','html',c?.format || 'text'])];
+  // 说明只能保存到已经存在的配置。强制审批时新建的配置要等批准后才存在，届时再填写。
+  const describable = c || !data.requireApproval;
   dialog(c ? tr('编辑配置') : tr('新建配置'), [
     hint(tr('命名空间 · ') + namespaceId + (c ? tr('　版本 ') + c.revision : '')),
     pair(field(tr('配置键'),'key', c?.key || '', {attrs:{readOnly:!!c,placeholder:'application.yaml'}}),
       field(tr('分组'),'group',c?.group || configGroup.value.trim() || 'DEFAULT_GROUP',{attrs:{readOnly:!!c}})),
     field(tr('配置格式'),'format', c?.format || 'text',{tag:'select',choices:formats}),
+    ...(describable ? [field(tr('说明'),'description',c?.description || '',{attrs:{required:false,maxLength:400,placeholder:tr('用途、负责人等（选填）')}})] : []),
     field(tr('配置内容'),'content', c?.content || '',{tag:'textarea',css:'content',attrs:{required:false}}),
     releaseFields(!!c)
   ], tr('提交配置'), async values => {
     // 新建传 0 以要求该键尚不存在，编辑传打开表单时的版本号，避免覆盖其他人的新提交。
     const content = configTextForPublish(c?.content, values.content);
+    // 没有改动的说明不提交，避免覆盖别人刚保存的内容。
+    const description = values.description?.trim() === (c?.description || '') ? undefined : values.description;
+    // 只改了说明时不发布，也不提交申请。
+    if (c && description !== undefined && content === c.content && values.format === c.format) {
+      await api.describeConfig(c,description);
+      return tr('配置说明已保存');
+    }
     if (values.method && values.method !== 'direct') {
+      if (!c && description) throw new Error(tr('新建配置需要审批时，请在批准后再填写说明。'));
       await api.propose({...values,content,namespaceId}, c?.revision ?? 0,
         values.method === 'canary' ? canaryScope(values,tr) : undefined);
+      // 说明不需要审批，申请提交成功后直接保存。
+      if (c && description !== undefined) await api.describeConfig(c,description);
       return tr('申请已提交，请在发布审批中查看');
     }
-    await api.publishConfig({...values,content,namespaceId}, c?.revision ?? 0);
+    await api.publishConfig({...values,description,content,namespaceId}, c?.revision ?? 0);
     resetFilters();
     return tr('配置已发布');
   }, {wide:true});

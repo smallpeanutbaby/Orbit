@@ -149,9 +149,11 @@ The `X-Orbit-Captured-At` response header appears only while the database is una
 
 | Method and path | Parameters | Result |
 | --- | --- | --- |
-| GET `/configs/list` | `namespaceId`, exact `group`, key substring `key`, `page`, `pageSize`, and `deleted` | Defaults to 50 entries per page. Returns `total` and metadata in `items`. `deleted=true` selects only keys that remain deleted |
+| GET `/configs/list` | `namespaceId`, exact `group`, key substring `key`, text in the content `content`, `page`, `pageSize`, and `deleted` | Defaults to 50 entries per page. Returns `total` and metadata in `items`. `deleted=true` selects only keys that remain deleted |
 | GET `/configs/export` | Same as listing, except deleted entries cannot be queried | Defaults to 100 entries per page. Returns `namespaceId` and `items` with content. Headers `X-Orbit-Total` and `X-Orbit-Page` identify the total readable count and current page |
 | POST `/configs/import` | One `namespaceId` and 1–100 entries in `items` | Returns `imported`. A duplicate key, missing write access, or invalid entry rolls back the entire batch |
+| POST `/configs/delete` | One `namespaceId` and 1–100 entries in `items`, each with `key` and its current `expectedRevision` | Returns `deleted`. If any entry has changed, has an active canary, or is not writable, everything is kept |
+| PUT `/configs/description` | `namespaceId`, `group`, `key`, `description` | Returns the saved description. Send an empty string to remove it |
 
 Listing and export start at page 1 and accept at most 100 entries per page. Export skips keys for which you can read only metadata. It uses stable versions and sets `expectedRevision` to 0 on every entry. Omitting this field on import also allows only new keys. To overwrite a key, explicitly supply its current revision in the target database. If writes occur during a multi-page transfer, compare the source and target inventories. Large values can make a single export page exceed 1 MiB. Split it before importing. The example copies the restored configuration to a new namespace and passes the content through a pipeline.
 
@@ -162,6 +164,27 @@ curl -fsS -u "$auth" "$base/configs/export?namespaceId=$ns&pageSize=10" |
   curl -fsS -u "$auth" "$base/configs/import" -H "$json" --data-binary @-
 curl -fsS -u "$auth" "$base/configs?namespaceId=$ns-copy&key=color"
 ```
+
+### Search by content
+
+Use `content` to find configurations whose content includes a piece of text. `match` on each entry gives the line number and the line of the first hit. Long lines keep only 160 characters around it.
+
+```bash
+curl -fsS -u "$auth" -G "$base/configs/list" --data-urlencode "namespaceId=$ns" --data-urlencode "content=blue"
+```
+
+- The search is case-sensitive, allows up to 200 characters, and stays within one line. It combines with `group` and `key`, but not with `deleted`.
+- It covers only configurations you can read. Entries you can see only as metadata are left out of both the list and the total.
+- With [content encryption](releases.en.md#storage-keys-and-rotation), the server decrypts entries one by one to compare them. One search covers at most 5000 entries. Beyond that, specify a group or key first.
+- The text appears in the request URL, and proxies may write it to access logs. Do not use it to search for passwords.
+
+### Configuration descriptions
+
+A description records what a configuration is for and who owns it, in up to 400 characters. It is not part of the content. Editing it creates no revision and notifies no watchers. Mandatory approvals apply only to content, so descriptions can be edited directly, and each edit is audited.
+
+`PUT /configs` and imports also accept `description`. Omit it to keep the current one. Exports, clones, and backups carry descriptions, and a restored configuration still has its description.
+
+Descriptions stay in plain text even when content is encrypted, and accounts with metadata access can read them. Do not put passwords in them.
 
 ## Approvals and canaries
 

@@ -43,6 +43,7 @@ internal sealed class SqlSession : IWriteSession
     private readonly InstanceRepository _instances;
     private readonly ServiceRepository _services;
     private readonly ConfigRepository _configs;
+    private readonly DescriptionRepository _descriptions;
     private readonly QuotaRepository _quotas;
     private readonly NodeRepository _nodes;
     private readonly NamespaceRepository _spaces;
@@ -74,6 +75,7 @@ internal sealed class SqlSession : IWriteSession
         _instances = new(context);
         _services = new(context);
         _configs = new(context);
+        _descriptions = new(context);
         _quotas = new(context);
         ReleaseCommands = new ReleaseRepository(context);
         ApplicationCommands = new ApplicationRepository(context);
@@ -141,6 +143,12 @@ internal sealed class SqlSession : IWriteSession
 
     /// <inheritdoc />
     public Task<List<string>> ConfigNamespaces() => _configs.Namespaces();
+
+    /// <inheritdoc />
+    public Task<string> ConfigDescription(ConfigKey key) => _descriptions.Find(key);
+
+    /// <inheritdoc />
+    public Task SaveConfigDescription(ConfigKey key, string description) => _descriptions.Save(key, description);
 
     /// <inheritdoc />
     public Task<List<ConfigVersion>> History(ConfigKey key) => _configs.History(key);

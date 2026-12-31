@@ -96,8 +96,10 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
 
     // 概览仅含元数据，进入编辑、历史和审批时才请求正文。
     config: c => request('GET', '/configs', configTarget(c)),
-    catalog: (namespaceId,page,pageSize,group,key) => request('GET','/configs/list',
-      {namespaceId,page,pageSize,group:group?.trim() || undefined,key:key?.trim() || undefined}),
+    // 正文按原文查找，保留首尾空格。
+    catalog: (namespaceId,page,pageSize,{group,key,content} = {}) => request('GET','/configs/list',
+      {namespaceId,page,pageSize,group:group?.trim() || undefined,key:key?.trim() || undefined,
+        content:content?.trim() ? content : undefined}),
     quota: namespaceId => request('GET','/configs/quota',{namespaceId}),
     saveQuota: (namespaceId,maxKeys,maxBytes) => request('PUT','/configs/quota',{namespaceId,maxKeys,maxBytes}),
     cloneConfig: (source,target,expectedRevision = 0) => request('POST','/configs/clone',{
@@ -118,8 +120,11 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
     decide: ({id,namespaceId},action) =>
       request('POST', '/configs/releases/' + id + '/' + action, {namespaceId}, {queryOnly:true}),
     publishConfig: (config,expectedRevision) => request('PUT', '/configs', {
-      ...configTarget(config), format:config.format, content:config.content, expectedRevision
+      ...configTarget(config), format:config.format, content:config.content, expectedRevision, description:config.description
     }),
+    describeConfig: (config,description) => request('PUT', '/configs/description', {...configTarget(config),description}),
+    deleteConfigs: (namespaceId,items) => request('POST', '/configs/delete',
+      {namespaceId,items:items.map(({group,key,revision}) => ({group,key,expectedRevision:revision}))}),
     deleteConfig: config => request('DELETE', '/configs', {
       ...configTarget(config), expectedRevision:config.revision
     }),

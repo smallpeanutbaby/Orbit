@@ -6,7 +6,7 @@ async function openConfig(item) {
   dialog(tr('配置详情'),[pending]);
   try {
     const config = await api.config(item);
-    if (modal.open && pending.isConnected) configDialog(config);
+    if (modal.open && pending.isConnected) configDialog({...config,description:item.description || ''});
   } catch (error) {
     if (modal.open && pending.isConnected) { pending.textContent = tr('读取配置失败。'); showError(error); }
   }

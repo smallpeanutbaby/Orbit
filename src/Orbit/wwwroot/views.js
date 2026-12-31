@@ -97,7 +97,7 @@ function nodeTable(nodes, compact) {
 const eventTitles = localized(() => (new Map(Object.entries({
   'application.create':tr('新建应用'),'application.update':tr('编辑应用'),'application.delete':tr('删除应用'),
   'config.clone':tr('克隆配置'),'config.quota':tr('调整配置容量'),
-  'config.publish':tr('发布配置'), 'config.delete':tr('删除配置'),
+  'config.publish':tr('发布配置'), 'config.delete':tr('删除配置'), 'config.describe':tr('修改配置说明'),
   'release.submit':tr('提交申请'), 'release.approve':tr('批准申请'), 'release.promote':tr('全量发布'),
   'release.reject':tr('驳回申请'), 'release.cancel':tr('撤销申请'),
   'account.create':tr('创建账号'), 'account.update':tr('更新账号'), 'account.rotate':tr('更换密码'),
@@ -140,7 +140,7 @@ function fillFilter(control, label, values) {
   const choices = [...new Set(values)].sort().map(value => [value,value]);
   choose(control,[[label,''],...choices],control.value);
 }
-// 在浏览器中筛选当前快照。各页匹配字段不同，配置搜索不包含正文。
+// 在浏览器中筛选当前快照。各页匹配字段不同，配置由服务端搜索。
 function filteredItems(items) {
   const keyword = search.value.trim().toLowerCase();
   const matches = value => String(value || '').toLowerCase().includes(keyword);
@@ -185,9 +185,10 @@ function renderList() {
   if (!Object.hasOwn(columns(),page)) return;
   const items = page === 'configs' ? [] : listData();
   const isService = page === 'services';
-  configGroup.hidden = page !== 'configs';
+  configGroup.hidden = searchScope.hidden = page !== 'configs';
+  byId('config-tools').hidden = true;
   search.placeholder = {
-    services:tr('搜索服务名、IP 或可用区'), configs:tr('搜索配置键'),
+    services:tr('搜索服务名、IP 或可用区'), configs:searchScope.value === 'content' ? tr('搜索正文，区分大小写') : tr('搜索配置键'),
     namespaces:tr('搜索命名空间 ID 或描述')
   }[page];
   group.hidden = !isService;
@@ -289,10 +290,20 @@ function configRow(c) {
     if (targets.length) actions.append(button(tr('克隆'),() => cloneDialog(c,targets)));
     if (mayEdit) actions.append(button(tr('删除'),() => removeConfig(c),'link danger'));
   } else actions.append(el('span','muted',tr('仅元数据')));
+  const title = el('div','config-title',name);
+  if (c.description) title.append(el('span','muted',c.description));
+  // 按正文搜索时显示第一处匹配，帮助判断是不是要找的配置。
+  if (c.match) title.append(el('code','config-match',tr('第 {0} 行',c.match.line) + '　' + c.match.text));
+  const cell = el('div','config-cell',title);
+  if (deletable(c)) {
+    const box = configCheckbox(c);
+    box.dataset.config = configId(c);
+    cell.prepend(box);
+  }
   const format = el('span','tag',c.format.toUpperCase());
   format.dataset.format = c.format.toLowerCase();
   return el('article','',el('div','row configs',
-    el('div','',name),el('span','muted',c.group),
+    cell,el('span','muted',c.group),
     format,el('span','muted','v' + c.revision),el('time','',time(c.modifiedAt)),actions));
 }
 // 当前命名空间显示选中标记。默认 public 空间不能删除。

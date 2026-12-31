@@ -31,6 +31,9 @@ public interface IWriteSession : IReadSession
     /// <summary>追加发布或删除记录，并按键裁剪超过保留上限的历史。</summary>
     Task Append(Change change, int historyLimit);
 
+    /// <summary>保存配置的说明，空字符串表示移除。</summary>
+    Task SaveConfigDescription(ConfigKey key, string description);
+
     /// <summary>保存显式命名空间或更新描述，即使没有业务数据也保留。</summary>
     Task PutSpace(Space space);
 

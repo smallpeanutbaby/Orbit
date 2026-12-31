@@ -24,6 +24,9 @@ public interface IConfigQueries
     /// <summary>仅导出拥有正文权限的稳定版配置，在数据库中先授权再分页。</summary>
     Task<ExportPage> ExportConfigs(ConfigFilter filter);
 
+    /// <summary>读取一个配置的说明，没有填写时返回空字符串。</summary>
+    Task<string> ConfigDescription(ConfigKey key);
+
     /// <summary>按版本号降序列出保留的正文版本，略过删除标记。</summary>
     Task<List<ConfigVersion>> History(ConfigKey key);
 

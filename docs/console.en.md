@@ -103,6 +103,12 @@ Use two browser sessions to practice approval. Sign in as `writer` or a user wit
 
 The configuration list loads 15 metadata entries per page. Key names support substring search. Group names require exact matches. About 250 milliseconds after typing stops, the server filters before paginating. It reads content only for viewing, editing, comparing, reviewing, or exporting. Line numbers beside the content help you locate reported syntax errors. If you see **Metadata only**, grant read access to the relevant namespace, group, and key.
 
+### Search, delete in bulk, and describe
+
+- **Search by content**: change **By key** next to the search box to **By content** and enter the text. The search is case-sensitive. The list shows the line number and content of the first hit. Do not use it to search for passwords. [Search by content](api.en.md#search-by-content) explains why.
+- **Delete in bulk**: select configurations or **Select this page**, then click **Delete selected**. The selection survives paging, and one operation covers at most 100 entries. If anyone has changed one of them, nothing is deleted. The checkboxes are hidden when approvals are mandatory. Submit a deletion request for each configuration instead.
+- **Descriptions**: when creating or editing, you can record the purpose and owner, shown below the key. Editing only the description creates no revision and needs no approval.
+
 ### Compare revisions and recover deleted configuration
 
 - In **Configuration**, select **History** and choose an older revision. A red minus indicates a line removed from the current version. A green plus indicates a line added in the target. Restoring republishes the selected content and format as a new revision.

@@ -39,6 +39,7 @@ internal sealed class NamespaceRepository(SqlSessionContext context)
         // 历史正文按空间名授权。若保留，重建同名空间后新成员能读到前一个团队的配置。
         var args = new { cluster = context.Cluster, ns };
         await context.Execute("DELETE FROM orbit_versions WHERE cluster_id=@cluster AND ns=@ns", args);
+        await context.Execute("DELETE FROM orbit_descriptions WHERE cluster_id=@cluster AND ns=@ns", args);
         await context.Execute("DELETE FROM orbit_releases WHERE cluster_id=@cluster AND ns=@ns", args);
         await context.Execute("DELETE FROM orbit_services WHERE cluster_id=@cluster AND ns=@ns", args);
         await context.Execute("DELETE FROM orbit_spaces WHERE cluster_id=@cluster AND ns=@ns", args);

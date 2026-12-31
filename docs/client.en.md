@@ -214,6 +214,24 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
 - GET requests and heartbeats switch nodes on connection errors, DNS errors, interrupted transfers, timeouts, and HTTP 502, 503, or 504. Each pass tries each distinct address once. Subsequent calls prefer the last successful node. If a node [answers from its in-memory copy](operations.en.md#keep-reading-configuration-during-a-database-outage), the SDK asks the other nodes first. If they all have only copies, it returns the newest one with its time in `CapturedAt`. The SDK never automatically replays writes or a single watch request once sent. If the write outcome is uncertain, query the actual state first.
 - An unsuccessful response throws [OrbitException](../src/Orbit.Client/OrbitException.cs). Use `Code` to identify the cause, for example `OrbitErrorCodes.ConfigChanged`. See [error codes](errors.en.md) for all values. Errors from older servers and proxies have no `Code`, so fall back to `StatusCode`. The exception message contains only the status and error code and is safe to log. Keep passwords, content, and `Detail` out of logs.
 
+## Search, delete in bulk, and describe configuration
+
+The example finds configurations whose content still mentions an old database address, prints where, and deletes a batch that is no longer used. Deletion supplies the revisions returned by the search. If anyone changes one of them in the meantime, the call returns 409 and keeps everything.
+
+```csharp
+var found = await client.Configs.SearchAsync(new("dev", Content: "db-old.internal"), ct);
+foreach (var item in found.Items)
+    Console.WriteLine($"{item.Group}/{item.Key} line {item.Match?.Line}");
+
+var unused = found.Items.Where(item => item.Key.StartsWith("legacy-"))
+    .Select(item => new ConfigCursor(new(item.Key, item.NamespaceId, item.Group), item.Revision)).ToArray();
+if (unused.Length > 0) await client.Configs.DeleteAllAsync(unused, ct);
+
+await client.Configs.DescribeAsync(new("orders.json", "dev", "shop"), "Order timeouts and retries, owned by the orders team", ct);
+```
+
+One call deletes at most 100 configurations from one namespace. See [Search by content](api.en.md#search-by-content) for the matching rules.
+
 ## Clone configurations, manage quotas, and inspect subscriptions
 
 The following example uses an administrator account and assumes `shop/orders.json` exists in namespace `dev`. Cloning checks the stable revision, so read the source using a client without a `clientId` to avoid retrieving a canary candidate. An ordinary account with source read access and target write access can clone configurations too.

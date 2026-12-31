@@ -65,12 +65,39 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
     }
 
     /// <summary>每批仅允许同一命名空间内不重复的配置，任一项失败则回滚整批及审计。</summary>
-    public Task<int> Import(UserScope scope, string ns, Change[] items, CancellationToken ct)
+    public Task<int> Import(UserScope scope, string ns, Change[] items, CancellationToken ct) =>
+        items.Any(item => item.Content is null)
+            ? throw Fault.Invalid("批量导入不能删除配置。") : Batch(scope, ns, items, ct);
+
+    /// <summary>一次删除多个配置，须指明每项的当前修订号。任一项已被修改或删除时整批不生效。</summary>
+    public Task<int> Delete(UserScope scope, string ns, Change[] items, CancellationToken ct) =>
+        items.Any(item => item.Content is not null || item.ExpectedRevision is not > 0)
+            ? throw Fault.Invalid("批量删除的每一项都需要当前修订号。") : Batch(scope, ns, items, ct);
+
+    /// <summary>
+    /// 只修改说明，不产生新版本，也不通知监听方。开启强制审批时仍可直接修改，因为应用读到的内容不变。
+    /// </summary>
+    public Task<string> Describe(UserScope scope, ConfigKey key, string? description, CancellationToken ct) =>
+        store.Write(scope.ClusterId, key.NamespaceId, async db =>
+        {
+            if (!(await db.Revisions([key])).ContainsKey(key)) throw new Fault(ErrorCode.ConfigNotFound, "配置不存在。");
+            return await SaveDescription(db, scope.Actor, key, description);
+        }, ct);
+
+    private static async Task<string> SaveDescription(IWriteSession db, string actor, ConfigKey key, string? description)
+    {
+        var text = ConfigMetadata.CheckDescription(description);
+        if (text == await db.ConfigDescription(key)) return text;
+        await db.SaveConfigDescription(key, text);
+        await db.Audit(key.NamespaceId, "config.describe", $"{key.Group}/{key.Name}", actor);
+        return text;
+    }
+
+    private Task<int> Batch(UserScope scope, string ns, Change[] items, CancellationToken ct)
     {
         policy?.EnsureDirectWrite();
         if (items.Length is < 1 or > 100) throw Fault.Invalid("每批需包含 1 至 100 项。");
-        if (items.Any(item => item.Key.NamespaceId != ns || item.Content is null))
-            throw Fault.Invalid("批量导入不能跨命名空间或删除配置。");
+        if (items.Any(item => item.Key.NamespaceId != ns)) throw Fault.Invalid("一批配置须属于同一个命名空间。");
         var keys = items.Select(i => i.Key).Distinct().ToArray();
         if (keys.Length != items.Length) throw Fault.Invalid("本批配置键重复。");
         return store.Write(scope.ClusterId, ns, async db =>
@@ -91,7 +118,9 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
     internal static async Task<ConfigVersion?> Apply(IWriteSession db, string actor, Change change)
     {
         var current = await db.Config(change.Key);
-        if (!change.ShouldApply(current)) return current;
+        var applies = change.ShouldApply(current);
+        if (change.Description is { } description) await SaveDescription(db, actor, change.Key, description);
+        if (!applies) return current;
         if (await db.Quota(change.Key.NamespaceId) is { } quota)
             await db.SaveQuota(quota.Replace(current?.Content, change.Content));
         // 每个键保留最近 30 次变更，删除标记也占一个名额。

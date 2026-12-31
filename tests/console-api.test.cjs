@@ -247,7 +247,7 @@ const {fetchCatalog} = require('../src/Orbit/wwwroot/catalog.js');
 test('精简概览保留账号默认空间，目录按精确分组和键名子串请求服务端分页', async () => {
   const {api,calls} = fixture(Response.json({namespaceId:'lab'}),Response.json({items:[key],total:16}));
   const scope = await api.overview(undefined,true);
-  const result = await fetchCatalog(api,scope.namespaceId,1,' core ',' & 费率 ',() => true);
+  const result = await fetchCatalog(api,scope.namespaceId,1,{group:' core ',key:' & 费率 '},() => true);
   assert.deepEqual(calls[0].query,{compact:'true'});
   assert.equal(calls[1].path,'/api/v1/configs/list');
   assert.deepEqual(calls[1].query,{namespaceId:'lab',page:'2',pageSize:'15',group:'core',key:'& 费率'});
@@ -256,7 +256,7 @@ test('精简概览保留账号默认空间，目录按精确分组和键名子�
 
 test('删除末页最后一项后自动回到有效页，空筛选字段不会发送', async () => {
   const {api,calls} = fixture(Response.json({items:[],total:1}),Response.json({items:[key],total:1}));
-  const current = await fetchCatalog(api,'lab',1,'',' ',() => true);
+  const current = await fetchCatalog(api,'lab',1,{group:'',key:' ',content:' '},() => true);
   assert.equal(current.index,0);
   assert.deepEqual(current.items,[key]);
   assert.deepEqual(calls.map(c => c.query),[
@@ -265,8 +265,20 @@ test('删除末页最后一项后自动回到有效页，空筛选字段不会�
   ]);
 });
 
+test('正文按原文查找，批量删除带上列表中的修订号，说明与正文分开保存', async () => {
+  const {api,calls} = fixture(Response.json({items:[],total:0}),Response.json({deleted:1}),Response.json({}));
+  await fetchCatalog(api,'lab',0,{group:'',content:'  timeout: 3'},() => true);
+  assert.deepEqual(calls[0].query,{namespaceId:'lab',page:'1',pageSize:'15',content:'  timeout: 3'});
+  await api.deleteConfigs('lab',[{...key,namespaceId:'lab',revision:7,description:'不提交'}]);
+  assert.equal(calls[1].path,'/api/v1/configs/delete');
+  assert.deepEqual(calls[1].body,{namespaceId:'lab',items:[{group:key.group,key:key.key,expectedRevision:7}]});
+  await api.describeConfig({...key,revision:7,content:'不提交'},'');
+  assert.equal(calls[2].method,'PUT');
+  assert.deepEqual(calls[2].body,{namespaceId:key.namespaceId,group:key.group,key:key.key,description:''});
+});
+
 test('筛选请求过期时停止自动回页，避免覆盖切换后的数据', async () => {
   const {api,calls} = fixture(Response.json({items:[],total:1}));
-  assert.equal(await fetchCatalog(api,'lab',4,'','',() => false),null);
+  assert.equal(await fetchCatalog(api,'lab',4,{},() => false),null);
   assert.equal(calls.length,1);
 });

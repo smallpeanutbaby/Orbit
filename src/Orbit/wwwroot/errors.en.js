@@ -90,6 +90,14 @@ const orbitEnglishProblems = Object.freeze({
   "deleted 仅可在列表中指定 true 或 false。": "Only list requests accept deleted. Set it to true or false.",
   "必须同时指定 maxKeys 和 maxBytes。": "Supply both maxKeys and maxBytes.",
   "每批需包含 1 至 100 项。": "A batch must contain 1–100 entries.",
+  "配置说明最长 400 个字符，不能包含空字符。": "Config descriptions allow up to 400 characters and cannot contain null characters.",
+  "批量导入不能删除配置。": "A batch import cannot delete configs.",
+  "一批配置须属于同一个命名空间。": "All configs in a batch must belong to the same namespace.",
+  "批量删除的每一项都需要当前修订号。": "Every entry in a batch delete needs its current revision.",
+  "批量删除的每一项都需要大于 0 的 expectedRevision。": "Every entry in a batch delete needs an expectedRevision greater than 0.",
+  "已删除的配置没有正文，不能按 content 查找。": "Deleted configs have no content to search.",
+  "content 长度应为 1 到 200，不能全是空白，也不能换行。": "content must contain 1–200 characters on one line and cannot be blank.",
+  "缺少 description。清除说明时请传空字符串。": "description is required. Send an empty string to clear it.",
   "导入项不能为 null。": "Import entries cannot be null.",
   "导入项的命名空间与批次不一致。": "The imported entry belongs to a different namespace than the batch.",
   "删除申请不能带正文。": "A deletion request cannot include content.",
@@ -179,6 +187,8 @@ function englishProblem(message, status) {
   if (item) return 'Item ' + item[1] + ': ' + englishProblem(item[2],status);
 
   const patterns = [
+    [/^正文已加密，一次最多查找 (\d+) 条配置，请先指定分组或配置键缩小范围。$/,
+      'Content is encrypted, so one search covers at most $1 configs. Narrow it down by group or key first.'],
     [/^每批需包含 1 至 (\d+) 个实例。$/, 'A batch must contain 1–$1 instances.'],
     [/^请只提供一个 (.+)。$/, 'Supply $1 only once.'],
     [/^(.+) 长度应为 1 到 200，不能含控制字符。$/, '$1 must contain 1–200 characters without control characters.'],

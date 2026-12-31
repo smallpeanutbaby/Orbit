@@ -19,6 +19,7 @@ node --test tests/*.test.cjs
 | 请求或响应契约 | [openapi_contract.py](../tests/openapi_contract.py) · [integration.py](../tests/integration.py) | 路径、方法、组件引用、真实响应和版本冲突 |
 | 领域规则与客户端行为 | [Orbit.UnitTests](../tests/Orbit.UnitTests) | 过期边界、乐观锁、审批流、授权、缓存及故障切换 |
 | 应用中心、依赖、配置容量 | [applications.py](../tests/applications.py) · [quota.py](../tests/quota.py) | 关联冲突、权限裁剪、源与目标修订校验、批处理回滚、加密计量 |
+| 配置查找、批量删除和说明 | [catalog.py](../tests/catalog.py) | 明文和加密存储结果一致、无权读取的正文不泄露、整批删除或全部保留、说明随导出和克隆保留 |
 | SSE 订阅与监听 | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | 跨节点事件、撤销权限、断连清理、SDK 重连 |
 | 服务设置与批量管理 | [services.py](../tests/services.py) | 整批成功或全部回滚、保护阈值在查询和推送中一致、权限与删除空间 |
 | 数据库中断 | [outage.py](../tests/outage.py) | 需要外部数据库。断开和挂起时用副本读取，并发读取也不会超时，缺失的键返回 503，恢复后读到新值。所有节点都无法续约时租约暂停，仍有节点可用时照常计时 |
@@ -58,7 +59,7 @@ do
   else
     export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
   fi
-  for suite in startup cluster identity releases services operations applications quota streams outage
+  for suite in startup cluster identity releases services operations applications quota catalog streams outage
   do
     python3 "tests/$suite.py"
   done

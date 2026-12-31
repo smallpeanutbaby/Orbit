@@ -69,15 +69,17 @@ function planConfigTransfer(namespaceId, rows, tr = value => value) {
   let total = envelope;
   let part;
   for (const row of rows) {
-    const {group,key,format,content,expectedRevision = 0} = row ?? {};
+    const {group,key,format,content,expectedRevision = 0,description} = row ?? {};
     if (![group,key,format,content].every(value => typeof value === 'string') ||
-        !Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
+        !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
+        ![undefined,null].includes(description) && typeof description !== 'string')
       throw new Error(tr('请检查配置键、分组、格式、正文和修订号。'));
     const id = JSON.stringify([group,key]);
     if (keys.has(id)) throw new Error(tr('同一批次内不能重复配置分组和键的组合。'));
     keys.add(id);
     // 每项只序列化一次。数组内相邻项之间的英文逗号占 1 字节，空数组的括号已计入外层。
     const item = {group,key,format,content,expectedRevision};
+    if (description) item.description = description;
     const bytes = size(item);
     total += bytes + (keys.size > 1 ? 1 : 0);
     if (!part || part.bytes + 1 + bytes > configImportLimit) {

@@ -817,7 +817,7 @@ paths:
       operationId: listConfigs
       tags: ["Configuration"]
       summary: "List configuration metadata by page"
-      description: "Omit group to include all authorized groups. Set deleted to true to list keys that remain deleted."
+      description: "Omit group to include all authorized groups. Set deleted to true to list keys that remain deleted. With content, the search covers the content of configurations you can read, and match on each entry locates the first hit."
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Namespace'}
@@ -826,6 +826,7 @@ paths:
         - {$ref: '#/components/parameters/Page'}
         - {$ref: '#/components/parameters/ConfigPageSize'}
         - {$ref: '#/components/parameters/Deleted'}
+        - {$ref: '#/components/parameters/FilterContent'}
       responses:
         '200':
           description: "One page of configuration metadata."
@@ -887,6 +888,64 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/Missing'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/delete:
+    post:
+      operationId: deleteConfigs
+      tags: ["Configuration"]
+      summary: "Delete several configurations at once"
+      description: "Requires write access to every key and its current revision. If any entry has changed, has an active canary, or is not writable, everything is kept. Returns 409 when approvals are mandatory."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ConfigDelete'}}
+      responses:
+        '200':
+          description: "All entries were deleted."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted: {type: integer, minimum: 1, maximum: 100}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/description:
+    put:
+      operationId: describeConfig
+      tags: ["Configuration"]
+      summary: "Edit a configuration description"
+      description: "Requires write access. A description creates no revision, notifies no watchers, and can be edited directly even when approvals are mandatory."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ConfigDescription'}}
+      responses:
+        '200':
+          description: "Saved. Returns the description without surrounding whitespace."
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigDescription'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
         '413': {$ref: '#/components/responses/TooLarge'}
         '415': {$ref: '#/components/responses/Unsupported'}
         '500': {$ref: '#/components/responses/Internal'}
@@ -1434,6 +1493,11 @@ components:
       in: query
       description: "Filter by a substring of the configuration key."
       schema: {type: string, minLength: 1, maxLength: 200}
+    FilterContent:
+      name: content
+      in: query
+      description: "Filter by text in the content. Case-sensitive, one line, and not allowed together with deleted. The text appears in the request URL, so do not search for passwords."
+      schema: {type: string, minLength: 1, maxLength: 200}
   responses:
     Invalid:
       description: "Invalid parameters or JSON, or an operation unsupported in the current mode."
@@ -1653,6 +1717,7 @@ components:
         key: {type: string, minLength: 1, maxLength: 200}
         format: {type: string, enum: [text, json, properties, yaml, xml, html], default: text}
         content: {type: string, description: "Up to 256 KiB of UTF-8 content. Empty strings are allowed. NUL characters are forbidden."}
+        description: {type: string, maxLength: 400, nullable: true, description: "What the configuration is for. Omit it to keep the current description."}
         expectedRevision: {type: integer, format: int64, minimum: 0, description: "Omit to skip the revision check. Set to 0 to require that the key is absent."}
     Config:
       type: object
@@ -1879,6 +1944,44 @@ components:
         format: {type: string, enum: [text, json, properties, yaml, xml, html]}
         revision: {type: integer, format: int64, minimum: 1}
         modifiedAt: {type: integer, format: int64}
+        description: {type: string, maxLength: 400, description: "What the configuration is for. An empty string when not set."}
+        match:
+          nullable: true
+          description: "Location of the first hit when searching by content. Otherwise null."
+          allOf: [{$ref: '#/components/schemas/ConfigMatch'}]
+    ConfigMatch:
+      type: object
+      required: [line, text]
+      properties:
+        line: {type: integer, minimum: 1}
+        text: {type: string, description: "The matching line. Long lines keep only 160 characters around the hit."}
+    ConfigDescription:
+      type: object
+      required: [key, description]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 400, description: "Send an empty string to remove the description."}
+    ConfigDelete:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [key, expectedRevision]
+            additionalProperties: false
+            properties:
+              group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+              key: {type: string, minLength: 1, maxLength: 200}
+              expectedRevision: {type: integer, format: int64, minimum: 1}
     ConfigPage:
       type: object
       required: [total, items]

@@ -20,11 +20,11 @@
 | 范围 | 已实现 | 部分 | 未实现 | 设计差异 |
 | --- | ---: | ---: | ---: | ---: |
 | [服务发现与客户端](#服务发现与客户端) | 4 | 8 | 2 | 0 |
-| [配置发布、应用与访问控制](#配置发布应用与访问控制) | 3 | 9 | 3 | 1 |
+| [配置发布、应用与访问控制](#配置发布应用与访问控制) | 4 | 10 | 1 | 1 |
 | [集群、运维和部署](#集群运维和部署) | 1 | 5 | 2 | 1 |
-| 合计 | 8 | 22 | 7 | 2 |
+| 合计 | 9 | 23 | 5 | 2 |
 
-**尚无直接实现的七项**包括服务模糊订阅、内置 DNS、配置业务元数据维护、批量删除配置、配置模式订阅、运行时运维调整、独立控制台与按模块启动。同键多个灰度候选、可复用角色等缺口列在“部分”中。
+**尚无直接实现的五项**包括服务模糊订阅、内置 DNS、配置模式订阅、运行时运维调整、独立控制台与按模块启动。同键多个灰度候选、可复用角色等缺口列在“部分”中。
 
 ## 选型前先确认
 
@@ -78,10 +78,10 @@
 | 单条配置读写 | 已实现 | 空间、分组、键共同定位配置。发布和删除可指定期望修订号，冲突返回 409。支持 JSON、YAML、XML、Properties 语法校验 | [变更规则](../src/Orbit.Domain/Configuration/Change.cs) · [发布测试](../tests/releases.py) |
 | 历史、回滚和删除恢复 | 部分 | 每键最多保留 30 次变更，删除标记也占名额。按历史正文重新发布，回收站可找回。历史接口跳过删除标记，审批、灰度、操作者分散在其他记录中。缺按操作类型撤销、统一历史分页、发布说明与来源信息 | [历史查询](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) · [恢复流程](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) |
 | 灰度规则 | 部分 | 已有审批、按 `clientId` 稳定百分比分桶、撤销与发布。每键同时只能有一个生效候选。可以[指定 IP、网段和标签](releases.md#指定-ip-或标签)。缺同键多候选和匹配优先级 | [命中规则](../src/Orbit.Domain/Configuration/Canary.cs) · [审批](../src/Orbit.Application/Configuration/ReleaseService.cs) |
-| 配置业务元数据 | 未实现 | 配置摘要只有定位字段、格式、修订号和时间。缺配置说明、标签、用途、生效范围和 Schema 的维护，以及不改正文的元数据更新。应用归属由应用中心单独管理 | [配置摘要](../src/Orbit.Domain/Configuration/ConfigMetadata.cs) · [写入字段](../src/Orbit/Http/Configuration/PublishConfig.cs) |
-| 配置检索 | 部分 | 已有精确分组、键名子串、删除状态和分页。缺按正文、应用、类型、标签组合搜索，缺分组和键的通配模式 | [过滤条件](../src/Orbit.Application/Configuration/ConfigFilter.cs) · [查询实现](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |
+| 配置业务元数据 | 部分 | 可以填写最多 400 个字符的[说明](api.md#配置说明)，不改正文、不产生新版本，导出、克隆和备份会带走。缺标签、生效范围和 Schema 的维护。应用归属由应用中心单独管理 | [配置摘要](../src/Orbit.Domain/Configuration/ConfigMetadata.cs) · [测试](../tests/catalog.py) |
+| 配置检索 | 部分 | 已有精确分组、键名子串、[正文文字](api.md#按正文查找)、删除状态和分页。启用正文加密后也能查找，一次最多检查 5000 条。缺按应用、类型、标签组合搜索，缺分组和键的通配模式 | [过滤条件](../src/Orbit.Application/Configuration/ConfigFilter.cs) · [测试](../tests/catalog.py) |
 | 批量迁移 | 部分 | 分页导出 JSON，按目标修订号批量导入，每批 1 至 100 条，失败整批回滚。支持单键跨空间克隆。缺勾选多条导出、ZIP 批量处理、批量克隆、跳过冲突及逐条结果 | [目录接口](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) · [克隆](../src/Orbit.Application/Configuration/ConfigManagement.cs) |
-| 批量删除 | 未实现 | 删除接口只接受一个配置键，导入明确拒绝删除项 | [配置接口](../src/Orbit/Http/Configuration/ConfigEndpoints.cs) |
+| 批量删除 | 已实现 | 一次删除同一空间的 1 至 100 个配置，每个都核对修订号，整批成功或全部保留。控制台可以跨页勾选，删除后可以找回 | [目录接口](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) · [测试](../tests/catalog.py) |
 | 容量管理 | 部分 | 有命名空间的正式版键数、UTF-8 正文总字节数上限。单条固定 256 KiB。缺集群总数、分组配额和按范围配置单条大小上限 | [配额规则](../src/Orbit.Domain/Configuration/ConfigQuota.cs) · [配额与并发测试](../tests/quota.py) |
 | 指定键监听 | 已实现 | 单键 SSE、批量长轮询、客户端断线重连。通知包含修订号与删除状态，调用方按需读取正文 | [C# 配置客户端](../src/Orbit.Client/Configuration/ConfigClient.cs) · [进程测试](../tests/streams.py) |
 | 模式订阅 | 未实现 | 可以监听尚不存在的明确键，不能用模式跟踪一组未来新增或删除的键 | [监听参数](../src/Orbit/Http/Configuration/WatchRequest.cs) |

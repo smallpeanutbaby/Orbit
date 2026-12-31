@@ -149,9 +149,11 @@ curl -fsS -u "$auth" "$base/configs/restore" -H "$json" \
 
 | 方法与资源 | 参数 | 结果 |
 | --- | --- | --- |
-| GET `/configs/list` | `namespaceId`、精确 `group`、键名子串 `key`、`page`、`pageSize`、`deleted` | 默认每页 50 条，返回 `total` 和元数据 `items`。`deleted=true` 只列仍处于删除状态的键 |
+| GET `/configs/list` | `namespaceId`、精确 `group`、键名子串 `key`、正文文字 `content`、`page`、`pageSize`、`deleted` | 默认每页 50 条，返回 `total` 和元数据 `items`。`deleted=true` 只列仍处于删除状态的键 |
 | GET `/configs/export` | 同列表，但不支持查询删除记录 | 默认每页 100 条，返回 `namespaceId` 和带正文的 `items`。响应头 `X-Orbit-Total`、`X-Orbit-Page` 标明可读总量和当前页 |
 | POST `/configs/import` | 同一空间的 `namespaceId` 及 1 到 100 项 `items` | 返回 `imported`。键重复、无权写入或任一项校验失败时整批回滚 |
+| POST `/configs/delete` | 同一空间的 `namespaceId` 及 1 到 100 项 `items`，每项有 `key` 和当前的 `expectedRevision` | 返回 `deleted`。任何一项已变化、正在灰度或无权修改时全部保留 |
+| PUT `/configs/description` | `namespaceId`、`group`、`key`、`description` | 返回保存后的说明。传空字符串可移除 |
 
 列表和导出都从第 1 页开始，每页最多 100 条。只有元数据权限的键不会导出。导出使用稳定版，各项的 `expectedRevision` 为 0。导入时若省略该字段，同样只允许新建。覆盖已有键须显式提交目标库中该键当前的修订号。多页期间如有并发写入，应核对源和目标清单。大正文可能使单页导出超过 1 MiB，请拆分后导入。下面把刚恢复的配置复制到新的空间，正文只通过管道传递。
 
@@ -162,6 +164,27 @@ curl -fsS -u "$auth" "$base/configs/export?namespaceId=$ns&pageSize=10" |
   curl -fsS -u "$auth" "$base/configs/import" -H "$json" --data-binary @-
 curl -fsS -u "$auth" "$base/configs?namespaceId=$ns-copy&key=color"
 ```
+
+### 按正文查找
+
+用 `content` 查找正文中包含某段文字的配置。每项的 `match` 给出第一处匹配的行号和这一行的内容，长行只保留附近的 160 个字符。
+
+```bash
+curl -fsS -u "$auth" -G "$base/configs/list" --data-urlencode "namespaceId=$ns" --data-urlencode "content=blue"
+```
+
+- 区分大小写，最多 200 个字符，不能换行。可以和 `group`、`key` 一起使用，不能和 `deleted` 一起使用。
+- 只在有读取权限的配置中查找。只能查看元数据的配置不会出现，也不计入总数。
+- 启用[正文加密](releases.md#存储密钥和轮换)后，服务端需要逐条解密再比较，一次最多检查 5000 条，超过时先指定分组或配置键。
+- 查找的文字会出现在请求地址中，代理可能把它写进访问日志，所以不要用它查找密码。
+
+### 配置说明
+
+说明用来记录配置的用途和负责人，最多 400 个字符。它不属于正文：修改说明不会产生新版本，也不会通知正在监听的应用。强制审批只约束正文，说明可以直接修改，修改会写入审计。
+
+`PUT /configs` 和导入也可以带上 `description`，省略时保留原来的说明。导出、克隆和备份会带走说明，删除后再找回时说明还在。
+
+启用正文加密后，说明仍以明文保存，只能查看元数据的账号也能看到。不要在说明里写密码。
 
 ## 审批与灰度
 

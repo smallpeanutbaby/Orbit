@@ -11,6 +11,8 @@ internal static class CatalogEndpoints
         configs.MapGet("/list", Search);
         configs.MapGet("/export", Export);
         configs.MapPost("/import", Import);
+        configs.MapPost("/delete", Delete);
+        configs.MapPut("/description", Describe);
         configs.MapPost("/clone", Clone);
         configs.MapGet("/quota", Quota).WithMetadata(new AdminOnly());
         configs.MapPut("/quota", SetQuota).WithMetadata(new AdminOnly());
@@ -29,7 +31,17 @@ internal static class CatalogEndpoints
         var group = request.Field("group") is { } g ? ApiInput.Group(g) : null;
         var key = request.Field("key") is { } k ? ApiInput.Name(k, "key") : null;
         return new(ns, request.Permissions(), group, key, deleted, request.PageField("page", 1, 1_000_000),
-            request.PageField("pageSize", export ? 100 : 50, 100));
+            request.PageField("pageSize", export ? 100 : 50, 100), export ? null : Content(request, deleted));
+    }
+
+    // 查找内容保留首尾空格，例如用来区分缩进。只在一行之内匹配，结果才能指出行号。
+    private static string? Content(HttpRequest request, bool deleted)
+    {
+        if (request.Field("content") is not { } text) return null;
+        if (deleted) throw Fault.Invalid("已删除的配置没有正文，不能按 content 查找。");
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 200 || text.Any(c => char.IsControl(c) && c != '\t'))
+            throw Fault.Invalid("content 长度应为 1 到 200，不能全是空白，也不能换行。");
+        return text;
     }
 
     private static async Task<IResult> Search(HttpRequest request, ConfigurationCenter center, CancellationToken ct) =>
@@ -43,7 +55,8 @@ internal static class CatalogEndpoints
         var headers = request.HttpContext.Response.Headers;
         headers["X-Orbit-Total"] = page.Total.ToString(CultureInfo.InvariantCulture);
         headers["X-Orbit-Page"] = filter.Page.ToString(CultureInfo.InvariantCulture);
-        var items = page.Items.Select(row => new { row.Group, row.Key, row.Format, row.Content, expectedRevision = 0 });
+        var items = page.Items.Select(row => new ExportItem(row.Group, row.Key, row.Format, row.Content,
+            page.Descriptions.GetValueOrDefault(new(row.NamespaceId, row.Group, row.Key))));
         return Results.Ok(new { filter.NamespaceId, items });
     }
 
@@ -54,6 +67,25 @@ internal static class CatalogEndpoints
         var items = command.Changes(ns);
         foreach (var item in items) request.Demand(item.Key, write: true);
         return Results.Ok(new { imported = await center.Import(request.Scope(), ns, items, ct) });
+    }
+
+    private static async Task<IResult> Delete(HttpRequest request, ConfigurationCenter center, CancellationToken ct)
+    {
+        var command = await request.Body<DeleteRequest>();
+        var ns = ApiInput.Namespace(command.NamespaceId);
+        var items = command.Changes(ns);
+        foreach (var item in items) request.Demand(item.Key, write: true);
+        return Results.Ok(new { deleted = await center.Delete(request.Scope(), ns, items, ct) });
+    }
+
+    private static async Task<IResult> Describe(HttpRequest request, ConfigurationCenter center, CancellationToken ct)
+    {
+        var command = await request.Body<DescriptionRequest>();
+        var key = command.Identity();
+        request.Demand(key, write: true);
+        var description = await center.Describe(request.Scope(), key,
+            command.Description ?? throw Fault.Invalid("缺少 description。清除说明时请传空字符串。"), ct);
+        return Results.Ok(new { key.NamespaceId, key.Group, key = key.Name, description });
     }
 
     private static async Task<IResult> Clone(HttpRequest request, ConfigManagement service, CancellationToken ct)

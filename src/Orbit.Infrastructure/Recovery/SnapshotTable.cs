@@ -9,7 +9,7 @@ namespace Orbit.Infrastructure.Recovery;
 internal sealed record SnapshotTable(string Name, string Fields, string? Identity = null, int Since = 1, string? Added = null)
 {
     /// <summary>新快照使用的格式。读取时兼容此前的全部格式。</summary>
-    internal const int CurrentFormat = 3;
+    internal const int CurrentFormat = 4;
 
     // 身份、配置和持久实例属于业务数据。节点、临时心跳与互斥锁由新进程重建。
     internal static readonly SnapshotTable[] Durable =
@@ -21,6 +21,7 @@ internal sealed record SnapshotTable(string Name, string Fields, string? Identit
         new("orbit_hosts", "host_key,cluster_id,ns,grp,service_name,zone_name,ip,port,weight,enabled,healthy,ephemeral,metadata,last_beat"),
         new("orbit_services", "record_key,cluster_id,ns,grp,service_name,protect_threshold,description", Since: 3),
         new("orbit_versions", "revision,record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live", "revision"),
+        new("orbit_descriptions", "record_key,cluster_id,ns,grp,data_id,description", Since: 4),
         new("orbit_events", "event_id,cluster_id,ns,event_name,target,actor,created_at,node_id", "event_id"),
         new("orbit_accounts", "cluster_id,username,token_hash,stamp,profile"),
         new("orbit_releases", "release_id,record_key,cluster_id,ns,grp,data_id,kind,content,digest,baseline,percentage,state,author,reviewer,created_at,updated_at,targets", "release_id", Added: "targets")

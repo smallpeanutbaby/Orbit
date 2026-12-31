@@ -29,7 +29,18 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
 
     public Task<List<ConfigMetadata>> ConfigMetadata(string ns) =>
         Task.FromResult(Versions.Values.Where(v => v.NamespaceId == ns)
-            .Select(v => new ConfigMetadata(ns, v.Group, v.Key, v.Format, v.Revision, v.ModifiedAt)).ToList());
+            .Select(v => new ConfigMetadata(ns, v.Group, v.Key, v.Format, v.Revision, v.ModifiedAt,
+                Descriptions.GetValueOrDefault(new(ns, v.Group, v.Key), ""))).ToList());
+
+    public Dictionary<ConfigKey, string> Descriptions { get; } = [];
+
+    public Task<string> ConfigDescription(ConfigKey key) => Task.FromResult(Descriptions.GetValueOrDefault(key, ""));
+
+    public Task SaveConfigDescription(ConfigKey key, string description)
+    {
+        Descriptions[key] = description;
+        return Task.CompletedTask;
+    }
 
     public async Task<ConfigPage> FindConfigs(ConfigFilter filter)
     {
@@ -46,7 +57,7 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
             filter.Permissions.Allows(new ConfigKey(v.NamespaceId, v.Group, v.Key)))
             .OrderByDescending(v => v.Revision).ToList();
         return Task.FromResult(new ExportPage(rows.Count,
-            rows.Skip((filter.Page - 1) * filter.PageSize).Take(filter.PageSize).ToList()));
+            rows.Skip((filter.Page - 1) * filter.PageSize).Take(filter.PageSize).ToList(), Descriptions));
     }
 
     public long Now { get; set; } = 100_000;

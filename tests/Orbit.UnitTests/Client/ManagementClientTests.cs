@@ -113,4 +113,51 @@ public sealed class ManagementClientTests
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.Subscriptions.ListAsync(kind: "all"));
         Assert.Empty(handler.Calls);
     }
+
+    [Fact]
+    public async Task SearchesByBodyAndReturnsTheMatchedLine()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.OK)
+        {
+            JsonBody = _ => """
+                {"total":1,"items":[{"namespaceId":"dev","group":"blue","key":"orders","format":"yaml","revision":7,"modifiedAt":9,
+                 "description":"订单","match":{"line":3,"text":"timeout: 30"}}]}
+                """
+        };
+        using var http = new HttpClient(handler);
+        var page = await new OrbitClient(http, Nodes).Configs.SearchAsync(new("dev", Content: "timeout: 3", PageSize: 20));
+        Assert.Equal("/api/v1/configs/list?namespaceId=dev&content=timeout%3A%203&page=1&pageSize=20",
+            Assert.Single(handler.Calls).Uri.PathAndQuery);
+        var item = Assert.Single(page.Items);
+        Assert.Equal(("订单", new ConfigMatch(3, "timeout: 30")), (item.Description, item.Match));
+    }
+
+    [Fact]
+    public async Task DeletesABatchWithRevisionsAndRejectsUnsafeInput()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.OK) { JsonBody = _ => """{"deleted":2}""" };
+        using var http = new HttpClient(handler);
+        var client = new OrbitClient(http, Nodes).Configs;
+        ConfigCursor[] items = [new(Source, 16), new(Source with { Key = "stock" }, 17)];
+        Assert.Equal(2, await client.DeleteAllAsync(items));
+        var request = Assert.Single(handler.Calls);
+        Assert.Equal((HttpMethod.Post, "/api/v1/configs/delete"), (request.Method, request.Uri.PathAndQuery));
+        Assert.Equal("""{"namespaceId":"dev","items":[{"group":"blue","key":"orders","expectedRevision":16},{"group":"blue","key":"stock","expectedRevision":17}]}""",
+            request.Body);
+        ConfigCursor[][] invalid = [[], [new(Source, 0)], [items[0], new(Target, 3)]];
+        foreach (var batch in invalid) await Assert.ThrowsAsync<ArgumentException>(() => client.DeleteAllAsync(batch));
+        Assert.Single(handler.Calls);
+    }
+
+    [Fact]
+    public async Task SavesADescriptionWithoutTouchingTheBody()
+    {
+        var handler = new RecordingHandler(_ => HttpStatusCode.OK) { JsonBody = _ => """{"description":"用途"}""" };
+        using var http = new HttpClient(handler);
+        Assert.Equal("用途", await new OrbitClient(http, Nodes).Configs.DescribeAsync(Source, " 用途 "));
+        var request = Assert.Single(handler.Calls);
+        Assert.Equal((HttpMethod.Put, "/api/v1/configs/description"), (request.Method, request.Uri.PathAndQuery));
+        using var doc = JsonDocument.Parse(request.Body!);
+        Assert.Equal(["namespaceId", "group", "key", "description"], doc.RootElement.EnumerateObject().Select(p => p.Name));
+    }
 }

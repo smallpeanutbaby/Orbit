@@ -178,14 +178,14 @@ class MigrationTests(unittest.TestCase):
             self.assertIsNone(release["targets"])
         with closing(sqlite3.connect(self.file)) as db:
             db.execute("ALTER TABLE orbit_releases DROP COLUMN targets")
-            db.execute("DELETE FROM orbit_schema WHERE step_id=6")
+            db.execute("DELETE FROM orbit_schema WHERE step_id>=6")
             db.commit()
         with self.server():
             self.assertEqual(self.call("GET", releases + "/" + str(release["id"]), dict(namespaceId=NS)), release)
             targeted = self.call("POST", releases, dict(body, content="v: 3", percentage=0, targets=dict(ips=["10.0.1.8"])))
             self.assertEqual(targeted["targets"], dict(ips=["10.0.1.8"], labels={}))
         with closing(sqlite3.connect(self.file)) as db:
-            self.assertEqual(db.execute("SELECT MAX(step_id) FROM orbit_schema").fetchone(), (6,))
+            self.assertEqual(db.execute("SELECT MAX(step_id) FROM orbit_schema").fetchone(), (7,))
 
     def test_required_column_type_aborts_startup(self):
         """存储类型漂移时停止，保留现场供管理员修复。"""

@@ -19,6 +19,7 @@ The first command clears external application and test database environment vari
 | Request or response contracts | [openapi_contract.py](../tests/openapi_contract.py) · [integration.py](../tests/integration.py) | Paths, methods, component references, actual responses, and version conflicts |
 | Domain rules and client behavior | [Orbit.UnitTests](../tests/Orbit.UnitTests) | Expiration boundaries, optimistic concurrency, approvals, grants, caching, and failover |
 | Applications, dependencies, and configuration capacity | [applications.py](../tests/applications.py) · [quota.py](../tests/quota.py) | Conflicting associations, permission filtering, source and target revision checks, batch rollback, and quota accounting with encryption |
+| Configuration search, bulk deletion, and descriptions | [catalog.py](../tests/catalog.py) | Identical results for plain and encrypted storage, no leaks from unreadable content, batches deleted completely or not at all, and descriptions kept by exports and clones |
 | SSE subscriptions and watches | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | Cross-node events, access revocation, disconnect cleanup, and SDK reconnection |
 | Service settings and bulk changes | [services.py](../tests/services.py) | Batches that succeed or roll back as a whole, the same protection result in queries and pushes, permissions, and namespace deletion |
 | Database outage | [outage.py](../tests/outage.py) | Requires an external database. Reads from the copy while the database is disconnected or hangs, also under concurrent requests, 503 for missing keys, and current values after recovery. Leases pause when no node can renew and keep running while another node works |
@@ -58,7 +59,7 @@ do
   else
     export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
   fi
-  for suite in startup cluster identity releases services operations applications quota streams outage
+  for suite in startup cluster identity releases services operations applications quota catalog streams outage
   do
     python3 "tests/$suite.py"
   done
