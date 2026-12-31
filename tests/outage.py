@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
@@ -215,6 +216,45 @@ class Outage(unittest.TestCase):
         self.assertEqual(read(self.node, self.key, token)[1]["content"], "green")
         self.assertEqual(read(self.node, gone, token)[0], 503)
 
+    def test_concurrent_reads_do_not_wait_for_a_hung_database(self):
+        """数据库失去响应的瞬间，读取可能需要新建连接。驱动同步等待网络时，也要按时改用副本。"""
+        self.node.call("PUT", CONFIGS, dict(self.key, content="blue"))
+        eventually(lambda: self.metric("orbit_outage_copy_configs") >= 1, "没有建立副本")
+        time.sleep(3.5)
+        self.link.switch("hung")
+        with ThreadPoolExecutor(16) as pool:
+            results = list(pool.map(lambda _: read(self.node, self.key, READER), range(16)))
+        self.assertEqual({status for status, *_ in results}, {200})
+        self.assertLess(max(elapsed for *_, elapsed in results), 8)
+
+    def test_reads_survive_connections_closed_halfway(self):
+        """读取进行中连接断开，回滚也会失败。响应仍须来自副本，不能报告内部错误。"""
+        self.node.call("PUT", CONFIGS, dict(self.key, content="blue"))
+        eventually(lambda: self.metric("orbit_outage_copy_configs") >= 1, "没有建立副本")
+        time.sleep(3.5)
+        failed, stop = [], threading.Event()
+
+        def work(_):
+            while not stop.is_set():
+                status, body, *_ = read(self.node, self.key, READER)
+                if status != 200:
+                    failed.append((status, body))
+
+        with ThreadPoolExecutor(16) as pool:
+            running = [pool.submit(work, index) for index in range(16)]
+            try:
+                for _ in range(8):
+                    time.sleep(0.5)
+                    self.link.switch("down")
+                    time.sleep(0.2)
+                    self.link.switch("up")
+                    eventually(lambda: read(self.node, self.key, READER)[2] is None, "恢复后仍在使用副本", timeout=20)
+            finally:
+                stop.set()
+            for item in running:
+                item.result()
+        self.assertEqual(failed, [])
+
     def test_other_node_with_database_answers_first(self):
         """关闭该功能时保持原来的行为。只有一个节点断开时，另一个节点仍返回当前值。"""
         self.node.call("PUT", CONFIGS, dict(self.key, content="blue"))
@@ -231,9 +271,9 @@ class Outage(unittest.TestCase):
     def instance(self, service, port):
         return dict(namespaceId=self.ns, service=service, ip="127.0.0.1", port=port)
 
-    def ports(self, node):
-        """返回健康的实例端口。数据库尚未恢复时返回空值。"""
-        query = dict(namespaceId=self.ns, service="orders", availableOnly="true")
+    def ports(self, node, healthy=True):
+        """返回健康的或全部实例端口。数据库尚未恢复时返回空值。"""
+        query = dict(namespaceId=self.ns, service="orders", availableOnly=str(healthy).lower())
         if node.call("GET", DISCOVERY, query, status=None) != 200:
             return None
         return [item["port"] for item in node.get(DISCOVERY, query)["items"]]
@@ -308,7 +348,8 @@ class Outage(unittest.TestCase):
         self.node.stop(crash=True)
         time.sleep(5)
         self.node.start(url=self.node.base, **self.settings)
-        self.assertEqual(self.ports(self.node), [8004])
+        # 用例不发送心跳。机器繁忙时从恢复到查询可能超过健康时限，因此只核对实例没有被删除。
+        self.assertEqual(self.ports(self.node, healthy=False), [8004])
 
 
 if __name__ == "__main__":

@@ -281,6 +281,7 @@ kubectl -n orbit port-forward service/orbit 8848:8848
 - **存活检查用 `/health/live`。** 它不访问数据库。如果改用 `/health`，数据库中断时 Kubernetes 会反复重启节点，内存中的配置副本随之丢失。
 - **就绪检查用 `/health/read`。** 数据库中断时节点仍能返回配置，不应从服务中摘除。
 - **服务开启了会话保持。** 各节点的登录密钥不同，同一来源需要访问同一个节点。
+- **容器没有额外权限。** 程序目录只读，只有 `/tmp` 和 `/var/lib/orbit` 可以写入。后者保存登录密钥，Pod 重建后控制台需要重新登录。
 
 通过 Ingress 提供 HTTPS 时，把 Ingress 控制器所在的网段填入 [`Orbit__TrustedProxies`](operations.md#通过-https-反向代理访问)，否则控制台登录会返回 403。
 

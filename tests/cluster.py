@@ -163,6 +163,55 @@ class ClusterTests(unittest.TestCase):
         self.a.call("DELETE", SESSION, cookies=browser, status=204)
         self.a.call("GET", OVERVIEW, cookies=browser, status=401)
 
+    # 滚动升级和扩容时，新节点会检查表结构，不能锁住其他节点正在写入的表。
+    def test_starting_nodes_do_not_interrupt_writes(self):
+        busy = threading.Event()
+        busy.set()
+
+        def publish(worker):
+            count = 0
+            while busy.is_set():
+                key = dict(key=f"{worker}-{count}", group="rolling-" + RUN, content="x", expectedRevision=0)
+                self.a.call("PUT", CONFIGS, key)
+                self.a.call("POST", CONFIGS + "/releases", dict(key, key="new-" + key["key"]))
+                count += 1
+            return count
+
+        with tempfile.TemporaryDirectory() as data, ThreadPoolExecutor(8) as pool:
+            tasks = [pool.submit(publish, worker) for worker in range(8)]
+            try:
+                for index in range(5):
+                    node = Node(data if os.environ.get("ORBIT_TEST_PROVIDER") else self.a.data, "alpha", f"rolling-{index}")
+                    try:
+                        node.start()
+                    finally:
+                        node.stop()
+            finally:
+                busy.clear()
+            self.assertTrue(all(task.result() for task in tasks))
+
+    # 不同命名空间和集群的数据在同一张表中，写入时不能互相等待，更不能因死锁失败。
+    def test_namespaces_write_independently(self):
+        deadline = time.monotonic() + 5
+
+        def write(worker):
+            node, ns, count = (self.a, self.b)[worker % 2], f"parallel-{worker}-{RUN}", 0
+            while time.monotonic() < deadline:
+                key = dict(namespaceId=ns, key=f"key-{count % 3}")
+                current = node.get(CONFIGS + "/list", dict(namespaceId=ns))["items"]
+                revision = next((item["revision"] for item in current if item["key"] == key["key"]), 0)
+                saved = node.call("PUT", CONFIGS, dict(key, content=str(count), expectedRevision=revision))
+                node.call("POST", CONFIGS + "/releases", dict(key, key="new-" + str(count), content="x", expectedRevision=0))
+                hosts = [dict(namespaceId=ns, service="orders", ip="127.0.0.1", port=port, ephemeral=False)
+                         for port in range(8000 + count * 5, 8005 + count * 5)]
+                node.call("POST", INSTANCES + "/batch", dict(action="register", items=hosts))
+                self.assertGreater(saved["revision"], revision)
+                count += 1
+            return count
+
+        with ThreadPoolExecutor(12) as pool:
+            self.assertTrue(all(pool.map(write, range(12))))
+
     # 重建同名空间后不能读到旧正文。其他空间、其他集群的同名键与本空间的审计不受影响。
     def test_deleted_namespace_leaves_no_history(self):
         ns = dict(namespaceId="reused-" + RUN)

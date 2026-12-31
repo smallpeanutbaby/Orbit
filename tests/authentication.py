@@ -82,6 +82,7 @@ class DefaultPasswordTests(unittest.TestCase):
         self.assertIn("用户名 admin", server.output())
         if os.name != "nt":
             self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.data.stat().st_mode & 0o777, 0o700)
         self.assertEqual([item.name for item in self.data.glob("admin-password*")], ["admin-password"])
 
         problem = server.call("GET", OVERVIEW, status=401, code="authentication_required")

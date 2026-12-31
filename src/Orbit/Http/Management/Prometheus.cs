@@ -29,7 +29,7 @@ internal static class Prometheus
         Metric("ready", "gauge", worker.Ready ? 1 : 0);
         Metric("alerts", "gauge", metrics.Alerts.Length);
         Metric("memory_bytes", "gauge", Environment.WorkingSet);
-        foreach (var name in new[] { "requests", "server_errors", "conflicts", "renewal_failures",
+        foreach (var name in new[] { "requests", "server_errors", "conflicts", "login_failures", "renewal_failures",
             "probe_success", "probe_failure", "backup_success", "backup_failure", "outage_reads" })
             Metric(name + "_total", "counter", metrics.Total(name));
         if (mirror.Age is { } age)

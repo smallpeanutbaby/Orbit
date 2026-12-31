@@ -126,6 +126,16 @@ public sealed class ConfigFormatTests
         Assert.DoesNotContain("secret-7", error.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>旧版服务端可能已经保存了层数过多的 XML。应用须报告错误，不能因栈溢出退出。</summary>
+    [Fact]
+    public void RejectsDeepXmlWithoutCrashing()
+    {
+        string Nest(int depth) => string.Concat(Enumerable.Repeat("<a>", depth)) + "x" + string.Concat(Enumerable.Repeat("</a>", depth));
+        Assert.Equal("x", ((ConfigurationRoot)Read("xml", Nest(64)))[string.Join(':', Enumerable.Repeat("a", 63))]);
+        var error = Assert.Throws<InvalidOperationException>(() => Read("xml", Nest(36_000)));
+        Assert.IsType<FormatException>(error.InnerException);
+    }
+
     /// <summary>集合别名用作键时，解析库的比较次数随层数成倍增长。须在加载前拒绝，不能让应用卡住。</summary>
     [Fact]
     public void RejectsNestedAliasKeysImmediately()

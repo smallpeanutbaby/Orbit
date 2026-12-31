@@ -9,6 +9,9 @@ namespace Orbit.Domain.Configuration;
 /// <summary>发布前解析结构化配置。错误仅返回位置，不将正文或凭据放入日志、异常响应。</summary>
 internal static class ConfigSyntax
 {
+    // 与 JSON 解析器的默认上限一致。
+    private const int MaxDepth = 64;
+
     /// <summary>只验证语法，不实例化配置中的类型或解析外部资源。文本及 HTML 作为不透明字符串处理。</summary>
     public static void Validate(string format, string content)
     {
@@ -23,7 +26,9 @@ internal static class ConfigSyntax
                 case "xml":
                     using (var reader = XmlReader.Create(new StringReader(content),
                                new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
-                        while (reader.Read()) { }
+                        while (reader.Read())
+                            // 应用逐层递归展开元素，过深的文档会让它栈溢出退出。
+                            if (reader.NodeType == XmlNodeType.Element && reader.Depth >= MaxDepth) throw new Fault(ErrorCode.ConfigContentInvalid, "XML 嵌套超过 64 层。");
                     break;
                 case "yaml":
                     ReadYaml(content);
@@ -52,7 +57,7 @@ internal static class ConfigSyntax
             {
                 if (parser.Current is MappingStart or SequenceStart) depth++;
                 if (parser.Current is MappingEnd or SequenceEnd) depth--;
-                if (depth > 64) throw new Fault(ErrorCode.ConfigContentInvalid, "YAML 嵌套超过 64 层。");
+                if (depth > MaxDepth) throw new Fault(ErrorCode.ConfigContentInvalid, "YAML 嵌套超过 64 层。");
                 if (parser.Current is DocumentStart) anchors.Clear();
                 if (parser.Current is NodeEvent { Anchor.IsEmpty: false } node) anchors.Add(node.Anchor);
                 if (parser.Current is AnchorAlias alias && !anchors.Contains(alias.Value))

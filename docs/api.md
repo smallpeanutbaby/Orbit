@@ -112,7 +112,7 @@ curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"remove
 
 ## 配置与修订
 
-配置键由 `namespaceId`、`group`、`key` 组成。快照包含键、`format`、`content`、`revision` 和 `modifiedAt`。正文按 UTF-8 计算，最多 256 KiB，不能含空字符。文本可以为空字符串。发布时检查 JSON、YAML、XML 和 properties 的格式，text 和 html 按普通字符串保存。JSON 禁止重复属性，XML 禁止 DTD，YAML 限制 64 层集合嵌套，properties 检查 Unicode 转义。
+配置键由 `namespaceId`、`group`、`key` 组成。快照包含键、`format`、`content`、`revision` 和 `modifiedAt`。正文按 UTF-8 计算，最多 256 KiB，不能含空字符。文本可以为空字符串。发布时检查 JSON、YAML、XML 和 properties 的格式，text 和 html 按普通字符串保存。JSON 禁止重复属性，XML 禁止 DTD，JSON、YAML 和 XML 最多嵌套 64 层，properties 检查 Unicode 转义。
 
 | 方法与资源 | 输入 | 结果 |
 | --- | --- | --- |

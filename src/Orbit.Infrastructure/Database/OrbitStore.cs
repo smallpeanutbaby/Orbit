@@ -43,7 +43,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     {
         if (options.Engine == Engine.SQLite)
         {
-            Directory.CreateDirectory(options.DirectoryPath);
+            PrivateDirectory.Create(options.DirectoryPath);
             if (server.Standalone)
                 _exclusive = new FileStream(Path.Combine(options.DirectoryPath, "server.lock"),
                     FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -121,6 +121,8 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     private async Task<T> Execute<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work,
         CancellationToken cancel)
     {
+        // SqlClient 建立连接和开始事务时会同步等待网络。先让出调用方的线程，调用方设置的等待时限才有效。
+        if (_dialect.Engine == Engine.SqlServer) await Task.Yield();
         // 确认超时期间会一直持有写锁。多数派中断时在锁外探测，避免节点续约等写入轮流占锁。
         var ready = write ? await consensus.Ready(cluster, cancel) : 0;
         using var turn = write ? await options.EnterWrite(cancel) : null;
@@ -130,11 +132,11 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         finally { metrics.Connect.Record(started); }
         // SQLite 写事务提前申请写权限，避免先读后写时升级锁。外部库的写事务搭配显式行锁，
         // 让等锁结束后的业务查询可以读到前一个写入者已提交的结果。
-        await using var tx = db is SqliteConnection sqlite
+        await using var tx = new StoreTransaction(db is SqliteConnection sqlite
             ? sqlite.BeginTransaction(deferred: !write)
-            : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted : options.ReadIsolation, cancel);
+            : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted : options.ReadIsolation, cancel));
 
-        var context = new SqlSessionContext(db, tx, _dialect, cluster, write, cancel, protection);
+        var context = new SqlSessionContext(db, tx.Current, _dialect, cluster, write, cancel, protection);
         if (guard is not null)
         {
             await context.LockScope(guard);

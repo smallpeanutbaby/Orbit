@@ -18,7 +18,7 @@ for cmd in [
     [dotnet, "test", "tests/Orbit.GatewayTests", "--no-build", "-c", "Release", "-m:1"],
     *[[sys.executable, "-B", f"tests/{name}.py"] for name in
       ("architecture", "openapi_contract", "documentation", "packages", "integration", "migration", "startup", "authentication",
-       "cluster", "identity", "proxy", "releases", "services", "operations", "applications", "quota", "streams", "recovery", "replication", "failover", "sdk", "hosting", "gateways")],
+       "cluster", "identity", "security", "proxy", "releases", "services", "operations", "applications", "quota", "streams", "recovery", "replication", "failover", "sdk", "hosting", "gateways")],
 ]:
     print("+", *cmd, flush=True)
     subprocess.run(cmd, cwd=root, env=env, check=True)

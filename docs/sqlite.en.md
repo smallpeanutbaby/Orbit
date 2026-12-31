@@ -15,6 +15,7 @@ Orbit__DataDirectory=/var/lib/orbit/data dotnet Orbit.dll
 ```
 
 - The account that runs Orbit needs read and write access to the directory. It cannot be inside `wwwroot`.
+- Any local user who can open `orbit.db` can read all data without a password. Orbit creates the directory for its own account only. If you create it yourself, run `chmod 700`. The startup log warns you when other users can enter the directory.
 - Keep it on a local disk. File locks on network file systems such as NFS and SMB are unreliable and can corrupt the database.
 - `Orbit__ConnectionString` is not allowed. The data directory alone decides the location.
 
