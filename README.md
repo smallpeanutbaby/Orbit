@@ -296,7 +296,7 @@ flowchart TB
 | **异地备库** | 主库所在机房不可用时需要恢复 | 一个独立的空数据库。备库通过异步快照更新，提升前需要隔离旧主并[核对复制进度](docs/recovery.md) |
 | **写入确认** | 需要由第三方确认哪个主库可以写入 | 至少三个成员的 etcd，见[写入共识](docs/consensus.md) |
 
-节点之间不直接通信，都通过共享数据库协作，所以数据库本身的高可用需要另外安排。同一个数据库可以承载多个集群，用不同的集群 ID 隔离数据。想在本机体验多节点，可以用 Docker Compose 运行[双集群三节点示例](deploy/README.md)。
+节点之间不直接通信，都通过共享数据库协作，所以生产环境还要配置[数据库主备自动切换](docs/operations.md#数据库主备自动切换)。同一个数据库可以承载多个集群，用不同的集群 ID 隔离数据。想在本机体验多节点，可以用 Docker Compose 运行[双集群三节点示例](deploy/README.md)。
 
 ### 上线前检查
 
@@ -403,7 +403,7 @@ Orbit 需要知道哪个反向代理可信。设置 `Orbit__TrustedProxies` 为�
 | [双集群示例](deploy/README.md) · [SQL Server](docs/sqlserver.md) | 用 Docker Compose 运行多节点，使用 SQL Server |
 | [运行手册](docs/operations.md) | 上线步骤、反向代理、监控告警和故障排查 |
 | [备份与切主](docs/recovery.md) · [写入共识](docs/consensus.md) | 异地备库、恢复演练和写入身份确认 |
-| [升级说明](docs/upgrade.md) | 升级顺序、兼容性和回退 |
+| [升级说明](docs/upgrade.md) | 升级顺序、备份和回退 |
 
 **评估和参与开发**
 

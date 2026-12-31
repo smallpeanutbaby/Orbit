@@ -151,6 +151,51 @@ Host=db.example.internal;Port=5432;Database=orbit;Username=orbit;Password=...;Ma
 
 连接用完后，后续请求会在节点内排队，所以较小的连接池通常不会影响吞吐量。[压测](performance.md#千级实例压测)中，一个节点只用 20 个连接也能支撑 5000 个实例。如果 `orbit_connection_seconds` 持续升高，再同时提高连接池和数据库上限。
 
+## 数据库主备自动切换
+
+Orbit 的所有节点共用一个数据库。数据库中断时，已经运行的应用继续使用手上的配置和实例地址，但不能发布配置，也不能注册新实例。增加 Orbit 节点不能避免这种中断，生产环境需要让数据库自动切换。
+
+下面的方案已经在 PostgreSQL 16 上[验证](performance.md#断电与断网实测)。
+
+1. 用 [Patroni](https://patroni.readthedocs.io/) 管理两台 PostgreSQL，开启 `synchronous_mode`。这样切换时不会丢失已经确认的写入。
+2. 准备三个 etcd 成员，分布在三个位置。只有两个机房时，把第三个成员放在另一处，否则含多数成员的机房断网后，另一个机房无法选出主库。
+3. 在每个 Orbit 节点旁边运行一个 HAProxy，由它找到当前的主库。Orbit 只连接本机的 HAProxy。
+
+HAProxy 每 2 秒通过 Patroni 的 8008 端口询问谁是主库，切换后立即断开旧主库的连接。
+
+```text
+defaults
+  mode tcp
+  timeout connect 3s
+  timeout check 2s
+  timeout client 30m
+  timeout server 30m
+
+listen orbit-database
+  bind 127.0.0.1:5000
+  option httpchk GET /primary
+  http-check expect status 200
+  default-server inter 2s fall 2 rise 1 on-marked-down shutdown-sessions
+  server db1 10.0.1.10:5432 check port 8008
+  server db2 10.0.2.10:5432 check port 8008
+```
+
+Orbit 的连接字符串指向 HAProxy，并缩短连接超时。
+
+```text
+Host=127.0.0.1;Port=5000;Database=orbit;Username=orbit;Password=...;Maximum Pool Size=30;Timeout=3;Tcp Keepalive=true;Tcp Keepalive Time=5;Tcp Keepalive Interval=2
+```
+
+Patroni 默认约 30 秒后才更换主库。测试使用 `ttl: 20`、`loop_wait: 5`、`retry_timeout: 5`，写入约 23 秒后恢复。时间再短，网络抖动时更容易误切换。
+
+不要只在连接字符串里写 `Host=db1,db2;Target Session Attributes=primary`。这种写法能够切换，但旧主库断电没有响应时，驱动会反复尝试连接它。旧主库修好之前，请求每隔几秒到半分钟就停顿一次，默认每次约 15 秒，设置 `Timeout=3` 后约 3 秒。
+
+MySQL 和 SQL Server 的自动切换没有验证，上线前请用自己的方案演练。
+
+### Orbit 节点与数据库的距离
+
+Orbit 处理一次心跳要与数据库往返约 6 次，所以节点应与主库在同一地区。同一空间的注册和发布依次执行，受距离影响最大。往返 30 毫秒时，一个空间每秒只能注册约 4 个实例，[实测数据](performance.md#节点与数据库的距离)列出了不同距离的结果。各城市相距较远时，每个城市部署独立的集群更合适。
+
 ## 退役和调整租约
 
 注销节点前先从负载均衡移除，等待请求结束并正常停机。异常停止时，等待该节点自己的 `NodeTimeoutMs` 到期。用管理员在 **集群节点** 退役离线成员，或运行下方命令。响应 204 表示记录已移除，409 表示节点仍在线。退役保留历史审计，不会禁止同名进程将来重新入群。

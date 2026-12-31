@@ -65,10 +65,11 @@ For a second node on the same host, reuse the connection string and cluster ID. 
 | Cross-node writes | `UPDLOCK` and `HOLDLOCK` protect critical rows. Business changes and audit records share a transaction. Monitor wait times for busy namespaces under load |
 | Reads | Use [snapshot isolation](https://learn.microsoft.com/sql/connect/ado-net/sql/snapshot-isolation-sql-server), which needs some tempdb space. Without it, Orbit uses serializable transactions and retries after a deadlock |
 | Database restarts and outages | By default, Orbit turns off the wait that the connection pool applies after a failure, so nodes reconnect as soon as the database is back. To keep the driver default, add `Pool Blocking Period=AlwaysBlock` to the connection string |
+| Capacity | On one 4-core machine, up to 2000 instances ran well, and heartbeats slowed down clearly at 3000. See the [benchmark](performance.en.md#benchmark-with-thousands-of-instances) |
 | Standby restore | The [standby importer](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs) uses `IDENTITY_INSERT` to preserve revision, approval, and audit IDs. The restore identity must own the tables or hold [ALTER permission](https://learn.microsoft.com/sql/t-sql/statements/set-identity-insert-transact-sql) |
 | Migrating existing data | Changing the connection string only redirects connections. Follow the [recovery guide](recovery.en.md) to import an encrypted snapshot into a new, dedicated target database. Verify its state and isolate the old primary before promotion |
 
-Orbit’s node redundancy depends on the availability of the shared database. Rehearse database backup, failover, and recovery against the SQL Server instance you will use before planning production traffic cutover.
+Orbit’s node redundancy depends on the availability of the shared database. Automatic failover with SQL Server has not been tested. Rehearse backup, failover, and recovery with the instance you will use before planning production traffic cutover.
 
 ## Reproduce CI on Windows
 

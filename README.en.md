@@ -296,7 +296,7 @@ flowchart TB
 | **Remote standby** | Recovering when the primary database’s site is lost | A separate, empty database. Snapshots update it asynchronously. Before promoting it, isolate the old primary and [check replication progress](docs/recovery.en.md) |
 | **Writer verification** | Having a third party confirm which database may accept writes | An etcd cluster with at least three members. See [write consensus](docs/consensus.en.md) |
 
-Nodes don’t talk to each other. They coordinate through the shared database, so you need to plan the database’s own availability separately. One database can host several clusters, and their cluster IDs keep the data apart. To try multiple nodes on your own computer, run the [two-cluster, three-node example](deploy/README.en.md) with Docker Compose.
+Nodes don’t talk to each other. They coordinate through the shared database, so production also needs [automatic database failover](docs/operations.en.md#fail-over-the-database-automatically). One database can host several clusters, and their cluster IDs keep the data apart. To try multiple nodes on your own computer, run the [two-cluster, three-node example](deploy/README.en.md) with Docker Compose.
 
 ### Before you go live
 
@@ -403,7 +403,7 @@ For more troubleshooting, see the [operations guide](docs/operations.en.md). For
 | [Two-cluster example](deploy/README.en.md) · [SQL Server](docs/sqlserver.en.md) | Run multiple nodes with Docker Compose, and use SQL Server |
 | [Operations](docs/operations.en.md) | Rollout steps, reverse proxies, monitoring, alerts, and troubleshooting |
 | [Backup and failover](docs/recovery.en.md) · [Write consensus](docs/consensus.en.md) | Remote standby, recovery drills, and writer verification |
-| [Upgrades](docs/upgrade.en.md) | Upgrade order, compatibility, and rollback |
+| [Upgrades](docs/upgrade.en.md) | Upgrade order, backups, and rollback |
 
 **Evaluate and contribute**
 

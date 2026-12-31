@@ -214,7 +214,8 @@ class Gateways(unittest.TestCase):
         eventually(lambda: self.hits(30)[second.server_port] <= 3, "网关没有收到重连后的实例列表")
         registry.call("DELETE", INSTANCES, a, status=204)
         self.expect_only(second)
-        self.expect_route(timeout=20)
+        # 宽限期默认为 30 秒，从网关重连后收到首份列表时算起。
+        self.expect_route(timeout=40)
         self.assertFalse(excluded.visited.is_set(), "请求命中了作用域外或不健康的实例")
         for server in (first, second, excluded):
             self.assertFalse(server.leaked.is_set(), "网关向业务实例发送了注册中心令牌")

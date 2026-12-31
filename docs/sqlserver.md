@@ -65,10 +65,11 @@ Invoke-RestMethod "$base/api/v1/overview?compact=true" -Headers $headers |
 | 跨节点写入 | 通过 `UPDLOCK`、`HOLDLOCK` 保护关键行，业务变更和审计共用事务。在压力测试中关注热点空间的等待时间 |
 | 读取 | 使用[快照隔离](https://learn.microsoft.com/sql/connect/ado-net/sql/snapshot-isolation-sql-server)，会占用一部分 tempdb 空间。没有开启时改用可串行化事务，遇到死锁自动重试 |
 | 数据库重启或中断 | Orbit 默认关闭连接池的失败等待，恢复后立即重新连接。需要保留驱动的默认行为时，在连接串中指定 `Pool Blocking Period=AlwaysBlock` |
+| 容量 | 单台 4 核机器上，2000 个实例以内运行正常，3000 个时心跳明显变慢，见[压测结果](performance.md#千级实例压测) |
 | 备库恢复 | [备库导入](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs)用 `IDENTITY_INSERT` 保留修订、审批和审计编号。恢复身份需要拥有相应表或具备 [ALTER 权限](https://learn.microsoft.com/sql/t-sql/statements/set-identity-insert-transact-sql) |
 | 跨库存量迁移 | 更换连接串只会切换目标。迁入已有数据时，按[恢复手册](recovery.md)把加密快照导入全新的独占目标库，核对状态并隔离旧主后再提升 |
 
-Orbit 的节点冗余依赖共享数据库可用。请单独演练所用 SQL Server 实例的数据库备份、切换和恢复，再决定生产切流方案。
+Orbit 的节点冗余依赖共享数据库可用。SQL Server 的自动切换没有验证，请单独演练所用实例的备份、切换和恢复，再决定生产切流方案。
 
 ## 在 Windows 上复现 CI
 
