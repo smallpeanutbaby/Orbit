@@ -12,12 +12,13 @@ Orbit supports four databases with the same features. Choose one with `Orbit__Pr
 | Nodes on several machines | Not supported | Supported | Supported | Supported |
 | Configuration reads during an outage | Not applicable. The database is local | [Supported](operations.en.md#keep-reading-configuration-during-a-database-outage) | Supported | Supported |
 | Tested versions | Included with Orbit | 16 and 17 | 8.0 and 8.4 | 2022 |
-| Largest benchmark | 5,000 instances | 5,000 instances | 5,000 instances | No comparable benchmark |
+| Ran well in benchmarks | 5,000 instances | 5,000 instances | 5,000 instances | 2,000 instances. Much slower at 3,000 |
+| Automatic failover | Not applicable | [Verified with Patroni](operations.en.md#fail-over-the-database-automatically) | Not verified | Not verified |
 | Preparation | Choose a data directory | [Create a database and account](postgresql.en.md#prepare-the-database) | [Create a database and account](mysql.en.md#prepare-the-database) | [Create a database and turn on snapshot isolation](sqlserver.en.md#prepare-the-database) |
 
 The benchmarks ran the load generator, Orbit, and the database on one 4-core machine, so separate machines should do better. See [Performance](performance.en.md#benchmark-with-thousands-of-instances). Other versions have not been tested. Run the acceptance tests at the end of each database page before you use one.
 
-If you have no preference, choose PostgreSQL. It had the steadiest heartbeat latency with 5,000 instances.
+If you have no preference, choose PostgreSQL. It had the steadiest heartbeat latency with 5,000 instances and is the only one whose automatic failover has been verified.
 
 ## Requirements for every database
 
@@ -25,7 +26,8 @@ If you have no preference, choose PostgreSQL. It had the steadiest heartbeat lat
 - **Create the database and account first.** Orbit creates and upgrades its tables but does not create the database itself. The account needs to create tables and indexes and to read and write data.
 - **Limit connections.** The pools of all nodes together must stay below the database limit. See [Set the database connection pool](operations.en.md#set-the-database-connection-pool).
 - **Encrypt the connection.** If the database is on another machine, turn on TLS in the connection string and verify the certificate.
-- **Plan for high availability.** Nodes coordinate through the database. When it stops, only configuration reads keep working.
+- **Plan for high availability.** Nodes coordinate through the database. When it stops, only configuration reads keep working. Adding Orbit nodes does not prevent this.
+- **Keep nodes close to the database.** Nodes and the primary belong in the same region, because [distance slows them down](operations.en.md#distance-between-orbit-nodes-and-the-database).
 - **Do not edit tables by hand.** Use the console or the API, which also write the audit log and history.
 
 ## Data volume

@@ -109,6 +109,7 @@ curl -sS "$base/api/v1/configs?key=orders.json"
 | --- | --- | --- |
 | Not enough database connections | `orbit_connection_seconds` in `/metrics` rises, and the log shows connection timeouts | [Adjust the pool](operations.en.md#set-the-database-connection-pool) or raise the connection limit of the database |
 | A slow database | `orbit_database_seconds` rises | Check the load, disks, and lock waits of the database |
+| Nodes far from the database | Registration and publishing are slow although the database itself is fast | Move nodes to the region of the primary. See [Distance between Orbit nodes and the database](operations.en.md#distance-between-orbit-nodes-and-the-database) |
 | Queued SQLite writes | There are several thousand instances, and publishing and registration are slow while reads are fast | [Move to an external database](databases.en.md#move-to-another-database) |
 | A proxy buffers responses | Subscriptions work with a direct connection to a node but receive no updates through the proxy | Turn off response buffering and set the idle timeout to more than 60 seconds |
 

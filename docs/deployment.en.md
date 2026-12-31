@@ -13,7 +13,7 @@ Orbit is a single process with the console built in, so there is no separate fro
 | [Multiple nodes with Docker Compose](../deploy/README.en.md) | Trying several nodes and clusters on one machine | The included PostgreSQL | The other nodes keep serving |
 | [Kubernetes](#kubernetes) | Production, if you already run Kubernetes | External database | The other nodes keep serving, and the node is replaced automatically |
 
-For production, run at least two nodes with an external database, and make the database itself highly available.
+For production, run at least two nodes with an external database, and set up [automatic database failover](operations.en.md#fail-over-the-database-automatically).
 
 ## Build the image
 
@@ -159,4 +159,12 @@ If an Ingress provides HTTPS, add the network of the Ingress controller to [`Orb
 
 A normal stop ends long-lived connections and marks the node offline at once. Docker, systemd, and Kubernetes all stop Orbit this way by default.
 
-Read the [upgrade notes](upgrade.en.md) before you upgrade. If a version changes the database structure, stop all nodes before you start the new version. For other versions, you can update nodes one at a time.
+To upgrade, back up the database, stop all nodes in the cluster, and then start the new version. For the full steps, see [Upgrade](upgrade.en.md). By default, Kubernetes updates nodes one at a time, which runs both versions together. Stop all nodes first:
+
+```bash
+kubectl -n orbit scale statefulset/orbit --replicas=0
+kubectl -n orbit wait --for=delete pod -l app=orbit --timeout=60s
+kubectl -n orbit set image statefulset/orbit orbit="${ORBIT_IMAGE:?Set the new image}"
+kubectl -n orbit scale statefulset/orbit --replicas=2
+kubectl -n orbit rollout status statefulset/orbit
+```

@@ -32,7 +32,7 @@ Host=db.example.internal;Port=5432;Database=orbit;Username=orbit;Password=...;SS
 | `SSL Mode` | Use `VerifyFull` for remote connections. It verifies the certificate and the host name. `Require` encrypts the connection but does not verify the server |
 | `Root Certificate` | The CA that issued the database certificate. Omit it for a public CA |
 | `Maximum Pool Size` | The most connections one node opens, 100 by default. PostgreSQL accepts 100 in total by default, so lower this value when you run several nodes |
-| `Host` | You can list several hosts separated by commas and add `Target Session Attributes=read-write` to connect only to the current writable primary |
+| `Timeout` | How long to wait for a connection, 15 seconds by default. With automatic failover, set it to 3 seconds to give up quickly on a server that does not respond |
 
 ## Start and verify
 
@@ -65,17 +65,20 @@ The second command should print `PostgreSQL shop ['shop-1']`. To start another n
 | Table creation and upgrades | When several nodes start together, a transaction-level advisory lock lets only one of them create tables. A failure rolls everything back |
 | Concurrent writes | Uses read committed isolation and row locks. Configuration writes in one namespace run one after another. Different namespaces do not affect each other |
 | Reads | Uses repeatable read, so all queries in one request see the same data |
+| Kerberos encryption | Off by default, because it delays every new connection by more than ten seconds when DNS is unavailable. Set `GSS Encryption Mode` in the connection string if you need it |
 | Case | Service names and configuration keys are case-sensitive |
 | Deadlocks | Reads are retried automatically. Writes are rolled back and return 503. The SDK retries heartbeats. Submit other operations, such as publishing, again |
 | Database restarts and failovers | Nodes reconnect within seconds. During the outage, they [read configuration from memory](operations.en.md#keep-reading-configuration-during-a-database-outage) |
 
 ## High availability
 
-Orbit must connect to the writable primary. It does not use read replicas. Let Patroni, a managed cloud database, or a similar solution handle failover. Orbit waits during a failover and reconnects by itself.
+Orbit must connect to the writable primary. It does not use read replicas. We recommend Patroni for the primary and standby, with HAProxy next to each Orbit node. For the settings, see [Fail over the database automatically](operations.en.md#fail-over-the-database-automatically). This setup was [tested](performance.en.md#power-loss-and-network-partitions) on PostgreSQL 16. After the primary lost power, writes resumed in about 23 seconds, and no confirmed publication was lost.
 
-With asynchronous replication, a failover can lose the last few writes, including configuration that was just published. If that is not acceptable, use synchronous replication. Orbit has not been tested with any particular failover solution. Practice one before you go live, and check that nodes become ready and can read and write.
+- **Use synchronous replication.** With asynchronous replication, a failover can lose the last few writes, including configuration that was just published.
+- **Do not rely on several hosts in the connection string.** When the old primary does not respond, the driver keeps trying to reach it and causes pauses.
+- **Keep nodes in the same region as the primary.** One heartbeat takes about 6 round trips to the database, so [distance slows nodes down](operations.en.md#distance-between-orbit-nodes-and-the-database).
 
-Transaction pooling in PgBouncer has not been tested. Each node has its own pool, so you usually do not need another layer.
+If you use the failover of a managed cloud database, practice it before you go live, and check that nodes become ready and can read and write. Transaction pooling in PgBouncer has not been tested. Each node has its own pool, so you usually do not need another layer.
 
 ## Routine maintenance
 

@@ -71,7 +71,9 @@ The second command should print `MySQL shop ['shop-1']`. To start another node, 
 
 Orbit must connect to the writable primary. It does not use read replicas. Let InnoDB Cluster, a managed cloud database, or a similar solution handle failover. Orbit waits during a failover and reconnects by itself.
 
-With asynchronous replication, a failover can lose the last few writes, including configuration that was just published. If that is not acceptable, use semisynchronous replication or Group Replication. Orbit has not been tested with any particular failover solution. Practice one before you go live, and check that nodes become ready and can read and write.
+With asynchronous replication, a failover can lose the last few writes, including configuration that was just published. If that is not acceptable, use semisynchronous replication or Group Replication.
+
+Automatic failover has not been verified with MySQL, only with [PostgreSQL](operations.en.md#fail-over-the-database-automatically). Practice a failover before you go live, and check that nodes become ready and can read and write. Keep nodes in the same region as the primary, because [distance slows them down](operations.en.md#distance-between-orbit-nodes-and-the-database).
 
 Writing to several primaries at once is not supported. With Group Replication, use single-primary mode.
 

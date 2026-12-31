@@ -13,7 +13,7 @@ Orbit 是一个进程，控制台包含在内，不需要单独部署前端。�
 | [Docker Compose 多节点](../deploy/README.md) | 在一台机器上体验多节点和多集群 | 随附的 PostgreSQL | 其他节点继续服务 |
 | [Kubernetes](#kubernetes) | 已有 Kubernetes 集群的生产环境 | 外部数据库 | 其他节点继续服务，自动补充节点 |
 
-生产环境建议至少两个节点，使用外部数据库，并由数据库自身保证高可用。
+生产环境建议至少两个节点，使用外部数据库，并配置[数据库主备自动切换](operations.md#数据库主备自动切换)。
 
 ## 准备镜像
 
@@ -159,4 +159,12 @@ kubectl -n orbit port-forward service/orbit 8848:8848
 
 正常停止会结束长连接，并立即把节点标记为离线。Docker、systemd 和 Kubernetes 默认的停止方式都是正常停止。
 
-升级前先看[升级说明](upgrade.md)。数据库结构有变化的版本需要停止全部节点再启动新版本，其他版本可以逐个更新节点。
+升级时先备份数据库，再停止同一集群的全部节点，然后启动新版本，完整步骤见[升级](upgrade.md)。Kubernetes 默认逐个更新节点，会让新旧版本同时运行，所以要先停止全部节点：
+
+```bash
+kubectl -n orbit scale statefulset/orbit --replicas=0
+kubectl -n orbit wait --for=delete pod -l app=orbit --timeout=60s
+kubectl -n orbit set image statefulset/orbit orbit="${ORBIT_IMAGE:?请提供新镜像}"
+kubectl -n orbit scale statefulset/orbit --replicas=2
+kubectl -n orbit rollout status statefulset/orbit
+```
