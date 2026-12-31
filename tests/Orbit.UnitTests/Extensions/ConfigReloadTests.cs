@@ -18,7 +18,7 @@ public sealed class ConfigReloadTests
     private ConfigurationRoot Build(bool optional = false, SnapshotOptions? snapshots = null)
     {
         var client = new OrbitClient(new HttpClient(_server, disposeHandler: false), [new Uri("http://orbit.local")],
-            "token-1", snapshots is null ? null : "test", snapshots, clientId: "web-1");
+            "web", "token-1", snapshots is null ? null : "test", snapshots, clientId: "web-1");
         return (ConfigurationRoot)new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Size"] = "local" })
             .AddOrbit(client, new("orders"), optional, logger: _log).Build();
@@ -48,7 +48,7 @@ public sealed class ConfigReloadTests
         await Until(() => config["Size"] == "1" && reloads == 2);
         Assert.All(_server.Calls, call =>
         {
-            Assert.Equal("Bearer token-1", call.Auth);
+            Assert.Equal("Basic d2ViOnRva2VuLTE=", call.Auth);
             Assert.Contains("clientId=web-1", call.Uri.Query);
         });
     }

@@ -4,7 +4,7 @@
 
 [项目首页](../README.md) · [工程复查与上线条件](review.md) · [测试矩阵](testing.md) · [接口清单](openapi.yaml)
 
-本文对比 Orbit 0.0.2 和 [Nacos 3.3.1 开源发行版](https://github.com/alibaba/nacos/releases/tag/3.3.1)。Nacos 的能力以 3.3 系列官方手册为准，其中的 `latest` 链接会随版本变化。
+本文对比 Orbit 0.0.3 和 [Nacos 3.3.1 开源发行版](https://github.com/alibaba/nacos/releases/tag/3.3.1)。Nacos 的能力以 3.3 系列官方手册为准，其中的 `latest` 链接会随版本变化。
 
 按用户能完成的操作比对，保留 Orbit 的独立 API、客户端和数据库架构。排除 AI、MCP、插件体系和商业版。生态工具与实验功能单列。依据包括公开契约、服务端实现、客户端、控制台、自动化测试和针对性复现。未运行 Nacos 对照集群，未覆盖所有参数组合或生产负载。
 

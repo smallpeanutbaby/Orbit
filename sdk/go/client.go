@@ -18,7 +18,9 @@ import (
 type Options struct {
 	// Nodes 是同一集群的一个或多个根地址。
 	Nodes []string
-	Token string
+	// Username 和 Password 是管理员为应用创建的账号和密码。
+	Username string
+	Password string
 	// Namespace 和 Group 是各操作的默认范围，默认为 public 和 DEFAULT_GROUP。
 	Namespace string
 	Group     string
@@ -59,7 +61,7 @@ func New(options Options) (*Client, error) {
 		pairs = append(pairs, name+"="+value)
 	}
 	sort.Strings(pairs)
-	transport, err := newTransport(options.Nodes, options.Token, options.Timeout)
+	transport, err := newTransport(options.Nodes, options.Username, options.Password, options.Timeout)
 	if err != nil {
 		return nil, err
 	}

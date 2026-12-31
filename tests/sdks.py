@@ -145,14 +145,14 @@ class SdkTests(unittest.TestCase):
         self.scope = dict(namespaceId="orders-" + RUN, group="shop")
 
     def driver(self, nodes=None, **options):
-        fields = dict(nodes=nodes or [node.base for node in self.nodes], token=WRITER,
+        fields = dict(nodes=nodes or [node.base for node in self.nodes], username="writer", password=WRITER,
                       namespace=self.scope["namespaceId"], group=self.scope["group"])
         driver = Driver(self.language, **dict(fields, **options))
         self.addCleanup(lambda: driver.proc.poll() is None and driver.stop(crash=True))
         return driver
 
     def test_configs(self):
-        """读写、错误码、变更通知、灰度标签，以及令牌无效时结束订阅。"""
+        """读写、错误码、变更通知、灰度标签，以及密码错误时结束订阅。"""
         sdk = self.driver(labels=dict(region="hz", env="test"), clientId="client-1")
         self.assertEqual(sdk.call("get", key="missing"), dict(status=404, code="config_not_found"))
         sdk.call("watch", "color", key="主题 & 颜色")
@@ -183,14 +183,14 @@ class SdkTests(unittest.TestCase):
         other.until("color", lambda value: value is None, "删除后没有通知")
         self.assertEqual(len(sdk.seen("color")), count)
 
-        denied = self.driver(token="wrong-" + secrets.token_hex(16))
+        denied = self.driver(password="wrong-" + secrets.token_hex(16))
         self.assertEqual(denied.call("get", key="color")["status"], 401)
         denied.call("watch", "color", key="color")
-        self.assertEqual(denied.until("color", lambda row: row, "令牌无效没有报告")["status"], 401)
+        self.assertEqual(denied.until("color", lambda row: row, "密码错误没有报告")["status"], 401)
 
     def test_registration(self):
         """续约、管理员修改设置、被移除后重新注册、崩溃后重启、地址被占用和注销。"""
-        sdk, watcher = self.driver(), self.driver(token=READER)
+        sdk, watcher = self.driver(), self.driver(username="reader", password=READER)
         watcher.call("follow", "orders", service="orders")
         watcher.until("orders", lambda items: items == [], "没有收到空列表")
         host = dict(self.scope, service="orders", zone="east", ip="10.0.0.1", port=8080)

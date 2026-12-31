@@ -21,7 +21,7 @@ dotnet add package Orbit.Extensions
 
 **1. 在 Orbit 控制台创建配置。** 在 `public` 命名空间新建 `orders.json`，格式选 `json`，内容为 `{ "MaxItems": 20 }`。
 
-**2. 在 `appsettings.json` 中填写连接信息。** 令牌不要写在这里，用环境变量 `OrbitClient__Token` 提供。
+**2. 在 `appsettings.json` 中填写连接信息。** 在控制台的“账号与授权”中为应用创建服务账号，用环境变量 `OrbitClient__Username` 和 `OrbitClient__Password` 提供它的用户名和密码，密码不要写在这里。
 
 ```json
 {
@@ -68,7 +68,7 @@ public sealed class OrderSettings
 | 名称 | 默认值 | 说明 |
 | --- | --- | --- |
 | `Endpoints` | 必填 | 同一集群的根地址，可填多个，读取和心跳会自动切换节点 |
-| `Token` | 空 | 访问令牌，从环境变量或机密存储注入 |
+| `Username`、`Password` | 空 | 应用的服务账号，须同时填写。密码从环境变量或机密存储注入 |
 | `ClusterId` | 空 | 期望的集群标识，与服务端不一致的节点会被跳过。生产环境应填写 |
 | `NamespaceId`、`Group` | `public`、`DEFAULT_GROUP` | 配置和注册的默认范围，通常用命名空间区分环境 |
 | `ClientId` | 空 | 灰度使用的稳定标识。没有设置它和 `Labels` 时只读取正式版 |
@@ -165,10 +165,10 @@ builder.AddOrbit(options => options.Snapshots = new Orbit.Client.Snapshots.Snaps
 | 现象 | 检查 |
 | --- | --- |
 | 启动时报错，要求配置地址 | `OrbitClient:Endpoints` 是否为空，环境变量写作 `OrbitClient__Endpoints__0` |
-| 启动时提示配置不存在 | 配置键、命名空间和分组是否一致，令牌是否有读取权限 |
+| 启动时提示配置不存在 | 配置键、命名空间和分组是否一致，账号是否有读取权限 |
 | 发布后仍是旧值 | 是否用了 `IOptions<T>`，发布的是不是灰度版本，日志中有没有读取错误 |
 | 实例已注册，其他机器连不上 | 控制台中的地址是否为 `127.0.0.1`，应用是否只监听了 `localhost` |
-| 日志提示注册中断 | 状态码 401 或 403 时检查令牌和写入权限，409 时检查是否有另一个进程使用相同地址 |
+| 日志提示注册中断 | 状态码 401 或 403 时检查账号、密码和写入权限，409 时检查是否有另一个进程使用相同地址 |
 
 ## 相关的包
 
@@ -192,7 +192,7 @@ dotnet add package Orbit.Extensions
 
 **1. Create the configuration in the Orbit console.** Add `orders.json` to the `public` namespace, choose the `json` format and enter `{ "MaxItems": 20 }`.
 
-**2. Add the connection settings to `appsettings.json`.** Keep the token out of this file and supply it through the `OrbitClient__Token` environment variable.
+**2. Add the connection settings to `appsettings.json`.** In the console, create a service account for the application under Accounts & access. Supply its username and password through the `OrbitClient__Username` and `OrbitClient__Password` environment variables. Keep the password out of this file.
 
 ```json
 {
@@ -239,7 +239,7 @@ Settings come from the `OrbitClient` configuration section. `AddOrbit(options =>
 | Name | Default | Description |
 | --- | --- | --- |
 | `Endpoints` | Required | One or more root addresses of the same cluster. Reads and heartbeats fail over between them |
-| `Token` | Empty | Access token. Supply it through an environment variable or a secret store |
+| `Username`, `Password` | Empty | The application's service account. Set both. Supply the password through an environment variable or a secret store |
 | `ClusterId` | Empty | Expected cluster ID. Nodes that report another ID are skipped. Set it in production |
 | `NamespaceId`, `Group` | `public`, `DEFAULT_GROUP` | Default scope for configuration and registration. Namespaces usually separate environments |
 | `ClientId` | Empty | Stable ID for canary releases. Without it and `Labels`, the app reads only stable releases |
@@ -336,10 +336,10 @@ Generate a key with `openssl rand -base64 32` and keep it out of the snapshot di
 | Symptom | Check |
 | --- | --- |
 | Startup asks for an address | Whether `OrbitClient:Endpoints` is empty. As an environment variable it is `OrbitClient__Endpoints__0` |
-| Startup reports a missing configuration | The key, namespace and group, and whether the token can read it |
+| Startup reports a missing configuration | The key, namespace and group, and whether the account can read it |
 | Old values after a release | Whether the code uses `IOptions<T>`, whether the release is a canary, and whether the log shows a read error |
 | Registered, but unreachable from other machines | Whether the console shows `127.0.0.1`, and whether the app listens only on `localhost` |
-| The log says registration was interrupted | For status 401 or 403, the token and write access. For 409, whether another process uses the same address |
+| The log says registration was interrupted | For status 401 or 403, the username, password and write access. For 409, whether another process uses the same address |
 
 ## Related packages
 

@@ -8,20 +8,20 @@
 
 For installation with containers, systemd, or Kubernetes, see [Deployment](deployment.en.md). First provision a dedicated [PostgreSQL](postgresql.en.md#prepare-the-database), [MySQL](mysql.en.md#prepare-the-database), or [SQL Server](sqlserver.en.md#prepare-the-database) database for Orbit. Table creation and migrations require DDL permissions. Routine reads and writes require appropriate table and sequence permissions. Keep database credentials out of shell history and source control.
 
-This PostgreSQL example listens on the local machine. The runtime environment supplies the connection string, administrator token, and configuration keys. For MySQL, use `Orbit__Provider=MySQL` and a MySqlConnector connection string. See [deployment settings](settings.en.md) for details.
+This PostgreSQL example listens on the local machine. The runtime environment supplies the connection string, administrator password, and configuration keys. For MySQL, use `Orbit__Provider=MySQL` and a MySqlConnector connection string. See [deployment settings](settings.en.md) for details.
 
 ```bash
 export Orbit__Provider=PostgreSQL Orbit__Mode=Cluster
 export Orbit__ClusterId=orders Orbit__NodeId=orders-01
 export Orbit__ConnectionString="${ORBIT_DATABASE:?missing database connection}"
-export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin token}"
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin password}"
 export Orbit__ConfigKeys="${ORBIT_CONFIG_KEYS:?missing config keyring}"
 export Orbit__AdvertisedAddress=http://127.0.0.1:8848
 dotnet run --project src/Orbit -c Release --no-restore
 ```
 
 1. Start one node and wait for `/health` to return 200. Check the identity, database, version, and expected application data. If table creation fails, inspect the startup logs before restarting.
-2. Additional nodes must share the database, cluster ID, lease settings, tokens, approval policy, and configuration encryption keys. Give each node its own `NodeId`, listening address, and advertised address. To reuse browser sessions across nodes, persist and share the cluster’s `KeyDirectory`.
+2. Additional nodes must share the database, cluster ID, lease settings, administrator password, approval policy, and configuration encryption keys. Give each node its own `NodeId`, listening address, and advertised address. To reuse browser sessions across nodes, persist and share the cluster’s `KeyDirectory`.
 3. For remote connections, explicitly set `Orbit__AllowRemote=true` and use a management network with TLS. If a proxy provides HTTPS, register its address as described in the [next section](#access-through-an-https-reverse-proxy). Otherwise console sign-in returns 403.
 4. Register a test instance on one node and read it from another. Stop a node and verify that clients can still discover the instance through the remaining nodes. A database outage may cause every node sharing that database to fail readiness checks at once. Follow the [recovery guide](recovery.en.md).
 
@@ -32,7 +32,7 @@ When a proxy terminates HTTPS, Orbit receives an HTTP request from the proxy's I
 ```bash
 export ASPNETCORE_URLS=http://127.0.0.1:8848
 export Orbit__AllowRemote=true
-export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin token}"
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?missing admin password}"
 export Orbit__TrustedProxies=127.0.0.1
 ```
 
@@ -68,7 +68,7 @@ With PostgreSQL, MySQL, or SQL Server, each node keeps a copy of its cluster's c
 | --- | --- |
 | Read one configuration | Returns the content in the copy. Canary rules still apply. The `X-Orbit-Captured-At` header gives the time of the last check |
 | Read a configuration that is not in the copy | Returns 503 instead of 404, so applications do not conclude that it was deleted |
-| Tokens of existing accounts | Checked against the accounts and grants in the copy. A token that is not in the copy gets 503 |
+| Requests from existing accounts | Checked against the accounts and grants in the copy. A password that is not in the copy gets 503 |
 | Publishing, registration, heartbeats, discovery, watches, and everything else in the console | Returns 503. The SDKs keep the instance list they have and retry |
 
 - **An outage does not count towards instance leases.** After recovery, ephemeral instances that were healthy before the outage get a full new lease and have time to renew, so service lists do not suddenly turn empty. Instances that were already silent before the outage are still removed.
@@ -112,7 +112,7 @@ Only registered, enabled, persistent instances participate. HTTP 2xx counts as s
 
 ### Prometheus and request tracing
 
-Copy [orbit.rules.yml](../deploy/prometheus/orbit.rules.yml) into the Prometheus rules directory. Merge these sections into your existing configuration. This example runs the scraper on the same host as Orbit and supplies the administrator token through a restricted file. For remote scraping, use the actual HTTPS address. Restrict access to the token because it can also modify application data.
+Copy [orbit.rules.yml](../deploy/prometheus/orbit.rules.yml) into the Prometheus rules directory. Merge these sections into your existing configuration. This example runs the scraper on the same host as Orbit and supplies the administrator password through a restricted file. For remote scraping, use the actual HTTPS address. Restrict access to the file because the password can also be used to modify application data.
 
 ```yaml
 rule_files:
@@ -223,7 +223,7 @@ This table covers server nodes. For application, configuration, and sign-in prob
 | --- | --- | --- |
 | Startup logs repeat that the database cannot be reached (`暂时无法连接数据库`) | Whether the database is running, its address and port, and the firewall. For SQL Server, also check the database name | Startup continues once the database is ready. The process exits after about one minute, so correct the cause and start it again |
 | Node exits during startup | Database account, password, and certificate, a node name already used by a running node, runtime mode, column types, migration version, standby role | Locate the conflicting node or verify the schema version. Avoid dropping tables manually. Promote a standby using the documented procedure |
-| 401 or 403 | Account validity, target cluster, namespace, resource grants, request origin | Verify the signed-in identity and grant version. Service accounts use Bearer tokens |
+| 401 or 403 | Account validity, target cluster, namespace, resource grants, request origin | Verify the signed-in identity and grant version. For an application, check its username and password |
 | 409 | `expectedRevision`, `expectedState`, approval or canary state, target cluster release policy | Read and compare the current state before resubmitting. Bulk imports without a revision can only create keys |
 | Unhealthy instances of a service are still returned | Whether `protected` is true in the response, and the [protection threshold](api.en.md#protection-threshold) of the service | Find out why the instances turned unhealthy together. If they really are down, disable them or set the threshold to 0 |
 | Readiness returns 503 | Primary database reads and writes, [connection limit](#set-the-database-connection-pool), node clock, session replacement | Stop routing traffic to the affected node. After recovery, check its identity and verify reads and writes |

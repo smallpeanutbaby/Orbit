@@ -51,7 +51,7 @@ Sign in as `admin` using `ORBIT_ADMIN_TOKEN` from `.env`. Publish a test configu
 
 ## Network access and persistence
 
-Inside each container, the HTTP server listens on `0.0.0.0:8848` with `Orbit__AllowRemote` enabled to accept requests from the container network. The host publishes the three ports only on `127.0.0.1`. The database port stays inside the container network. `Orbit__AdvertisedAddress` uses the host addresses in the table above. Keep the loopback bindings to avoid sending tokens over plain HTTP on public networks.
+Inside each container, the HTTP server listens on `0.0.0.0:8848` with `Orbit__AllowRemote` enabled to accept requests from the container network. The host publishes the three ports only on `127.0.0.1`. The database port stays inside the container network. `Orbit__AdvertisedAddress` uses the host addresses in the table above. Keep the loopback bindings to avoid sending passwords over plain HTTP on public networks.
 
 The image runs as the unprivileged .NET user identified by `APP_UID`. PostgreSQL stores its data in the `postgres-data` volume. The two alpha nodes share `alpha-keys` and beta uses its own `beta-keys` volume. These keys protect sign-in credentials. Restrict access to the volumes and their backups.
 

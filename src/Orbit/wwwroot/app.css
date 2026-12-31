@@ -89,6 +89,7 @@ input[readonly]{background:var(--sub);color:var(--muted)}
 .pair{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
 /* 多行正文采用等宽字体，保留缩进和换行，长行允许横向滚动。 */
 textarea{resize:vertical;min-height:80px;max-height:50vh;tab-size:2;font:13px/1.65 ui-monospace,Consolas,monospace;background:var(--sub);white-space:pre;overflow:auto}
+textarea[name=password]{white-space:pre-wrap;overflow-wrap:anywhere}
 textarea.content{height:min(34vh,270px)}
 /* 行号与正文使用相同的字体和行高。边框和焦点样式移到外框，行号高度随正文框拖动变化。 */
 .numbered{display:grid;grid-template-columns:auto minmax(0,1fr);border:1px solid var(--outline);border-radius:9px;background:var(--sub);overflow:hidden}

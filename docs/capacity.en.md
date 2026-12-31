@@ -14,22 +14,23 @@ Try the following Bash commands on a fresh local node with default settings. The
 
 ```bash
 api=http://127.0.0.1:8848/api/v1
-rev=$(curl -fsS -X PUT "$api/configs" -H 'Content-Type: application/json' \
+auth="admin:$(cat src/Orbit/data/admin-password)"
+rev=$(curl -fsS -u "$auth" -X PUT "$api/configs" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"lab-a","key":"shipping","content":"启用","expectedRevision":0}' |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
-curl -fsS -X PUT "$api/configs/quota" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X PUT "$api/configs/quota" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"lab-b","maxKeys":1,"maxBytes":6}'
-curl -fsS -X POST "$api/configs/clone" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X POST "$api/configs/clone" -H 'Content-Type: application/json' \
   -d "{\"namespaceId\":\"lab-a\",\"key\":\"shipping\",\"sourceRevision\":$rev,\"targetNamespaceId\":\"lab-b\"}"
-curl -fsS "$api/configs/quota?namespaceId=lab-b"
+curl -fsS -u "$auth" "$api/configs/quota?namespaceId=lab-b"
 ```
 
 The final response should contain `"usedKeys":1` and `"usedBytes":6`. Adding another key returns 409 even if its content is empty. After testing, delete both keys and then remove the target namespace limits.
 
 ```bash
-curl -fsS -X DELETE "$api/configs?namespaceId=lab-b&key=shipping"
-curl -fsS -X DELETE "$api/configs?namespaceId=lab-a&key=shipping"
-curl -fsS -X PUT "$api/configs/quota" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X DELETE "$api/configs?namespaceId=lab-b&key=shipping"
+curl -fsS -u "$auth" -X DELETE "$api/configs?namespaceId=lab-a&key=shipping"
+curl -fsS -u "$auth" -X PUT "$api/configs/quota" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"lab-b","maxKeys":0,"maxBytes":0}'
 ```
 

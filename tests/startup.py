@@ -95,6 +95,7 @@ class Startup(unittest.TestCase):
     def launch(self, port):
         env = {k: v for k, v in os.environ.items() if not k.lower().startswith("orbit__")}
         env.update(ASPNETCORE_URLS=f"http://127.0.0.1:{free_port()}", Orbit__Provider="PostgreSQL",
+                   Orbit__AdminToken=secrets.token_hex(32),
                    Orbit__ConnectionString=f"Host=127.0.0.1;Port={port};Username=orbit;Password=x;Database=orbit;SSL Mode=Disable")
         log = open(os.path.join(self.data, "server.log"), "w+", encoding="utf-8", errors="replace")
         self.addCleanup(log.close)

@@ -10,7 +10,7 @@ Choose how to publish changes. Direct publication works well for a single develo
 
 ## Try a 20% canary
 
-Run this example from the repository root with Bash, the .NET 10 SDK, curl, jq, and OpenSSL. It uses an isolated temporary database. For the walkthrough, you switch between two accounts in one terminal. In a team deployment, give the administrator token to a separate reviewer and create a personal account for each author with write access to the target configuration.
+Run this example from the repository root with Bash, the .NET 10 SDK, curl, jq, and OpenSSL. It uses an isolated temporary database. For the walkthrough, you switch between two accounts in one terminal. In a team deployment, give the administrator password to a separate reviewer and create a personal account for each author with write access to the target configuration.
 
 ```bash
 set -euo pipefail
@@ -153,7 +153,7 @@ writer "$api/export?namespaceId=public&page=1&pageSize=50" \
 jq '.namespaceId="staging"' checkout.json > staging.json
 ```
 
-In a target environment that allows direct publication, use an authorized token and run `writer "$api/import" --json @staging.json`. Exports include `expectedRevision: 0`. An omitted field also defaults to zero on import, so repeating an import into a namespace with the same keys fails. To replace existing data, set each entry's revision to the latest revision in the target environment. Export files contain plaintext. Restrict file access and remove them promptly.
+In a target environment that allows direct publication, use an account with that access and run `writer "$api/import" --json @staging.json`. Exports include `expectedRevision: 0`. An omitted field also defaults to zero on import, so repeating an import into a namespace with the same keys fails. To replace existing data, set each entry's revision to the latest revision in the target environment. Export files contain plaintext. Restrict file access and remove them promptly.
 
 Each batch accepts 1–100 distinct keys from the same namespace. An invalid format, insufficient access, stale baseline, or active canary on any entry prevents the entire batch from committing. A successful two-entry import returns `{"imported":2}`. The count includes unchanged entries. Each configuration is limited to 256 KiB in UTF-8 and the total request body to 1 MiB, including JSON escapes. For large files, reduce page size and split batches by byte count.
 

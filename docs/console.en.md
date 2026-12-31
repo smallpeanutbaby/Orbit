@@ -10,7 +10,7 @@ After starting Orbit, open its root URL. The default is [http://127.0.0.1:8848](
 
 The console defaults to Simplified Chinese. Select **English** on the sign-in page or in the toolbar to switch languages. Select **简体中文** to switch back. The browser remembers your choice when local storage is available. Application names, configuration content, and other user data stay in their original language.
 
-When authentication is enabled, sign in with a deployment role name (`admin`, `writer`, or `reader`) or a personal username. Enter the corresponding token in the password field. Service accounts use Bearer authentication for application requests and cannot sign in to the console. The browser uses a session cookie issued by the server. On shared devices, sign out at the bottom of the sidebar before leaving.
+The administrator username is `admin`. To find its password, see [Administrator account](identity.en.md#administrator-account). Everyone else signs in with a personal account. Service accounts are for applications and cannot sign in to the console. The browser uses a session cookie issued by the server. On shared devices, sign out at the bottom of the sidebar before leaving.
 
 The two selectors in the header scope all resource operations. Check the **server cluster** first, then the **namespace**. An instance’s **zone** only filters service endpoints. When an administrator switches clusters, the browser accesses the new cluster’s data through the original entry address. Other users can only work with the cluster they connected to.
 
@@ -18,7 +18,7 @@ The server selects the initial namespace. Dynamic accounts start in the namespac
 
 | Page | What you can do | Access |
 | --- | --- | --- |
-| Overview | Inspect services, instances, configurations, and zones in the current scope | Signed in or running in local mode |
+| Overview | Inspect services, instances, configurations, and zones in the current scope | Signed in |
 | Applications | Search by owner or linked resource and inspect dependencies, live instances, linked configurations, and approvals | Filtered by resource grants. Administrators can manage applications |
 | Service discovery | Inspect instances, change weights, enable or disable instances, and deregister them | Requires service read access. Changes require write access to the target service |
 | Configuration | Inspect keys, formats, and revisions. Load content and history on demand | Metadata access lists keys. Reading content requires read access |
@@ -26,7 +26,7 @@ The server selects the initial namespace. Dynamic accounts start in the namespac
 | Namespaces | Switch among visible namespaces and manage descriptions | Administrators can create and edit namespaces and delete empty ones |
 | Subscriptions | Find clients by application, resource, group, or connection type | Administrators |
 | Cluster nodes, Audit log | Check members, write consensus, entry node alerts, and changes | Administrators |
-| Accounts & access | Manage dynamic users, service credentials, and grants | Administrators when authentication is enabled |
+| Accounts & access | Manage dynamic users, service credentials, and grants | Administrators |
 
 Orbit loads data when you open a page, switch scope, or complete a write. Select **Refresh now** in the upper right to reload the current page, role, and visible namespaces. After a connection error, wait for recovery and refresh manually before drawing conclusions.
 
@@ -55,7 +55,7 @@ When the namespace has no visible instances or configurations, Overview shows li
 1. As an administrator, open **Applications** and select **New application**. Create a payment application with code `payment`, then an orders application with code `orders`. Give each a name and an owner. The application code is permanent. You can update the business version at any time.
 2. Edit the orders application. In the linked services section, choose an existing service or select **Add manually** and enter group `DEFAULT_GROUP` and service name `orders`. Link the configuration `orders.json` the same way. You may declare resources before deploying them.
 3. Under **Dependencies**, select the payment application. Save and open the orders application. Its graph points from orders to payment. Select the payment node to see orders under **Callers**. The graph shows visible, explicitly declared direct dependencies. It does not infer traffic volume.
-4. Inspect **Services & instances**, **Linked configurations**, and **Recent releases** for runtime status and the 50 most recent related approval requests. With authentication enabled, administrators can also link existing service accounts and inspect credential status. Linking an account leaves its access rights unchanged.
+4. Inspect **Services & instances**, **Linked configurations**, and **Recent releases** for runtime status and the 50 most recent related approval requests. Administrators can also link existing service accounts and inspect credential status. Linking an account leaves its access rights unchanged.
 5. Remove references from callers before deleting an application. Deletion removes the profile and its associations. Services, configuration, and accounts remain.
 
 Sort the catalog by code, most recent update, or number of linked services. Switch between cards and a list in the upper right without losing search terms or team filters. On desktop, use the button on the left of the toolbar to collapse the sidebar. The browser stores sidebar, catalog view, and theme preferences. With local storage disabled, these controls still work on the current page.
@@ -127,7 +127,7 @@ Administrators can open **Configuration → Quotas** to see the number of live k
 
 ## Grant access to people and applications
 
-With authentication enabled, sign in as an administrator and open **Accounts & access**. Verify the cluster in the header. Select **New account**, then choose a user or service account. Usernames accept 1 to 64 lowercase ASCII letters, digits, dots, underscores, or hyphens. Start with a letter or digit. Deployment role names are reserved.
+Sign in as an administrator and open **Accounts & access**. Verify the cluster in the header. Select **New account**, then choose a user or service account. Usernames accept 1 to 64 lowercase ASCII letters, digits, dots, underscores, or hyphens. Start with a letter or digit. Deployment role names are reserved.
 
 Each rule applies to one specific namespace. A single `*` matches every group or name. This example grants only the access needed for each task.
 
@@ -137,9 +137,9 @@ Each rule applies to one specific namespace. A single `*` matches every group or
 | dev | Config | DEFAULT_GROUP | orders.json | Read | Load application configuration |
 | dev | Config | shared | * | Metadata only | Browse shared keys without reading their content |
 
-Each account accepts 1 to 64 rules. Grants are cumulative, so broad read/write rules can extend the effective access of more specific rules. Save the token in a secret manager immediately. Creation and rotation show the token once. After closing the dialog, you cannot display it again.
+Each account accepts 1 to 64 rules. Grants are cumulative, so broad read/write rules can extend the effective access of more specific rules. A new account shows its username and password. Save the password in a secret manager immediately. It is shown once, when you create the account or select **Change password**. After closing the dialog, you cannot display it again.
 
-Use **Edit access** to change rules or disable an account. **Revoke** invalidates existing credentials and sessions. After re-enabling a disabled account, rotate its token and update the application. Manage deployment role tokens through server settings.
+Use **Edit access** to change rules or disable an account. **Revoke password** invalidates the existing password and sessions. After re-enabling a disabled account, change its password and update the application. Manage the administrator password through server settings.
 
 ## Verify write consensus
 

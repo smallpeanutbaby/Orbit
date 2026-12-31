@@ -210,7 +210,8 @@ public final class OrbitClient {
     public static final class Builder {
         private final List<String> nodes;
         private final Map<String, String> labels = new TreeMap<>();
-        private String token;
+        private String username;
+        private String password;
         private String namespace = "public";
         private String group = "DEFAULT_GROUP";
         private String clientId;
@@ -221,8 +222,10 @@ public final class OrbitClient {
             this.nodes = new ArrayList<>(nodes);
         }
 
-        public Builder token(String value) {
-            token = value;
+        /** 管理员为应用创建的账号和密码。 */
+        public Builder credentials(String username, String password) {
+            this.username = username;
+            this.password = password;
             return this;
         }
 
@@ -266,7 +269,7 @@ public final class OrbitClient {
             reader.put("clientId", clientId);
             if (!labels.isEmpty())
                 reader.put("labels", labels.entrySet().stream().map(pair -> pair.getKey() + "=" + pair.getValue()).collect(Collectors.joining(",")));
-            return new OrbitClient(new Transport(nodes, token, timeout), Map.of("namespaceId", namespace, "group", group), reader, appId);
+            return new OrbitClient(new Transport(nodes, username, password, timeout), Map.of("namespaceId", namespace, "group", group), reader, appId);
         }
     }
 }

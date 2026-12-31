@@ -3,13 +3,13 @@ namespace Orbit.Http;
 /// <summary>认证、来源和传输环节的错误码，每个固定对应一个状态码。业务失败使用领域层的 <see cref="ErrorCode"/>。</summary>
 public sealed class ApiErrorCode
 {
-    /// <summary>服务端未启用认证，无须登录。</summary>
+    /// <summary>服务端已关闭认证，无须登录。</summary>
     public static readonly ApiErrorCode AuthenticationDisabled = new("authentication_disabled", 400);
 
     /// <summary>缺少有效凭据，或会话已失效。</summary>
     public static readonly ApiErrorCode AuthenticationRequired = new("authentication_required", 401);
 
-    /// <summary>登录账号或口令不正确。</summary>
+    /// <summary>登录用户名或密码不正确。</summary>
     public static readonly ApiErrorCode InvalidCredentials = new("invalid_credentials", 401);
 
     /// <summary>账号没有目标资源的相应权限。</summary>

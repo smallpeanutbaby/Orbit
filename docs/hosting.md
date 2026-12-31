@@ -16,7 +16,7 @@ dotnet add package Orbit.Extensions --version 0.0.1
 
 ## 最小接入
 
-在 `appsettings.json` 中填写连接信息，令牌用环境变量 `OrbitClient__Token` 注入。
+在 `appsettings.json` 中填写连接信息，应用的用户名和密码用环境变量 `OrbitClient__Username` 和 `OrbitClient__Password` 注入。账号在控制台的 **账号与授权** 中[创建](identity.md)。
 
 ```json
 {
@@ -46,7 +46,7 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | 名称 | 默认值 | 说明 |
 | --- | --- | --- |
 | `Endpoints` | 无，必填 | 同一集群的根地址，可填多个 |
-| `Token` | 空 | Bearer 令牌原值，从环境变量或机密存储注入 |
+| `Username`、`Password` | 空 | 应用的服务账号，须同时填写。密码从环境变量或机密存储注入 |
 | `ClusterId` | 空 | 期望的集群标识，生产环境应填写 |
 | `NamespaceId`、`Group` | `public`、`DEFAULT_GROUP` | 配置和注册共用的默认范围，通常用命名空间区分环境 |
 | `ClientId` | 空 | [灰度分桶](releases.md)的稳定标识，未设置它和 `Labels` 时只读取正式版 |

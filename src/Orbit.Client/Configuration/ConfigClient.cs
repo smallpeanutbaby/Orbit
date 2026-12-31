@@ -157,7 +157,7 @@ public sealed class ConfigClient
 
     /// <summary>通过 SSE 获取单键首次状态及后续修订变化。断线自动重连，删除或尚未创建时修订号为零。</summary>
     /// <remarks>通知不含正文，使用同一客户端读取灰度或正式版本。需要断网降级时用 ReadAsync 读取，它会更新本地快照。
-    /// 令牌失效、无权限或协议错误会结束订阅。</remarks>
+    /// 密码失效、无权限或协议错误会结束订阅。</remarks>
     public async IAsyncEnumerable<ConfigChange> StreamAsync(ConfigKey key,
         [EnumeratorCancellation] CancellationToken ct = default)
     {

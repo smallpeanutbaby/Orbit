@@ -18,7 +18,7 @@
 | --- | --- |
 | 应用和资源关联、配置配额与计数、服务设置、写入共识绑定 | 订阅连接由 SDK 重建。候选身份由独立目标生成 |
 | 一个 `ClusterId` 的命名空间、持久实例、稳定配置、保留的历史和删除标记 | 临时实例由客户端重新注册。节点会话、空间锁和过期时钟由新进程重建 |
-| 审批、灰度状态、动态账号资料、令牌摘要、保留的审计 | 服务端配置、固定角色令牌、票据密钥、正文密钥环、快照密钥、采集与探活设置 |
+| 审批、灰度状态、动态账号资料、密码摘要、保留的审计 | 服务端配置、管理员密码、票据密钥、正文密钥环、快照密钥、采集与探活设置 |
 
 共库多集群要分别导出，**每条接收链使用独立的空数据库**。目标库在提升前只允许备库进程写入。请勿将备库与测试库、其他集群或应用业务表混用。恢复时保留集群 ID，目标可选另一种数据库。若要改名或合并，使用[配置导入导出](releases.md)并重新注册服务。
 
@@ -36,12 +36,13 @@ export Orbit__ConfigKeys="$(openssl rand -base64 32)"
 export Orbit__Recovery__Key="$(openssl rand -base64 32)"
 export Orbit__Recovery__Path="$lab/shared/latest.orbit"
 export Orbit__DataDirectory="$lab/primary"
+export Orbit__AdminToken="$(openssl rand -hex 32)"
 base=http://127.0.0.1:18871
 dotnet "$dll" --contentRoot "$PWD/src/Orbit" --urls "$base" >"$lab/primary.log" 2>&1 &
 pid=$!
 trap 'if [ -n "${pid:-}" ]; then kill "$pid" 2>/dev/null || true; fi' EXIT
 curl -fsS --retry 20 --retry-connrefused --retry-delay 1 "$base/health"
-curl -fsS -X PUT "$base/api/v1/configs" -H 'Content-Type: application/json' \
+curl -fsS -u "admin:$Orbit__AdminToken" -X PUT "$base/api/v1/configs" -H 'Content-Type: application/json' \
   -d '{"key":"cutover","content":"before","expectedRevision":0}'
 Orbit__Recovery__Action=backup dotnet "$dll"
 ```
@@ -59,10 +60,10 @@ base=http://127.0.0.1:18872
 dotnet "$dll" --contentRoot "$PWD/src/Orbit" --urls "$base" >"$lab/new-primary.log" 2>&1 &
 pid=$!
 curl -fsS --retry 20 --retry-connrefused --retry-delay 1 "$base/health"
-curl -fsS "$base/api/v1/configs?key=cutover"
-curl -fsS -X PUT "$base/api/v1/configs" -H 'Content-Type: application/json' \
+curl -fsS -u "admin:$Orbit__AdminToken" "$base/api/v1/configs?key=cutover"
+curl -fsS -u "admin:$Orbit__AdminToken" -X PUT "$base/api/v1/configs" -H 'Content-Type: application/json' \
   -d '{"key":"cutover","content":"after"}'
-curl -fsS "$base/api/v1/configs/history?key=cutover"
+curl -fsS -u "admin:$Orbit__AdminToken" "$base/api/v1/configs/history?key=cutover"
 kill "$pid"
 wait "$pid"
 pid=

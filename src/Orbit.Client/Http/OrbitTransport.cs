@@ -2,24 +2,32 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.ExceptionServices;
+using System.Text;
 using Orbit.Client.Snapshots;
 
 namespace Orbit.Client.Http;
 
-/// <summary>统一处理 HTTP 请求编码、令牌附加和节点切换，不解析具体业务接口。</summary>
-internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints, string? token,
+/// <summary>统一处理 HTTP 请求编码、账号附加和节点切换，不解析具体业务接口。</summary>
+internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints, string? username, string? password,
     string? expectedClusterId, SnapshotOptions? snapshots)
 {
     // 服务端用内存副本响应时携带，值为副本最后一次与数据库核对的 Unix 毫秒时间。
     private const string CapturedAtHeader = "X-Orbit-Captured-At";
     private readonly HttpClient _http = http ?? throw new ArgumentNullException(nameof(http));
     private readonly Uri[] _nodes = Validate(endpoints);
-    private readonly AuthenticationHeaderValue? _auth = string.IsNullOrEmpty(token)
-        ? null : new AuthenticationHeaderValue("Bearer", token);
-    private readonly SnapshotStore? _snapshots = snapshots is null ? null : new(snapshots, expectedClusterId!, token);
+    private readonly AuthenticationHeaderValue? _auth = Credentials(username, password);
+    private readonly SnapshotStore? _snapshots = snapshots is null ? null : new(snapshots, expectedClusterId!, password);
 
     // 并发调用共享最近成功的节点索引。每次调用在第一次尝试前读取一次。
     private int _preferred;
+
+    private static AuthenticationHeaderValue? Credentials(string? username, string? password)
+    {
+        if (string.IsNullOrEmpty(username) && string.IsNullOrEmpty(password)) return null;
+        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+            throw new ArgumentException("账号和密码须同时提供。", string.IsNullOrEmpty(username) ? nameof(username) : nameof(password));
+        return new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password}")));
+    }
 
     private static Uri[] Validate(IEnumerable<Uri> endpoints)
     {
@@ -98,7 +106,7 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
         return decode(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
     }
 
-    // 长连接与普通读取复用目标校验、令牌、身份探测和节点切换。读取响应头后立即交给 SSE 解析器。
+    // 长连接与普通读取复用目标校验、账号密码、身份探测和节点切换。读取响应头后立即交给 SSE 解析器。
     internal Task<HttpResponseMessage> ConnectAsync(string path, CancellationToken ct) =>
         SendRequest(HttpMethod.Get, path, null, stream: true, ct);
 
@@ -129,7 +137,7 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
             var index = (start + attempt) % _nodes.Length;
             var node = _nodes[index];
             var target = new Uri(node, path);
-            // URI 合并后再核对协议与主机端口，校验通过后才附加令牌。
+            // URI 合并后再核对协议与主机端口，校验通过后才附加账号和密码。
             if (target.Scheme != node.Scheme || target.Authority != node.Authority || target.UserInfo.Length != 0)
                 throw new ArgumentException("请求地址超出节点范围。", nameof(path));
             // 身份探测本身是安全读取。即使本次业务是写入，也可在写入发送前换节点。

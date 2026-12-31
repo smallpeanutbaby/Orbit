@@ -51,7 +51,7 @@ done
 
 ## 访问范围和持久化
 
-容器内的 HTTP 服务监听 `0.0.0.0:8848`，并开启 `Orbit__AllowRemote` 以接收容器网络中的请求。宿主机只在 `127.0.0.1` 发布三个端口，数据库端口不映射到宿主机。`Orbit__AdvertisedAddress` 使用表中的宿主机地址。请保留本机绑定，避免在公网传输明文 HTTP 令牌。
+容器内的 HTTP 服务监听 `0.0.0.0:8848`，并开启 `Orbit__AllowRemote` 以接收容器网络中的请求。宿主机只在 `127.0.0.1` 发布三个端口，数据库端口不映射到宿主机。`Orbit__AdvertisedAddress` 使用表中的宿主机地址。请保留本机绑定，避免在公网用明文 HTTP 传输密码。
 
 镜像使用 .NET 的非特权用户 `APP_UID` 运行。PostgreSQL 数据保存在 `postgres-data` 卷，两个 alpha 节点共享 `alpha-keys` 卷，beta 使用独立的 `beta-keys` 卷。这些密钥用于保护登录凭据，请限制卷和备份的访问权限。
 

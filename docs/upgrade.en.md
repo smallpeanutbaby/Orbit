@@ -26,6 +26,26 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 
 ## Version notes
 
+### 0.0.3
+
+**Authentication is on by default from this version. Applications that send no username and password get 401.** Previously, without `Orbit__AdminToken`, the console and applications on the same machine did not need to sign in. The database schema has not changed, so you can go back to 0.0.2 directly.
+
+If your deployment did not set `Orbit__AdminToken`, upgrade in this order:
+
+1. Upgrade and restart the server. With SQLite, it generates the administrator password, shows it in the startup log, and saves it in the `admin-password` file in the data directory. With an external database, first set the same `Orbit__AdminToken` on all nodes. They do not start without it.
+2. Sign in to the console as `admin`. Under **Accounts & access**, [create a service account](identity.en.md#supply-the-username-and-password-in-an-application) for each application.
+3. Give each application its username and password, then restart it. Until then, it cannot renew its registration or receive configuration updates, so schedule this for a maintenance window.
+
+For local tests without accounts, set `Orbit__AllowAnonymous=true` to restore the previous behavior. It cannot be combined with `Orbit__AllowRemote=true`.
+
+Deployments that already set `Orbit__AdminToken` are not affected. Existing accounts and their passwords, previously called tokens, remain valid. When you upgrade the clients:
+
+- **The parameters have new names.** The clients for all five languages take a username and a password in place of the token. Set both. For `Orbit.Extensions`, `OrbitClient__Token` is replaced by `OrbitClient__Username` and `OrbitClient__Password`.
+- **Upgrade the server before the clients.** A 0.0.2 server does not accept a username and password.
+- **Older clients still work.** The server continues to accept `Authorization: Bearer <password>`.
+
+While the database is down and a node serves configuration from its copy in memory, `/health/read` still returns 200, but `status` is now `DEGRADED` instead of `UP`. Adjust monitoring scripts that check this field.
+
 ### 0.0.2
 
 **This upgrade requires downtime, and you cannot go back by restoring only the 0.0.1 program.** The database gains a table for service settings and a column for canary targets, both added automatically at startup. Version 0.0.1 cannot start with the upgraded database, so follow the steps above: stop all nodes and back up first. The NuGet packages have their own version number and do not need to be updated at the same time.

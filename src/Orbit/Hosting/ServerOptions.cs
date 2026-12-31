@@ -18,7 +18,7 @@ public sealed class ServerOptions
     /// <summary>HTTP 服务监听地址。首个地址还用于生成默认节点名和展示地址。</summary>
     public required string[] Urls { get; init; }
 
-    /// <summary>显式开启远端访问后仍须启用认证。</summary>
+    /// <summary>是否接受其他机器的请求。开启时不能关闭认证。</summary>
     public required bool AllowRemote { get; init; }
 
     /// <summary>可以提交来源地址和协议的反向代理。为空时忽略全部转发头。</summary>
@@ -41,16 +41,16 @@ public sealed class ServerOptions
         var remote = section.GetValue("AllowRemote", false);
         var access = new Access(section);
         if (remote && !access.Enabled)
-            throw new InvalidOperationException("允许远程连接时必须设置 Orbit__AdminToken。");
+            throw new InvalidOperationException("Orbit__AllowAnonymous=true 只能用于本机访问，不能与 Orbit__AllowRemote=true 同时设置。");
         var urls = (config["urls"] ?? "http://127.0.0.1:8848")
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (urls.Length == 0 || urls.Any(url => !Uri.TryCreate(url, UriKind.Absolute, out var u) ||
             !string.IsNullOrEmpty(u.UserInfo) || u.Scheme is not ("http" or "https") || (!u.IsLoopback && !remote)))
-            throw new InvalidOperationException("监听地址不符合要求。远程访问需设置 Orbit__AllowRemote=true 并启用认证。");
+            throw new InvalidOperationException("监听地址不符合要求。远程访问需设置 Orbit__AllowRemote=true。");
 
         var proxies = ReadProxies(section["TrustedProxies"]);
         if (proxies.Length > 0 && !remote)
-            throw new InvalidOperationException("设置 Orbit__TrustedProxies 时须同时设置 Orbit__AllowRemote=true 并启用认证。");
+            throw new InvalidOperationException("设置 Orbit__TrustedProxies 时须同时设置 Orbit__AllowRemote=true。");
 
         // 相对路径统一以内容根目录为基准，避免数据库和密钥落在静态文件目录内。
         string SafeDirectory(string path)

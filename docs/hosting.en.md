@@ -16,7 +16,7 @@ dotnet add package Orbit.Extensions --version 0.0.1
 
 ## Minimal setup
 
-Put the connection settings in `appsettings.json`. Supply the token through the `OrbitClient__Token` environment variable.
+Put the connection settings in `appsettings.json`. Supply the application's username and password through the `OrbitClient__Username` and `OrbitClient__Password` environment variables. [Create the account](identity.en.md) in the console under **Accounts & access**.
 
 ```json
 {
@@ -46,7 +46,7 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | Name | Default | Description |
 | --- | --- | --- |
 | `Endpoints` | None, required | One or more root addresses in the same cluster |
-| `Token` | Empty | Raw Bearer token. Supply it through an environment variable or a secret store |
+| `Username`, `Password` | Empty | The application's service account. Set both. Supply the password through an environment variable or a secret store |
 | `ClusterId` | Empty | Expected cluster ID. Set it in production |
 | `NamespaceId`, `Group` | `public`, `DEFAULT_GROUP` | Default scope for configuration and registration. Namespaces usually separate environments |
 | `ClientId` | Empty | Stable ID for [canary assignment](releases.en.md). Without it and `Labels`, the application reads only stable releases |

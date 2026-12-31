@@ -104,5 +104,5 @@ docker pull ghcr.io/smallpeanutbaby/orbit:latest
 
 - Use `IReleaseQueries` on read-only paths. Create and update requests only through the write session’s `ReleaseCommands`. Keep the configuration baseline, approval state, and audit event in one transaction.
 - When changing persisted columns, review both [startup schema checks](src/Orbit.Infrastructure/Schema/SchemaCheck.cs) and the [snapshot format](src/Orbit.Infrastructure/Recovery/SnapshotTable.cs). Cross-database snapshots preserve table and field order. Include version detection and a rollback plan for format changes.
-- Update OpenAPI and frontend request tests when changing console routes, fields, or pagination. Take screenshots with [screenshots.mjs](site/screenshots.mjs) to keep tokens, actual users, and business configuration out of them.
+- Update OpenAPI and frontend request tests when changing console routes, fields, or pagination. Take screenshots with [screenshots.mjs](site/screenshots.mjs) to keep passwords, actual users, and business configuration out of them.
 - When adding console text, update the [English catalog](src/Orbit/wwwroot/messages.en.js) and run the [language tests](tests/frontend-language.test.cjs). Change both versions of a guide or API reference together. Keep language links reciprocal and match the field definitions in both OpenAPI files.

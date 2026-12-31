@@ -7,11 +7,12 @@ using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = fals
 {
     Timeout = TimeSpan.FromSeconds(4)
 };
-// 地址按优先顺序填写，只能来自同一服务端集群。令牌由运行环境提供。
+// 地址按优先顺序填写，只能来自同一服务端集群。账号和密码由运行环境提供。
 var endpoints = (Environment.GetEnvironmentVariable("ORBIT_URL") ?? "http://127.0.0.1:8848")
     .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
     .Select(value => new Uri(value)).ToArray();
-var client = new OrbitClient(http, endpoints, Environment.GetEnvironmentVariable("ORBIT_TOKEN"),
+var client = new OrbitClient(http, endpoints,
+    Environment.GetEnvironmentVariable("ORBIT_USERNAME"), Environment.GetEnvironmentVariable("ORBIT_PASSWORD"),
     expectedClusterId: Environment.GetEnvironmentVariable("ORBIT_CLUSTER_ID"), appId: "demo-orders");
 // Ctrl+C 中止等待，已发出的请求按自身超时收尾，再进入 finally 清理。
 using var stop = new CancellationTokenSource();

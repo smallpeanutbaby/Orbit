@@ -41,7 +41,7 @@ class ManagedClient(unittest.TestCase):
                 first.start()
                 peer.start()
                 env = dict(os.environ, ORBIT_URL=f"{first.base},{peer.base}",
-                           ORBIT_CLUSTER_ID=first.cluster, ORBIT_TOKEN=WRITER)
+                           ORBIT_CLUSTER_ID=first.cluster, ORBIT_USERNAME="writer", ORBIT_PASSWORD=WRITER)
                 with subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DEMO), "--managed"],
                                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                       encoding="utf-8") as demo:
@@ -91,7 +91,7 @@ class ManagedClient(unittest.TestCase):
                 peer.stop()
 
     def exercise_ownership(self, first, peer):
-        env = dict(os.environ, ORBIT_URL=first.base, ORBIT_CLUSTER_ID=first.cluster, ORBIT_TOKEN=WRITER)
+        env = dict(os.environ, ORBIT_URL=first.base, ORBIT_CLUSTER_ID=first.cluster, ORBIT_USERNAME="writer", ORBIT_PASSWORD=WRITER)
         with subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DEMO), "--managed"],
                               env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8") as demo:
             lines = queue.Queue()
@@ -141,7 +141,7 @@ class ManagedClient(unittest.TestCase):
 
     def run_demo(self, foreign, target, witness):
         env = dict(os.environ, ORBIT_URL=f"{foreign.base},{target.base}",
-                   ORBIT_CLUSTER_ID=target.cluster, ORBIT_TOKEN=WRITER)
+                   ORBIT_CLUSTER_ID=target.cluster, ORBIT_USERNAME="writer", ORBIT_PASSWORD=WRITER)
         with subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DEMO), "--managed"],
                               env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               encoding="utf-8") as demo:

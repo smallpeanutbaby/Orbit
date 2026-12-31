@@ -41,7 +41,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | --- | --- | --- |
 | `invalid_request` | 400 | A parameter is missing, malformed, or out of range. Fix the request based on `detail`. Do not retry it unchanged |
 | `authentication_disabled` | 400 | Authentication is off on this server, so sign-in is unnecessary |
-| `authentication_required` | 401 | Credentials are missing or the session has ended. Sign in again or replace the token |
+| `authentication_required` | 401 | The username and password are missing or wrong, or the session has ended. Check the account the application uses, or sign in to the console again |
 | `invalid_credentials` | 401 | The sign-in username or password is wrong |
 | `permission_denied` | 403 | The account lacks the required access to this resource. Ask an administrator to update its grants |
 | `admin_required` | 403 | Only administrators can do this. Account and cross-cluster management also return this code when authentication is off |
@@ -99,7 +99,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `account_not_found` | 404 | The account does not exist |
 | `account_exists` | 409 | The username is taken |
 | `account_changed` | 409 | The supplied `version` is out of date. Read the account again |
-| `account_disabled` | 409 | The account is disabled. Enable it before rotating credentials |
+| `account_disabled` | 409 | The account is disabled. Enable it before changing its password |
 
 ## Namespaces and clusters
 

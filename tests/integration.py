@@ -13,8 +13,8 @@ from urllib.error import URLError
 from urllib.request import build_opener, ProxyHandler
 
 from orbit_http import (
-    API, CONFIGS, DISCOVERY, HEARTBEAT, HISTORY, INSTANCES, OVERVIEW, SERVICES, SESSION, WATCH,
-    request,
+    API, CONFIGS, DISCOVERY, HEARTBEAT, HISTORY, INSTANCES, OVERVIEW, SERVICES, WATCH,
+    admin_account, request,
 )
 
 
@@ -39,7 +39,7 @@ class ApiTests(unittest.TestCase):
         self.addCleanup(self.stop)
         self.start()
 
-    # 缩短临时租期以便测试，只使用分配给当前用例的目录。
+    # 缩短临时租期以便测试，只使用分配给当前用例的目录。不设置密码，用服务端自动生成的管理员密码访问。
     def start(self):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -56,6 +56,7 @@ class ApiTests(unittest.TestCase):
             try:
                 with LOCAL.open(self.base + "/health", timeout=1) as response:
                     if response.status == 200:
+                        self.admin = admin_account(self.data.name)
                         return
             except (URLError, OSError):
                 pass
@@ -75,7 +76,7 @@ class ApiTests(unittest.TestCase):
                 self.proc.wait()
 
     def call(self, method, path, values=None, **options):
-        return request(self.base, method, path, values, **options)
+        return request(self.base, method, path, values, **{"account": self.admin, **options})
 
     def hosts(self, **values):
         return self.call("GET", DISCOVERY, values)["items"]
@@ -136,7 +137,6 @@ class ApiTests(unittest.TestCase):
         self.call("PATCH", CONFIGS, dict(key="oversize"), status=405, code="method_not_allowed")
         self.call("GET", CONFIGS, {"key": "oversize"}, headers={"Origin": "https://evil.example.com"},
                   status=403, code="cross_site_request")
-        self.call("POST", SESSION, dict(username="admin", password="x"), status=400, code="authentication_disabled")
         self.assertEqual(self.hosts(service=key["service"]), [])
 
     # 等待可观察状态变化，不依赖固定的清理任务触发时间。

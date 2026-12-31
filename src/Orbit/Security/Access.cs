@@ -9,8 +9,11 @@ public sealed class Access
 {
     private readonly Dictionary<string, byte[]> _tokens = new(StringComparer.Ordinal);
 
-    /// <summary>没有配置令牌时仅支持默认的本机模式。</summary>
-    public bool Enabled => _tokens.Count > 0;
+    /// <summary>默认启用认证。只有明确设置 AllowAnonymous 时才允许本机请求免登录。</summary>
+    public bool Enabled { get; }
+
+    /// <summary>启用了认证但没有配置管理员密码，接受请求前须先由 <see cref="AdminPassword"/> 补上。</summary>
+    internal bool NeedsAdminPassword => Enabled && _tokens.Count == 0;
 
     /// <summary>启动时验证令牌长度、唯一性以及管理员账号是否存在。</summary>
     public Access(IConfigurationSection section)
@@ -18,13 +21,22 @@ public sealed class Access
         foreach (var role in new[] { "Admin", "Writer", "Reader" })
         {
             if (section[role + "Token"] is not { Length: > 0 } secret) continue;
-            if (secret.Length is < 24 or > 512 || secret.Any(c => !char.IsAscii(c) || char.IsWhiteSpace(c) || char.IsControl(c)))
-                throw new InvalidOperationException("角色令牌须为 24 到 512 个非空白 ASCII 字符。");
+            if (!IsValid(secret)) throw new InvalidOperationException("角色令牌须为 24 到 512 个非空白 ASCII 字符。");
             if (Resolve(secret) is not null) throw new InvalidOperationException("不同角色须配置独立的令牌。");
             _tokens[role.ToLowerInvariant()] = Encoding.UTF8.GetBytes(secret);
         }
-        if (Enabled && !_tokens.ContainsKey("admin")) throw new InvalidOperationException("须同时配置管理员令牌。");
+        if (_tokens.Count > 0 && !_tokens.ContainsKey("admin")) throw new InvalidOperationException("须同时配置管理员令牌。");
+        Enabled = !section.GetValue("AllowAnonymous", false);
+        if (!Enabled && _tokens.Count > 0)
+            throw new InvalidOperationException("Orbit__AllowAnonymous=true 会关闭认证，不能同时设置角色令牌。");
     }
+
+    /// <summary>令牌只接受可以放进请求头的字符，长度下限用于防止猜测。</summary>
+    internal static bool IsValid(string secret) => secret.Length is >= 24 and <= 512 &&
+        secret.All(c => char.IsAscii(c) && !char.IsWhiteSpace(c) && !char.IsControl(c));
+
+    /// <summary>使用自动生成的管理员密码。只在开始接受请求之前调用。</summary>
+    internal void UseAdminPassword(string password) => _tokens["admin"] = Encoding.UTF8.GetBytes(password);
 
     /// <summary>把匹配的令牌映射到角色，无法识别时返回 null。</summary>
     public string? Resolve(string token)
