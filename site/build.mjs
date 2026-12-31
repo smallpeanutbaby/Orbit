@@ -49,10 +49,10 @@ const sourceOf = name => name === 'compose' ? 'deploy/README' : 'docs/' + name;
 const text = {
   zh: { code: 'zh-CN', other: 'English', docs: '文档', menu: '全部文档', toc: '本页内容', copy: '复制', copied: '已复制',
     skip: '跳到正文', missing: '页面不存在', back: '回到首页',
-    nav: [['trace', '排查'], ['canary', '灰度'], ['integrate', '接入'], ['deploy', '部署']] },
+    nav: [['deployment', '部署'], ['upgrade', '升级']] },
   en: { code: 'en', other: '简体中文', docs: 'Docs', menu: 'All guides', toc: 'On this page', copy: 'Copy', copied: 'Copied',
     skip: 'Skip to content', missing: 'Page not found', back: 'Go to the home page',
-    nav: [['trace', 'Troubleshoot'], ['canary', 'Canary'], ['integrate', 'Integrate'], ['deploy', 'Deploy']] },
+    nav: [['deployment', 'Deploy'], ['upgrade', 'Upgrade']] },
 };
 
 const escape = value => value.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -72,19 +72,11 @@ function size(file) {
   return `width="${bytes.readUInt32BE(16)}" height="${bytes.readUInt32BE(20)}"`;
 }
 
-/** 沿用控制台的线性图标。 */
-const shell = readFileSync(path.join(root, 'src/Orbit/wwwroot/index.html'), 'utf8');
-const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${shell.match(new RegExp(`<symbol id="${name}"[^>]*>(.*?)</symbol>`))[1]}</svg>`;
-
-/** 首页的星空背景，可以平铺。固定种子，每次构建结果相同。 */
-function stars(size = 1100, count = 150) {
-  let seed = 20260;
-  const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
-  const dots = Array.from({ length: count }, () => {
-    const bright = random() ** 5;
-    return `<circle cx="${(random() * size).toFixed(1)}" cy="${(random() * size).toFixed(1)}" r="${(.5 + bright).toFixed(2)}" opacity="${(.22 + bright * .7).toFixed(2)}"/>`;
-  });
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" fill="#dbe8ff">${dots.join('')}</svg>`;
+/** 读取官网截图的像素宽高。截图由 screenshots.mjs 生成，浏览器输出的 WebP 都带扩展头。 */
+function webpSize(file) {
+  const bytes = readFileSync(path.join(here, file));
+  if (bytes.toString('latin1', 12, 16) !== 'VP8X') throw new Error(`${file} 不是带扩展头的 WebP`);
+  return [bytes.readUIntLE(24, 3) + 1, bytes.readUIntLE(27, 3) + 1];
 }
 
 function layout({ lang, title, description, body, base, file, kind }) {
@@ -92,7 +84,7 @@ function layout({ lang, title, description, body, base, file, kind }) {
   const homeUrl = base + (lang === 'en' ? 'en/' : '');
   const other = base + (lang === 'en' ? file : 'en/' + file);
   const absolute = prefix => `${siteUrl}/${prefix}${file}`.replace(/index\.html$/, '');
-  const links = kind === 'home' ? t.nav.map(([id, label]) => `<a class="section" href="#${id}">${label}</a>`).join('') : '';
+  const links = t.nav.map(([name, label]) => `<a class="section" href="${homeUrl}docs/${name}.html">${label}</a>`).join('');
   return `<!doctype html>
 <html lang="${t.code}" class="${kind}">
 <head>
@@ -102,7 +94,7 @@ function layout({ lang, title, description, body, base, file, kind }) {
 <meta name="description" content="${escape(description)}">
 <meta property="og:title" content="${escape(title)}">
 <meta property="og:description" content="${escape(description)}">
-${siteUrl ? `<meta property="og:image" content="${siteUrl}/images/overview${lang === 'en' ? '.en' : ''}.png">
+${siteUrl ? `<meta property="og:image" content="${siteUrl}/images/services${lang === 'en' ? '.en' : ''}.png">
 <link rel="canonical" href="${absolute(lang === 'en' ? 'en/' : '')}">
 <link rel="alternate" hreflang="zh-CN" href="${absolute('')}">
 <link rel="alternate" hreflang="en" href="${absolute('en/')}">
@@ -113,7 +105,7 @@ ${siteUrl ? `<meta property="og:image" content="${siteUrl}/images/overview${lang
 <a class="skip" href="#main">${t.skip}</a>
 <header class="top">
   <a class="brand" href="${homeUrl}index.html"><img src="${base}mark.svg" width="30" height="30" alt="">Orbit</a>
-  <nav>${links}<a href="${homeUrl}docs/index.html"${kind === 'docs' ? ' aria-current="true"' : ''}>${t.docs}</a>
+  <nav><a href="${homeUrl}docs/index.html"${kind === 'docs' ? ' aria-current="true"' : ''}>${t.docs}</a>${links}
   ${repository ? `<a href="${repository}">GitHub</a>` : ''}<a class="language" lang="${lang === 'en' ? 'zh-CN' : 'en'}" href="${other}">${t.other}</a></nav>
 </header>
 ${body}
@@ -238,7 +230,6 @@ mkdirSync(dist);
 for (const file of ['style.css', 'site.js']) cpSync(path.join(here, file), path.join(dist, file));
 cpSync(path.join(root, 'src/Orbit/wwwroot/mark.svg'), path.join(dist, 'mark.svg'));
 for (const folder of ['docs/images', 'site/images']) cpSync(path.join(root, folder), path.join(dist, 'images'), { recursive: true });
-write('stars.svg', stars());
 for (const file of ['openapi.yaml', 'openapi.en.yaml']) {
   mkdirSync(path.join(dist, 'docs'), { recursive: true });
   cpSync(path.join(root, 'docs', file), path.join(dist, 'docs', file));
@@ -247,7 +238,7 @@ for (const lang of ['zh', 'en']) {
   const prefix = lang === 'en' ? 'en/' : '';
   const base = lang === 'en' ? '../' : './';
   write(prefix + 'index.html', layout({ lang, base, file: 'index.html', kind: 'home',
-    ...home(lang, { base, version, highlight, bucket, icon }) }));
+    ...home(lang, { base, version, highlight, bucket, size: webpSize, copy: text[lang].copy, copied: text[lang].copied }) }));
   for (const name of pages) {
     write(`${prefix}docs/${output(name)}`, layout({ lang, base: base === './' ? '../' : '../../',
       file: 'docs/' + output(name), kind: 'docs', ...guide(name, lang) }));

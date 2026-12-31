@@ -50,8 +50,8 @@ python3 -m http.server 8080 -d dist
 - **官网对所有人公开。** 公开哪些指南由 [build.mjs](site/build.mjs) 的 `groups` 决定，新指南加入清单后才会发布。
 - 本地生成的页面默认不含仓库链接，指向源码的链接只保留文字。设置 `REPOSITORY_URL` 可以预览部署后的链接。
 - 站内链接、图片或标题锚点失效时，构建会失败并列出位置。
-- 首页图标取自控制台的 `index.html`。首页截图在 `site/images`，中英文各一套，使用深色主题、1440×900 窗口和 2 倍缩放。控制台界面变化或服务端升版本后重新截图。
-- [screenshots.mjs](site/screenshots.mjs) 会启动临时的 Orbit，写入演示数据，更新 `docs/images` 和 `site/images` 中的全部截图。它需要 Release 构建、etcd 3.5 以上版本和 Playwright。结束时输出高亮位置，与 [home.mjs](site/home.mjs) 的 `shots` 不一致时按输出修改。
+- 首页截图在 `site/images`，中英文和深浅色各一套，页面按系统的深浅色选用。控制台界面变化或服务端升版本后重新截图。
+- [screenshots.mjs](site/screenshots.mjs) 会启动临时的 Orbit，写入演示数据，更新 `docs/images` 和 `site/images` 中的全部截图。它需要 Release 构建、etcd 3.5 以上版本和 Playwright。
 
 ```bash
 npm install --no-save playwright

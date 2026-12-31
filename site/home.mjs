@@ -7,10 +7,11 @@ const copy = {
     headline: '面向 .NET 的<wbr>服务发现与<wbr>配置发布平台',
     lead: '应用的负责人、服务实例、配置和发布记录都在一个控制台里。实例异常时，可以从上游调用方一路查到最近一次配置变更。',
     start: '快速入门',
-    code: '查看接入代码',
-    stack: '服务端 {version} · ASP.NET Core 10 · SQLite / PostgreSQL / MySQL / SQL\u00a0Server',
-    art: '行星周围的轨道上有五个服务，其中 order-service 有一个实例异常',
-    ready: '可用',
+    guides: '部署方式',
+    docker: ['用 Docker 启动', '打开 <a href="http://127.0.0.1:8848">127.0.0.1:8848</a>，用户名是 <code>admin</code>，密码用 <code>docker logs orbit</code> 查看。'],
+    screen: '服务发现页面，列出各服务的分组、可用区和健康实例数，其中 order-service 有一个实例异常',
+    phone: '手机上的应用中心，显示订单中心的负责人和依赖拓扑',
+    stack: ['服务端 {version}', 'ASP.NET Core 10', 'SQLite', 'PostgreSQL', 'MySQL', 'SQL Server'],
     trace: 'order-service 少了一个<wbr>可用实例，怎么查',
     demo: '界面截自 {version} 版控制台，使用演示数据。',
     steps: [
@@ -19,11 +20,11 @@ const copy = {
       ['确认会影响谁', '订单中心的上游有会员中心、商家工作台和在线商城，可以先通知这三个应用的负责人。', '订单中心的依赖拓扑，左侧是三个上游应用'],
       ['查最近改过什么', 'checkout.yaml 正在灰度 10%，连接池上限从 20 改成了 2。撤销灰度后，命中的客户端会读回 20。', '发布申请，差异显示 maxPoolSize 从 20 改为 2'],
     ],
-    systems: ['稳定版', '候选版'],
     canary: '灰度时，哪些客户端<wbr>先拿到新配置',
-    canaryText: '分桶由配置键和客户端标识算出，同一个标识在任何节点上结果都一样。下面的 60 个客户端使用与服务端相同的算法，拖动比例看看谁会命中。',
+    canaryText: '分桶由配置键和客户端标识算出，同一个标识在任何节点上结果都一样。这 60 个客户端使用与服务端相同的算法，拖动比例看看谁会命中。',
     percentage: '灰度比例',
-    hits: ['60 个客户端中有 ', ' 个读到新值 ', '，其余仍读到 ', '。'],
+    values: ['稳定版', '候选版'],
+    hits: ['60 个客户端中有 ', ' 个读到候选版。'],
     canaryNote: '客户端较少时，实际比例会和设定值有偏差。也可以指定 IP 网段或标签，让某几台机器先用。',
     flow: [
       ['提交', '带上当前修订号。基线已经过期时提交会被拒绝，不会覆盖别人的改动。'],
@@ -33,9 +34,11 @@ const copy = {
     ],
     integrate: '在现有 .NET 应用里<wbr>接入',
     calls: [
-      ['AddConfig', '配置合并到 IConfiguration。发布新版本后，IOptionsMonitor 自动取得新值，应用无需重启。'],
-      ['AddRegistration', '应用开始监听后注册实例，正常退出时先注销。异常退出的实例由服务端按租约回收。'],
-      ['AddOrbitDiscovery', 'HttpClient 直接用服务名调用，按权重选择实例。连接无法建立时换一个重试，最多尝试三个。'],
+      '从 <code>appsettings.json</code> 读取服务端地址，用户名和密码用环境变量传入。',
+      '配置合并到 <code>IConfiguration</code>，优先于应用自带的配置文件。',
+      '应用开始监听后注册实例，正常退出时先注销。异常退出的实例由服务端按租约回收。',
+      '发布新版本后，<code>IOptionsMonitor</code> 自动取得新值，应用无需重启。',
+      '<code>HttpClient</code> 直接用服务名调用，按权重选择实例。连接无法建立时换一个重试，最多尝试三个。',
     ],
     choices: [
       ['ASP.NET Core 或 Worker 应用', 'Orbit.Extensions', 'hosting'],
@@ -51,8 +54,7 @@ const copy = {
       ['多节点', '节点共享 PostgreSQL、MySQL 或 SQL Server。数据库中断时，应用仍能从节点内存中读取配置，默认最长 30 分钟。需要第三方确认写入身份时，可以加一组 etcd。', ['databases', '选择数据库'], ['consensus', '写入共识']],
       ['异地备库', '加密快照定时同步到独立的数据库。同步是异步的，提升备库前要隔离旧主并核对复制进度。', ['recovery', '备份与切主']],
     ],
-    bodies: { shared: ['共享', '数据库'], primary: ['主库'], standby: ['备库'], etcd: 'etcd（可选）', snapshot: '加密快照' },
-    finish: ['先在自己电脑上跑起来', '准备好 .NET 10 SDK。快速入门会启动服务端，注册一个实例，再发布一条配置并监听它的变化。'],
+    parts: { host: '一台主机', shared: '共享数据库', primary: '主库', standby: '备库', etcd: 'etcd（可选）', snapshot: '加密快照' },
     limits: '能力与限制',
     limitHead: ['模块', '可以做什么', '需要注意'],
     rows: [
@@ -70,10 +72,11 @@ const copy = {
     headline: 'Service discovery and configuration releases for .NET',
     lead: 'Application owners, service instances, configuration and release history share one console. When an instance fails, you can go from its callers to the last configuration change.',
     start: 'Quick start',
-    code: 'See the code',
-    stack: 'Server {version} · ASP.NET Core 10 · SQLite / PostgreSQL / MySQL / SQL\u00a0Server',
-    art: 'Five services orbit a planet. One instance of order-service is failing',
-    ready: 'available',
+    guides: 'Deployment',
+    docker: ['Start it with Docker', 'Open <a href="http://127.0.0.1:8848">127.0.0.1:8848</a> and sign in as <code>admin</code>. Run <code>docker logs orbit</code> to see the password.'],
+    screen: 'The service discovery page lists the group, zones and healthy instances of each service. One order-service instance is failing',
+    phone: 'Applications on a phone, showing the owner and dependency graph of Orders',
+    stack: ['Server {version}', 'ASP.NET Core 10', 'SQLite', 'PostgreSQL', 'MySQL', 'SQL Server'],
     trace: 'order-service has lost an instance. Where do you look?',
     demo: 'Screens from the {version} console, with demo data.',
     steps: [
@@ -82,11 +85,11 @@ const copy = {
       ['Check who is affected', 'Customers, Merchant portal and Storefront all call Orders, so you know which owners to contact first.', 'Dependency graph for Orders, with its three callers on the left'],
       ['Look at the last change', 'checkout.yaml has a 10% canary that cuts the connection pool from 20 to 2. Cancel it and the included clients read 20 again.', 'Release request, with a diff that changes maxPoolSize from 20 to 2'],
     ],
-    systems: ['Stable', 'Candidate'],
     canary: 'Which clients get the new configuration first',
     canaryText: 'The configuration key and client ID determine the bucket, so a client gets the same result from every node. These 60 clients use the same algorithm as the server. Drag the percentage to see who is included.',
     percentage: 'Canary percentage',
-    hits: ['', ' of 60 clients read the new ', '. The rest still read ', '.'],
+    values: ['Stable', 'Candidate'],
+    hits: ['', ' of 60 clients read the candidate.'],
     canaryNote: 'With few clients, the actual share can differ from the percentage you set. You can also target IP ranges or labels to start with certain machines.',
     flow: [
       ['Submit', 'Include the current revision. If the baseline is out of date, the change is rejected and nobody’s work is overwritten.'],
@@ -96,9 +99,11 @@ const copy = {
     ],
     integrate: 'Add Orbit to an existing .NET app',
     calls: [
-      ['AddConfig', 'Merges configuration into IConfiguration. IOptionsMonitor picks up each new release without a restart.'],
-      ['AddRegistration', 'Registers the instance once the app is listening and deregisters it on a normal exit. After a crash, the server removes it when its lease expires.'],
-      ['AddOrbitDiscovery', 'Lets HttpClient call a service by name and picks instances by weight. If a connection cannot be established, it tries another, up to three in total.'],
+      'Reads the server address from <code>appsettings.json</code>. Pass the user name and password as environment variables.',
+      'Merges configuration into <code>IConfiguration</code>, where it takes precedence over the app’s own files.',
+      'Registers the instance once the app is listening and deregisters it on a normal exit. After a crash, the server removes it when its lease expires.',
+      '<code>IOptionsMonitor</code> picks up each new release without a restart.',
+      'Lets <code>HttpClient</code> call a service by name and picks instances by weight. If a connection cannot be established, it tries another, up to three in total.',
     ],
     choices: [
       ['ASP.NET Core or Worker app', 'Orbit.Extensions', 'hosting'],
@@ -114,8 +119,7 @@ const copy = {
       ['Multiple nodes', 'Nodes share PostgreSQL, MySQL or SQL Server. If the database goes down, apps can still read configuration from node memory, for up to 30 minutes by default. Add an etcd group if a third party must verify the active writer.', ['databases', 'Choose a database'], ['consensus', 'Write consensus']],
       ['Remote standby', 'Encrypted snapshots are copied to a separate database on a schedule. Copies are asynchronous, so isolate the old primary and check replication progress before you promote the standby.', ['recovery', 'Backups and failover']],
     ],
-    bodies: { shared: ['Shared', 'database'], primary: ['Primary'], standby: ['Standby'], etcd: 'etcd (optional)', snapshot: 'Encrypted snapshots' },
-    finish: ['Run it on your own machine first', 'You need the .NET 10 SDK. The quick start launches the server, registers an instance, then publishes a configuration and watches it change.'],
+    parts: { host: 'One host', shared: 'Shared database', primary: 'Primary', standby: 'Standby', etcd: 'etcd (optional)', snapshot: 'Snapshots' },
     limits: 'Features and limits',
     limitHead: ['Area', 'What you can do', 'Limits'],
     rows: [
@@ -129,150 +133,107 @@ const copy = {
   },
 };
 
-const program = `using Orbit.Extensions;
+// 接入代码分成几段。第一段旁边是标题，其余各段的说明依次取自 calls。
+const program = [
+  `using Orbit.Extensions;
 
-var builder = WebApplication.CreateBuilder(args);
-
-builder.AddOrbit()
-    .AddConfig("orders.json", section: "Orders")
-    .AddRegistration("orders", port: 8080);
-
-builder.Services.Configure<OrderSettings>(
-    builder.Configuration.GetSection("Orders"));
-
-builder.Services.AddHttpClient("inventory")
-    .AddOrbitDiscovery("inventory");`;
-
-// 卫星依次为名称、可用数、总数、状态、轨道和相位。相位经过计算，公转一周内标签互不重叠。
-// 内圈会绕到行星背后，外圈始终在行星外侧。
-const orbits = [[35, 17], [46, 36]];
-const satellites = [
-  ['order-service', 2, 3, 'down', 1, .812],
-  ['stock-service', 2, 3, 'pause', 0, .437],
-  ['checkout-api', 3, 3, 'on', 1, .258],
-  ['payment-gateway', 3, 3, 'on', 0, .999],
-  ['user-center', 2, 2, 'on', 1, .645],
+var builder = WebApplication.CreateBuilder(args);`,
+  `builder.AddOrbit()`,
+  `    .AddConfig("orders.json", section: "Orders")`,
+  `    .AddRegistration("orders", port: 8080);`,
+  `builder.Services.Configure<OrderSettings>(
+    builder.Configuration.GetSection("Orders"));`,
+  `builder.Services.AddHttpClient("inventory")
+    .AddOrbitDiscovery("inventory");`,
 ];
 
-// 各图共用的渐变，在页面开头定义一次。
-const paints = `<svg class="paints" width="0" height="0" aria-hidden="true"><defs>
-  <radialGradient id="ball" cx=".84" cy=".1" r="1.08"><stop stop-color="#b5e7ff"/><stop offset=".12" stop-color="#6db6ff"/><stop offset=".3" stop-color="#3677f5"/><stop offset=".52" stop-color="#1c48cb"/><stop offset=".76" stop-color="#10267c"/><stop offset="1" stop-color="#080f3a"/></radialGradient>
-  <radialGradient id="teal" cx=".84" cy=".1" r="1.08"><stop stop-color="#c9fff0"/><stop offset=".12" stop-color="#7debd2"/><stop offset=".36" stop-color="#2bb8a4"/><stop offset=".7" stop-color="#0d5668"/><stop offset="1" stop-color="#082a48"/></radialGradient>
-  <radialGradient id="halo"><stop offset=".42" stop-color="#4b8dff" stop-opacity=".62"/><stop offset=".56" stop-color="#3a6dff" stop-opacity=".22"/><stop offset="1" stop-color="#3a6dff" stop-opacity="0"/></radialGradient>
-  <linearGradient id="rim" x1=".95" y1=".05" x2=".3" y2=".8"><stop stop-color="#f1fdff"/><stop offset=".4" stop-color="#7cc4ff" stop-opacity=".7"/><stop offset=".75" stop-color="#7cc4ff" stop-opacity="0"/></linearGradient>
-  <linearGradient id="path"><stop stop-color="#86b4ff" stop-opacity=".12"/><stop offset=".5" stop-color="#b9dcff" stop-opacity=".85"/><stop offset="1" stop-color="#86b4ff" stop-opacity=".2"/></linearGradient>
-</defs></svg>`;
+const docker = version => `docker run -d --name orbit \\
+  -p 127.0.0.1:8848:8848 \\
+  -e Orbit__AllowRemote=true \\
+  -v orbit-data:/var/lib/orbit \\
+  hzt07240038/orbit:${version}`;
 
-function sky(t) {
-  const [near, far] = orbits.map(([rx, ry]) => [rx * 6.4, ry * 6]);
-  const r = 172;
-  const lines = Array.from({ length: 5 }, (_, i) => {
-    const y = -128 + i * 64, half = Math.sqrt(r * r - y * y);
-    return `M${-half} ${y}Q0 ${y + 50 - Math.abs(y) / 8} ${half} ${y}`;
-  }).join('');
-  return `<div class="sky" role="img" aria-label="${t.art}"><div class="plane">
-  <svg class="back" viewBox="-320 -300 640 600" aria-hidden="true"><circle r="360" fill="url(#halo)"/>
-    <g fill="none" stroke="url(#path)"><ellipse rx="${near[0]}" ry="${near[1]}" stroke-width="1.6"/><ellipse rx="${far[0]}" ry="${far[1]}" stroke-dasharray="2 7" stroke-linecap="round" stroke-width="1.8"/></g></svg>
-  <svg class="body" viewBox="-320 -300 640 600" aria-hidden="true"><clipPath id="disk"><circle r="${r}"/></clipPath>
-    <circle r="${r}" fill="url(#ball)"/>
-    <g clip-path="url(#disk)" fill="none"><path d="${lines}" stroke="#bfe2ff" stroke-opacity=".2"/><g stroke="#bfe2ff" stroke-opacity=".17"><ellipse rx="60" ry="${r}"/><ellipse rx="120" ry="${r}"/><path d="M0-${r}V${r}"/></g>
-      <circle r="${r}" stroke="url(#rim)" stroke-width="20" opacity=".16"/><circle r="${r}" stroke="url(#rim)" stroke-width="8" opacity=".28"/></g>
-    <circle r="${r - .8}" fill="none" stroke="url(#rim)" stroke-width="1.8"/>
-    <path d="M${near[0]} 0A${near[0]} ${near[1]} 0 0 1 ${-near[0]} 0" fill="none" stroke="url(#path)" stroke-width="2.4"/></svg>
-  ${satellites.map(([name, ready, total, state, orbit, phase]) => {
-    const [rx, ry] = orbits[orbit];
-    const angle = phase * 2 * Math.PI;
-    return `<span class="satellite ${state}${orbit ? '' : ' inner'}" style="--rx:${rx}%;--ry:${ry}%;--at:${phase};--x:${(50 + rx * Math.cos(angle)).toFixed(1)}%;--y:${(50 + ry * Math.sin(angle)).toFixed(1)}%;--z:${orbit || phase < .5 ? 3 : 1}"><span><i></i><b>${name}</b><small>${ready} / ${total} ${t.ready}</small></span></span>`;
-  }).join('')}
-</div></div>`;
-}
+// 首屏背后的轨道，取自标志。依次为横半径、卫星的起始位置、转一圈的秒数和颜色。
+const orbits = [[330, 36, 90, 'mint'], [560, 21, 140, 'coral'], [800, 41, 200, 'white'], [1060, 8, 270, 'mint']];
+const track = `<svg class="track" viewBox="-980 -470 1440 940" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g transform="rotate(-16)">${orbits.map(([rx, at, seconds, color]) => {
+  const ry = Math.round(rx * .44), path = `M${-rx} 0A${rx} ${ry} 0 1 1 ${rx} 0A${rx} ${ry} 0 1 1 ${-rx} 0`;
+  return `<path d="${path}"/><circle class="${color}" r="7" style="offset-path:path('${path}');offset-distance:${at}%;animation-duration:${seconds}s;animation-delay:-${(seconds * at / 100).toFixed(1)}s"/>`;
+}).join('')}</g></svg>`;
 
-// 截图上要看的位置，按截图宽高的百分比。mark 是高亮框，由 screenshots.mjs 输出，view 是窄屏上取景的起点和宽度。
-// 英文服务列表的表头多一行，所以两种语言的高亮框分开记录。
-const shots = [
-  ['overview', { mark: [42.9, 48.4, 6.3, 4.7], view: [17.2, 35.4, 33.5] }],
-  ['services', { mark: { zh: [19, 81.2, 77.6, 7.9], en: [19, 83.5, 77.6, 7.9] }, view: [18.4, 51, 41] }],
-  ['topology', { mark: [21.3, 53.8, 18.4, 25.6], view: [19.4, 43.8, 33.5] }],
-  ['canary', { mark: [25.1, 58.8, 49.7, 8.5], view: [24.2, 41, 33.5] }],
-];
-
-// 60 个客户端排成三圈，返回相对舞台的位置。稳定版和候选版用同一组位置。
-const seats = [[12, 11.2], [20, 15.8], [28, 20.4]].flatMap(([count, radius], ring) => Array.from({ length: count }, (_, i) => {
-  const angle = (i + ring / 3) / count * 2 * Math.PI;
-  return [25 + radius * Math.cos(angle), radius * Math.sin(angle)].map(value => value.toFixed(2));
-}));
-
-/** 部署示意图。行星是数据库，卫星是 Orbit 节点。 */
-function systems(t) {
-  const label = (x, y, lines, kind = '') => `<text class="${kind}" x="${x}" y="${y - (lines.length - 1) * 9}">${lines.map((line, i) => `<tspan x="${x}" dy="${i ? 18 : 0}">${line}</tspan>`).join('')}</text>`;
-  const planet = (x, y, r, lines, paint = 'ball') => `<circle cx="${x}" cy="${y}" r="${r * 1.9}" fill="url(#halo)" opacity=".55"/><circle cx="${x}" cy="${y}" r="${r}" fill="url(#${paint})"/><circle cx="${x}" cy="${y}" r="${r - .6}" fill="none" stroke="url(#rim)" stroke-width="1.4"/>${label(x, y + 5, lines, 'core')}`;
-  const orbit = (x, y, rx, ry, draw) => `<g transform="translate(${x} ${y}) rotate(-14)" class="orbit"><path d="M${-rx} 0A${rx} ${ry} 0 0 1 ${rx} 0"/></g>${draw}<g transform="translate(${x} ${y}) rotate(-14)" class="orbit"><path d="M${rx} 0A${rx} ${ry} 0 0 1 ${-rx} 0"/></g>`;
-  const moon = (x, y, name, kind = '') => `<g class="moon ${kind}"><circle cx="${x}" cy="${y}" r="9"/>${label(x, y + 29, [name])}</g>`;
-  const { shared, primary, standby, etcd, snapshot } = t.bodies;
+/** 部署示意图，依次为单机、多节点和异地备库。 */
+function diagrams({ host, shared, primary, standby, etcd, snapshot }) {
+  const text = (x, y, value, kind = '') => `<text x="${x}" y="${y}" class="${kind}">${value}</text>`;
+  const node = (x, y, name) => `<rect class="node" x="${x - 52}" y="${y - 22}" width="104" height="44" rx="9"/><circle class="lamp" cx="${x - 34}" cy="${y}" r="4.5"/>${text(x + 9, y + 5, name)}`;
+  const store = (x, y, name, kind = '') => `<g class="store ${kind}"><path d="M${x - 36} ${y - 28}v56a36 11 0 0 0 72 0v-56"/><path class="ring" d="M${x - 36} ${y - 8}a36 11 0 0 0 72 0M${x - 36} ${y + 11}a36 11 0 0 0 72 0"/><ellipse cx="${x}" cy="${y - 28}" rx="36" ry="11"/></g>${text(x, y + 62, name)}`;
+  const line = (path, kind = '') => `<path class="line ${kind}" d="${path}"/>`;
   return [
-    orbit(180, 104, 126, 44, planet(180, 104, 50, ['SQLite'])) + moon(103, 158, 'Orbit'),
-    orbit(180, 104, 142, 50, planet(180, 104, 50, shared)) + moon(76, 160, 'Orbit A') + moon(284, 122, 'Orbit B') + moon(186, 192, etcd, 'optional'),
-    `<path class="copy" d="M124 76C168 36 214 36 254 78m-13-3 13 3 2-13"/>${label(190, 32, [snapshot], 'note')}` + orbit(100, 116, 88, 32, planet(100, 116, 42, primary)) + moon(62, 158, 'Orbit') + planet(282, 116, 36, standby, 'teal'),
-  ].map(content => `<svg viewBox="0 0 360 232" aria-hidden="true">${content}</svg>`);
+    `<rect class="host" x="26" y="20" width="308" height="172" rx="14"/>${text(180, 46, host, 'quiet')}` + line('M150 106H216') + node(98, 106, 'Orbit') + store(252, 106, 'SQLite'),
+    line('M126 58H172V92H216M126 154H172V120H216') + line('M74 80V97M74 116V132', 'dashed') + node(74, 58, 'Orbit A') + node(74, 154, 'Orbit B') + text(74, 111, etcd, 'quiet') + store(252, 106, shared),
+    line('M108 106H128') + node(62, 106, 'Orbit') + store(164, 106, primary) + line('M208 106H264M257 100l7 6-7 6', 'copy') + text(236, 92, snapshot, 'quiet') + store(310, 106, standby, 'spare'),
+  ].map(content => `<svg viewBox="0 0 360 212" aria-hidden="true">${content}</svg>`);
 }
 
+// 截图依次对应排查步骤。
+const shots = ['overview', 'services', 'topology', 'canary'];
 // 服务名、可用区名和地址不从中间断开。
 const names = value => value.replace(/order-service|cn-east-b|checkout\.yaml|10\.21\.1\.12:8080/g, '<span class="name">$&</span>');
-const areas = ['box-icon', 'network', 'publish', 'broadcast', 'layers', 'users-icon'];
 
-export function home(lang, { base, version, highlight, bucket, icon }) {
+/** highlight 负责代码着色，bucket 计算灰度分桶，size 读取截图的宽和高。 */
+export function home(lang, { base, version, highlight, bucket, size, copy: label, copied }) {
   const t = copy[lang];
   const doc = name => `docs/${name}.html`;
-  const clients = Array.from({ length: 60 }, (_, i) => bucket(`shop-${String(i + 1).padStart(2, '0')}`));
+  const clients = Array.from({ length: 60 }, (_, i) => [String(i + 1).padStart(2, '0')]).map(([id]) => [id, bucket('shop-' + id)]);
   const initial = 20;
-  const hits = clients.filter(value => value < initial).length;
-  const diagrams = systems(t);
+  const hits = clients.filter(([, value]) => value < initial).length;
+  const pictures = diagrams(t.parts);
+  // 截图按 2 倍缩放拍摄，跟随系统的深浅色。
+  const picture = (name, alt, lazy = true) => {
+    const file = theme => `images/${name}.${theme}.${lang}.webp`;
+    const [width, height] = size(file('light')).map(value => value / 2);
+    return { ratio: width / height, html: `<picture><source srcset="${base}${file('dark')}" media="(prefers-color-scheme:dark)"><img src="${base}${file('light')}" width="${width}" height="${height}" alt="${alt}"${lazy ? ' loading="lazy"' : ''}></picture>` };
+  };
   return {
     title: t.title,
     description: t.description,
-    body: `${paints}<main id="main">
+    body: `<main id="main" data-copy="${label}" data-copied="${copied}">
+<div class="cover">${track}
 <section class="hero">
   <div class="intro"><h1>${t.headline}</h1><p>${t.lead}</p>
-    <p class="actions"><a class="button" href="docs/index.html">${t.start}</a><a class="button quiet" href="#integrate">${t.code}</a></p>
-    <p class="stack">${t.stack.replace('{version}', version)}</p></div>
-  ${sky(t)}
+    <p class="actions"><a class="button" href="docs/index.html">${t.start}</a><a href="${doc('deployment')}">${t.guides}</a></p></div>
+  <div class="try"><h2>${t.docker[0]}</h2><div class="code"><pre><code>${highlight(docker(version), 'bash')}</code></pre></div><p>${t.docker[1]}</p></div>
 </section>
+<div class="stage"><div class="screen">${picture('console', t.screen, false).html}</div><div class="phone">${picture('phone', t.phone, false).html}</div></div>
+</div>
+<ul class="stack">${t.stack.map(name => `<li>${name.replace('{version}', version)}</li>`).join('')}</ul>
 <section class="band" id="trace"><h2>${t.trace}</h2>
   <ol class="trace">${t.steps.map(([title, body, alt], i) => {
-    const [name, { mark, view }] = shots[i];
-    const [left, top, width, height] = mark[lang] ?? mark;
-    return `<li><input type="radio" name="step" id="step-${name}"${i ? '' : ' checked'}><div class="step"><h3><label for="step-${name}">${title}</label></h3><p>${names(body)}</p></div>
-    <figure><div class="view" style="--x:${view[0]}%;--y:${view[1]}%;--w:${view[2]}"><img src="${base}images/${name}.${lang}.webp" width="1440" height="900" alt="${alt}"${i ? ' loading="lazy"' : ''}><i style="left:${left}%;top:${top}%;width:${width}%;height:${height}%"></i></div></figure></li>`;
+    const { ratio, html } = picture(shots[i], alt);
+    return `<li style="--ratio:${ratio.toFixed(3)}"><h3>${title}</h3><p>${names(body)}</p><figure>${html}</figure></li>`;
   }).join('')}</ol>
   <p class="note">${t.demo.replace('{version}', version)}</p>
 </section>
-<section class="band" id="canary"><div class="canary">
+<section class="band mint" id="canary"><div class="canary">
   <div><h2>${t.canary}</h2><p>${t.canaryText}</p>
     <label for="percentage">${t.percentage} <output for="percentage" id="percentage-value">${initial}%</output></label>
     <input type="range" id="percentage" min="1" max="99" value="${initial}" style="--p:${initial}">
-    <p class="result" aria-live="polite">${t.hits[0]}<strong id="hits">${hits}</strong>${t.hits[1]}<code>limit: 20</code>${t.hits[2]}<code>limit: 10</code>${t.hits[3]}</p>
+    <p class="result" aria-live="polite">${t.hits[0]}<strong id="hits">${hits}</strong>${t.hits[1]}</p>
     <p class="fine">${t.canaryNote}</p></div>
-  <div class="systems" aria-hidden="true">
-    ${t.systems.map((name, i) => `<div class="core"><strong ${i ? 'data-hits' : 'data-rest'}>${i ? hits : clients.length - hits}</strong></div>`).join('')}
-    ${clients.map((value, i) => `<i data-bucket="${value}" class="${value < initial ? 'hit' : ''}" style="--x:${seats[i][0]};--y:${seats[i][1]}" title="shop-${String(i + 1).padStart(2, '0')}"></i>`).join('')}
-    ${t.systems.map((name, i) => `<p>${name} <code>limit: ${i ? 20 : 10}</code></p>`).join('')}
-  </div>
+  <div aria-hidden="true"><ul class="clients">${clients.map(([id, value]) => `<li data-bucket="${value}"${value < initial ? ' class="hit"' : ''}>${id}</li>`).join('')}</ul>
+    <p class="legend">${t.values.map((name, i) => `<span${i ? ' class="hit"' : ''}>${name} <code>limit: ${i ? 20 : 10}</code></span>`).join('')}</p></div>
 </div>
 <ol class="flow">${t.flow.map(([title, body]) => `<li><h3>${title}</h3><p>${body}</p></li>`).join('')}</ol>
 </section>
-<section class="band" id="integrate"><h2>${t.integrate}</h2>
-  <div class="integrate"><div class="code"><p>Program.cs</p><pre><code>${highlight(program, 'csharp')}</code></pre></div>
-  <dl>${t.calls.map(([name, body]) => `<div><dt><code>${name}</code></dt><dd>${body}</dd></div>`).join('')}</dl></div>
-  <h3 class="choose">${t.choose}</h3>
-  <ul class="choices">${t.choices.map(([when, name, page]) => `<li><a href="${doc(page)}"><b>${name}</b><span>${when}</span></a></li>`).join('')}</ul>
+<section class="band" id="integrate">
+  <div class="code program"><h2>${t.integrate}</h2><p class="file">Program.cs</p>${program.map((part, i) => `<div class="part"><pre><code>${highlight(part, 'csharp')}</code></pre>${i ? `<p>${t.calls[i - 1]}</p>` : ''}</div>`).join('')}</div>
+  <div class="choose"><h3>${t.choose}</h3>
+  <ul>${t.choices.map(([when, name, page]) => `<li><a href="${doc(page)}"><span>${when}</span><strong>${name}</strong></a></li>`).join('')}</ul></div>
 </section>
-<section class="band" id="deploy"><h2>${t.deploy}</h2>
-  <div class="modes">${t.modes.map(([title, body, ...links], i) => `<article>${diagrams[i]}<h3>${title}</h3><p>${body}</p><p>${links.map(([page, label]) => `<a href="${doc(page)}">${label}</a>`).join(' · ')}</p></article>`).join('')}</div>
+<section class="band tint" id="deploy"><h2>${t.deploy}</h2>
+  <div class="modes">${t.modes.map(([title, body, ...links], i) => `<article>${pictures[i]}<div><h3>${title}</h3><p>${body}</p><p class="more">${links.map(([page, label]) => `<a href="${doc(page)}">${label}</a>`).join('')}</p></div></article>`).join('')}</div>
 </section>
-<section class="band" id="limits"><h2>${t.limits}</h2>
-  <table class="limits"><thead><tr>${t.limitHead.map(name => `<th>${name}</th>`).join('')}</tr></thead><tbody>${t.rows.map(([page, name, can, limit], i) => `<tr><th><a href="${doc(page)}">${icon(areas[i])}${name}</a></th><td>${can}</td><td>${limit}</td></tr>`).join('')}</tbody></table>
+<section class="band limits" id="limits"><h2>${t.limits}</h2>
+  <table><thead><tr>${t.limitHead.map(name => `<th>${name}</th>`).join('')}</tr></thead><tbody>${t.rows.map(([page, name, can, limit]) => `<tr><th><a href="${doc(page)}">${name}</a></th><td>${can}</td><td>${limit}</td></tr>`).join('')}</tbody></table>
 </section>
-<section class="finish"><h2>${t.finish[0]}</h2><p>${t.finish[1]}</p><p class="actions"><a class="button" href="docs/index.html">${t.start}</a></p></section>
 </main>`,
   };
 }
