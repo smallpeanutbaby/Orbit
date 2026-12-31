@@ -26,7 +26,7 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 
 ## Version notes
 
-### 0.0.4 (not released yet)
+### 0.0.4
 
 **Several people can approve configuration changes with their own accounts.** Previously only `admin` could approve. In the console, open **Accounts & access** and choose **Read and approve** for each approver, as described in [Set up approvers](identity.en.md#set-up-approvers). The database schema is unchanged, and existing accounts keep their access.
 
@@ -34,6 +34,13 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 - **Administrators can submit requests in the console.** Administrators could only publish directly, and had no way to submit changes with mandatory approval on. They can now submit a request for another approver to approve.
 - **One error code changed.** When an account without approval access calls an approval endpoint, the response is still 403, but the code is now `permission_denied` instead of `admin_required`.
 - **There is a new role value.** For an account that can approve but not edit, the sign-in and overview endpoints return the `role` `approver`.
+
+This version also fixes failed writes on PostgreSQL and SQL Server and several security issues. See the [engineering review](review.en.md#fixed-in-004). When you upgrade:
+
+- **XML configuration can be nested up to 64 levels.** Very deep XML made every .NET application that read it exit, so anything deeper is rejected when you publish it.
+- **Write requests must use UTF-8.** A request that declares another encoding gets 415. Requests that declare no encoding are not affected.
+- **Check who can open the data directory.** With SQLite, the startup log warns you if other users on the machine can enter it. Orbit does not change the permissions of an existing directory, so run `chmod 700` as the message suggests.
+- **You can monitor failed sign-ins.** There is a new metric, `orbit_login_failures_total`, and the log records the source address.
 
 ### 0.0.3
 
