@@ -4,7 +4,7 @@
 
 [Feature comparison](comparison.en.md) · [Build and test](testing.en.md) · [CI results for this repository](https://github.com/smallpeanutbaby/Orbit/actions)
 
-This page applies to Orbit 0.0.2. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
+This page applies to Orbit 0.0.3. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
 
 | Feature and review criteria | How to verify |
 | --- | --- |
@@ -16,9 +16,9 @@ This page applies to Orbit 0.0.2. It explains how to verify the main features, w
 
 Page results and counts stay consistent while rows are being added. SQL Server uses snapshot isolation for this, or serializable transactions if snapshot isolation is off. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
 
-## Fixed after 0.0.2
+## Fixed in 0.0.3
 
-This fix has not been released yet, so 0.0.2 is still affected.
+The following issue exists in 0.0.2.
 
 | Scenario | Fix and verification |
 | --- | --- |
@@ -87,7 +87,7 @@ The following issues were fixed before 0.0.1 was released. They stay here to exp
 
 ## Production readiness criteria
 
-- **Data isolation.** Explicitly enable authentication and content encryption in production. Use separate key management, TLS, and access isolation. The fixed administrator has high privileges across the database. Content encryption excludes metadata, audit targets, legacy source tables, and export files.
+- **Data isolation.** Authentication is on by default. Content encryption has to be turned on. In production, use separate key management, TLS, and access isolation. The fixed administrator has high privileges across the database. Content encryption excludes metadata, audit targets, legacy source tables, and export files.
 - **Availability.** Cross-region recovery needs transport or shared storage that supports atomic file replacement. Elections and writer confirmation require an independent etcd voting group. Promoting a remote standby remains manual, while a primary and standby of the same database can [fail over automatically](operations.en.md#fail-over-the-database-automatically). Asynchronous replication can lose data. Before switching, isolate the previous primary, check replication lag, and reconcile missing revocations.
 - **Load.** The overview and service details still aggregate instances by namespace. SSE and batch configuration watches share one change loop per node, so idle queries do not grow with the number of subscriptions. A commit in a namespace causes every subscribed target in that namespace to be reread. A namespace lock serializes writes in busy namespaces. A single-machine benchmark covered 5000 instances with 5000 subscriptions, and one service with 3000 instances. [Mass reconnections to large services](performance.en.md#known-limits) remain a bottleneck. Datacenter partitions and server power loss were [tested](performance.en.md#power-loss-and-network-partitions) in a simulation on one machine. A [100-minute run at high request rates](performance.en.md#long-run) had no failures. Verify capacity on separate servers, real cross-region networks, and several days of continuous operation in the target environment.
 - **Migration.** Column existence and type checks cannot validate every index, constraint, or collation. Measure upgrade duration, peak memory, backup bandwidth, and rollback time separately for large databases. Interrupted legacy batch imports repeat uncommitted transactions.

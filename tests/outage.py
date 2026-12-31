@@ -186,7 +186,7 @@ class Outage(unittest.TestCase):
                 self.assertLess(read(self.node, self.key, token)[3], 1)
                 self.assertEqual(read(self.node, self.key, token, labels="env=test")[1]["content"], "green")
                 self.assertEqual(self.node.get("/api/v1/identity", token=token)["clusterId"], self.cluster)
-                # 权限仍然有效。查不到的键和令牌不能报告为不存在或未登录，否则客户端会丢弃本地快照。
+                # 权限仍然有效。查不到的键和密码不能报告为不存在或未登录，否则客户端会丢弃本地快照。
                 self.assertEqual(read(self.node, self.key, other["token"])[0], 403)
                 self.assertEqual(read(self.node, dict(self.key, key="missing"), token)[0], 503)
                 self.assertEqual(read(self.node, self.key, "orb_" + "0" * 64)[0], 503)

@@ -104,5 +104,5 @@ docker pull ghcr.io/smallpeanutbaby/orbit:latest
 
 - 只读路径使用 `IReleaseQueries`。追加和更新申请只能经写会话的 `ReleaseCommands`。配置基线、审批状态与审计需要同一笔事务。
 - 调整持久列时同步核对 [启动结构检查](src/Orbit.Infrastructure/Schema/SchemaCheck.cs) 和 [快照格式](src/Orbit.Infrastructure/Recovery/SnapshotTable.cs)。跨库快照保留表和字段顺序，格式变更应提供版本判定及回退方案。
-- 修改控制台路由、字段和分页时更新 OpenAPI 及前端请求测试。更换截图请运行 [screenshots.mjs](site/screenshots.mjs)，避免拍入令牌、真实用户和业务配置。
+- 修改控制台路由、字段和分页时更新 OpenAPI 及前端请求测试。更换截图请运行 [screenshots.mjs](site/screenshots.mjs)，避免拍入密码、真实用户和业务配置。
 - 新增控制台文案时同步维护 [英文词表](src/Orbit/wwwroot/messages.en.js)，运行 [语言测试](tests/frontend-language.test.cjs)。改动指南或接口说明时同步更新同名 `.en.md` 或 `docs/openapi.en.yaml`，保持双向语言链接和字段定义一致。
