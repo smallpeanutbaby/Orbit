@@ -1,0 +1,86 @@
+# 两个 Orbit 节点共用一个外部 PostgreSQL。部署前先创建名为 orbit 的 Secret，见 docs/deployment.md。
+apiVersion: v1
+kind: Service
+metadata:
+  name: orbit
+spec:
+  selector: { app: orbit }
+  ports:
+    - { name: http, port: 8848, targetPort: http }
+  # 各节点的登录密钥不同，同一来源的请求须固定到一个节点，控制台登录才不会失效。
+  sessionAffinity: ClientIP
+---
+# StatefulSet 为节点提供固定名称，重启后仍是同一个集群成员。
+apiVersion: v1
+kind: Service
+metadata:
+  name: orbit-nodes
+spec:
+  clusterIP: None
+  selector: { app: orbit }
+  ports:
+    - { name: http, port: 8848, targetPort: http }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: orbit
+spec:
+  serviceName: orbit-nodes
+  replicas: 2
+  selector:
+    matchLabels: { app: orbit }
+  template:
+    metadata:
+      labels: { app: orbit }
+    spec:
+      # 尽量把节点分散到不同主机。
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: orbit }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        fsGroup: 1654
+      containers:
+        - name: orbit
+          image: orbit:0.0.1
+          ports:
+            - { name: http, containerPort: 8848 }
+          env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - { name: Orbit__NodeId, value: $(NODE_NAME) }
+            - { name: Orbit__AdvertisedAddress, value: "http://$(NODE_NAME).orbit-nodes:8848" }
+            - { name: Orbit__ClusterId, value: default }
+            - { name: Orbit__Mode, value: Cluster }
+            - { name: Orbit__Provider, value: PostgreSQL }
+            - { name: Orbit__AllowRemote, value: "true" }
+            - name: Orbit__ConnectionString
+              valueFrom: { secretKeyRef: { name: orbit, key: connection } }
+            - name: Orbit__AdminToken
+              valueFrom: { secretKeyRef: { name: orbit, key: admin-token } }
+          # 首次启动可能要等数据库最长约一分钟，期间不检查存活。
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 3
+            failureThreshold: 40
+          # 存活检查不访问数据库，数据库中断时不会重启节点，节点才能继续响应配置读取。
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /health/read, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 4
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: temporary, mountPath: /tmp }
+      volumes:
+        - name: temporary
+          emptyDir: {}

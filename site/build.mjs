@@ -17,24 +17,35 @@ const repository = (process.env.REPOSITORY_URL ?? '').replace(/\/$/, '');
 const privateRepository = 'https://github.com/smallpeanutbaby/Orbit';
 const version = readFileSync(path.join(root, 'Directory.Build.props'), 'utf8').match(/<Version>([\d.]+)</)[1];
 
-// 只发布面向使用者的文档。架构、复查、测试和功能对照以源码链接为主，不放到官网。
+// 只发布面向使用者的文档。工程复查和测试手册面向贡献者，留在仓库中。
 const groups = [
-  { zh: '开始', en: 'Get started', pages: [['quickstart', '快速入门', 'Quick start'], ['console', '控制台', 'Console']] },
+  { zh: '开始', en: 'Get started', pages: [
+    ['quickstart', '快速入门', 'Quick start'], ['concepts', '核心概念', 'Core concepts'], ['console', '控制台', 'Console']] },
   { zh: '接入', en: 'Integrate', pages: [
     ['hosting', 'IConfiguration 与依赖注入', 'IConfiguration and DI'], ['client', 'C# 客户端', 'C# client'],
     ['gateways', 'YARP 与 Ocelot 网关', 'YARP and Ocelot'],
     ['sdks', '其他语言 SDK', 'Other SDKs'], ['api', 'HTTP API', 'HTTP API'], ['errors', '错误码', 'Error codes']] },
   { zh: '功能', en: 'Features', pages: [
-    ['applications', '应用中心', 'Applications'], ['releases', '配置发布', 'Configuration releases'],
+    ['discovery', '服务发现', 'Service discovery'], ['applications', '应用中心', 'Applications'], ['releases', '配置发布', 'Configuration releases'],
     ['streams', '订阅与监听', 'Subscriptions'], ['capacity', '克隆与配额', 'Cloning and quotas'],
     ['identity', '账号与授权', 'Accounts and access']] },
+  { zh: '部署', en: 'Deploy', pages: [
+    ['deployment', '部署方式', 'Deployment'], ['compose', 'Docker Compose 多节点', 'Docker Compose'],
+    ['settings', '服务端参数', 'Server settings']] },
+  { zh: '数据库', en: 'Databases', pages: [
+    ['databases', '选择数据库', 'Choose a database'], ['sqlite', 'SQLite', 'SQLite'],
+    ['postgresql', 'PostgreSQL', 'PostgreSQL'], ['mysql', 'MySQL', 'MySQL'], ['sqlserver', 'SQL Server', 'SQL Server']] },
   { zh: '运维', en: 'Operate', pages: [
-    ['settings', '服务端参数', 'Server settings'], ['operations', '运行手册', 'Operations guide'],
-    ['sqlserver', 'SQL Server', 'SQL Server'], ['consensus', '写入共识', 'Write consensus'],
+    ['operations', '运行手册', 'Operations guide'], ['troubleshooting', '故障排查', 'Troubleshooting'],
+    ['consensus', '写入共识', 'Write consensus'],
     ['recovery', '备份与切主', 'Backups and failover'], ['upgrade', '升级', 'Upgrade'],
     ['performance', '性能记录', 'Performance']] },
+  { zh: '深入了解', en: 'Learn more', pages: [
+    ['architecture', '架构', 'Architecture'], ['comparison', '功能对照', 'Feature comparison']] },
 ];
 const pages = groups.flatMap(group => group.pages.map(([name]) => name));
+/** 页面对应的源文件，不含语言后缀。Compose 说明与部署文件放在一起。 */
+const sourceOf = name => name === 'compose' ? 'deploy/README' : 'docs/' + name;
 const text = {
   zh: { code: 'zh-CN', other: 'English', docs: '文档', menu: '全部文档', toc: '本页内容', copy: '复制', copied: '已复制',
     skip: '跳到正文', missing: '页面不存在', back: '回到首页',
@@ -117,18 +128,18 @@ ${body}
 `;
 }
 
-/** 返回站内地址。返回 null 表示访客打不开，只保留文字。 */
-function resolve(href, lang) {
+/** 把 folder 目录中文档的链接换成站内地址。返回 null 表示访客打不开，只保留文字。 */
+function resolve(href, lang, folder) {
   if (href.startsWith('#')) return href;
   if (/^[a-z]+:/i.test(href)) {
     return href.startsWith(privateRepository) ? repository && href.replace(privateRepository, repository) || null : href;
   }
   const [file, hash] = href.split('#');
-  const target = path.posix.normalize('docs/' + decodeURI(file));
+  const target = path.posix.normalize(`${folder}/${decodeURI(file)}`);
   const suffix = hash ? '#' + hash : '';
   const base = lang === 'en' ? '../../' : '../';
-  const guide = target.match(/^docs\/([\w-]+?)(\.en)?\.md$/);
-  if (guide && pages.includes(guide[1])) return output(guide[1]) + suffix;
+  const guide = pages.find(name => sourceOf(name) === target.replace(/(\.en)?\.md$/, ''));
+  if (guide) return output(guide) + suffix;
   if (/^README(\.en)?\.md$/.test(target)) return '../index.html';
   if (target.startsWith('docs/images/')) return base + target.slice('docs/'.length);
   if (/^docs\/openapi(\.en)?\.yaml$/.test(target)) return base + target;
@@ -137,7 +148,7 @@ function resolve(href, lang) {
 
 const markdown = new MarkdownIt({ html: false });
 markdown.core.ruler.push('orbit', state => {
-  const { lang, headings } = state.env;
+  const { lang, headings, folder } = state.env;
   const used = new Map();
   for (let i = 0; i < state.tokens.length; i++) {
     const token = state.tokens[i];
@@ -153,13 +164,13 @@ markdown.core.ruler.push('orbit', state => {
     let dropped = false;
     token.children = token.children.filter(child => {
       if (child.type === 'link_open') {
-        const href = resolve(child.attrGet('href'), lang);
+        const href = resolve(child.attrGet('href'), lang, folder);
         dropped = href === null;
         if (!dropped) child.attrSet('href', href);
         return !dropped;
       }
       if (child.type === 'link_close') return !dropped;
-      if (child.type === 'image') child.attrSet('src', resolve(child.attrGet('src'), lang));
+      if (child.type === 'image') child.attrSet('src', resolve(child.attrGet('src'), lang, folder));
       return true;
     });
   }
@@ -183,11 +194,12 @@ rules.fence = (tokens, index, options, env) => {
 
 function guide(name, lang) {
   const t = text[lang];
-  let source = readFileSync(path.join(root, 'docs', name + (lang === 'en' ? '.en.md' : '.md')), 'utf8');
+  let source = readFileSync(path.join(root, sourceOf(name) + (lang === 'en' ? '.en.md' : '.md')), 'utf8');
   // 开头的语言切换和相关链接行已由页眉与侧栏提供。
   const start = source.search(/^## /m);
   source = source.slice(0, start).replace(/^(?:(?:\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))(?: · |$))+$/gm, '') + source.slice(start);
-  const env = { lang, headings: [], mermaid: false };
+  const folder = path.posix.dirname(sourceOf(name));
+  const env = { lang, folder, headings: [], mermaid: false };
   const content = markdown.render(source, env);
   const title = env.headings[0].label;
   const description = source.split('\n').slice(1).find(line => /^[^#!\s|`\[-]/.test(line)) ?? title;
@@ -201,10 +213,14 @@ function guide(name, lang) {
 <script>window.mermaid?.initialize({ startOnLoad: true, theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'neutral' })</script>` : '';
   return {
     title: `${title} · Orbit`,
-    description: markdown.renderInline(description, { lang, headings: [] }).replace(/<[^>]+>/g, '').replaceAll('&quot;', '"').replaceAll('&amp;', '&'),
+    description: markdown.renderInline(description, { lang, folder, headings: [] }).replace(/<[^>]+>/g, '').replaceAll('&quot;', '"').replaceAll('&amp;', '&'),
     body: `<div class="guide">
 <details class="menu" open><summary>${t.menu}</summary><nav>${menu}</nav></details>
-<script>if (matchMedia('(max-width: 900px)').matches) document.querySelector('.menu').open = false</script>
+<script>{
+  const menu = document.querySelector('.menu');
+  if (matchMedia('(max-width: 900px)').matches) menu.open = false;
+  else menu.scrollTop = menu.querySelector('[aria-current]').offsetTop - menu.clientHeight / 2;
+}</script>
 <main id="main" data-copy="${t.copy}" data-copied="${t.copied}">${content}</main>
 <aside><h2>${t.toc}</h2><ul>${toc}</ul></aside>
 </div>

@@ -6,7 +6,7 @@
 
 ## First deployment
 
-For a local trial, use the [three-node Compose example](../deploy/README.en.md). For your own deployment, provision a dedicated PostgreSQL, MySQL, or [SQL Server](sqlserver.en.md) database. Table creation and migrations require DDL permissions. Routine reads and writes require appropriate table and sequence permissions. Keep database credentials out of shell history and source control.
+For installation with containers, systemd, or Kubernetes, see [Deployment](deployment.en.md). First provision a dedicated [PostgreSQL](postgresql.en.md#prepare-the-database), [MySQL](mysql.en.md#prepare-the-database), or [SQL Server](sqlserver.en.md#prepare-the-database) database for Orbit. Table creation and migrations require DDL permissions. Routine reads and writes require appropriate table and sequence permissions. Keep database credentials out of shell history and source control.
 
 This PostgreSQL example listens on the local machine. The runtime environment supplies the connection string, administrator token, and configuration keys. For MySQL, use `Orbit__Provider=MySQL` and a MySqlConnector connection string. See [deployment settings](settings.en.md) for details.
 
@@ -216,6 +216,8 @@ Orbit__Recovery__Action=lease dotnet Orbit.dll
 The command refuses to proceed while any node in the cluster remains online. When the policy changes, it clears old node sessions and ephemeral instances, preserves persistent instances, and records `cluster.lease`. Apply identical settings to every node before starting them again.
 
 ## Troubleshoot by symptom
+
+This table covers server nodes. For application, configuration, and sign-in problems, see [Troubleshooting](troubleshooting.en.md).
 
 | Symptom | Check first | Action |
 | --- | --- | --- |

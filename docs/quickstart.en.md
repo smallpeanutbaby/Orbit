@@ -32,7 +32,7 @@ curl -fsS -X POST "$api/instances" -H 'Content-Type: application/json' \
 curl -fsS "$api/services/instances?service=orders-demo&zones=east&availableOnly=true"
 ```
 
-The first request returns `"status":"UP"`. Registration returns HTTP 201. The final response contains one address, `127.0.0.1:9080`, in `items`. Open **Service discovery → orders-demo**, disable the instance, and repeat the final request. It now returns `{"items":[]}`. Enable the instance to make it appear again.
+The first request returns `"status":"UP"`. Registration returns HTTP 201. The final response contains one address, `127.0.0.1:9080`, in `items`. Open **Service discovery → orders-demo**, disable the instance, and repeat the final request. It now returns `{"items":[],"protected":false}`. Enable the instance to make it appear again.
 
 ![Service discovery showing groups, availability zones, instance counts, and health](images/services.en.png)
 
@@ -79,4 +79,5 @@ Both successful deletions return HTTP 204 with no response body. After deleting 
 
 - Run the [C# demo](../examples/DemoClient) to try heartbeats and subscriptions.
 - Follow the [release workflow](releases.en.md) for approvals, canaries, and rollback.
-- Before deploying multiple nodes, read the [operations guide](operations.en.md) and [storage settings](settings.en.md).
+- Learn about namespaces, leases, and canaries in [Core concepts](concepts.en.md), then see how to control traffic in [Service discovery](discovery.en.md).
+- When you are ready to deploy, choose a [deployment method](deployment.en.md) and a [database](databases.en.md).

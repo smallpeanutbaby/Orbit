@@ -291,12 +291,14 @@ flowchart TB
 
 | Deployment | Good for | What you need |
 | --- | --- | --- |
-| **Single host** | Evaluation, development, or a single server | SQLite. Keep the data directory safe |
-| **Multiple nodes** | Staying available when one node stops | PostgreSQL, MySQL, or [SQL Server](docs/sqlserver.en.md). Nodes share a database and cluster ID. Each node needs a unique node ID |
+| **Single host** | Evaluation, development, or a single server | [SQLite](docs/sqlite.en.md). Keep the data directory safe |
+| **Multiple nodes** | Staying available when one node stops | [PostgreSQL](docs/postgresql.en.md), [MySQL](docs/mysql.en.md), or [SQL Server](docs/sqlserver.en.md). Nodes share a database and cluster ID. Each node needs a unique node ID |
 | **Remote standby** | Recovering when the primary database’s site is lost | A separate, empty database. Snapshots update it asynchronously. Before promoting it, isolate the old primary and [check replication progress](docs/recovery.en.md) |
 | **Writer verification** | Having a third party confirm which database may accept writes | An etcd cluster with at least three members. See [write consensus](docs/consensus.en.md) |
 
 Nodes don’t talk to each other. They coordinate through the shared database, so production also needs [automatic database failover](docs/operations.en.md#fail-over-the-database-automatically). One database can host several clusters, and their cluster IDs keep the data apart. To try multiple nodes on your own computer, run the [two-cluster, three-node example](deploy/README.en.md) with Docker Compose.
+
+For installation with Docker, systemd, or Kubernetes, see [Deployment](docs/deployment.en.md). To compare the four databases, see [Choose a database](docs/databases.en.md).
 
 ### Before you go live
 
@@ -369,7 +371,7 @@ Orbit needs to know which reverse proxy to trust. Set `Orbit__TrustedProxies` to
 
 </details>
 
-For more troubleshooting, see the [operations guide](docs/operations.en.md). For codes returned by the API, see [error codes](docs/errors.en.md).
+For more problems, see [Troubleshooting](docs/troubleshooting.en.md). For codes returned by the API, see [error codes](docs/errors.en.md).
 
 ## Documentation
 
@@ -378,6 +380,8 @@ For more troubleshooting, see the [operations guide](docs/operations.en.md). For
 | Guide | Contents |
 | --- | --- |
 | [Quickstart](docs/quickstart.en.md) | Register, discover, publish, and watch from the command line |
+| [Core concepts](docs/concepts.en.md) | Clusters, namespaces, instances, leases, revisions, and canaries |
+| [Service discovery](docs/discovery.en.md) | An instance from registration to removal, and traffic control during releases and failures |
 | [Hosting](docs/hosting.en.md) | Orbit.Extensions: configuration sources, automatic registration, and calls by service name |
 | [C# client](docs/client.en.md) | Orbit.Client: leases, subscriptions, configuration, and offline snapshots |
 | [Gateways](docs/gateways.en.md) | Orbit.Yarp and Orbit.Ocelot: routes, weights, and local verification |
@@ -400,8 +404,10 @@ For more troubleshooting, see the [operations guide](docs/operations.en.md). For
 | Guide | Contents |
 | --- | --- |
 | [Server settings](docs/settings.en.md) | Every parameter, default, and allowed value |
-| [Two-cluster example](deploy/README.en.md) · [SQL Server](docs/sqlserver.en.md) | Run multiple nodes with Docker Compose, and use SQL Server |
-| [Operations](docs/operations.en.md) | Rollout steps, reverse proxies, monitoring, alerts, and troubleshooting |
+| [Deployment](docs/deployment.en.md) · [Docker Compose example](deploy/README.en.md) | A single Docker container, systemd, multiple nodes with Compose, and Kubernetes |
+| [Choose a database](docs/databases.en.md) | Compare [SQLite](docs/sqlite.en.md), [PostgreSQL](docs/postgresql.en.md), [MySQL](docs/mysql.en.md), and [SQL Server](docs/sqlserver.en.md), and move between them |
+| [Operations](docs/operations.en.md) | Rollout steps, reverse proxies, monitoring, alerts, and node management |
+| [Troubleshooting](docs/troubleshooting.en.md) | Startup, sign-in, service discovery, configuration, and performance problems |
 | [Backup and failover](docs/recovery.en.md) · [Write consensus](docs/consensus.en.md) | Remote standby, recovery drills, and writer verification |
 | [Upgrades](docs/upgrade.en.md) | Upgrade order, backups, and rollback |
 

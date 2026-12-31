@@ -32,7 +32,7 @@ curl -fsS -X POST "$api/instances" -H 'Content-Type: application/json' \
 curl -fsS "$api/services/instances?service=orders-demo&zones=east&availableOnly=true"
 ```
 
-第一条请求返回 `"status":"UP"`，注册返回 HTTP 201，最后一条的 `items` 有一个地址 `127.0.0.1:9080`。打开 **服务发现 → orders-demo**，禁用该实例并重复最后一条请求，结果变成 `{"items":[]}`。重新启用后它会再次出现。
+第一条请求返回 `"status":"UP"`，注册返回 HTTP 201，最后一条的 `items` 有一个地址 `127.0.0.1:9080`。打开 **服务发现 → orders-demo**，禁用该实例并重复最后一条请求，结果变成 `{"items":[],"protected":false}`。重新启用后它会再次出现。
 
 ![服务发现中的分组、可用区、实例数和健康状态](images/services.png)
 
@@ -79,4 +79,5 @@ curl -fsS -X DELETE "$api/configs?key=orders-demo.yaml"
 
 - 运行 [C# 示例](../examples/DemoClient)，接入心跳和订阅。
 - 参考[发布流程](releases.md)设置审批、灰度和回滚。
-- 准备多节点部署时，先阅读[运行手册](operations.md)和[存储配置](settings.md)。
+- 通过[核心概念](concepts.md)了解命名空间、租约和灰度，再看[服务发现](discovery.md)怎样控制流量。
+- 准备部署时，选择[部署方式](deployment.md)和[数据库](databases.md)。

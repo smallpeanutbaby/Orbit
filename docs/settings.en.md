@@ -2,7 +2,7 @@
 
 [简体中文](settings.md) · **English**
 
-[Home](../README.en.md) · [Deployment examples](../deploy/README.en.md) · [Accounts and access](identity.en.md) · [Operations](operations.en.md) · [Backup and recovery](recovery.en.md)
+[Home](../README.en.md) · [Deployment](deployment.en.md) · [Choose a database](databases.en.md) · [Accounts and access](identity.en.md) · [Operations](operations.en.md) · [Backup and recovery](recovery.en.md)
 
 Running `dotnet run --project src/Orbit` starts a local-only SQLite node at `http://127.0.0.1:8848`. By default, login is disabled and local processes that can reach this port have administrative access to resources in the current cluster. Orbit stores configuration content in plaintext by default.
 

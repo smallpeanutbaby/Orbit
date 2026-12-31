@@ -6,7 +6,7 @@
 
 ## 首次上线
 
-本机练习可用[三节点 Compose](../deploy/README.md)。自行部署时，先为 Orbit 准备独立的 PostgreSQL、MySQL 或 [SQL Server](sqlserver.md) 库。建表和迁移需要 DDL 权限，日常读取与写入需要相应的表和序列权限。避免将数据库凭据放入命令历史或代码仓库。
+容器、systemd 和 Kubernetes 的安装步骤见[部署](deployment.md)。先为 Orbit 准备独立的 [PostgreSQL](postgresql.md#准备数据库)、[MySQL](mysql.md#准备数据库) 或 [SQL Server](sqlserver.md#准备数据库) 库。建表和迁移需要 DDL 权限，日常读取与写入需要相应的表和序列权限。避免将数据库凭据放入命令历史或代码仓库。
 
 以 PostgreSQL 为例，下面的服务监听本机，数据库连接串、管理员令牌和配置密钥由运行环境注入。MySQL 使用 `Orbit__Provider=MySQL` 和对应的 MySqlConnector 连接串。参数细节见[部署设置](settings.md)。
 
@@ -216,6 +216,8 @@ Orbit__Recovery__Action=lease dotnet Orbit.dll
 命令拒绝仍有在线节点的集群。策略实际变化时清除原节点会话和临时实例，保留持久实例并记录 `cluster.lease`。所有节点改用相同参数后再启动。
 
 ## 根据现象处理
+
+下表针对服务端节点。应用接入、配置和登录的问题见[故障排查](troubleshooting.md)。
 
 | 现象 | 先核对 | 操作 |
 | --- | --- | --- |
