@@ -103,6 +103,20 @@ class Documentation(unittest.TestCase):
                     self.assertGreater(int.from_bytes(image[16:20], "big"), 0)
                     self.assertGreater(int.from_bytes(image[20:24], "big"), 0)
 
+    def test_guides_track_release(self):
+        """写明适用版本的指南跟随服务端版本。其余提到的版本必须公开发布过，不出现内部开发版的编号。"""
+        version = ElementTree.parse(ROOT / "Directory.Build.props").findtext(".//Version")
+        upgrade = (ROOT / "docs/upgrade.md").read_text(encoding="utf-8")
+        released = {"0.0.1", *re.findall(r"^### (\d+\.\d+\.\d+)$", upgrade, re.M)}
+        self.assertIn(version, released)
+        for name in ("architecture", "comparison", "gateways", "review", "settings"):
+            for suffix in (".md", ".en.md"):
+                self.assertIn(version, (ROOT / "docs" / (name + suffix)).read_text(encoding="utf-8"), name + suffix)
+        mention = re.compile(r"(?:Orbit|开发版|服务端|server|build)\s+v?(\d+\.\d+(?:\.\d+)?)\b")
+        for path in [*READMES, *GUIDES]:
+            with self.subTest(document=path.name):
+                self.assertLessEqual(set(mention.findall(path.read_text(encoding="utf-8"))), released)
+
     def test_readme_languages(self):
         """中英文首页需能互相切换，并提供相同的启动和测试命令。"""
         chinese, english = (path.read_text(encoding="utf-8") for path in READMES)
