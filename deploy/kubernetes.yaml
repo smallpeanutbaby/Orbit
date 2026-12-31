@@ -44,10 +44,17 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1654
+        runAsGroup: 1654
         fsGroup: 1654
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: orbit
           image: orbit:0.0.2
+          # 程序目录只读，只有下面挂载的两个目录可以写入。
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
           ports:
             - { name: http, containerPort: 8848 }
           env:
@@ -81,6 +88,10 @@ spec:
             limits: { memory: 1Gi }
           volumeMounts:
             - { name: temporary, mountPath: /tmp }
+            # 控制台登录密钥。容器重启后保留，Pod 重建后需要重新登录。
+            - { name: state, mountPath: /var/lib/orbit }
       volumes:
         - name: temporary
+          emptyDir: {}
+        - name: state
           emptyDir: {}

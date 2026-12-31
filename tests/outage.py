@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
@@ -210,6 +211,45 @@ class Outage(unittest.TestCase):
         self.link.switch("down")
         self.assertEqual(read(self.node, self.key, token)[1]["content"], "green")
         self.assertEqual(read(self.node, gone, token)[0], 503)
+
+    def test_concurrent_reads_do_not_wait_for_a_hung_database(self):
+        """数据库失去响应的瞬间，读取可能需要新建连接。驱动同步等待网络时，也要按时改用副本。"""
+        self.node.call("PUT", CONFIGS, dict(self.key, content="blue"))
+        eventually(lambda: self.metric("orbit_outage_copy_configs") >= 1, "没有建立副本")
+        time.sleep(3.5)
+        self.link.switch("hung")
+        with ThreadPoolExecutor(16) as pool:
+            results = list(pool.map(lambda _: read(self.node, self.key, READER), range(16)))
+        self.assertEqual({status for status, *_ in results}, {200})
+        self.assertLess(max(elapsed for *_, elapsed in results), 8)
+
+    def test_reads_survive_connections_closed_halfway(self):
+        """读取进行中连接断开，回滚也会失败。响应仍须来自副本，不能报告内部错误。"""
+        self.node.call("PUT", CONFIGS, dict(self.key, content="blue"))
+        eventually(lambda: self.metric("orbit_outage_copy_configs") >= 1, "没有建立副本")
+        time.sleep(3.5)
+        failed, stop = [], threading.Event()
+
+        def work(_):
+            while not stop.is_set():
+                status, body, *_ = read(self.node, self.key, READER)
+                if status != 200:
+                    failed.append((status, body))
+
+        with ThreadPoolExecutor(16) as pool:
+            running = [pool.submit(work, index) for index in range(16)]
+            try:
+                for _ in range(8):
+                    time.sleep(0.5)
+                    self.link.switch("down")
+                    time.sleep(0.2)
+                    self.link.switch("up")
+                    eventually(lambda: read(self.node, self.key, READER)[2] is None, "恢复后仍在使用副本", timeout=20)
+            finally:
+                stop.set()
+            for item in running:
+                item.result()
+        self.assertEqual(failed, [])
 
     def test_other_node_with_database_answers_first(self):
         """关闭该功能时保持原来的行为。只有一个节点断开时，另一个节点仍返回当前值。"""

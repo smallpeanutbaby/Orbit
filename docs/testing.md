@@ -21,7 +21,7 @@ node --test tests/*.test.cjs
 | 应用中心、依赖、配置容量 | [applications.py](../tests/applications.py) · [quota.py](../tests/quota.py) | 关联冲突、权限裁剪、源与目标修订校验、批处理回滚、加密计量 |
 | SSE 订阅与监听 | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | 跨节点事件、撤销权限、断连清理、SDK 重连 |
 | 服务设置与批量管理 | [services.py](../tests/services.py) | 整批成功或全部回滚、保护阈值在查询和推送中一致、权限与删除空间 |
-| 数据库中断 | [outage.py](../tests/outage.py) | 需要外部数据库。断开和挂起时用副本读取，缺失的键返回 503，恢复后读到新值。所有节点都无法续约时租约暂停，仍有节点可用时照常计时 |
+| 数据库中断 | [outage.py](../tests/outage.py) | 需要外部数据库。断开和挂起时用副本读取，并发读取也不会超时，缺失的键返回 503，恢复后读到新值。所有节点都无法续约时租约暂停，仍有节点可用时照常计时 |
 | Java、Go、Python、Node.js SDK | [sdks.py](../tests/sdks.py) | 四种语言执行相同的命令，核对读写、灰度标签、续约、节点切换和副本 |
 | 长时间运行 | [soak.py](../tests/soak.py) | 反复停止节点和数据库，核对配置不回退、通知不丢失、实例不误删、内存不增长 |
 | 写入共识 | [consensus.py](../tests/consensus.py) | 需单独提供 etcd，真实选举、失去多数、恢复、交接后旧主拒写 |
