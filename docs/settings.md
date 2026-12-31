@@ -152,7 +152,7 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 | `Orbit__ReaderToken` | 未设置 | 可选的共享账号 `reader` 的密码，可读入口集群内所有业务资源并监听配置 |
 | `Orbit__AllowAnonymous` | `false` | 设为 `true` 时关闭认证，控制台和接口都不需要账号，本机的所有请求都有管理权限。只适合隔离的本机测试，不能与 `Orbit__AllowRemote=true` 或角色密码同时设置 |
 | `Orbit__KeyDirectory` | 未设置 | 默认仅在当前进程保留 Cookie 保护密钥。配置后需具备目录读写权限 |
-| `Orbit__RequireApproval` | `false` | 须保持认证开启。直接发布、删除、导入和恢复配置返回 409，改走申请与审批接口 |
+| `Orbit__RequireApproval` | `false` | 须保持认证开启。直接发布、删除、导入和恢复配置返回 409，改为提交申请，由另一位[审批人](identity.md#设置审批人)批准 |
 | `Orbit__ConfigKeys` | 未设置 | 默认正文不加密。启用后保护稳定配置、历史修订和发布申请中的正文 |
 
 三个密码须互不相同，每个长度 24 到 512 个非空白可打印 ASCII 字符。设置 `writer` 或 `reader` 时必须同时设置 `Orbit__AdminToken`。使用 SQLite 且没有设置时，首次启动生成管理员密码，写入启动日志，并保存在数据目录的 `admin-password` 文件中，见[管理员账号](identity.md#管理员账号)。关闭认证后不能管理动态账号或切换同库其他集群。团队隔离时只由管理员使用 `admin`，并创建[个人和服务账号](identity.md)，不要向业务方分发覆盖全入口集群的共享账号。

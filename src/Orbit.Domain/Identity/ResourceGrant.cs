@@ -15,9 +15,12 @@ public sealed record ResourceGrant(string NamespaceId, string Group, string Reso
             throw Fault.Invalid("须指定具体命名空间。分组和资源名可填 *。名称长度为 1 到 200，不能含控制字符或首尾空白。");
         if (Resource is not ("config" or "service"))
             throw Fault.Invalid("resource 须为 config 或 service。");
-        if (Access is not ("read" or "write") && !(Resource == "config" && Access == "metadata"))
-            throw Fault.Invalid("access 须为 read 或 write，配置另支持 metadata。");
+        if (Access is not ("read" or "write") && !(Resource == "config" && Access is ("metadata" or "approve")))
+            throw Fault.Invalid("access 须为 read 或 write，配置另支持 metadata 和 approve。");
     }
+
+    /// <summary>审批规则允许读取和处理他人的申请，不含写入。同一资源可以另有一条访问规则。</summary>
+    internal bool Approves => Access == "approve";
 
     // 与资源入口采用相同的长度和控制字符约束，拒绝悄悄裁剪输入引起的授权范围变化。
     private static bool ValidName(string? value) =>

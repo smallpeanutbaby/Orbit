@@ -89,7 +89,7 @@
 | 离线读取 | 部分 | .NET 客户端可在远端故障时使用有时效的快照。缺独立的人工应急覆盖文件及本地优先读取策略 | [快照实现](../src/Orbit.Client/Snapshots/SnapshotStore.cs) · [读取逻辑](../src/Orbit.Client/Configuration/ConfigClient.cs) |
 | 配置读缓存 | 设计差异 | Orbit 从事务快照读取正式配置，数据库中断时使用节点内存中的[副本](operations.md#数据库中断时继续读取配置)，默认最长 30 分钟，节点重启后丢失。没有服务端逐项落盘的查询缓存或强制刷新该缓存的操作。数据库灾备快照与客户端离线快照用途不同 | [读取流程](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [数据访问](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |
 | 命名空间 | 部分 | 支持创建、描述编辑、非默认空空间删除与隔离。缺独立显示名、自动生成 ID 和空间列表内的数量及配额汇总。当前需按空间单独读取用量 | [空间接口](../src/Orbit/Http/Management/ManagementEndpoints.cs) · [测试](../tests/cluster.py) |
-| 用户和资源授权 | 部分 | 有个人与服务账号、停用、凭据轮换和撤销、配置及服务授权。固定角色或按授权推导读写角色。缺可复用的自定义角色、用户与角色的多对多绑定、角色级权限维护 | [账号操作](../src/Orbit/Security/AccountManagementEndpoints.cs) · [授权模型](../src/Orbit.Domain/Identity/Permissions.cs) · [测试](../tests/identity.py) |
+| 用户和资源授权 | 部分 | 有个人与服务账号、停用、凭据轮换和撤销、配置及服务授权。审批权限与读写权限分开授予。固定角色或按授权推导角色。缺可复用的自定义角色、用户与角色的多对多绑定、角色级权限维护 | [账号操作](../src/Orbit/Security/AccountManagementEndpoints.cs) · [授权模型](../src/Orbit.Domain/Identity/Permissions.cs) · [测试](../tests/identity.py) |
 | 独立应用目录 | 已实现 | 负责人、团队、关联资源、近期发布和显式声明的上下游。已核对 Nacos 的配置归属字段和应用筛选，未据此认定开源版另有等价的通用应用拓扑。Orbit 不自动从流量推导关系 | [应用聚合](../src/Orbit.Application/Applications/ApplicationCatalog.cs) · [图裁剪](../src/Orbit.Application/Applications/ApplicationGraph.cs) · [测试](../tests/applications.py) |
 
 ### 实测边界

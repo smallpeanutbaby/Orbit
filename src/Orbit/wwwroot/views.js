@@ -6,13 +6,13 @@ function render() {
   const add = {applications:tr('新建应用'), overview:tr('注册实例'), services:tr('注册实例'), configs:tr('新建配置'), namespaces:tr('新建命名空间'), accounts:tr('新建账号')};
   const canCreate = ['namespaces','accounts','applications'].includes(page) ?
     isAdmin() && !(page === 'applications' && routeQuery().has('code')) :
-    page === 'configs' ? maySubmitConfig(data) : writable('service');
+    writable(page === 'configs' ? 'config' : 'service');
   byId('create').hidden = !add[page] || !canCreate;
   byId('quota').hidden = page !== 'configs' || !isAdmin();
   byId('import-config').hidden = page !== 'configs' || !writable('config') || data.requireApproval;
   byId('export-config').hidden = page !== 'configs' || !readable();
   byId('create').querySelector('span').textContent = add[page] || '';
-  byId('secondary').hidden = page !== 'overview' || !maySubmitConfig(data);
+  byId('secondary').hidden = page !== 'overview' || !writable('config');
   document.querySelector('.stats').hidden = !['overview','services'].includes(page);
   const board = byId('board');
   const remote = ['applications','subscriptions','accounts','releases','archive','events'].includes(page);
@@ -20,9 +20,8 @@ function render() {
   if (page === 'overview') dashboard(board);
   if (page === 'nodes') nodeView(board);
   if (page === 'configs' && data.requireApproval)
-    board.append(el('p','policy-note',icon('shield'),isAdmin() ?
-      tr('已启用强制审批。请由具备写权限的成员发起申请，管理员在“发布审批”中复核。') :
-      tr('已启用强制审批。新建、编辑、恢复和删除均需管理员批准。')));
+    board.append(el('p','policy-note',icon('shield'),
+      tr('已启用强制审批。新建、编辑、恢复和删除都要提交申请，由其他有审批权限的账号批准。')));
   const list = document.querySelector('.list');
   list.hidden = !['services','configs','namespaces'].includes(page);
   if (page === 'applications') return renderApplications(board);
@@ -280,7 +279,7 @@ function hostRow(host) {
 }
 // 配置行提供内容、版本历史及按角色显示的编辑和删除入口。
 function configRow(c) {
-  const mayEdit = maySubmitConfig(data,c);
+  const mayEdit = writable('config',c);
   const actions = el('div','actions');
   const name = readable(c) ? button(c.key,() => openConfig(c),'service-name') : el('strong','',c.key);
   if (readable(c)) {

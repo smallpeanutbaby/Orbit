@@ -44,9 +44,9 @@ class ReleaseTests(unittest.TestCase):
         self.ns = dict(namespaceId="orders-" + RUN)
         self.key = dict(self.ns, group="team", key="color")
 
-    def propose(self, value, baseline=0, percentage=100, token=WRITER, **options):
+    def propose(self, value, baseline=0, percentage=100, token=WRITER, status=200, code=None, **options):
         body = dict(self.key, content=value, expectedRevision=baseline, percentage=percentage, **options)
-        return self.primary.call("POST", RELEASES, body, token=token)
+        return self.primary.call("POST", RELEASES, body, token=token, status=status, code=code)
 
     def decide(self, row, action, node=None, token=ADMIN, status=200, **options):
         path = f"{RELEASES}/{row['id']}/{action}?namespaceId={self.ns['namespaceId']}"
@@ -68,7 +68,7 @@ class ReleaseTests(unittest.TestCase):
         pending = self.propose("blue")
         self.primary.call("DELETE", NAMESPACES, self.ns, status=409, code="namespace_not_empty")
         self.peer.get(CONFIGS, self.key, status=404)
-        self.decide(pending, "approve", token=WRITER, status=403, code="admin_required")
+        self.decide(pending, "approve", token=WRITER, status=403, code="permission_denied")
         with ThreadPoolExecutor(max_workers=2) as pool:
             statuses = list(pool.map(lambda node: self.decide(pending, "approve", node=node, status=None),
                                      (self.primary, self.peer)))
@@ -113,6 +113,53 @@ class ReleaseTests(unittest.TestCase):
         deletion = self.propose(None, published["revision"], delete=True)
         self.decide(deletion, "approve")
         self.peer.get(CONFIGS, self.key, status=404)
+
+    def test_approver_accounts(self):
+        """审批人用自己的账号处理授权范围内的申请，不能修改配置，也不能批准自己提交的申请。"""
+        for node in (self.primary, self.peer):
+            node.start(Orbit__RequireApproval="true")
+        scope = dict(self.ns, group="team", resource="config", name="color")
+        approve, write = dict(scope, access="approve"), dict(scope, access="write")
+        reviewer = self.account("reviewer", approve)
+        author = self.account("author", write)
+        lead = self.account("lead", write, approve)
+        outsider = self.account("outsider", dict(approve, name="size"), dict(write, access="read"))
+        self.assertEqual(self.peer.get(API + "/overview", token=reviewer)["role"], "approver")
+        self.assertEqual(self.peer.get(API + "/overview", token=lead)["role"], "writer")
+
+        first = self.propose("blue", token=author)
+        for token in (author, outsider):
+            self.decide(first, "approve", token=token, status=403, code="permission_denied")
+        self.decide(first, "cancel", token=reviewer, status=409, code="release_actor_not_allowed")
+        self.propose("red", token=reviewer, status=403, code="permission_denied")
+        self.assertEqual([row["id"] for row in self.peer.get(RELEASES, self.ns, token=reviewer)["items"]], [first["id"]])
+        approved = self.decide(first, "approve", self.peer, token=reviewer)
+        self.assertEqual((approved["status"], approved["reviewer"]), ("published", "reviewer"))
+        stable = self.primary.get(CONFIGS, self.key, token=reviewer)
+        self.assertEqual(stable["content"], "blue")
+        self.primary.call("PUT", CONFIGS, dict(self.key, content="red"), token=reviewer, status=403, code="permission_denied")
+        self.primary.call("DELETE", CONFIGS, self.key, token=reviewer, status=403, code="permission_denied")
+        actors = {row["action"]: row["actor"] for row in self.primary.get(API + "/audit", self.ns)["items"]}
+        self.assertEqual((actors["release.submit"], actors["release.approve"]), ("author", "reviewer"))
+
+        # 审核过灰度的人可以撤销，即使没有写入权限。
+        canary = self.propose("green", stable["revision"], 50, token=lead)
+        self.decide(canary, "approve", token=lead, status=409, code="release_actor_not_allowed")
+        self.assertEqual(self.decide(canary, "approve", token=reviewer)["status"], "canary")
+        self.assertEqual(self.decide(canary, "cancel", self.peer, token=reviewer)["status"], "cancelled")
+        # 管理员提交的申请也能由审批人批准。
+        mine = self.propose("violet", stable["revision"], token=ADMIN)
+        self.assertEqual(self.decide(mine, "approve", token=lead)["status"], "published")
+        rejected = self.propose("grey", self.primary.get(CONFIGS, self.key)["revision"], token=author)
+        self.assertEqual(self.decide(rejected, "reject", token=reviewer)["status"], "rejected")
+
+        body = dict(username="invalid", kind="person")
+        for grants in ([dict(approve, resource="service")], [approve, approve], [write, dict(write, access="read")]):
+            self.primary.call("POST", API + "/accounts", dict(body, grants=grants), status=400)
+
+    def account(self, name, *grants):
+        body = dict(username=name, kind="person", grants=grants)
+        return self.primary.call("POST", API + "/accounts", body, status=201)["token"]
 
     def test_targets_select_the_same_clients_everywhere(self):
         """按 IP 和标签灰度。单键读取、长轮询和 SSE 在两个节点上结果一致，加密轮换后仍可放量。"""

@@ -239,7 +239,7 @@ function markSynced() {
 }
 // 把身份、版本、存储类型和命名空间总数写入固定区域，不受表格的局部筛选影响。
 function applyProfile() {
-  const roles = {admin:tr('管理员'), writer:tr('读写成员'), reader:tr('只读成员')};
+  const roles = {admin:tr('管理员'), writer:tr('读写成员'), approver:tr('审批成员'), reader:tr('只读成员')};
   byId('user').textContent = data.authEnabled ? data.username : tr('本地会话');
   byId('avatar').title = byId('user').textContent;
   byId('role').textContent = data.authEnabled ? (roles[data.role] || data.role) : tr('未启用认证');

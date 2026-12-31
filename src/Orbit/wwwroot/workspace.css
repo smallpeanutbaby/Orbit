@@ -213,3 +213,4 @@
 
 /* 灰度范围位于发布方式下方，与上一行保持和其他字段相同的间距。 */
 .canary-scope{margin-top:14px}
+.release-fields .muted{margin-top:8px}

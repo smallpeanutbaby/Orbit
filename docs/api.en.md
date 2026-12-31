@@ -165,17 +165,17 @@ curl -fsS -u "$auth" "$base/configs?namespaceId=$ns-copy&key=color"
 
 ## Approvals and canaries
 
-`GET /identity` reports the entry cluster's `requireApproval` setting. When approvals are mandatory, direct publication, deletion, import, and restoration return 409. A user with write access to the target key submits a request. A different administrator identity must review it. Administrators cannot approve their own requests, so a personal or service account should normally submit them.
+`GET /identity` reports the entry cluster's `requireApproval` setting. When approvals are mandatory, direct publication, deletion, import, and restoration return 409. An account with write access to the target key submits a request, and another approver handles it. An approver is `admin` or an account with [`approve` access](identity.en.md#set-up-approvers) to the key. Nobody can approve their own request.
 
 | Method and path | Input and constraints |
 | --- | --- |
 | POST `/configs/releases` | Supply the content to publish and the required `expectedRevision`. To delete, set `delete:true` and omit `content`. `percentage` defaults to 100. Values from 1 to 99 are valid only for updates to existing keys. `targets` names [IPs and labels that get the candidate first](releases.en.md#target-ips-or-labels). `percentage` can then be 0 to 99 and defaults to 0 |
 | GET `/configs/releases` | Supply `namespaceId`. Returns readable request summaries in `items`, newest ID first. For the next page of up to 50 entries, pass `before=<last ID on the previous page>` |
 | GET `/configs/releases/{id}` | Supply `namespaceId` to get request details and candidate content |
-| POST `/configs/releases/{id}/approve` | An administrator approves a pending request. A full release takes effect immediately. A gradual release enters `canary` |
-| POST `/configs/releases/{id}/reject` | An administrator rejects a pending request |
-| POST `/configs/releases/{id}/promote` | An administrator makes the canary version stable |
-| POST `/configs/releases/{id}/cancel` | The original author or reviewer with write access can cancel a pending request or active canary. The stable value remains unchanged during the canary |
+| POST `/configs/releases/{id}/approve` | An approver approves a pending request. A full release takes effect immediately. A gradual release enters `canary` |
+| POST `/configs/releases/{id}/reject` | An approver rejects a pending request |
+| POST `/configs/releases/{id}/promote` | An approver makes the canary version stable |
+| POST `/configs/releases/{id}/cancel` | The original author or reviewer can cancel a pending request or active canary while they still have write or approve access. The stable value remains unchanged during the canary |
 
 For all four state transitions, pass `namespaceId` in the query string and omit the body. Approval and promotion recheck the stable version. If the baseline is stale, review the changes and submit a new request. Only one canary can be active per key. Use the same `clientId` and `labels` for reads and watches to get the same canary assignment. Omitting both selects the stable version. Compare canary revision numbers only for equality. The value can decrease after cancellation or promotion.
 

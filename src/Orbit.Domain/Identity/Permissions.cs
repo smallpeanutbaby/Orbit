@@ -13,7 +13,7 @@ public sealed class Permissions
         Grants = grants;
     }
 
-    /// <summary>供控制台展示和入口粗粒度检查的角色，动态账号只能取得 reader 或 writer。</summary>
+    /// <summary>供控制台展示和入口粗粒度检查的角色，动态账号只能取得 reader、approver 或 writer。</summary>
     public string Role { get; }
 
     /// <summary>动态账号的授权列表。固定角色没有资源限制，仍受角色读写约束。</summary>
@@ -41,9 +41,10 @@ public sealed class Permissions
             if (rule is null) throw Fault.Invalid("授权条目不能为 null。");
             rule.Validate();
         }
-        if (rules.DistinctBy(g => (g.NamespaceId, g.Group, g.Resource, g.Name)).Count() != rules.Length)
-            throw Fault.Invalid("不能重复指定同一空间、分组、类型和资源名的授权。");
-        return new(rules.Any(r => r.Access == "write") ? "writer" : "reader", Array.AsReadOnly(rules));
+        if (rules.DistinctBy(g => (g.NamespaceId, g.Group, g.Resource, g.Name, g.Approves)).Count() != rules.Length)
+            throw Fault.Invalid("同一空间、分组、类型和资源名只能授权一次，审批权限可以另加一条。");
+        var role = rules.Any(r => r.Access == "write") ? "writer" : rules.Any(r => r.Approves) ? "approver" : "reader";
+        return new(role, Array.AsReadOnly(rules));
     }
 
     /// <summary>此账号是否能在指定空间查看授权范围内的资源。</summary>
@@ -60,11 +61,16 @@ public sealed class Permissions
     public bool Allows(ConfigKey key, bool write = false) =>
         Allows("config", key.NamespaceId, key.Group, key.Name, write);
 
+    /// <summary>判断能否审批此配置的申请。部署角色中只有管理员可以，动态账号须有单独的审批授权。</summary>
+    public bool AllowsApproval(ConfigKey key) => FullAccess
+        ? Role == "admin"
+        : Grants.Any(g => g.Approves && g.Matches("config", key.NamespaceId, key.Group, key.Name));
+
     /// <summary>同一服务下所有实例共享此服务的读写授权。</summary>
     public bool Allows(ServiceKey key, bool write = false) =>
         Allows("service", key.NamespaceId, key.GroupName, key.ServiceName, write);
 
     private bool Allows(string resource, string ns, string group, string name, bool write) =>
         FullAccess ? !write || Role != "reader" : Grants.Any(g =>
-            g.Matches(resource, ns, group, name) && (g.Access == "write" || (!write && g.Access == "read")));
+            g.Matches(resource, ns, group, name) && (g.Access == "write" || (!write && g.Access is ("read" or "approve"))));
 }

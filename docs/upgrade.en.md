@@ -26,6 +26,15 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 
 ## Version notes
 
+### 0.0.4 (not released yet)
+
+**Several people can approve configuration changes with their own accounts.** Previously only `admin` could approve. In the console, open **Accounts & access** and choose **Read and approve** for each approver, as described in [Set up approvers](identity.en.md#set-up-approvers). The database schema is unchanged, and existing accounts keep their access.
+
+- **Remove approval rules before going back to 0.0.3.** The older version does not recognize them, so accounts that have one cannot sign in or call the API.
+- **Administrators can submit requests in the console.** Administrators could only publish directly, and had no way to submit changes with mandatory approval on. They can now submit a request for another approver to approve.
+- **One error code changed.** When an account without approval access calls an approval endpoint, the response is still 403, but the code is now `permission_denied` instead of `admin_required`.
+- **There is a new role value.** For an account that can approve but not edit, the sign-in and overview endpoints return the `role` `approver`.
+
 ### 0.0.3
 
 **Authentication is on by default from this version. Applications that send no username and password get 401.** Previously, without `Orbit__AdminToken`, the console and applications on the same machine did not need to sign in. The database schema has not changed, so you can go back to 0.0.2 directly.

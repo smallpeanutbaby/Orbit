@@ -72,7 +72,7 @@ The first 403 shows that the account has only read access to configuration. The 
 
 ## Define grants
 
-Every condition within a rule must match. Multiple rules grant the union of their permissions. An exact rule cannot narrow the scope of a broader wildcard rule. Assign 1–64 rules per account. Duplicate targets are forbidden. Names are case-sensitive.
+Every condition within a rule must match. Multiple rules grant the union of their permissions. An exact rule cannot narrow the scope of a broader wildcard rule. Assign 1–64 rules per account. Each target can appear once, plus one more `approve` rule. Names are case-sensitive.
 
 | Field | Accepted values | Example |
 | --- | --- | --- |
@@ -80,15 +80,39 @@ Every condition within a rule must match. Multiple rules grant the union of thei
 | `group` | An exact group or a standalone `*` | `DEFAULT_GROUP` covers only the default group |
 | `resource` | `config` or `service` | A service and a configuration with the same name require separate grants |
 | `name` | An exact key name, a service name, or a standalone `*` | `orders` covers every zone and endpoint of that service. `orders-*` matches only the literal name |
-| `access` | `metadata`, `read`, or `write` | See the next table |
+| `access` | `metadata`, `read`, `approve`, or `write` | See the next table |
 
 | Access | Configuration | Services |
 | --- | --- | --- |
 | `metadata` | View key name, format, revision, and modification time in lists or the overview | Unsupported |
 | `read` | Includes metadata, content, history, watches, exports, and release requests | List services by page, read endpoints, and discover instances |
+| `approve` | Includes read access. Approve, reject, and promote other people's requests, without changing configuration | Unsupported |
 | `write` | Includes read access, publication, deletion, restoration, import, and request submission. Direct changes still follow the approval policy | Includes read access, registration, editing, renewal, and deregistration |
 
-`overview.role` reflects the highest permission granted. If any rule allows writes, the console displays `writer`. Orbit still checks each operation against the specific resource. Imports and batch watches check every key and reject the entire request if any key falls outside the caller's grants. The overview and lists filter by permission. The service catalog applies filters before counting. For dynamic accounts, omitting `namespaceId` on the overview selects the first granted namespace. Other business APIs still default to `public`. Grants refer to namespace names, so recreating a deleted namespace with the same name also restores a match for old rules. Remove associated grants when retiring a namespace.
+`overview.role` reflects the highest permission granted. If any rule allows writes, the console displays `writer`. An account that can approve but not write is shown as `approver`. Orbit still checks each operation against the specific resource. Imports and batch watches check every key and reject the entire request if any key falls outside the caller's grants. The overview and lists filter by permission. The service catalog applies filters before counting. For dynamic accounts, omitting `namespaceId` on the overview selects the first granted namespace. Other business APIs still default to `public`. Grants refer to namespace names, so recreating a deleted namespace with the same name also restores a match for old rules. Remove associated grants when retiring a namespace.
+
+## Set up approvers
+
+Give each approver their own account. They no longer share the `admin` password, and requests and audit records show who approved each change. Available from 0.0.4.
+
+In the console, open **Accounts & access**, create a user, and choose **Read and approve**. You can also call `POST /accounts`:
+
+```json
+{
+  "username": "lin.chen",
+  "kind": "person",
+  "grants": [
+    {"namespaceId": "shop", "group": "*", "resource": "config", "name": "*", "access": "approve"}
+  ]
+}
+```
+
+- **People who only approve** need just `approve`. They can view configurations and requests, but cannot change configurations or submit requests.
+- **People who both edit and approve** need one `write` rule and one `approve` rule for the same target. Team members can then approve each other's changes.
+- **Nobody can approve their own request**, including `admin`.
+- `admin` can approve every configuration. `writer` and accounts with only `write` cannot approve.
+
+To require approval for every change, also set [`Orbit__RequireApproval=true`](settings.en.md#authentication-authorization-and-approval).
 
 ## Administrator account
 

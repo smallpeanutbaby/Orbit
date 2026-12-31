@@ -43,6 +43,32 @@ public sealed class PermissionsTests
         Assert.True(permissions.FullAccess);
         Assert.True(permissions.Allows(Key));
         Assert.Equal(canWrite, permissions.Allows(Key, true));
+        Assert.Equal(role == "admin", permissions.AllowsApproval(Key));
+    }
+
+    /// <summary>审批包含读取但不含写入，写入也不含审批。两者只能在各自命中的资源上叠加。</summary>
+    [Fact]
+    public void ApprovalAndWriteAreSeparateGrants()
+    {
+        var approve = Rule with { Access = "approve" };
+        var write = Rule with { Access = "write" };
+        var approver = Permissions.Scoped([approve]);
+        Assert.Equal("approver", approver.Role);
+        Assert.True(approver.AllowsMetadata(Key));
+        Assert.True(approver.Allows(Key));
+        Assert.False(approver.Allows(Key, true));
+        Assert.True(approver.AllowsApproval(Key));
+        Assert.False(approver.AllowsApproval(Key with { NamespaceId = "test" }));
+        Assert.False(approver.AllowsApproval(Key with { Group = "other" }));
+        Assert.False(approver.AllowsApproval(Key with { Name = "other" }));
+        Assert.False(Permissions.Scoped([write]).AllowsApproval(Key));
+
+        var both = Permissions.Scoped([write, approve]);
+        Assert.Equal("writer", both.Role);
+        Assert.True(both.Allows(Key, true) && both.AllowsApproval(Key));
+        Assert.Throws<Fault>(() => Permissions.Scoped([approve, approve]));
+        Assert.Throws<Fault>(() => Permissions.Scoped([write, approve, Rule]));
+        Assert.Throws<Fault>(() => Permissions.Scoped([approve with { Resource = "service" }]));
     }
 
     /// <summary>空数组、空项、未知权限和重复规则均不产生可用身份。</summary>

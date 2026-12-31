@@ -990,7 +990,7 @@ paths:
       operationId: approveRelease
       tags: [发布]
       summary: 批准申请
-      description: 管理员复核。比例低于 100 时进入灰度，否则直接发布。
+      description: 由提交者以外有审批权限的账号操作。比例低于 100 时进入灰度，否则直接发布。
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -1013,7 +1013,7 @@ paths:
       operationId: rejectRelease
       tags: [发布]
       summary: 驳回申请
-      description: 由管理员驳回待审批的申请。
+      description: 由提交者以外有审批权限的账号驳回待审批的申请。
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -1036,7 +1036,7 @@ paths:
       operationId: promoteRelease
       tags: [发布]
       summary: 将灰度版本全量发布
-      description: 由管理员确认灰度版本并发布。
+      description: 由提交者以外有审批权限的账号确认灰度版本并发布。
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -1059,7 +1059,7 @@ paths:
       operationId: cancelRelease
       tags: [发布]
       summary: 撤销申请或结束灰度
-      description: 只允许有写权限的原提交者或原审核者操作。
+      description: 只允许原提交者或原审核者操作，须仍有写权限或审批权限。
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -1510,7 +1510,7 @@ components:
       required: [username, role]
       properties:
         username: {type: string, minLength: 1, maxLength: 64}
-        role: {type: string, enum: [admin, writer, reader]}
+        role: {type: string, enum: [admin, writer, approver, reader]}
     InstanceBatch:
       type: object
       required: [action, items]
@@ -1770,7 +1770,7 @@ components:
         instances: {type: array, items: {$ref: '#/components/schemas/Instance'}}
         configs: {type: array, items: {$ref: '#/components/schemas/ConfigMetadata'}}
         events: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}, maxItems: 100}
-        role: {type: string, enum: [admin, writer, reader]}
+        role: {type: string, enum: [admin, writer, approver, reader]}
         username: {type: string, minLength: 1, maxLength: 64}
         grants: {type: array, items: {$ref: '#/components/schemas/ResourceGrant'}, description: 部署角色返回空数组。}
         authEnabled: {type: boolean}
@@ -1815,13 +1815,13 @@ components:
         group: {type: string, minLength: 1, maxLength: 200, description: 精确分组或单独的星号。}
         resource: {type: string, enum: [config, service]}
         name: {type: string, minLength: 1, maxLength: 200, description: 精确配置键或服务名，也可使用单独的星号。}
-        access: {type: string, enum: [metadata, read, write], description: 仅 config 接受 metadata。}
+        access: {type: string, enum: [metadata, read, approve, write], description: metadata 和 approve 仅用于 config。approve 包含读取，不含写入。}
     Grants:
       type: array
       items: {$ref: '#/components/schemas/ResourceGrant'}
       minItems: 1
       maxItems: 64
-      description: 规则取并集，空间、分组、资源类型及名称相同的条目不得重复。
+      description: 规则取并集，空间、分组、资源类型及名称相同的条目不得重复，approve 可以另加一条。
     Version:
       type: string
       pattern: '^[a-f0-9]{32}$'

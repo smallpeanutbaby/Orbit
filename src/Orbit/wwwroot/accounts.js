@@ -32,7 +32,7 @@ function grantEditor(existing) {
   const rows = el('div','grant-list');
   function add(g = {namespaceId:ns.value,resource:'config',group:'*',name:'*',access:'read'}) {
     const type = optionField(tr('资源'),'resource', [[tr('配置'),'config'],[tr('服务'),'service']],g.resource);
-    const access = optionField(tr('权限'),'access', [[tr('仅元数据'),'metadata'],[tr('读取'),'read'],[tr('读写'),'write']],g.access);
+    const access = optionField(tr('权限'),'access', [[tr('仅元数据'),'metadata'],[tr('读取'),'read'],[tr('读取和审批'),'approve'],[tr('读写'),'write']],g.access);
     const rule = el('div','grant-rule',
       field(tr('命名空间','scope'),'namespaceId',g.namespaceId),type,
       field(tr('分组'),'group',g.group),field(tr('名称'),'name',g.name),access,
@@ -40,8 +40,9 @@ function grantEditor(existing) {
     const adjust = () => {
       const select = access.querySelector('select');
       const service = type.querySelector('select').value === 'service';
-      select.options[0].disabled = service;
-      if (service && select.value === 'metadata') select.value = 'read';
+      const configOnly = ['metadata','approve'];
+      for (const option of select.options) option.disabled = service && configOnly.includes(option.value);
+      if (service && configOnly.includes(select.value)) select.value = 'read';
     };
     type.querySelector('select').onchange = adjust;
     adjust();
@@ -67,6 +68,7 @@ function accountDialog(account) {
       hint(tr('禁用后密码和会话立即失效。重新启用后需要更换密码。'))] : []),
     el('div','between',el('strong','',tr('资源授权')),grants.add),
     hint(tr('多条规则取并集。分组和名称填 * 表示全部。仅元数据权限不允许查看配置正文。')),
+    hint(tr('审批不包含写入。需要同时修改和审批时，为同一配置各加一条规则。')),
     grants.rows
   ],account ? tr('保存权限') : tr('创建并生成密码'),async values => {
     if (account) {

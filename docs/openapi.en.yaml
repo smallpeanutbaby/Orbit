@@ -990,7 +990,7 @@ paths:
       operationId: approveRelease
       tags: ["Releases"]
       summary: "Approve a request"
-      description: "An administrator reviews the request. A percentage below 100 starts a canary. Otherwise, the change goes live immediately."
+      description: "Requires approval access and an account other than the author. A percentage below 100 starts a canary. Otherwise, the change goes live immediately."
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -1013,7 +1013,7 @@ paths:
       operationId: rejectRelease
       tags: ["Releases"]
       summary: "Reject a request"
-      description: "An administrator rejects a pending request."
+      description: "Rejects a pending request. Requires approval access and an account other than the author."
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -1036,7 +1036,7 @@ paths:
       operationId: promoteRelease
       tags: ["Releases"]
       summary: "Promote a canary to all clients"
-      description: "An administrator confirms and publishes the canary revision."
+      description: "Publishes the canary revision to all clients. Requires approval access and an account other than the author."
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -1059,7 +1059,7 @@ paths:
       operationId: cancelRelease
       tags: ["Releases"]
       summary: "Cancel a request or stop a canary"
-      description: "Only the original author or reviewer with write access can perform this action."
+      description: "Only the original author or reviewer can perform this action, while they still have write or approve access."
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -1510,7 +1510,7 @@ components:
       required: [username, role]
       properties:
         username: {type: string, minLength: 1, maxLength: 64}
-        role: {type: string, enum: [admin, writer, reader]}
+        role: {type: string, enum: [admin, writer, approver, reader]}
     InstanceBatch:
       type: object
       required: [action, items]
@@ -1770,7 +1770,7 @@ components:
         instances: {type: array, items: {$ref: '#/components/schemas/Instance'}}
         configs: {type: array, items: {$ref: '#/components/schemas/ConfigMetadata'}}
         events: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}, maxItems: 100}
-        role: {type: string, enum: [admin, writer, reader]}
+        role: {type: string, enum: [admin, writer, approver, reader]}
         username: {type: string, minLength: 1, maxLength: 64}
         grants: {type: array, items: {$ref: '#/components/schemas/ResourceGrant'}, description: "Deployment roles return an empty array."}
         authEnabled: {type: boolean}
@@ -1815,13 +1815,13 @@ components:
         group: {type: string, minLength: 1, maxLength: 200, description: "An exact group name or a single asterisk."}
         resource: {type: string, enum: [config, service]}
         name: {type: string, minLength: 1, maxLength: 200, description: "An exact configuration key, a service name, or a single asterisk."}
-        access: {type: string, enum: [metadata, read, write], description: "Only config resources accept metadata access."}
+        access: {type: string, enum: [metadata, read, approve, write], description: "metadata and approve apply to config resources only. approve includes read access but not write access."}
     Grants:
       type: array
       items: {$ref: '#/components/schemas/ResourceGrant'}
       minItems: 1
       maxItems: 64
-      description: "Grants are cumulative. Do not repeat a namespace, group, resource type, and name combination."
+      description: "Grants are cumulative. Do not repeat a namespace, group, resource type, and name combination, except for one additional approve entry."
     Version:
       type: string
       pattern: '^[a-f0-9]{32}$'
