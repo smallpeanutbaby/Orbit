@@ -17,7 +17,21 @@ Orbit 是一个进程，控制台包含在内，不需要单独部署前端。�
 
 ## 准备镜像
 
-容器部署需要先从源码构建镜像。镜像使用非特权用户运行，用户 ID 是 1654。
+容器部署可以下载现成的镜像，也可以从源码构建。镜像使用非特权用户运行，用户 ID 是 1654。
+
+从 [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) 下载不需要登录，目前只提供 linux/amd64：
+
+```bash
+version=0.0.2
+file="orbit-server-$version-linux-amd64.tar.gz"
+url="https://github.com/smallpeanutbaby/Orbit/releases/download/v$version/$file"
+curl -fL -O "$url" -O "$url.sha256"
+sha256sum -c "$file.sha256"
+docker load -i "$file"
+docker tag "ghcr.io/smallpeanutbaby/orbit:$version" orbit
+```
+
+其他架构或需要修改源码时，自行构建：
 
 ```bash
 git clone https://github.com/smallpeanutbaby/Orbit.git
