@@ -21,7 +21,7 @@ Each request selects a server cluster first, then identifies resources by namesp
 
 ## Request conventions
 
-- GET and DELETE accept query parameters. For requests with a body, send a UTF-8 `application/json` object with native JSON numbers and booleans. The server rejects unknown fields. Send only the fields the command accepts.
+- GET and DELETE accept query parameters. For requests with a body, send a UTF-8 `application/json` object with native JSON numbers and booleans. The server rejects unknown and repeated fields. Send only the fields the command accepts.
 - Request bodies are limited to 1 MiB. Timestamps are Unix milliseconds. Resource identifiers must be 1–200 characters after trimming and cannot contain control characters. Encode each query value separately, including spaces and plus signs. For example, use `curl -G --data-urlencode`.
 - Programs send a username and password with HTTP Basic authentication. In curl, use `-u "username:password"`. The password alone also works as `Authorization: Bearer <password>`. An explicit authorization header takes precedence over a browser session even if the header is invalid. Browsers use an HttpOnly cookie and must also send `X-Orbit: console` on protected requests other than GET.
 - Server clusters and availability zones are independent. Changing the target cluster leaves the request on the same entry node.

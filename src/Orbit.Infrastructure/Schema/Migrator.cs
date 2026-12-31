@@ -46,8 +46,8 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
                 await new LegacyImporter(context).Run();
             }
             var policy = ClusterProfile.Signature(server.RequireApproval, protection);
-            if (!standby) await ClusterProfile.CheckStartup(db, tx, server, policy, sql);
-            await ReleaseSchema.Run(db, tx, sql, protection, server.ClusterId, cancel);
+            var settled = !standby && await ClusterProfile.CheckStartup(db, tx, server, policy, sql);
+            await ReleaseSchema.Run(db, tx, sql, protection, server.ClusterId, settled, cancel);
             await SchemaCheck.Validate(db, tx, cancel);
             if (!standby)
             {

@@ -359,6 +359,16 @@ class ReleaseTests(unittest.TestCase):
                 prefixes.append(encrypted[0][0])
         self.assertNotEqual(prefixes[0], prefixes[1])
         self.assertEqual(prefixes[1], prefixes[2])
+        # 密钥没有变化时启动不再检查全部正文。上次启动没有登记完成，则必须重新检查，不能留下明文。
+        with closing(sqlite3.connect(self.directory / "orbit.db")) as db:
+            db.execute("UPDATE orbit_versions SET content='sensitive',digest='' WHERE data_id='extra-34'")
+            db.execute("UPDATE orbit_profiles SET release_policy='direct/'")
+            db.commit()
+        self.primary.start(Orbit__ConfigKeys=second)
+        self.assertEqual(self.primary.get(CONFIGS, dict(self.ns, group="team", key="extra-34"))["content"], "sensitive")
+        self.primary.stop()
+        with closing(sqlite3.connect(self.directory / "orbit.db")) as db:
+            self.assertEqual(db.execute("SELECT DISTINCT digest FROM orbit_versions").fetchall(), [(prefixes[2],)])
         self.primary.start(Orbit__ConfigKeys=second)
         self.decide(proposal, "approve")
         self.assertEqual(self.primary.get(CONFIGS, self.key)["content"], "sensitive-candidate")

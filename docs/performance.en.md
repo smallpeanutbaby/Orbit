@@ -133,8 +133,13 @@ The table compares results before and after the change on one 4-core machine, sh
 | | Heartbeats meanwhile | 2526 / 5045 / 5380 | 166 / 391 / 441 |
 | SQLite, 500 services, 5000 instances and 5000 subscribers | All lists received | 4.2 s | 2.8 s |
 | | Heartbeats meanwhile | 2109 / 2884 / 2934 | 132 / 248 / 270 |
+| SQL Server, 1 service, 3000 instances and 3000 subscribers | Data sent | 2973 MiB | 442 MiB |
+| | All lists received | 22.9 s | 6.7 s |
+| | Heartbeats meanwhile | 4069 / 5255 / 5829 | 846 / 1119 / 1180 |
+| SQL Server, 300 services, 3000 instances and 3000 subscribers | All lists received | Not measured | 7.8 s |
+| | Heartbeats meanwhile | Not measured | 809 / 1380 / 1463 |
 
-No run had failed requests or wrong instance states. The load generator is a single thread and used about 0.8 cores itself when it received uncompressed content, so part of the time before the change comes from the generator. It decompresses a sample of the complete lists to check them. The four other-language SDKs have their own [acceptance tests](../tests/sdks.py).
+SQL Server recovers most slowly. Most of the time goes to registering subscriptions one after another within a namespace. No run had failed requests or wrong instance states. The load generator is a single thread and used about 0.8 cores itself when it received uncompressed content, so part of the time before the change comes from the generator. It decompresses a sample of the complete lists to check them. The four other-language SDKs have their own [acceptance tests](../tests/sdks.py).
 
 ### Queued SQLite writes
 
@@ -223,6 +228,8 @@ On 2026-12-31, containers on the same 4-core machine ran a primary with its repl
 - **MySQL 8.4.13.** Three servers in an InnoDB Cluster with the XCOM communication stack, reached through MySQL Router 8.4.13. The cluster elected its own primary.
 - **SQL Server 2022.** Two synchronous-commit replicas, reached through HAProxy. A test script promoted the replica 6 seconds after the failure.
 
+The results of these two setups come first, followed by SQL Server with automatic failover through Pacemaker.
+
 | Failure | Releases interrupted with MySQL | Releases interrupted with SQL Server |
 | --- | --- | --- |
 | The primary loses power | 21.7 seconds | 7.6 seconds |
@@ -234,6 +241,17 @@ On 2026-12-31, containers on the same 4-core machine ran a primary with its repl
 - The old primary rejoined as a replica after it came back.
 
 The SQL Server times include the 6 seconds the script waited. Real times depend on your cluster manager.
+
+A further test used Pacemaker 2.1 and Corosync for automatic failover. Two database servers used synchronous commit, and a third stored only the configuration and voted. Applications reached the current primary through a virtual IP. When the primary stopped responding, the cluster forced it off before promoting the replica.
+
+| Failure | Releases interrupted |
+| --- | --- |
+| The primary loses power | 11.6 seconds |
+| The primary stops responding and restarts later | 11.3 seconds |
+| The database process crashes | 6.8 seconds, recovered by a restart on the same server |
+| Planned change of primary | 2.7 and 2.1 seconds in two runs |
+
+In total, 6,927 releases were acknowledged. None were lost, the versions of every configuration were in order, no read failed, and no subscription received older content. The resource script was written for this test and uses only the public failover commands of SQL Server. `mssql-server-ha` from Microsoft was not tested, and its failover times may differ.
 
 ### Distance between nodes and the database
 

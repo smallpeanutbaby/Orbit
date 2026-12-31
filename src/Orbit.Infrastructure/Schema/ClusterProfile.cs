@@ -13,18 +13,27 @@ internal static class ClusterProfile
     internal static string Signature(bool review, ConfigProtection protection) =>
         (review ? "review/" : "direct/") + protection.Marker;
 
-    internal static async Task CheckStartup(DbConnection db, DbTransaction? tx, Deployment server, string policy, SqlDialect sql)
+    /// <summary>
+    /// 核对部署策略。返回 true 表示上次启动已按同一活动密钥检查完全部正文，本次不必再读一遍。
+    /// 策略在检查提交之后才登记，因此中断的检查会在下次启动时重做。
+    /// </summary>
+    internal static async Task<bool> CheckStartup(DbConnection db, DbTransaction? tx, Deployment server, string policy, SqlDialect sql)
     {
         var cluster = server.ClusterId;
         var current = await db.ExecuteScalarAsync<string>(
             "SELECT release_policy FROM orbit_profiles WHERE cluster_id=@cluster", new { cluster }, tx);
-        if (server.Standalone || current is null || current == policy) return;
+        var settled = current is not null && KeyOf(current) == KeyOf(policy);
+        if (server.Standalone || current is null || current == policy) return settled;
         var now = await db.ExecuteScalarAsync<long>(sql.Clock, transaction: tx);
         var live = await db.ExecuteScalarAsync<int>(SqlDialect.Exists("""
             SELECT 1 FROM orbit_nodes WHERE cluster_id=@cluster AND last_seen>0 AND last_seen+timeout_ms>@now
             """), new { cluster, now }, tx);
         if (live == 1) throw new InvalidOperationException("变更审批策略或活动密钥前请停止目标集群全部节点。");
+        return settled;
     }
+
+    // 审批开关不影响正文的加密状态，只比较活动密钥。
+    private static string KeyOf(string policy) => policy[(policy.IndexOf('/') + 1)..];
 
     internal static async Task Record(DbConnection db, DbTransaction? tx, string cluster, string policy, SqlDialect sql)
     {

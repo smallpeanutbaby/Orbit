@@ -8,7 +8,7 @@ import unittest
 
 from cluster import DLL, Node, RUN, WRITER
 from orbit_http import API, CONFIGS, HISTORY, INSTANCES, OVERVIEW, SERVICES
-from releases import CATALOG, RELEASES, new_key
+from releases import CATALOG, IMPORT, RELEASES, new_key
 
 
 APPLICATIONS = API + "/applications"
@@ -32,6 +32,7 @@ class PortableRecovery(unittest.TestCase):
         self.options = dict(Orbit__ConfigKeys=new_key(), Orbit__Recovery__Path=str(self.snapshot),
                             Orbit__Recovery__Key=new_key(), Orbit__KeyDirectory=str(self.root / "keys"))
         self.ns = dict(namespaceId="演练-" + RUN)
+        self.bulk = dict(namespaceId="批量-" + RUN)
         self.key = dict(self.ns, group="商品中心", key="订单.yaml")
         self.deleted = dict(self.key, key="已撤销")
         self.host = dict(self.ns, service="配送服务", group="发布测试", zone="华北",
@@ -84,6 +85,18 @@ class PortableRecovery(unittest.TestCase):
         node.call("PUT", CONFIGS, dict(self.key, key="越界", content="x"), status=409)
         self.assertEqual(node.get(QUOTA, self.ns), quota)
 
+    def fill(self, node):
+        """写入超过一批的记录，以及五份接近 256 KiB 上限的正文。目标库分批写入时不能丢失、错位或截断。"""
+        node.call("PUT", API + "/namespaces", dict(self.bulk, description="分批导入"), status=204)
+        node.call("POST", IMPORT, dict(self.bulk, items=[dict(key=f"item-{i:03}", content=f"第 {i} 项") for i in range(97)]))
+        for i in range(5):
+            node.call("PUT", CONFIGS, dict(self.bulk, key=f"large-{i}", content=("配置\n" * 35_000, "a'b\\" * 60_000)[i % 2]))
+        self.filled = self.read_filled(node)
+
+    def read_filled(self, node):
+        keys = [f"item-{i:03}" for i in range(97)] + [f"large-{i}" for i in range(5)]
+        return {key: node.get(HISTORY, dict(self.bulk, key=key))["items"] for key in keys}
+
     def verify(self, node, provider):
         """检查正文、修订与时间戳、删除标记、待审正文、持久实例和审计编号。"""
         overview = node.get(OVERVIEW, self.ns)
@@ -102,6 +115,7 @@ class PortableRecovery(unittest.TestCase):
             self.assertEqual(node.get(f"{RELEASES}/{release['id']}", self.ns), release)
         latest = node.get(API + "/audit", self.ns)["items"][0]["id"]
         self.assertEqual(latest, self.audit_id)
+        self.assertEqual(self.read_filled(node), self.filled)
         print(provider, "读取已验证，稳定版、删除标记、审批、应用、配额及持久实例均保持一致", flush=True)
 
     def test_portable_recovery(self):
@@ -128,6 +142,7 @@ class PortableRecovery(unittest.TestCase):
         self.verify_application(source)
         source.call("POST", INSTANCES, dict(self.host, port=9124, ephemeral=True), status=201)
         self.audit_id = source.get(API + "/audit", self.ns)["items"][0]["id"]
+        self.fill(source)
         for provider, variable in targets:
             source.stop()
             self.command(source, "backup", settings)

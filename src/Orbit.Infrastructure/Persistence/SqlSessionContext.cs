@@ -6,10 +6,11 @@ namespace Orbit.Infrastructure.Persistence;
 
 /// <summary>
 /// 一次事务内所有仓储共用的 SQL 执行环境。连接和事务由 OrbitStore 管理，仓储不能自行提交。
-/// 每条业务命令复用相同的取消令牌，超时为 15 秒。
+/// 每条业务命令复用相同的取消令牌，超时为 15 秒。启动和备库恢复要读完整张表，改用更长的 <see cref="MaintenanceSeconds"/>。
 /// </summary>
 internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDialect dialect,
-    string cluster, bool write, CancellationToken cancel, ConfigProtection? protection = null)
+    string cluster, bool write, CancellationToken cancel, ConfigProtection? protection = null,
+    int seconds = SqlSessionContext.CommandSeconds)
 {
     /// <summary>由宿主提供的配置正文密钥环，旧库导入阶段可省略。</summary>
     public ConfigProtection Protection { get; } = protection ?? new ConfigProtection(null);
@@ -31,12 +32,15 @@ internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDi
 
     private const int CommandSeconds = 15;
 
+    /// <summary>整表核对、重新加密和替换备库数据的单条命令超时。历史版本很多且数据库缓存为空时，一次读取可能需要几分钟。</summary>
+    internal const int MaintenanceSeconds = 1800;
+
     /// <summary>绑定事务、命令超时和取消令牌，确保仓储内的所有查询随调用方一同结束。</summary>
     private CommandDefinition Command(string sql, object? args)
     {
         var text = _prologue + sql;
         _prologue = "";
-        return new(text, args, tx, commandTimeout: CommandSeconds, cancellationToken: cancel);
+        return new(text, args, tx, commandTimeout: seconds, cancellationToken: cancel);
     }
 
     /// <summary>执行变更并返回驱动报告的影响行数。</summary>

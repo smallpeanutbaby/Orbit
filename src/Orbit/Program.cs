@@ -41,11 +41,12 @@ if (plan.Interval > 0)
     builder.Services.AddSingleton(plan);
     builder.Services.AddHostedService<BackupWorker>();
 }
-// 拒绝未知字段和以字符串传入的数字。避免拼错配置键时仍按缺省值写入。
+// 拒绝未知字段、重复字段和以字符串传入的数字。避免拼错配置键时仍按缺省值写入，或让请求含义取决于字段顺序。
 builder.Services.ConfigureHttpJsonOptions(json =>
 {
     json.SerializerOptions.NumberHandling = JsonNumberHandling.Strict;
     json.SerializerOptions.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+    json.SerializerOptions.AllowDuplicateProperties = false;
 });
 
 var app = builder.Build();

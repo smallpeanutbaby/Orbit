@@ -5,6 +5,7 @@ from http.client import HTTPConnection
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -132,6 +133,43 @@ class SecurityTests(unittest.TestCase):
                             Authorization="Bearer " + ADMIN, Content_Type="application/json;charset=" + charset)
             self.assertEqual(status, 200, charset)
         self.assertNotIn("InvalidOperationException", self.logs())
+
+    def test_repeated_fields_are_rejected(self):
+        # 不同程序对重复字段的取值不同，前面的网关检查的可能不是服务端执行的内容。
+        for path, body in ((CONFIGS, b'{"key":"twice","content":"one","content":"two"}'),
+                           (CONFIGS, b'{"key":"twice","Key":"other","content":"one"}'),
+                           (API + "/accounts", b'{"username":"twice","kind":"service","kind":"person","grants":[]}')):
+            method = "PUT" if path == CONFIGS else "POST"
+            with self.subTest(path=path, body=body):
+                status, answer = raw(self.node, method, path, body, Authorization="Bearer " + ADMIN, Content_Type="application/json")
+                self.assertEqual(status, 400, answer)
+        self.node.get(CONFIGS, dict(key="twice"), status=404)
+
+    def test_releases_cannot_be_reached_from_another_namespace(self):
+        call, releases = self.node.call, CONFIGS + "/releases"
+        for namespace in ("north", "south"):
+            call("PUT", API + "/namespaces", dict(namespaceId=namespace, description=""), status=204)
+        current = call("PUT", CONFIGS, dict(namespaceId="south", key="plan", content="secret-stable"))
+        release = call("POST", releases, dict(namespaceId="south", key="plan", content="secret-canary",
+                                              expectedRevision=current["revision"], percentage=10))
+        token = call("POST", API + "/accounts", dict(username="northern", kind="person", grants=[
+            dict(namespaceId="north", group="*", resource="config", name="*", access="approve")]), status=201)["token"]
+        for namespace in ("north", "south"):
+            for method, action in (("GET", ""), ("POST", "/approve"), ("POST", "/reject"), ("POST", "/cancel"), ("POST", "/promote")):
+                with self.subTest(namespace=namespace, action=action):
+                    status, body = raw(self.node, method, f"{releases}/{release['id']}{action}?namespaceId={namespace}",
+                                       Authorization="Bearer " + token)
+                    self.assertIn(status, (403, 404))
+                    self.assertNotIn(b"secret", body)
+        self.assertEqual(self.node.get(f"{releases}/{release['id']}", dict(namespaceId="south")), release)
+
+    def test_static_files_stay_inside_the_web_root(self):
+        address = urlsplit(self.node.base)
+        for path in ("/../appsettings.json", "/..%2f..%2fappsettings.json", "/%2e%2e/%2e%2e/etc/passwd", "/..%5c..%5cappsettings.json",
+                     "/appsettings.json", "/Orbit.dll", "/orbit.db", "/admin-password", "//etc/passwd"):
+            with self.subTest(path=path), socket.create_connection((address.hostname, address.port), 5) as link:
+                link.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
+                self.assertRegex(link.makefile("rb").readline(), rb"^HTTP/1\.1 4\d\d ")
 
     def test_hostile_documents_are_rejected(self):
         entity = '<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><a>&x;</a>'

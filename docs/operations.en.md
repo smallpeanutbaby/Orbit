@@ -247,8 +247,10 @@ A planned change of primary takes less than a second at best. The old primary wa
 
 ### Fail over SQL Server
 
-Orbit was [tested](performance.en.md#mysql-and-sql-server-failover) with two synchronous-commit Always On replicas of SQL Server 2022. Writes resumed 1 to 3 seconds after a planned failover. A test script ran the failover commands. Windows Server Failover Clustering and Pacemaker were not tested, so rehearse your own setup before going live, and check these points:
+Orbit was [tested](performance.en.md#mysql-and-sql-server-failover) with Pacemaker failing over synchronous-commit Always On replicas of SQL Server 2022. Writes resumed about 12 seconds after the primary lost power and 2 to 3 seconds after a planned change of primary, and no confirmed write was lost. The test used its own resource script, not `mssql-server-ha` from Microsoft. Windows Server Failover Clustering was not tested. Rehearse your own setup before going live, and check these points:
 
+- **Turn on fencing.** When the primary stops responding, the cluster manager must force it off before promoting a replica. Otherwise two servers may act as the primary at the same time.
+- **Let at least three servers vote.** With only two database servers, add a configuration-only replica.
 - **Use synchronous commit.** Failing over to an asynchronous-commit replica loses the last few writes.
 - **Promote only a synchronized replica.** Promote it only when `is_failover_ready` is 1. Forcing a failover to a replica that is not synchronized loses data.
 - **Let the cluster manager decide which server is the primary.** The old primary still believes it is the primary when it comes back. Demote it and resume synchronization before Orbit may connect to it.

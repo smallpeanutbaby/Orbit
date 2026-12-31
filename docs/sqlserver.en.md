@@ -69,7 +69,7 @@ For a second node on the same host, reuse the connection string and cluster ID. 
 | Standby restore | The [standby importer](../src/Orbit.Infrastructure/Recovery/StandbyDatabase.cs) uses `IDENTITY_INSERT` to preserve revision, approval, and audit IDs. The restore identity must own the tables or hold [ALTER permission](https://learn.microsoft.com/sql/t-sql/statements/set-identity-insert-transact-sql) |
 | Migrating existing data | Changing the connection string only redirects connections. Follow the [recovery guide](recovery.en.md) to import an encrypted snapshot into a new, dedicated target database. Verify its state and isolate the old primary before promotion |
 
-Orbit’s node redundancy depends on the availability of the shared database. Failover was tested with synchronous-commit Always On replicas. See [Fail over SQL Server](operations.en.md#fail-over-sql-server) for the requirements. Windows Server Failover Clustering and Pacemaker were not tested, so rehearse backup, failover, and recovery before going live.
+Orbit’s node redundancy depends on the availability of the shared database. Automatic failover was tested with Pacemaker and synchronous-commit Always On replicas. See [Fail over SQL Server](operations.en.md#fail-over-sql-server) for the requirements. Windows Server Failover Clustering was not tested, so rehearse backup, failover, and recovery before going live.
 
 ## Reproduce CI on Windows
 

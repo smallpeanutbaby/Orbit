@@ -247,8 +247,10 @@ Server=127.0.0.1;Port=6446;Database=orbit;User ID=orbit;Password=...;Maximum Poo
 
 ### SQL Server 主备切换
 
-在 SQL Server 2022 上用两个同步提交的 Always On 副本[验证](performance.md#mysql-与-sql-server-主备切换)了 Orbit 的行为，计划内切换后 1 到 3 秒恢复写入。切换命令由测试脚本执行，没有验证 Windows 故障转移群集和 Pacemaker，上线前请用自己的方案演练。演练时检查以下几点：
+在 SQL Server 2022 上[验证](performance.md#mysql-与-sql-server-主备切换)过由 Pacemaker 自动切换 Always On 同步副本。主库断电后约 12 秒恢复写入，计划内更换主库停顿 2 到 3 秒，已确认的写入没有丢失。测试使用自己编写的资源脚本，不是微软的 `mssql-server-ha`。Windows 故障转移群集没有验证。上线前请用自己的方案演练，并检查以下几点：
 
+- **开启隔离。** 主库失去响应时，集群管理软件应先强制关闭它，再提升副本，否则可能同时有两台主库。
+- **至少三台参与表决。** 只有两台数据库时，再加一台只存放配置的副本（configuration-only replica）。
 - **使用同步提交。** 异步提交的副本在切换时会丢失最后几次写入。
 - **只提升已经同步的副本。** `is_failover_ready` 为 1 时才能提升。强制提升没有同步的副本会丢失数据。
 - **由集群管理软件决定谁是主库。** 旧主库恢复后仍认为自己是主库，应先降级为副本并恢复同步，再允许 Orbit 连接。
