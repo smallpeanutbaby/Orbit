@@ -47,7 +47,7 @@ spec:
         fsGroup: 1654
       containers:
         - name: orbit
-          image: orbit:0.0.1
+          image: orbit:0.0.2
           ports:
             - { name: http, containerPort: 8848 }
           env:
