@@ -2,7 +2,7 @@ using Microsoft.Extensions.Options;
 using Orbit.Extensions;
 using OrdersApi;
 
-// dotnet run --project examples/OrdersApi，令牌通过环境变量 OrbitClient__Token 注入。
+// dotnet run --project examples/OrdersApi，账号和密码通过环境变量 OrbitClient__Username 和 OrbitClient__Password 注入。
 var builder = WebApplication.CreateBuilder(args);
 var port = builder.Configuration.GetValue("Port", 18080);
 builder.WebHost.UseUrls($"http://127.0.0.1:{port}");

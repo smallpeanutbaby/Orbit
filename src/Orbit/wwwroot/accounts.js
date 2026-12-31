@@ -1,11 +1,11 @@
 'use strict';
 
-// 账号列表不展示令牌。每项变更都带回列表中的版本，冲突后需重新打开对话框。
+// 账号列表不展示密码。每项变更都带回列表中的版本，冲突后需重新打开对话框。
 function accountRow(account) {
-  const status = !account.enabled ? tr('已禁用') : account.hasCredential ? tr('已启用') : tr('待轮换');
+  const status = !account.enabled ? tr('已禁用') : account.hasCredential ? tr('已启用') : tr('需要新密码');
   const actions = el('div','actions',button(tr('编辑权限'),() => accountDialog(account)));
-  if (account.enabled) actions.append(button(tr('轮换令牌'),() => credentialDialog(account, true)));
-  if (account.hasCredential) actions.append(button(tr('撤销'),() => credentialDialog(account, false),'link danger'));
+  if (account.enabled) actions.append(button(tr('更换密码'),() => credentialDialog(account, true)));
+  if (account.hasCredential) actions.append(button(tr('撤销密码'),() => credentialDialog(account, false),'link danger'));
   const scopes = [...new Set(account.grants.map(g => g.namespaceId))];
   return el('article','resource-row',
     el('div','resource-title',el('strong','',account.username),
@@ -14,13 +14,15 @@ function accountRow(account) {
       hint(scopes.join(tr('、')))),actions);
 }
 
-// 令牌只在经明确操作创建或轮换后展示，关闭对话框立即移除文本节点。
-function tokenDialog(result) {
-  dialog(tr('保存新令牌'),[
-    el('strong','',result.account.username),
-    hint(tr('仅展示一次。请现在保存到密钥管理器。关闭后只能通过轮换生成新令牌。')),
-    field(tr('访问令牌'),'token',result.token,{tag:'textarea',attrs:{rows:3,readOnly:true}}),
-    hint(result.account.kind === 'service' ? tr('服务账号仅支持 Bearer 认证。') : tr('个人账号可使用令牌登录控制台。'))
+// 密码只在创建账号或更换密码后展示，关闭对话框立即移除文本节点。
+function passwordDialog(result) {
+  dialog(tr('保存账号和密码'),[
+    hint(tr('密码只显示这一次，请现在保存。关闭后无法再次查看，只能更换。')),
+    field(tr('用户名'),'username',result.account.username,{attrs:{readOnly:true}}),
+    field(tr('密码'),'password',result.token,{tag:'textarea',attrs:{rows:3,readOnly:true}}),
+    hint(result.account.kind === 'service'
+      ? tr('在应用中填写这组用户名和密码。.NET 应用使用环境变量 OrbitClient__Username 和 OrbitClient__Password。服务账号不能登录控制台。')
+      : tr('用这组用户名和密码登录控制台。'))
   ]);
   fields.querySelector('textarea').select();
 }
@@ -62,30 +64,30 @@ function accountDialog(account) {
       pattern:'[a-z0-9][a-z0-9._\\-]{0,63}',placeholder:tr('如 ops-team')}}),
       optionField(tr('账号类型'),'kind',[[tr('个人账号'),'person'],[tr('服务账号'),'service']],account?.kind || 'person',!!account)),
     ...(account ? [check(tr('启用账号'),'enabled',account.enabled),
-      hint(tr('禁用会撤销令牌和会话。重新启用后请轮换令牌。'))] : []),
+      hint(tr('禁用后密码和会话立即失效。重新启用后需要更换密码。'))] : []),
     el('div','between',el('strong','',tr('资源授权')),grants.add),
     hint(tr('多条规则取并集。分组和名称填 * 表示全部。仅元数据权限不允许查看配置正文。')),
     grants.rows
-  ],account ? tr('保存权限') : tr('创建并生成令牌'),async values => {
+  ],account ? tr('保存权限') : tr('创建并生成密码'),async values => {
     if (account) {
       await api.updateAccount(account, !!values.enabled, grants.read());
       return tr('账号权限已更新');
     }
     const result = await api.createAccount({username:values.username,kind:values.kind,grants:grants.read()});
-    return () => tokenDialog(result);
+    return () => passwordDialog(result);
   },{wide:true});
 }
 
 function credentialDialog(account, rotate) {
-  const label = rotate ? tr('轮换令牌') : tr('撤销凭据');
+  const label = rotate ? tr('更换密码') : tr('撤销密码');
   dialog(label,[el('strong','',account.username),
-    hint(tr('现有令牌和会话将失效。') + (rotate ? tr('新令牌仅展示一次，请妥善保存。') : tr('如需恢复使用，请重新轮换令牌。')))],
+    hint(tr('现有密码和会话立即失效。') + (rotate ? tr('新密码只显示一次，请妥善保存。') : tr('如需恢复使用，请更换密码。')))],
     label, async () => {
       if (rotate) {
         const result = await api.rotate(account);
-        return () => tokenDialog(result);
+        return () => passwordDialog(result);
       }
       await api.revoke(account);
-      return tr('账号凭据已撤销');
+      return tr('账号密码已撤销');
     },{destructive:true});
 }

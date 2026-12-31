@@ -15,8 +15,8 @@ export class OrbitClient {
   #reader;
   #appId;
 
-  constructor({nodes,token,namespace = 'public',group = 'DEFAULT_GROUP',clientId,labels,appId,timeoutMs = 5000}) {
-    this.#transport = new Transport(nodes,token,timeoutMs);
+  constructor({nodes,username,password,namespace = 'public',group = 'DEFAULT_GROUP',clientId,labels,appId,timeoutMs = 5000}) {
+    this.#transport = new Transport(nodes,username,password,timeoutMs);
     this.#scope = ({namespace:ns = namespace,group:g = group} = {}) => ({namespaceId:ns,group:g});
     this.#reader = {clientId,labels:labelText(labels)};
     this.#appId = appId;

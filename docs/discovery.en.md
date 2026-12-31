@@ -8,6 +8,7 @@ This page follows an instance from registration to removal and shows how to cont
 
 ```bash
 api=http://127.0.0.1:8848/api/v1
+auth="admin:$(cat src/Orbit/data/admin-password)"
 json='Content-Type: application/json'
 ```
 
@@ -22,9 +23,9 @@ builder.AddOrbit().AddRegistration("orders", port: 8080);
 For targets that cannot run an SDK, such as third-party endpoints, register persistent instances in the console or over HTTP:
 
 ```bash
-curl -fsS "$api/instances" -H "$json" \
+curl -fsS -u "$auth" "$api/instances" -H "$json" \
   -d '{"service":"guide-orders","ip":"10.0.0.1","port":8080,"zone":"east","ephemeral":false}'
-curl -fsS "$api/instances" -H "$json" \
+curl -fsS -u "$auth" "$api/instances" -H "$json" \
   -d '{"service":"guide-orders","ip":"10.0.0.2","port":8080,"zone":"west","ephemeral":false}'
 ```
 
@@ -57,8 +58,8 @@ Applications cannot renew while the database is down. That time [does not count 
 Callers usually need only the instances that can receive traffic. Add `availableOnly=true`:
 
 ```bash
-curl -fsS "$api/services/instances?service=guide-orders&availableOnly=true"
-curl -fsS "$api/services/instances?service=guide-orders&zones=east&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&zones=east&availableOnly=true"
 ```
 
 It returns instances that are **enabled**, **healthy**, and have a **weight above 0**. Without it, the result also includes disabled and unhealthy instances, which helps with administration and troubleshooting.
@@ -76,11 +77,11 @@ You can change the weight and enabled state of an instance in the console or thr
 | Set `enabled` to false | Receives no new requests and shows as disabled in the console | Maintenance and troubleshooting |
 
 ```bash
-curl -fsS -X PATCH "$api/instances" -H "$json" \
+curl -fsS -u "$auth" -X PATCH "$api/instances" -H "$json" \
   -d '{"service":"guide-orders","ip":"10.0.0.1","port":8080,"zone":"east","weight":9}'
-curl -fsS -X PATCH "$api/instances" -H "$json" \
+curl -fsS -u "$auth" -X PATCH "$api/instances" -H "$json" \
   -d '{"service":"guide-orders","ip":"10.0.0.2","port":8080,"zone":"west","enabled":false}'
-curl -fsS "$api/services/instances?service=guide-orders&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&availableOnly=true"
 ```
 
 The last command returns only `10.0.0.1`. The SDKs and [gateways](gateways.en.md) apply weights when they pick an instance. A program that calls the HTTP API directly has to apply them itself.
@@ -99,8 +100,8 @@ If there is only one instance, start the new one before you stop the old one.
 Set `zone` when you register, and select one or more zones with `zones` when you query. Separate multiple values with commas. For example, prefer instances in the same data center and query all zones when none is available:
 
 ```bash
-curl -fsS "$api/services/instances?service=guide-orders&zones=west&availableOnly=true"
-curl -fsS "$api/services/instances?service=guide-orders&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&zones=west&availableOnly=true"
+curl -fsS -u "$auth" "$api/services/instances?service=guide-orders&availableOnly=true"
 ```
 
 The previous section disabled the `west` instance, so the first command returns an empty list and the second returns the `east` instance. Orbit does not switch zones by itself. The caller decides.
@@ -110,9 +111,9 @@ The previous section disabled the `west` instance, so the first command returns 
 A network failure can make most instances unhealthy at the same time, which sends all traffic to the few that remain. Set a [protection threshold](api.en.md#protection-threshold) for critical services. When the share of healthy instances falls below it, queries also return the unhealthy ones.
 
 ```bash
-curl -fsS -X PUT "$api/services/settings" -H "$json" \
+curl -fsS -u "$auth" -X PUT "$api/services/settings" -H "$json" \
   -d '{"service":"guide-orders","protectThreshold":0.5,"description":"Order service"}'
-curl -fsS "$api/services/settings?service=guide-orders"
+curl -fsS -u "$auth" "$api/services/settings?service=guide-orders"
 ```
 
 The default is 0, which turns protection off. Start with 0.5, and make sure callers retry a failed request on another instance. This setting assumes that most unhealthy instances still work. If they are usually down for real, keep the threshold low.
@@ -122,7 +123,7 @@ The default is 0, which turns protection off. Start with 0.5, and make sure call
 When you scale or do maintenance, one request can change up to 100 instances. Either all changes apply or none do. In the console, you can also select several instances of a service and change them together.
 
 ```bash
-curl -fsS "$api/instances/batch" -H "$json" -d '{"action":"update","items":[
+curl -fsS -u "$auth" "$api/instances/batch" -H "$json" -d '{"action":"update","items":[
   {"service":"guide-orders","ip":"10.0.0.1","port":8080,"zone":"east","weight":1},
   {"service":"guide-orders","ip":"10.0.0.2","port":8080,"zone":"west","enabled":true}]}'
 ```
@@ -130,10 +131,10 @@ curl -fsS "$api/instances/batch" -H "$json" -d '{"action":"update","items":[
 ## Clean up the example
 
 ```bash
-curl -fsS "$api/instances/batch" -H "$json" -d '{"action":"remove","items":[
+curl -fsS -u "$auth" "$api/instances/batch" -H "$json" -d '{"action":"remove","items":[
   {"service":"guide-orders","ip":"10.0.0.1","port":8080,"zone":"east"},
   {"service":"guide-orders","ip":"10.0.0.2","port":8080,"zone":"west"}]}'
-curl -fsS -X DELETE "$api/services/settings?service=guide-orders"
+curl -fsS -u "$auth" -X DELETE "$api/services/settings?service=guide-orders"
 ```
 
 ## When an instance cannot be found

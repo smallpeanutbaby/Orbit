@@ -8,7 +8,7 @@
 
 ## 用一个命令行会话验证授权和撤销
 
-示例在仓库根目录执行，使用 Bash、Python 3、curl 和 .NET 10 SDK。测试节点仅监听本机 18848 端口，使用临时 SQLite 目录。请在未设置其他 `Orbit__*` 参数的终端中执行，先完成 Release 构建。服务令牌只在创建或轮换成功时返回一次。以下演示直接保存在进程内，结束后删除测试数据。
+示例在仓库根目录执行，使用 Bash、Python 3、curl 和 .NET 10 SDK。测试节点仅监听本机 18848 端口，使用临时 SQLite 目录。请在未设置其他 `Orbit__*` 参数的终端中执行，先完成 Release 构建。账号的密码只在创建或更换时返回一次，对应响应中的 `token` 字段。以下演示直接保存在进程内，结束后删除测试数据。
 
 ```bash
 dotnet build src/Orbit/Orbit.csproj -c Release
@@ -23,16 +23,17 @@ dotnet build src/Orbit/Orbit.csproj -c Release
   trap 'kill "$server" 2>/dev/null || true; wait "$server" || true; rm -rf "$work"' EXIT
   curl -fs --retry 30 --retry-connrefused --retry-delay 1 "$ASPNETCORE_URLS/health"
   python3 - <<'PY'
-import json, os
+import base64, json, os
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 admin = os.environ["Orbit__AdminToken"]
 base = os.environ["ASPNETCORE_URLS"] + "/api/v1"
 
-def call(method, path, body=None, token=admin, expected=200):
+def call(method, path, body=None, account=("admin", admin), expected=200):
     payload = None if body is None else json.dumps(body).encode()
-    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    basic = base64.b64encode(":".join(account).encode()).decode()
+    headers = {"Authorization": "Basic " + basic, "Content-Type": "application/json"}
     try:
         response = urlopen(Request(base + path, payload, headers, method=method), timeout=5)
     except HTTPError as error:
@@ -53,21 +54,21 @@ issued = call("POST", "/accounts", {
         dict(scope, resource="config", name="limits", access="read")
     ]
 }, expected=201)
-token = issued["token"]
+worker = ("order-worker", issued["token"])
 host = dict(scope, service="orders", ip="127.0.0.1", port=9000)
-call("POST", "/instances", host, token, 201)
-call("POST", "/instances/heartbeat", host, token)
-value = call("GET", "/configs?namespaceId=shop&group=production&key=limits", token=token)
+call("POST", "/instances", host, worker, 201)
+call("POST", "/instances/heartbeat", host, worker)
+value = call("GET", "/configs?namespaceId=shop&group=production&key=limits", account=worker)
 assert value["content"] == "50"
-call("PUT", "/configs", limits, token, 403)
-call("POST", "/instances", dict(host, service="billing"), token, 403)
+call("PUT", "/configs", limits, worker, 403)
+call("POST", "/instances", dict(host, service="billing"), worker, 403)
 call("POST", "/accounts/order-worker/revoke", {"version": issued["account"]["version"]})
-call("GET", "/overview", token=token, expected=401)
+call("GET", "/overview", account=worker, expected=401)
 PY
 )
 ```
 
-第一个 403 表示该账号只有配置读取权，第二个 403 表示服务名不匹配。撤销后再次调用返回 401。若改成 `kind: person`，可用账号名和签发的令牌登录控制台。服务账号仅接受 Bearer 请求。
+第一个 403 表示该账号只有配置读取权，第二个 403 表示服务名不匹配。撤销后再次调用返回 401。若改成 `kind: person`，可用账号名和密码登录控制台。服务账号只能调用接口。
 
 ## 如何填写授权
 
@@ -89,25 +90,47 @@ PY
 
 `overview.role` 取当前权限上限。只要一条规则有写权限，控制台就能看到 `writer`，实际操作仍须逐资源校验。批量导入及监听逐键检查，任一越权即拒绝整个请求。概览与列表按权限筛选，服务目录先过滤再计数。动态账号省略概览的 `namespaceId` 时使用首条授权空间，其他业务 API 仍默认使用 `public`。授权绑定空间名称，删除空间后重新使用同名空间仍会匹配旧规则。回收空间时请同步移除授权。
 
-## 管理令牌和会话
+## 管理员账号
 
-账号管理需要配置 `Orbit__AdminToken` 并以 `admin` 身份登录。本机免登录模式不开放账号管理。动态账号归属目标集群，认证时只在实际接收请求的入口集群查找。已认证的管理员可用 `X-Orbit-Cluster` 管理同库其他集群。一个集群的动态令牌无法在同库的其他集群使用。
+管理员用户名固定为 `admin`，密码按以下顺序确定：
+
+1. 设置了 `Orbit__AdminToken` 时，它的值就是密码。连接外部数据库的节点必须设置，各节点使用相同的值。
+2. 没有设置且使用 SQLite 时，首次启动自动生成密码，写入启动日志，并保存在数据目录的 `admin-password` 文件中。以后启动会继续使用这个文件，不再输出密码。
+
+更换管理员密码时，修改 `Orbit__AdminToken` 或 `admin-password` 文件的内容，再重启节点。密码须为 24 到 512 个非空白 ASCII 字符。删除文件后重启会生成新的密码。能读取这个文件的人都有管理权限，请保持文件仅服务端用户可读，备份数据目录时同样注意保护。
+
+## 应用怎样提供账号和密码
+
+为每个应用创建一个服务账号，再把用户名和密码交给应用：
+
+| 接入方式 | 填写位置 |
+| --- | --- |
+| `Orbit.Extensions` | 环境变量 `OrbitClient__Username` 和 `OrbitClient__Password` |
+| 其他 .NET 代码、Java、Go、Python、Node.js | 创建客户端时传入，见 [C# 客户端](client.md)和[其他语言的 SDK](sdks.md) |
+| 直接调用 HTTP 接口 | 标准的 HTTP Basic 认证，例如 `curl -u "用户名:密码"` |
+| 只能填写一个值的工具，例如 Prometheus | `Authorization: Bearer <密码>`，不需要用户名 |
+
+用户名和密码须属于同一个账号，否则返回 401。
+
+## 管理密码和会话
+
+账号管理需要以 `admin` 身份登录。[关闭认证](settings.md#认证授权与审批)时不开放账号管理。动态账号归属目标集群，认证时只在实际接收请求的入口集群查找。已认证的管理员可用 `X-Orbit-Cluster` 管理同库其他集群。一个集群的账号无法在同库的其他集群使用。
 
 | 路径（省略 `/api/v1`） | 输入 | 结果 |
 | --- | --- | --- |
-| GET `/accounts` | 无 | `items` 列出账号及当前 `version`，不返回令牌或摘要 |
-| POST `/accounts` | `username`、`kind`、`grants` | 201，返回 `account` 和 `token` |
+| GET `/accounts` | 无 | `items` 列出账号及当前 `version`，不返回密码或摘要 |
+| POST `/accounts` | `username`、`kind`、`grants` | 201，返回 `account` 和密码 `token` |
 | PUT `/accounts/{username}` | `version`、`enabled`、全部 `grants` | 替换授权，返回新账号资料，旧浏览器票据立即作废 |
-| POST `/accounts/{username}/rotate` | `version` | 返回 `account` 和新 `token`，旧令牌及票据失效 |
-| POST `/accounts/{username}/revoke` | `version` | 返回账号资料，所有令牌及票据失效，保留授权 |
+| POST `/accounts/{username}/rotate` | `version` | 返回 `account` 和新密码 `token`，旧密码及票据失效 |
+| POST `/accounts/{username}/revoke` | `version` | 返回账号资料，密码及票据失效，保留授权 |
 
 账号名限 1 至 64 个小写 ASCII 字母、数字、点、下划线或连字符，以字母或数字开头。`admin`、`writer`、`reader` 是部署保留名。账号名、类型不可更改。保留禁用账号可避免复用名称混淆历史审计。账号变更均按版本比较，收到 409 时应重新读取并比对权限。
 
-- **只改授权**时原 Bearer 令牌仍可用，下一次请求按新权限判断。已通过授权的在途请求可能完成。
-- **禁用**会清除令牌摘要。重新启用后，`hasCredential` 仍为 false，须调用 `rotate` 才能使用。
-- **浏览器会话**固定有效期为四小时。退出仅清除当前浏览器 Cookie。跨节点共享会话需配置相同的集群名、部署令牌和共享的 `Orbit__KeyDirectory`。每次请求都重新核对账号版本。变更部署令牌需同步更新各节点并重启，旧票据在已更新的节点失效。
-- **审计**中，业务操作记录账号名。账号管理动作记录到目标集群的 `public` 空间，可从 `GET /api/v1/audit?namespaceId=public` 查询。使用部署角色令牌时只能追溯到该角色。可选的 `Orbit__WriterToken` 和 `Orbit__ReaderToken` 覆盖整个入口集群，按团队隔离时应移除这些共享令牌。
-- **凭据交付**时通过受保护的通道交付一次性显示的令牌。动态令牌含 32 个随机字节，数据库仅保存 SHA-256 摘要。账号资料和审计不保存令牌。恢复较旧的数据库备份也会恢复当时的授权与摘要，重新开放流量前应复核停用记录并轮换受影响凭据。
+- **只改授权**时原密码仍可用，下一次请求按新权限判断。已通过授权的在途请求可能完成。
+- **禁用**会清除密码摘要。重新启用后，`hasCredential` 仍为 false，须调用 `rotate` 才能使用。
+- **浏览器会话**固定有效期为四小时。退出仅清除当前浏览器 Cookie。跨节点共享会话需配置相同的集群名、管理员密码和共享的 `Orbit__KeyDirectory`。每次请求都重新核对账号版本。更换管理员密码需同步更新各节点并重启，旧票据在已更新的节点失效。
+- **审计**中，业务操作记录账号名。账号管理动作记录到目标集群的 `public` 空间，可从 `GET /api/v1/audit?namespaceId=public` 查询。使用部署角色时只能追溯到该角色。可选的 `Orbit__WriterToken` 和 `Orbit__ReaderToken` 覆盖整个入口集群，按团队隔离时应移除这些共享角色。
+- **交付密码**时使用受保护的通道，密码只显示一次。密码由服务端用 32 个随机字节生成，不能自己指定，数据库仅保存 SHA-256 摘要。账号资料和审计不保存密码。恢复较旧的数据库备份也会恢复当时的授权与摘要，重新开放流量前应复核停用记录并更换受影响账号的密码。
 
 ## 实现与回归
 

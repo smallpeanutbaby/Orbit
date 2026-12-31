@@ -30,7 +30,7 @@ Server=tcp:db.example.internal,1433;Database=orbit;Integrated Security=true;Encr
 
 ```powershell
 if (-not $env:ORBIT_SQLSERVER_DSN -or -not $env:ORBIT_ADMIN_TOKEN) {
-    throw '请先注入专用数据库连接字符串和管理员令牌'
+    throw '请先注入专用数据库连接字符串和管理员密码'
 }
 $env:Orbit__Provider = 'SqlServer'
 $env:Orbit__ConnectionString = $env:ORBIT_SQLSERVER_DSN
@@ -44,7 +44,7 @@ if ($LASTEXITCODE -ne 0) { throw '依赖还原失败' }
 dotnet run --project src/Orbit --no-restore -c Release
 ```
 
-在同样已注入管理员令牌的第二个终端中检查实际连接的提供程序和目标集群。健康检查返回 `UP`，概览应显示 `SqlServer`、`shop`、`shop-1`。
+在同样已注入管理员密码的第二个终端中检查实际连接的提供程序和目标集群。健康检查返回 `UP`，概览应显示 `SqlServer`、`shop`、`shop-1`。
 
 ```powershell
 $base = 'http://127.0.0.1:8848'

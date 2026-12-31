@@ -29,6 +29,7 @@ The first command clears external application and test database environment vari
 | Startup and database readiness | [startup.py](../tests/startup.py) | Retries while the database comes online, and an immediate exit on a wrong password. Also tests a real connection when an external database is configured |
 | Multi-process service registry | [cluster.py](../tests/cluster.py) | Cross-node renewal, concurrent writes against the same revision, cluster isolation, shutdown, and restart |
 | Reverse proxy and sign-in origin | [proxy.py](../tests/proxy.py) | Same-origin checks, Secure cookies, per-client limits, forged forwarded headers, and invalid settings |
+| Default authentication | [authentication.py](../tests/authentication.py) | Generated administrator password, matching username and password, several processes starting for the first time together, and startup limits for external databases and anonymous access |
 | Identity and configuration controls | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | Session ticket revocation, grant-aware pagination, approval races, key rotation, and import rollback |
 | Operations | [operations.py](../tests/operations.py) | Compact overview, audit cursors, health transitions, alerts, node retirement, cross-cluster policies, and tracing |
 | C# integration | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | Cold start, reconnection, instance recreation, and preservation of user edits. Tests that pause processes require POSIX signals |

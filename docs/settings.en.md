@@ -1,16 +1,16 @@
-# Orbit 0.0.2 server settings
+# Orbit 0.0.3 server settings
 
 [简体中文](settings.md) · **English**
 
 [Home](../README.en.md) · [Deployment](deployment.en.md) · [Choose a database](databases.en.md) · [Accounts and access](identity.en.md) · [Operations](operations.en.md) · [Backup and recovery](recovery.en.md)
 
-Running `dotnet run --project src/Orbit` starts a local-only SQLite node at `http://127.0.0.1:8848`. By default, login is disabled and local processes that can reach this port have administrative access to resources in the current cluster. Orbit stores configuration content in plaintext by default.
+Running `dotnet run --project src/Orbit` starts a local-only SQLite node at `http://127.0.0.1:8848`. The console and the API require a username and password. The administrator is `admin`, and its password is generated on first start and written to the startup log. Orbit stores configuration content in plaintext by default.
 
 | Scenario | What to configure |
 | --- | --- |
-| Try Orbit on one machine | Choose a persistent `DataDirectory`. Enable `AdminToken` if others share this machine |
+| Try Orbit on one machine | Choose a persistent `DataDirectory`. The generated administrator password is stored there too |
 | Serve the same resources from two nodes | Use the same writable database, `ClusterId`, and instance lease settings. Give each node a unique `NodeId` |
-| Assign team permissions in the console | Set `AdminToken` and grant permissions through account management. Share `KeyDirectory` across nodes |
+| Assign team permissions in the console | Sign in as `admin` and grant permissions through account management. Use the same `AdminToken` on all nodes and share `KeyDirectory` |
 | Store sensitive configuration | Deploy `ConfigKeys`, plan rotation, and check that every node serving this cluster can read existing ciphertext |
 | Schedule backups and maintain a standby | Designate one node to publish backups. Set the path, separate key, and interval under `Recovery` |
 
@@ -18,7 +18,7 @@ Running `dotnet run --project src/Orbit` starts a local-only SQLite node at `htt
 
 At startup the server reads [appsettings.json](../src/Orbit/appsettings.json), environment variables, and command-line settings. Command-line settings take precedence over environment variables, which take precedence over the application configuration file. Restart the process after changing these settings. Runtime operations such as updating grants through the account API and publishing application configuration take effect without a restart.
 
-All three examples below set the node name to `alpha-1`. In environment variables, double underscores separate configuration levels. Inject connection strings, tokens, and keys through the deployment environment. Keep them out of source control, command-line arguments, and logs.
+All three examples below set the node name to `alpha-1`. In environment variables, double underscores separate configuration levels. Inject connection strings, passwords, and keys through the deployment environment. Keep them out of source control, command-line arguments, and logs.
 
 | Source | Example |
 | --- | --- |
@@ -34,7 +34,7 @@ You can prepare a configuration file before the container starts and mount it at
 {
   "Orbit": {
     "AllowRemote": true,
-    "AdminToken": "<random-admin-token>",
+    "AdminToken": "<random-admin-password>",
     "ClusterId": "prod",
     "NodeId": "prod-1",
     "Provider": "PostgreSQL",
@@ -55,7 +55,7 @@ docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
 ```
 
 - **Environment variables take precedence.** The image already sets the listening address, data directory, and key directory through environment variables. Changing these three in the file has no effect. Use `--env` instead.
-- **File permissions.** The container runs as an unprivileged user that must be able to read the file. Find the user ID with `docker run --rm --entrypoint id orbit -u`, make that ID the owner of the file, and set its mode to `0400`. The file contains a token and a password, so keep it out of source control.
+- **File permissions.** The container runs as an unprivileged user that must be able to read the file. Find the user ID with `docker run --rm --entrypoint id orbit -u`, make that ID the owner of the file, and set its mode to `0400`. The file contains passwords, so keep it out of source control.
 - **Restart to apply.** After changing the file, run `docker restart orbit`.
 - **Server settings only.** Your applications' configuration is stored in the database. Add it after startup through the console or the [bulk import endpoint](api.en.md).
 
@@ -64,7 +64,7 @@ docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
 | Environment variable | Default | Rules |
 | --- | --- | --- |
 | `ASPNETCORE_URLS` | `http://127.0.0.1:8848` | Uses the host's `urls` setting. Separate absolute HTTP(S) URLs with semicolons. Omit user information |
-| `Orbit__AllowRemote` | `false` | When disabled, listeners and clients must use loopback addresses. Host must be localhost or a loopback IP. Enabling remote access requires an administrator token |
+| `Orbit__AllowRemote` | `false` | When disabled, listeners and clients must use loopback addresses. Host must be localhost or a loopback IP. Authentication cannot be turned off when remote access is enabled |
 | `Orbit__TrustedProxies` | Not set | Proxies allowed to submit `X-Forwarded-For` and `X-Forwarded-Proto`, as comma-separated IPs or CIDR ranges. When not set, all forwarded headers are ignored. Requires `Orbit__AllowRemote`. Does not accept `/0` or hostnames |
 | `Orbit__ClusterId` | `default` | Scopes data within a database. Use 1 to 100 ASCII letters, digits, periods, underscores, or hyphens |
 | `Orbit__NodeId` | Machine name, a hyphen, and the first listening port | Same character rules as the cluster ID. Must be unique among live nodes in the cluster |
@@ -72,7 +72,7 @@ docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
 
 To accept connections from other machines, explicitly configure a non-loopback listener as well. For HTTPS, provide a certificate to the host or gateway. If the browser sends an `Origin` header, its scheme, host, and port must match the request as received by the application. When a proxy provides HTTPS, [register its address](operations.en.md#access-through-an-https-reverse-proxy), then verify login, writes, and cookie forwarding first.
 
-The [Dockerfile](../Dockerfile) sets the listener to `http://0.0.0.0:8848`, the data directory to `/var/lib/orbit/data`, and the ticket key directory to `/var/lib/orbit/keys`. For this listener, explicitly supply `Orbit__AllowRemote=true` and an administrator token. The [Compose example](../deploy/compose.yaml) sets both and publishes the port only on the host's loopback interface.
+The [Dockerfile](../Dockerfile) sets the listener to `http://0.0.0.0:8848`, the data directory to `/var/lib/orbit/data`, and the ticket key directory to `/var/lib/orbit/keys`. For this listener, explicitly supply `Orbit__AllowRemote=true`. The [Compose example](../deploy/compose.yaml) sets it together with an administrator password and publishes the port only on the host's loopback interface.
 
 ## Storage and operating mode
 
@@ -100,7 +100,7 @@ This applies to PostgreSQL, MySQL, and SQL Server. SQLite keeps no copy. The [op
 
 **Changing the provider, connection string, or cluster ID selects a different target and leaves existing data in place.** To move data across databases, follow the [snapshot restore procedure](recovery.en.md).
 
-Choose one of the three Bash examples to start a node. Each listens only on loopback. The external database examples assume the platform has supplied a provider-specific connection string and administrator token. For a first trial, use a dedicated empty database.
+Choose one of the three Bash examples to start a node. Each listens only on loopback. The external database examples assume the platform has supplied a provider-specific connection string and administrator password. For a first trial, use a dedicated empty database.
 
 ```bash
 # SQLite standalone
@@ -108,12 +108,12 @@ Orbit__DataDirectory="$PWD/.orbit-local" dotnet run --project src/Orbit
 
 # PostgreSQL connection fields include Host, Port, Database, Username, and Password
 Orbit__Provider=PostgreSQL Orbit__ConnectionString="${ORBIT_PG_DSN:?Provide a PostgreSQL connection string}" \
-  Orbit__ClusterId=alpha Orbit__NodeId=alpha-1 Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?Provide an administrator token}" \
+  Orbit__ClusterId=alpha Orbit__NodeId=alpha-1 Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?Provide an administrator password}" \
   dotnet run --project src/Orbit
 
 # MySQL connection fields include Server, Port, Database, User ID, and Password
 Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?Provide a MySQL connection string}" \
-  Orbit__ClusterId=beta Orbit__NodeId=beta-1 Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?Provide an administrator token}" \
+  Orbit__ClusterId=beta Orbit__NodeId=beta-1 Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?Provide an administrator password}" \
   dotnet run --project src/Orbit
 ```
 
@@ -147,16 +147,17 @@ All nodes in a cluster must share the operating mode and application instance le
 
 | Environment variable | Default | Behavior |
 | --- | --- | --- |
-| `Orbit__AdminToken` | Unset | Enables `admin` to manage accounts, namespaces, offline nodes, and other clusters in the same database, and to review other users' requests |
-| `Orbit__WriterToken` | Unset | Optional shared `writer` with read and write access to all application resources in the ingress cluster. No administrative operations |
-| `Orbit__ReaderToken` | Unset | Optional shared `reader` with read access to all application resources in the ingress cluster and permission to watch configuration |
+| `Orbit__AdminToken` | Generated with SQLite, required with an external database | Password of the administrator `admin`, who can manage accounts, namespaces, offline nodes, and other clusters in the same database, and review other users' requests |
+| `Orbit__WriterToken` | Unset | Password of an optional shared account, `writer`, with read and write access to all application resources in the ingress cluster. No administrative operations |
+| `Orbit__ReaderToken` | Unset | Password of an optional shared account, `reader`, with read access to all application resources in the ingress cluster and permission to watch configuration |
+| `Orbit__AllowAnonymous` | `false` | `true` turns authentication off. The console and API then need no account, and every local request has administrator access. Use it only for isolated local tests. It cannot be combined with `Orbit__AllowRemote=true` or a role password |
 | `Orbit__KeyDirectory` | Unset | Cookie protection keys stay in the current process by default. A configured directory requires read and write access |
-| `Orbit__RequireApproval` | `false` | Requires authentication. Direct configuration publishing, deletion, import, and restore return 409. Use the request and approval endpoints |
+| `Orbit__RequireApproval` | `false` | Authentication must stay on. Direct configuration publishing, deletion, import, and restore return 409. Use the request and approval endpoints |
 | `Orbit__ConfigKeys` | Unset | Content is unencrypted by default. When enabled, protects stable configuration content, historical revisions, and release request bodies |
 
-The three deployment tokens must be distinct. Each must contain 24 to 512 printable, non-whitespace ASCII characters. Any configured role requires an administrator token. Leaving all tokens empty disables authentication. In local mode you cannot manage dynamic accounts or switch to other clusters in the database. To isolate teams, retain the administrator token and create [personal and service accounts](identity.en.md). Avoid distributing shared tokens with cluster-wide access to application teams.
+The three passwords must be distinct. Each must contain 24 to 512 printable, non-whitespace ASCII characters. Setting `writer` or `reader` also requires `Orbit__AdminToken`. With SQLite and no value set, the first start generates the administrator password, writes it to the startup log, and saves it in the `admin-password` file in the data directory. See [Administrator account](identity.en.md#administrator-account). With authentication turned off, you cannot manage dynamic accounts or switch to other clusters in the database. To isolate teams, keep `admin` for administrators and create [personal and service accounts](identity.en.md). Avoid giving shared accounts with cluster-wide access to application teams.
 
-The console cookie is `orbit.<ClusterId>` with HttpOnly and SameSite=Strict. Secure is set when the application receives the request over HTTPS directly or a registered proxy reports HTTPS. Sessions expire after four hours with no sliding renewal. Multiple nodes must share the key directory, cluster ID, and deployment tokens. After rotating deployment tokens and restarting, updated nodes reject tickets issued with the old tokens. When grants change or a dynamic account is revoked, other nodes recheck the account version on the next request.
+The console cookie is `orbit.<ClusterId>` with HttpOnly and SameSite=Strict. Secure is set when the application receives the request over HTTPS directly or a registered proxy reports HTTPS. Sessions expire after four hours with no sliding renewal. Multiple nodes must share the key directory, cluster ID, and administrator password. After you change a password and restart, updated nodes reject tickets issued with the old one. When grants change or a dynamic account is revoked, other nodes recheck the account version on the next request.
 
 **Content keys.** `Orbit__ConfigKeys` accepts comma-separated Base64 strings. Each must decode to a distinct 32-byte key. The first key encrypts new writes with AES-256-GCM. The other keys read earlier versions. At startup the node rewrites configuration and request bodies in its own cluster in batches when they still use an older key. Revision numbers stay unchanged. Supply the corresponding keys for all existing ciphertext. Protect legacy SQLite import tables, metadata, audit records, console exports, and other backups separately.
 

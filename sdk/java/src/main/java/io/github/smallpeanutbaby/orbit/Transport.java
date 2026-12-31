@@ -17,6 +17,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -44,19 +45,25 @@ final class Transport {
     private static final ScheduledExecutorService WATCHDOG = watchdog();
 
     final List<String> nodes;
-    private final String token;
+    private final String authorization;
     private final Duration timeout;
     private final HttpClient http;
     private final AtomicInteger preferred = new AtomicInteger();
 
-    Transport(List<String> nodes, String token, Duration timeout) {
+    Transport(List<String> nodes, String username, String password, Duration timeout) {
         this.nodes = nodes.stream().map(Transport::root).distinct().toList();
         if (this.nodes.isEmpty()) throw new IllegalArgumentException("至少需要一个节点地址。");
-        this.token = token;
+        this.authorization = authorization(username, password);
         this.timeout = timeout;
-        // 不跟随重定向，避免把令牌带到其他地址。
+        // 不跟随重定向，避免把密码带到其他地址。
         this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(timeout)
             .followRedirects(HttpClient.Redirect.NEVER).build();
+    }
+
+    private static String authorization(String username, String password) {
+        var hasUsername = username != null && !username.isEmpty();
+        if (hasUsername != (password != null && !password.isEmpty())) throw new IllegalArgumentException("账号和密码须同时提供。");
+        return hasUsername ? "Basic " + Base64.getEncoder().encodeToString((username + ":" + password).getBytes(StandardCharsets.UTF_8)) : null;
     }
 
     /** 响应正文和服务端副本的时间，取自数据库时 capturedAt 为 null。 */
@@ -123,7 +130,7 @@ final class Transport {
         for (var attempt = 0; attempt < nodes.size(); attempt++) {
             var index = (start + attempt) % nodes.size();
             var request = HttpRequest.newBuilder(URI.create(nodes.get(index) + target));
-            if (token != null && !token.isEmpty()) request.header("Authorization", "Bearer " + token);
+            if (authorization != null) request.header("Authorization", authorization);
             if (body == null) request.method(method, HttpRequest.BodyPublishers.noBody());
             else request.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(JSON.toJson(body)));
             try {

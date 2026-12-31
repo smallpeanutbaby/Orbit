@@ -8,7 +8,7 @@
 
 ## 选择一个包
 
-以下组合通过 .NET 10 和 Orbit 服务端 0.0.2 验证。所有包使用同一客户端版本 0.0.1，可与服务端独立升级。
+以下组合通过 .NET 10 和 Orbit 服务端 0.0.3 验证。所有包使用同一客户端版本 0.0.1，可与服务端独立升级。
 
 | 项目 | 直接引用 | 由 NuGet 带入 | 示例 |
 | --- | --- | --- | --- |
@@ -39,11 +39,11 @@ builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowA
 });
 builder.Services.AddSingleton(sp => new OrbitClient(sp.GetRequiredService<HttpClient>(),
     [new Uri(config["ORBIT_URL"] ?? "http://127.0.0.1:8848")],
-    config["ORBIT_TOKEN"], expectedClusterId: config["ORBIT_CLUSTER_ID"] ?? "default"));
+    config["ORBIT_USERNAME"], config["ORBIT_PASSWORD"], expectedClusterId: config["ORBIT_CLUSTER_ID"] ?? "default"));
 var target = new OrbitServiceTarget("orders");
 ```
 
-示例项目还可用 `ORBIT_NAMESPACE`、`ORBIT_GROUP` 和 `ORBIT_ZONES` 限定订阅。默认是 `public`、`DEFAULT_GROUP` 和全部可用区。多个区域用逗号分隔，如 `east,west`。`ORBIT_URL` 填一个可信的根地址。需要同集群多入口时，按[客户端指南](client.md)传入地址数组。启用认证后，向网关注入有目标服务读取权限的 `ORBIT_TOKEN`。业务请求不会携带该注册中心令牌。
+示例项目还可用 `ORBIT_NAMESPACE`、`ORBIT_GROUP` 和 `ORBIT_ZONES` 限定订阅。默认是 `public`、`DEFAULT_GROUP` 和全部可用区。多个区域用逗号分隔，如 `east,west`。`ORBIT_URL` 填一个可信的根地址。需要同集群多入口时，按[客户端指南](client.md)传入地址数组。用 `ORBIT_USERNAME` 和 `ORBIT_PASSWORD` 提供有目标服务读取权限的账号。业务请求不会携带它们。
 
 ### YARP
 
@@ -138,10 +138,12 @@ python3 -m http.server 18080 --bind 127.0.0.1 --directory "$demo"
 **3. 运行一个网关。** 下列命令二选一。
 
 ```bash
+export ORBIT_USERNAME=admin ORBIT_PASSWORD="$(cat src/Orbit/data/admin-password)"
 ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/YarpGateway --no-launch-profile
 ```
 
 ```bash
+export ORBIT_USERNAME=admin ORBIT_PASSWORD="$(cat src/Orbit/data/admin-password)"
 ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/OcelotGateway --no-launch-profile
 ```
 
@@ -149,14 +151,15 @@ ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet run --project examples/OcelotGatewa
 
 ```bash
 api=http://127.0.0.1:8848/api/v1/instances
+auth="admin:$(cat src/Orbit/data/admin-password)"
 url='http://127.0.0.1:5081/orders/ping?foo=bar'
-curl -fsS "$api" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" "$api" -H 'Content-Type: application/json' \
   -d '{"service":"orders","ip":"127.0.0.1","port":18080,"ephemeral":false}'
 curl -fsS --retry 10 --retry-all-errors --retry-delay 1 "$url"
 ```
 
 ```bash
-curl -fsS -X DELETE "$api?service=orders&ip=127.0.0.1&port=18080"
+curl -fsS -u "$auth" -X DELETE "$api?service=orders&ip=127.0.0.1&port=18080"
 curl -i "$url"
 ```
 

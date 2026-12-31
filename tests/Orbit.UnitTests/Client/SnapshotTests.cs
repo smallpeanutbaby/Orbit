@@ -45,7 +45,7 @@ public sealed class SnapshotTests : IDisposable
             }
         };
         using var http = new HttpClient(handler);
-        var api = new OrbitClient(http, Nodes, "reader", expectedClusterId: "alpha").Configs;
+        var api = new OrbitClient(http, Nodes, "reader", "secret", expectedClusterId: "alpha").Configs;
         await api.PutAsync(Config, "sensitive-value");
         await Assert.ThrowsAsync<InvalidDataException>(() => api.GetAsync(Config));
         var write = Assert.Single(handler.Calls, call => call.Method == HttpMethod.Put);
@@ -53,7 +53,7 @@ public sealed class SnapshotTests : IDisposable
         Assert.All(handler.Calls.Where(call => call.Method == HttpMethod.Get), call =>
         {
             Assert.Equal("/api/v1/identity", call.Uri.AbsolutePath);
-            Assert.Equal("Bearer reader", call.Auth);
+            Assert.Equal("Basic cmVhZGVyOnNlY3JldA==", call.Auth);
         });
         Assert.Equal(5, handler.Calls.Count);
     }
@@ -67,7 +67,7 @@ public sealed class SnapshotTests : IDisposable
             JsonBody = i => i switch { 2 => Content, 4 => """{"changes":[]}""", _ => Identity }
         };
         using var http = new HttpClient(handler);
-        var api = new OrbitClient(http, Nodes, "a", "alpha", labels: new Dictionary<string, string> { ["region"] = "hz" }).Configs;
+        var api = new OrbitClient(http, Nodes, "reader", "a", "alpha", labels: new Dictionary<string, string> { ["region"] = "hz" }).Configs;
         var current = await api.GetAsync(Config);
         await api.WatchAsync([new(Config, current.Revision)]);
         Assert.Contains("labels=region%3Dhz", handler.Calls[1].Uri.Query);
@@ -88,8 +88,8 @@ public sealed class SnapshotTests : IDisposable
             JsonBody = i => i switch { 2 => Content, 4 => """{"changes":[]}""", _ => Identity }
         };
         using var http = new HttpClient(handler);
-        ConfigClient Open(string token = "a", string cluster = "alpha", string client = "tier A") =>
-            new OrbitClient(http, Nodes, token, cluster, options, client).Configs;
+        ConfigClient Open(string password = "a", string cluster = "alpha", string client = "tier A") =>
+            new OrbitClient(http, Nodes, "reader", password, cluster, options, client).Configs;
         var api = Open();
         var fresh = await api.ReadAsync(Config);
         Assert.False(fresh.IsStale);
@@ -109,7 +109,7 @@ public sealed class SnapshotTests : IDisposable
         Assert.True(old.IsStale);
         Assert.Equal(fresh.CapturedAt, old.CapturedAt);
         Assert.Equal(fresh.Value, old.Value);
-        await Assert.ThrowsAsync<OrbitException>(() => Open(token: "b").ReadAsync(Config));
+        await Assert.ThrowsAsync<OrbitException>(() => Open(password: "b").ReadAsync(Config));
         await Assert.ThrowsAsync<OrbitException>(() => Open(cluster: "beta").ReadAsync(Config));
         await Assert.ThrowsAsync<OrbitException>(() => Open(client: "tier B").ReadAsync(Config));
         await Assert.ThrowsAsync<OrbitException>(() => Open().GetAsync(Config));
@@ -151,7 +151,7 @@ public sealed class SnapshotTests : IDisposable
         ConfigClient Limited(TimeSpan limit) => new OrbitClient(new HttpClient(new RecordingHandler(_ => HttpStatusCode.OK)
         {
             JsonBody = i => i % 2 == 1 ? Identity : Content, CapturedAt = i => i % 2 == 1 ? null : older
-        }), [Nodes[0]], "a", "alpha", new SnapshotOptions(_directory.FullName, _key, limit, clock)).Configs;
+        }), [Nodes[0]], "reader", "a", "alpha", new SnapshotOptions(_directory.FullName, _key, limit, clock)).Configs;
         Assert.True((await Limited(TimeSpan.FromMinutes(5)).ReadAsync(Config)).IsStale);
         Assert.Empty(_directory.GetFiles());
         var error = await Assert.ThrowsAsync<OrbitException>(() => Limited(TimeSpan.FromMinutes(1)).ReadAsync(Config));

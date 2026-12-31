@@ -50,15 +50,15 @@ test('静态文案、辅助标签与动态文案均有英文译文，格式参�
 
 test('服务端错误在控制台本地化，服务端状态码和业务正文不变', async () => {
   setLanguage('en');
-  assert.equal(englishProblem('账号或口令不正确。',401),'Incorrect username or password.');
+  assert.equal(englishProblem('用户名或密码不正确。',401),'Incorrect username or password.');
   assert.equal(englishProblem('JSON 格式错误，行 4。',400),'Invalid JSON at line 4.');
   assert.equal(englishProblem('YAML 引用了未定义的锚点，行 2。',400),'YAML refers to an undefined anchor at line 2.');
   assert.match(englishProblem('新的冲突原因',409),/conflict/);
   const api = createOrbitApi({getCluster:()=>'',tr,problemText:englishProblem,
     send:async (path,options) => {
-      assert.equal(JSON.parse(options.body).content,'账号或口令不正确。');
+      assert.equal(JSON.parse(options.body).content,'用户名或密码不正确。');
       return Response.json({detail:'JSON 格式错误，行 4。'},{status:400});
     }});
-  await assert.rejects(api.publishConfig({key:'a',group:'g',namespaceId:'public',format:'json',content:'账号或口令不正确。'},0),
+  await assert.rejects(api.publishConfig({key:'a',group:'g',namespaceId:'public',format:'json',content:'用户名或密码不正确。'},0),
     {status:400,message:'Invalid JSON at line 4.'});
 });

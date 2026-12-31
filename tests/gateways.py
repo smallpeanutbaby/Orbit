@@ -60,7 +60,7 @@ class Gateways(unittest.TestCase):
         env = {k: v for k, v in os.environ.items()
                if not k.upper().startswith(("ORBIT_", "ASPNETCORE_", "KESTREL__"))}
         env.update(ASPNETCORE_URLS=f"http://127.0.0.1:{self.port}", ORBIT_URL=registry.base,
-                   ORBIT_TOKEN=READER, ORBIT_CLUSTER_ID=registry.cluster, ORBIT_ZONES="east,west",
+                   ORBIT_USERNAME="reader", ORBIT_PASSWORD=READER, ORBIT_CLUSTER_ID=registry.cluster, ORBIT_ZONES="east,west",
                    ORBIT_NAMESPACE=scope["namespaceId"], ORBIT_GROUP=scope["group"])
         self.gateway = subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(dll)],
                                         cwd=directory, env=env, stdout=subprocess.DEVNULL)

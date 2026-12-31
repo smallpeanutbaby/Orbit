@@ -14,7 +14,7 @@ Select the same cluster and namespace in the console header for both application
 
 1. Open **Applications → New application**. Create Inventory with code `inventory`, enter an owner, and save.
 2. Create `orders` and enter the owner, team, and application version for Orders. Select Inventory as a dependency.
-3. Select existing services and configurations or enter the service `order-api` and configuration `order.json` under `DEFAULT_GROUP` manually. With authentication enabled, you can also select existing service accounts.
+3. Select existing services and configurations or enter the service `order-api` and configuration `order.json` under `DEFAULT_GROUP` manually. You can also select existing service accounts.
 4. Save the profile. Inventory appears downstream on the Orders details page. Open Inventory to see Orders upstream. If the two applications call each other, the graph shows both directions.
 5. Register an `order-api` instance in **Service discovery** and publish `order.json` in **Configuration**. Return to Orders to see the live address and stable revision. Deregistering the instance leaves the application declaration intact.
 
@@ -29,16 +29,17 @@ Select the same cluster and namespace in the console header for both application
 
 ## Try the HTTP API
 
-Follow the [quick start](quickstart.en.md) to launch a default local node. These commands create resources in a separate `shop-demo` namespace. If authentication is enabled, attach an administrator Bearer token to write requests.
+Follow the [quick start](quickstart.en.md) to launch a default local node. These commands create resources in a separate `shop-demo` namespace. Run them from the repository root, because they use the generated administrator password.
 
 ```bash
 api=http://127.0.0.1:8848/api/v1
-curl -fsS -X PUT "$api/applications" -H 'Content-Type: application/json' \
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsS -u "$auth" -X PUT "$api/applications" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"shop-demo","code":"inventory","name":"Inventory","owner":"Lin"}'
-curl -fsS -X PUT "$api/applications" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X PUT "$api/applications" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"shop-demo","code":"orders","name":"Orders","owner":"Min Li","team":"Commerce","version":"1.2.0","dependsOn":["inventory"],"services":[{"group":"DEFAULT_GROUP","service":"order-api"}],"configs":[{"group":"DEFAULT_GROUP","key":"order.json"}]}'
-curl -fsS "$api/applications?namespaceId=shop-demo"
-curl -fsS "$api/applications/orders?namespaceId=shop-demo"
+curl -fsS -u "$auth" "$api/applications?namespaceId=shop-demo"
+curl -fsS -u "$auth" "$api/applications/orders?namespaceId=shop-demo"
 ```
 
 The `edges` array in the list response should include `{"source":"orders","target":"inventory"}`. In the details response, `application.services` holds the declarations and `instances` lists the live instances. The latter is empty until an instance registers in the new namespace.
@@ -54,14 +55,14 @@ Every update replaces the entire profile. Omitted optional arrays become empty l
 
 ## Manage applications in C#
 
-Reference [Orbit.Client](../src/Orbit.Client) in a .NET 10 console application. First run the two HTTP write commands above. The following example targets the default local node. If authentication is enabled, provide the administrator token through the environment.
+Reference [Orbit.Client](../src/Orbit.Client) in a .NET 10 console application. First run the two HTTP write commands above. The following example targets the default local node. Supply the administrator username and password through the `ORBIT_USERNAME` and `ORBIT_PASSWORD` environment variables.
 
 ```csharp
 using Orbit.Client;
 
 using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
 var client = new OrbitClient(http, [new Uri("http://127.0.0.1:8848")],
-    token: Environment.GetEnvironmentVariable("ORBIT_TOKEN"),
+    Environment.GetEnvironmentVariable("ORBIT_USERNAME"), Environment.GetEnvironmentVariable("ORBIT_PASSWORD"),
     expectedClusterId: "default", appId: "orders");
 var detail = await client.Applications.GetAsync("orders", "shop-demo");
 var updated = await client.Applications.SaveAsync(detail.Application with { Version = "1.2.1" });

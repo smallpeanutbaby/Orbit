@@ -34,12 +34,12 @@ Certificates that MySQL generates by itself do not contain a host name and only 
 
 ## Start and verify
 
-Pass the connection string and token through environment variables. Keep them out of command lines and source control.
+Pass the connection string and administrator password through environment variables. Keep them out of command lines and source control.
 
 ```bash
 export Orbit__Provider=MySQL
 export Orbit__ConnectionString="${ORBIT_DATABASE:?Set the database connection string}"
-export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?Set the administrator token}"
+export Orbit__AdminToken="${ORBIT_ADMIN_TOKEN:?Set the administrator password}"
 export Orbit__ClusterId=shop Orbit__NodeId=shop-1
 export ASPNETCORE_URLS=http://127.0.0.1:8848
 dotnet run --project src/Orbit -c Release
@@ -54,7 +54,7 @@ curl -fsS -H "Authorization: Bearer $ORBIT_ADMIN_TOKEN" "$base/api/v1/overview?c
   python3 -c 'import json,sys; o=json.load(sys.stdin); print(o["provider"], o["clusterId"], [n["nodeId"] for n in o["nodes"]])'
 ```
 
-The second command should print `MySQL shop ['shop-1']`. To start another node, keep the database, cluster ID, and token, and change the node name to `shop-2` and the port to `8849`. For production installation, see [Deployment](deployment.en.md).
+The second command should print `MySQL shop ['shop-1']`. To start another node, keep the database, cluster ID, and administrator password, and change the node name to `shop-2` and the port to `8849`. For production installation, see [Deployment](deployment.en.md).
 
 ## Storage behavior
 

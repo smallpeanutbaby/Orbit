@@ -49,7 +49,7 @@ function subscriptionFilters(current) {
 }
 
 function subscriptionNote() {
-  return tr('筛选项均精确匹配。应用编码与客户端标识由客户端声明，访问身份取自登录凭据。');
+  return tr('筛选项均精确匹配。应用编码与客户端标识由客户端声明，访问身份取自接入账号。');
 }
 
 async function renderSubscriptions(board) {

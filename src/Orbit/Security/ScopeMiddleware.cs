@@ -18,7 +18,8 @@ internal sealed class ScopeMiddleware(RequestDelegate next, ServerOptions option
         var request = ctx.Request;
         var access = options.Access;
         var identity = access.Enabled
-            ? await Authenticate(ctx) ?? throw new ApiError(ApiErrorCode.AuthenticationRequired, "请先登录。")
+            ? await Authenticate(ctx) ?? throw new ApiError(ApiErrorCode.AuthenticationRequired,
+                request.Headers.ContainsKey("Authorization") ? "账号或密码不正确，或账号已停用。" : "请先登录。应用接入须提供账号和密码。")
             : new AuthenticatedAccount("admin", Permissions.BuiltIn("admin"), "");
         var role = identity.Permissions.Role;
         if (role != "admin" && endpoint.Metadata.GetMetadata<AdminOnly>() is not null)
@@ -43,12 +44,8 @@ internal sealed class ScopeMiddleware(RequestDelegate next, ServerOptions option
     {
         var request = ctx.Request;
         if (request.Headers.TryGetValue("Authorization", out var values))
-        {
-            var header = values.ToString();
-            return header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                ? await auth.Token(header[7..], false, ctx.RequestAborted,
-                    ctx.GetEndpoint()?.Metadata.GetMetadata<OutageOperation>() is not null) : null;
-        }
+            return await auth.Header(values.ToString(), ctx.RequestAborted,
+                ctx.GetEndpoint()?.Metadata.GetMetadata<OutageOperation>() is not null);
         var identity = await auth.Session(ctx);
         if (identity is not null && !HttpMethods.IsGet(request.Method) && request.Headers["X-Orbit"] != "console")
             throw new ApiError(ApiErrorCode.CrossSiteRequest, "控制台请求缺少必要的标识。");

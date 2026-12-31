@@ -18,7 +18,7 @@ With [write consensus](consensus.en.md) enabled, the original etcd cluster must 
 | --- | --- |
 | Applications and resource associations, configuration quotas and counters, service settings, write consensus binding | The SDK reestablishes subscriptions. The independent target generates its own candidate identity |
 | Namespaces, persistent instances, stable configuration, retained history, and deletion markers for one `ClusterId` | Clients register ephemeral instances again. New processes rebuild node sessions, namespace locks, and expiration clocks |
-| Approvals, canary state, dynamic account profiles, token digests, and retained audit records | Server settings, fixed-role tokens, session ticket keys, configuration keyring, snapshot key, monitoring settings, and health probes |
+| Approvals, canary state, dynamic account profiles, password digests, and retained audit records | Server settings, the administrator password, session ticket keys, configuration keyring, snapshot key, monitoring settings, and health probes |
 
 Export clusters sharing a database separately. **Use a dedicated empty database for each receiving pipeline.** Until promotion, only the standby process may write to its target. Keep this database separate from test databases, other clusters, and application tables. Preserve the cluster ID on restore. The target may use a different database engine. To rename or merge clusters, use [configuration export and import](releases.en.md) and register services again.
 
@@ -36,12 +36,13 @@ export Orbit__ConfigKeys="$(openssl rand -base64 32)"
 export Orbit__Recovery__Key="$(openssl rand -base64 32)"
 export Orbit__Recovery__Path="$lab/shared/latest.orbit"
 export Orbit__DataDirectory="$lab/primary"
+export Orbit__AdminToken="$(openssl rand -hex 32)"
 base=http://127.0.0.1:18871
 dotnet "$dll" --contentRoot "$PWD/src/Orbit" --urls "$base" >"$lab/primary.log" 2>&1 &
 pid=$!
 trap 'if [ -n "${pid:-}" ]; then kill "$pid" 2>/dev/null || true; fi' EXIT
 curl -fsS --retry 20 --retry-connrefused --retry-delay 1 "$base/health"
-curl -fsS -X PUT "$base/api/v1/configs" -H 'Content-Type: application/json' \
+curl -fsS -u "admin:$Orbit__AdminToken" -X PUT "$base/api/v1/configs" -H 'Content-Type: application/json' \
   -d '{"key":"cutover","content":"before","expectedRevision":0}'
 Orbit__Recovery__Action=backup dotnet "$dll"
 ```
@@ -59,10 +60,10 @@ base=http://127.0.0.1:18872
 dotnet "$dll" --contentRoot "$PWD/src/Orbit" --urls "$base" >"$lab/new-primary.log" 2>&1 &
 pid=$!
 curl -fsS --retry 20 --retry-connrefused --retry-delay 1 "$base/health"
-curl -fsS "$base/api/v1/configs?key=cutover"
-curl -fsS -X PUT "$base/api/v1/configs" -H 'Content-Type: application/json' \
+curl -fsS -u "admin:$Orbit__AdminToken" "$base/api/v1/configs?key=cutover"
+curl -fsS -u "admin:$Orbit__AdminToken" -X PUT "$base/api/v1/configs" -H 'Content-Type: application/json' \
   -d '{"key":"cutover","content":"after"}'
-curl -fsS "$base/api/v1/configs/history?key=cutover"
+curl -fsS -u "admin:$Orbit__AdminToken" "$base/api/v1/configs/history?key=cutover"
 kill "$pid"
 wait "$pid"
 pid=

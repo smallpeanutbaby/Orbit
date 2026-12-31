@@ -30,7 +30,7 @@ Run this PowerShell example from the repository root. Have the deployment platfo
 
 ```powershell
 if (-not $env:ORBIT_SQLSERVER_DSN -or -not $env:ORBIT_ADMIN_TOKEN) {
-    throw 'Set the dedicated database connection string and admin token first'
+    throw 'Set the dedicated database connection string and administrator password first'
 }
 $env:Orbit__Provider = 'SqlServer'
 $env:Orbit__ConnectionString = $env:ORBIT_SQLSERVER_DSN
@@ -44,7 +44,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Dependency restore failed' }
 dotnet run --project src/Orbit --no-restore -c Release
 ```
 
-Open a second terminal with the same administrator token and verify the active provider and target cluster. The health check should report `UP` and the overview should show `SqlServer`, `shop`, and `shop-1`.
+Open a second terminal with the same administrator password and verify the active provider and target cluster. The health check should report `UP` and the overview should show `SqlServer`, `shop`, and `shop-1`.
 
 ```powershell
 $base = 'http://127.0.0.1:8848'

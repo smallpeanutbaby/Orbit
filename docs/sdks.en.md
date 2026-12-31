@@ -64,7 +64,7 @@ import java.util.Map;
 public class Main {
     public static void main(String[] args) throws InterruptedException {
         var client = OrbitClient.builder("http://127.0.0.1:8848")
-            .token(System.getenv("ORBIT_TOKEN"))
+            .credentials(System.getenv("ORBIT_USERNAME"), System.getenv("ORBIT_PASSWORD"))
             .clientId("orders-1")
             .label("region", "hz")
             .build();
@@ -100,7 +100,8 @@ import (
 func main() {
 	client, err := orbit.New(orbit.Options{
 		Nodes:    []string{"http://127.0.0.1:8848"},
-		Token:    os.Getenv("ORBIT_TOKEN"),
+		Username: os.Getenv("ORBIT_USERNAME"),
+		Password: os.Getenv("ORBIT_PASSWORD"),
 		ClientID: "orders-1",
 		Labels:   map[string]string{"region": "hz"},
 	})
@@ -152,8 +153,8 @@ import time
 
 from orbit_client import OrbitClient
 
-client = OrbitClient(["http://127.0.0.1:8848"], os.environ.get("ORBIT_TOKEN"),
-                     client_id="orders-1", labels={"region": "hz"})
+client = OrbitClient(["http://127.0.0.1:8848"], os.environ.get("ORBIT_USERNAME"),
+                     os.environ.get("ORBIT_PASSWORD"), client_id="orders-1", labels={"region": "hz"})
 
 client.put_config("orders.json", '{"maxItems": 20}', format="json")
 
@@ -173,7 +174,8 @@ import {OrbitClient} from 'orbit-client';
 
 const client = new OrbitClient({
   nodes: ['http://127.0.0.1:8848'],
-  token: process.env.ORBIT_TOKEN,
+  username: process.env.ORBIT_USERNAME,
+  password: process.env.ORBIT_PASSWORD,
   clientId: 'orders-1',
   labels: {region: 'hz'}
 });
@@ -195,7 +197,7 @@ watch.close();
 | Option | Default | Purpose |
 | --- | --- | --- |
 | Nodes | Required | One or more root URLs of the same cluster, without a path |
-| Token | None | A service account or administrator token. Read it from an environment variable or a secret store |
+| Username and password | None | The application's service account. Set both. Read them from environment variables or a secret store |
 | Namespace and group | `public`, `DEFAULT_GROUP` | Default scope of every call |
 | Client ID | None | Decides whether a percentage canary applies. Keep it the same across restarts |
 | Labels | None | Used by [canaries that target labels](releases.en.md#target-ips-or-labels), for example `region=hz`. At most 16 |
@@ -215,7 +217,7 @@ To use another namespace or group, call `client.in("orders", "shop")` in Java. I
 | The lease has expired | Registers again |
 | An administrator changed the weight or metadata | Keeps the administrator's change and continues to renew |
 | The process restarts right after a crash | Waits for the old lease to expire before registering, up to 60 seconds. The time is adjustable |
-| Another process took the address, or the token is invalid or lacks permission | Stops renewing or watching and reports the error. Fix the cause, then call again |
+| Another process took the address, or the password is no longer valid or the account lacks permission | Stops renewing or watching and reports the error. Fix the cause, then call again |
 
 Errors carry the HTTP status and an [error code](errors.en.md). Status 0 means that no response arrived. Decide by the code and do not parse the message. Reading a missing configuration gives status 404, while a watch delivers an empty value.
 

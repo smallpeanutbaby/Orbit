@@ -27,12 +27,13 @@ public sealed class OrbitHostTests
     public async Task BindsSettingsAndSharesOneClient()
     {
         _server.Set("json", """{"Size":1}""", 5);
-        var builder = Create(("OrbitClient:Endpoints:0", "http://orbit.local"), ("OrbitClient:Token", "from-config"),
+        var builder = Create(("OrbitClient:Endpoints:0", "http://orbit.local"), ("OrbitClient:Username", "orders-api"),
+            ("OrbitClient:Password", "from-config"),
             ("OrbitClient:ClientId", "web-1"), ("OrbitClient:NamespaceId", "public"), ("OrbitClient:Timeout", "00:00:03"));
         builder.AddOrbit(options =>
         {
             Assert.Equal(TimeSpan.FromSeconds(3), options.Timeout);
-            options.Token = "from-code";
+            options.Password = "from-code";
             options.Handler = _server;
         }).AddConfig("orders", section: "Orders");
         Assert.Equal("1", builder.Configuration["Orders:Size"]);
@@ -42,7 +43,7 @@ public sealed class OrbitHostTests
         Assert.Same(client, host.Services.GetRequiredService<OrbitClient>());
         Assert.Equal(5, (await client.Configs.GetAsync(new("orders"))).Revision);
         await host.StopAsync();
-        Assert.All(_server.Calls, call => Assert.Equal("Bearer from-code", call.Auth));
+        Assert.All(_server.Calls, call => Assert.Equal("Basic b3JkZXJzLWFwaTpmcm9tLWNvZGU=", call.Auth));
         Assert.Contains(_server.Calls, call => call.Uri.Query.Contains("clientId=web-1"));
     }
 

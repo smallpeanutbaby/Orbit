@@ -19,14 +19,14 @@ public sealed class OrbitClientTests
     {
         var handler = new RecordingHandler(i => i == 1 ? (HttpStatusCode)code : HttpStatusCode.OK);
         using var http = new HttpClient(handler);
-        var client = new OrbitClient(http, [First, Second], "sample");
+        var client = new OrbitClient(http, [First, Second], "sample", "secret");
 
         await client.GetAsync("/api/v1/overview?namespaceId=dev");
         await client.GetAsync("/health");
 
         Assert.Equal(new[] { First.Host, Second.Host, Second.Host }, handler.Calls.Select(c => c.Uri.Host));
         Assert.Equal("?namespaceId=dev", handler.Calls[1].Uri.Query);
-        Assert.All(handler.Calls, c => Assert.Equal("Bearer sample", c.Auth));
+        Assert.All(handler.Calls, c => Assert.Equal("Basic c2FtcGxlOnNlY3JldA==", c.Auth));
         Assert.Null(http.DefaultRequestHeaders.Authorization);
     }
 
@@ -120,12 +120,12 @@ public sealed class OrbitClientTests
     {
         var handler = new RecordingHandler(_ => HttpStatusCode.OK);
         using var http = new HttpClient(handler);
-        var client = new OrbitClient(http, [First], "sample");
+        var client = new OrbitClient(http, [First], "sample", "secret");
         await Assert.ThrowsAsync<ArgumentException>(() => client.GetAsync(path));
         Assert.Empty(handler.Calls);
     }
 
-    /// <summary>构造时拒绝空节点列表、非 HTTP 协议、内嵌凭据和附带子路径的根地址。</summary>
+    /// <summary>构造时拒绝空节点列表、非 HTTP 协议、内嵌凭据和附带子路径的根地址，以及只填了一半的账号密码。</summary>
     [Fact]
     public void RequiresNonemptyHttpOriginsWithoutCredentialsOrPaths()
     {
@@ -134,5 +134,7 @@ public sealed class OrbitClientTests
         Assert.Throws<ArgumentException>(() => new OrbitClient(http, [new("ftp://one.local")]));
         Assert.Throws<ArgumentException>(() => new OrbitClient(http, [new("https://user@one.local")]));
         Assert.Throws<ArgumentException>(() => new OrbitClient(http, [new("https://one.local/api")]));
+        Assert.Throws<ArgumentException>("password", () => new OrbitClient(http, [First], "orders-api"));
+        Assert.Throws<ArgumentException>("username", () => new OrbitClient(http, [First], password: "secret"));
     }
 }

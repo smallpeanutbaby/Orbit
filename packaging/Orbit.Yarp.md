@@ -65,7 +65,7 @@ app.MapReverseProxy();
 await app.RunAsync();
 ```
 
-`sales` 是 YARP 集群标识，路由通过它找到目标。`orders` 是 Orbit 中的服务名。服务端启用认证后，用环境变量 `OrbitClient__Token` 提供有读取权限的令牌，业务请求不会携带它。
+`sales` 是 YARP 集群标识，路由通过它找到目标。`orders` 是 Orbit 中的服务名。用环境变量 `OrbitClient__Username` 和 `OrbitClient__Password` 提供有读取权限的服务账号，业务请求不会携带它们。
 
 启动后请求 `http://127.0.0.1:5081/orders/…`，网关会转发到 `orders` 的某个可用实例。实例上线、下线或调整权重后立即生效，不用重启网关。
 
@@ -100,7 +100,7 @@ builder.Services.AddReverseProxy()
 
 - 沿用最后收到的地址，业务流量不中断，重连后自动更新。重连后的 30 秒内保留尚未重新注册的原有实例。
 - 启动后还没有取得实例列表时，没有可转发的目标，返回 503。
-- 令牌的读取权限被撤销后，目标地址会清空。
+- 账号的读取权限被撤销后，目标地址会清空。
 
 ## 不使用 Orbit.Extensions
 
@@ -112,7 +112,8 @@ builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowA
     Timeout = TimeSpan.FromSeconds(5)
 });
 builder.Services.AddSingleton(services => new Orbit.Client.OrbitClient(services.GetRequiredService<HttpClient>(),
-    [new Uri("http://127.0.0.1:8848")], builder.Configuration["ORBIT_TOKEN"], expectedClusterId: "default"));
+    [new Uri("http://127.0.0.1:8848")], builder.Configuration["ORBIT_USERNAME"],
+    builder.Configuration["ORBIT_PASSWORD"], expectedClusterId: "default"));
 ```
 
 ## 排查问题
@@ -185,7 +186,7 @@ app.MapReverseProxy();
 await app.RunAsync();
 ```
 
-`sales` is the YARP cluster ID that routes refer to. `orders` is the service name in Orbit. If the server requires authentication, supply a token with read access through the `OrbitClient__Token` environment variable. Proxied requests never carry it.
+`sales` is the YARP cluster ID that routes refer to. `orders` is the service name in Orbit. Supply a service account with read access through the `OrbitClient__Username` and `OrbitClient__Password` environment variables. Proxied requests never carry them.
 
 Request `http://127.0.0.1:5081/orders/…` and the gateway forwards it to an available `orders` instance. Instances that start, stop or change weight take effect immediately without a gateway restart.
 
@@ -220,7 +221,7 @@ builder.Services.AddReverseProxy()
 
 - The gateway keeps the last addresses, so traffic continues. It updates again after reconnecting, and keeps instances that have not registered again for 30 seconds.
 - Until the first instance list arrives there are no destinations, and requests return 503.
-- Destinations are cleared when the token loses read access.
+- Destinations are cleared when the account loses read access.
 
 ## Without Orbit.Extensions
 
@@ -232,7 +233,8 @@ builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowA
     Timeout = TimeSpan.FromSeconds(5)
 });
 builder.Services.AddSingleton(services => new Orbit.Client.OrbitClient(services.GetRequiredService<HttpClient>(),
-    [new Uri("http://127.0.0.1:8848")], builder.Configuration["ORBIT_TOKEN"], expectedClusterId: "default"));
+    [new Uri("http://127.0.0.1:8848")], builder.Configuration["ORBIT_USERNAME"],
+    builder.Configuration["ORBIT_PASSWORD"], expectedClusterId: "default"));
 ```
 
 ## Troubleshooting

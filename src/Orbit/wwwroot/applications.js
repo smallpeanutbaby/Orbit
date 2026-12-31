@@ -190,7 +190,7 @@ function applicationConfig(ref, configs) {
 }
 
 function applicationCredential(account) {
-  const status = !account.enabled ? tr('已禁用') : account.hasCredential ? tr('已启用') : tr('待轮换');
+  const status = !account.enabled ? tr('已禁用') : account.hasCredential ? tr('已启用') : tr('需要新密码');
   return el('article','resource-row',el('strong','',account.username),
     el('span','status ' + (account.enabled && account.hasCredential ? 'ok' : ''),status),link(tr('账号与授权'),'accounts'));
 }

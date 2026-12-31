@@ -1,8 +1,9 @@
+using System.Text;
 using Orbit.Application.Identity;
 
 namespace Orbit.Security;
 
-/// <summary>集中验证部署令牌与动态账号。浏览器会话和显式 Bearer 请求共用同一入口集群。</summary>
+/// <summary>集中验证部署令牌与动态账号。浏览器会话和带认证头的请求共用同一入口集群。</summary>
 internal sealed class RequestAuthenticator(ServerOptions options, IdentityService identities)
 {
     /// <summary>票据中用于核对令牌轮换及授权变更的版本声明。</summary>
@@ -14,6 +15,29 @@ internal sealed class RequestAuthenticator(ServerOptions options, IdentityServic
         if (token.Length is < 24 or > 512) return null;
         if (options.Access.Resolve(token) is { } role) return options.Access.BuiltIn(role);
         return AuthenticatedAccount.From(await identities.Authenticate(options.Server.ClusterId, token, browser, ct, duringOutage));
+    }
+
+    /// <summary>
+    /// 核对 Authorization 头。应用用 Basic 提交账号和密码，两者须属于同一账号。Bearer 只提交密码，用于脚本和已有的客户端。
+    /// </summary>
+    internal async Task<AuthenticatedAccount?> Header(string header, CancellationToken ct, bool duringOutage = false)
+    {
+        if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            return await Token(header[7..], false, ct, duringOutage);
+        if (!header.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase) || Decode(header[6..]) is not var (username, password))
+            return null;
+        var identity = await Token(password, false, ct, duringOutage);
+        return identity?.Username == username ? identity : null;
+    }
+
+    // 账号名不含冒号，首个冒号之后都是密码。
+    private static (string Username, string Password)? Decode(string encoded)
+    {
+        var bytes = new byte[768];
+        if (!Convert.TryFromBase64String(encoded, bytes, out var length)) return null;
+        var text = Encoding.UTF8.GetString(bytes, 0, length);
+        var colon = text.IndexOf(':');
+        return colon > 0 ? (text[..colon], text[(colon + 1)..]) : null;
     }
 
     /// <summary>固定角色由部署配置定义，核对时不访问数据库。</summary>

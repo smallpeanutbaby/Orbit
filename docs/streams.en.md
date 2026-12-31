@@ -10,18 +10,20 @@ Use Server-Sent Events (SSE) to track available endpoints for one service or the
 
 ## Observe a change locally
 
-Start Orbit locally as described on the [home page](../README.en.md). Run the following command in a terminal. The `-N` option disables curl's output buffering. With authentication enabled, include a Bearer token with the required read or write permissions. Querying the subscription directory also requires administrator access.
+Start Orbit locally as described on the [home page](../README.en.md). Run the following command in another terminal, from the repository root. The `-N` option disables curl's output buffering. The examples use the administrator account. Other accounts need the matching read or write access, and only administrators can query the subscription directory.
 
 ```bash
-curl -fsSN 'http://127.0.0.1:8848/api/v1/configs/stream?key=checkout&appId=shop-web&clientId=web-01'
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/configs/stream?key=checkout&appId=shop-web&clientId=web-01'
 ```
 
 If the configuration is missing, the first frame contains `revision` 0 and `deleted` true. Leave the terminal open. In a second terminal, inspect the subscription directory and create the configuration.
 
 ```bash
 api=http://127.0.0.1:8848/api/v1
-curl -fsS "$api/subscriptions?kind=config&appId=shop-web"
-curl -fsS -X PUT "$api/configs" -H 'Content-Type: application/json' \
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsS -u "$auth" "$api/subscriptions?kind=config&appId=shop-web"
+curl -fsS -u "$auth" -X PUT "$api/configs" -H 'Content-Type: application/json' \
   -d '{"key":"checkout","expectedRevision":0,"content":"enabled"}'
 ```
 
@@ -30,7 +32,8 @@ The first terminal receives `event: config` with `namespaceId`, `group`, `key`, 
 Open another terminal to watch a service. Register, enable, disable, or deregister an `orders` instance in Orbit, then compare `items` in the first frame and subsequent updates.
 
 ```bash
-curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&appId=shop-web&availableOnly=true'
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&appId=shop-web&availableOnly=true'
 ```
 
 ## Receive only the instances that changed
@@ -38,7 +41,8 @@ curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&appId=sh
 By default, every change pushes the complete instance list. For services with many instances or subscribers, add `incremental=true` to receive only what changed. The C# SDK does this by default and needs no configuration.
 
 ```bash
-curl -fsSN 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&availableOnly=true&incremental=true'
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/services/stream?service=orders&availableOnly=true&incremental=true'
 ```
 
 The first event on each connection is still `service` with the complete list. Later changes arrive as `service-changes`.
@@ -113,7 +117,7 @@ Both SSE endpoints accept `namespaceId`, `group`, `appId`, and `clientId`. Confi
 
 ## Deployment and troubleshooting
 
-- Allow long responses through reverse proxies and disable caching and buffering. The server sends a `ping` event every 4 to 5 seconds. Allow for database and network jitter when setting idle timeouts. Keep access tokens out of query strings.
+- Allow long responses through reverse proxies and disable caching and buffering. The server sends a `ping` event every 4 to 5 seconds. Allow for database and network jitter when setting idle timeouts. Keep passwords out of query strings.
 - Each node runs one change loop per cluster, shared by SSE and configuration long polling. At intervals of up to 400 milliseconds, one query checks every subscribed namespace for new commits. A local commit triggers a check immediately. Without changes, database load does not grow with the number of resources or connections.
 - After a commit, Orbit rereads only the subscribed resources in that namespace. It checks for unhealthy and expired instances when their leases run out. An unhealthy instance is reread on every pass until it recovers or expires. Direct database edits leave no audit record. A periodic full check finds them within about 40 seconds. Load tests should vary the write rate within a namespace and the number of subscribed resources in it.
 - Subscribers with the same filters share one payload, which is serialized once. Connections that receive complete lists are paced. The interval is the list size times the number of connections on this node that subscribe to the service, at about 100 MiB per second and at most 5 seconds. Changes in between are merged into one push. Small services do not notice the pacing. Use incremental updates for large ones.

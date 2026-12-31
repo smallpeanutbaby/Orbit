@@ -6,14 +6,17 @@ namespace Orbit.Extensions;
 /// <remarks>配置节不使用 Orbit 前缀，避免与服务端自身的 Orbit__ 环境变量混淆。</remarks>
 public sealed class OrbitOptions
 {
-    /// <summary>读取连接设置的配置节名称。环境变量写作 OrbitClient__Token。</summary>
+    /// <summary>读取连接设置的配置节名称。环境变量写作 OrbitClient__Password。</summary>
     public const string SectionName = "OrbitClient";
 
     /// <summary>同一集群的 HTTP(S) 根地址，至少一个。</summary>
     public IList<Uri> Endpoints { get; } = new List<Uri>();
 
-    /// <summary>Bearer 令牌原值，应从环境变量或机密存储注入。</summary>
-    public string? Token { get; set; }
+    /// <summary>应用使用的账号名，与密码同时提供。</summary>
+    public string? Username { get; set; }
+
+    /// <summary>账号的密码，应从环境变量或机密存储注入。</summary>
+    public string? Password { get; set; }
 
     /// <summary>期望的服务端集群标识。生产环境应提供，启用本地快照时必填。</summary>
     public string? ClusterId { get; set; }

@@ -29,7 +29,7 @@ def failure(error):
 
 
 options = json.loads(sys.stdin.readline())
-client = OrbitClient(options["nodes"], options.get("token"), namespace=options["namespace"], group=options["group"],
+client = OrbitClient(options["nodes"], options.get("username"), options.get("password"), namespace=options["namespace"], group=options["group"],
                      client_id=options.get("clientId"), labels=options.get("labels"), timeout=2)
 handles = {}
 

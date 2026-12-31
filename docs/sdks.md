@@ -64,7 +64,7 @@ import java.util.Map;
 public class Main {
     public static void main(String[] args) throws InterruptedException {
         var client = OrbitClient.builder("http://127.0.0.1:8848")
-            .token(System.getenv("ORBIT_TOKEN"))
+            .credentials(System.getenv("ORBIT_USERNAME"), System.getenv("ORBIT_PASSWORD"))
             .clientId("orders-1")
             .label("region", "hz")
             .build();
@@ -100,7 +100,8 @@ import (
 func main() {
 	client, err := orbit.New(orbit.Options{
 		Nodes:    []string{"http://127.0.0.1:8848"},
-		Token:    os.Getenv("ORBIT_TOKEN"),
+		Username: os.Getenv("ORBIT_USERNAME"),
+		Password: os.Getenv("ORBIT_PASSWORD"),
 		ClientID: "orders-1",
 		Labels:   map[string]string{"region": "hz"},
 	})
@@ -152,8 +153,8 @@ import time
 
 from orbit_client import OrbitClient
 
-client = OrbitClient(["http://127.0.0.1:8848"], os.environ.get("ORBIT_TOKEN"),
-                     client_id="orders-1", labels={"region": "hz"})
+client = OrbitClient(["http://127.0.0.1:8848"], os.environ.get("ORBIT_USERNAME"),
+                     os.environ.get("ORBIT_PASSWORD"), client_id="orders-1", labels={"region": "hz"})
 
 client.put_config("orders.json", '{"maxItems": 20}', format="json")
 
@@ -173,7 +174,8 @@ import {OrbitClient} from 'orbit-client';
 
 const client = new OrbitClient({
   nodes: ['http://127.0.0.1:8848'],
-  token: process.env.ORBIT_TOKEN,
+  username: process.env.ORBIT_USERNAME,
+  password: process.env.ORBIT_PASSWORD,
   clientId: 'orders-1',
   labels: {region: 'hz'}
 });
@@ -195,7 +197,7 @@ watch.close();
 | 选项 | 默认值 | 用途 |
 | --- | --- | --- |
 | 节点地址 | 必填 | 同一集群的一个或多个根地址，不能带路径 |
-| 令牌 | 无 | 服务账号或管理员令牌，请从环境变量或密钥服务读取 |
+| 用户名和密码 | 无 | 应用的服务账号，须同时填写。请从环境变量或密钥服务读取 |
 | 命名空间、分组 | `public`、`DEFAULT_GROUP` | 各操作的默认范围 |
 | 客户端标识 | 无 | 按比例灰度时决定是否命中，重启后应保持不变 |
 | 标签 | 无 | [按标签灰度](releases.md#指定-ip-或标签)时使用，例如 `region=hz`，最多 16 个 |
@@ -215,7 +217,7 @@ watch.close();
 | 租约已经过期 | 自动重新注册 |
 | 管理员修改了权重或元数据 | 保留管理员的修改，继续续约 |
 | 进程崩溃后马上重启 | 等待旧租约过期后再注册，最多 60 秒，时间可以调整 |
-| 地址已被其他进程占用、令牌失效或没有权限 | 停止续约或订阅，并报告错误。需要处理原因后重新调用 |
+| 地址已被其他进程占用、密码失效或没有权限 | 停止续约或订阅，并报告错误。需要处理原因后重新调用 |
 
 错误带有 HTTP 状态码和[错误码](errors.md)，状态码 0 表示没有收到响应。请按错误码判断原因，不要解析错误消息。读取不存在的配置会得到状态码 404，监听时则收到空值。
 

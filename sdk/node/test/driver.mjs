@@ -34,7 +34,7 @@ const report = ({name}) => error => write({event:'error',name,...failure(error)}
 for await (const line of createInterface({input:process.stdin})) {
   const command = JSON.parse(line);
   if (!client) {
-    client = new OrbitClient({...command,token:command.token ?? undefined,timeoutMs:2000});
+    client = new OrbitClient({...command,timeoutMs:2000});
     write({event:'ready'});
     continue;
   }

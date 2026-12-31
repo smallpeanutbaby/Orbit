@@ -57,7 +57,8 @@ class HostedApplication(unittest.TestCase):
     def start(self):
         env = {k: v for k, v in os.environ.items()
                if not k.upper().startswith(("ORBIT", "ASPNETCORE_", "KESTREL__"))}
-        env.update(Port=str(self.port), OrbitClient__Endpoints__0=self.server.base, OrbitClient__Token=WRITER,
+        env.update(Port=str(self.port), OrbitClient__Endpoints__0=self.server.base,
+                   OrbitClient__Username="writer", OrbitClient__Password=WRITER,
                    OrbitClient__ClusterId=self.server.cluster, OrbitClient__NamespaceId=self.scope["namespaceId"])
         app = subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(APP)], cwd=APP.parent, env=env,
                                stdout=subprocess.DEVNULL)

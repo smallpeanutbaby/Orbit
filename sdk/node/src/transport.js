@@ -9,7 +9,7 @@ const neverSent = new Set(['ECONNREFUSED','ENOTFOUND','EAI_AGAIN','EHOSTUNREACH'
 
 /** 按顺序尝试各节点，并记住最近成功的一个。 */
 export class Transport {
-  constructor(nodes, token, timeoutMs) {
+  constructor(nodes, username, password, timeoutMs) {
     this.nodes = [...new Set([nodes].flat().map(node => {
       const url = new URL(node);
       if (!/^https?:$/.test(url.protocol) || url.pathname !== '/' || url.search || url.hash || url.username)
@@ -17,7 +17,8 @@ export class Transport {
       return url.origin;
     }))];
     if (!this.nodes.length) throw new TypeError('至少需要一个节点地址。');
-    this.headers = token ? {authorization:'Bearer ' + token} : {};
+    if (!username !== !password) throw new TypeError('账号和密码须同时提供。');
+    this.headers = username ? {authorization:'Basic ' + Buffer.from(`${username}:${password}`).toString('base64')} : {};
     this.timeoutMs = timeoutMs;
     this.preferred = 0;
   }
@@ -84,7 +85,7 @@ export class Transport {
       const index = (start + attempt) % this.nodes.length;
       const signal = limit();
       try {
-        // 不跟随重定向，避免把令牌带到其他地址。
+        // 不跟随重定向，避免把密码带到其他地址。
         const response = await fetch(this.nodes[index] + path + suffix,
           {method,headers,body:body && JSON.stringify(body),signal,redirect:'manual'});
         if (!response.ok) throw await problem(response);

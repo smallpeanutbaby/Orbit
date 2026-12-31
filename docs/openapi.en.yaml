@@ -1,11 +1,12 @@
 openapi: 3.0.3
 info:
   title: "Orbit service registry and configuration center"
-  version: 0.0.2
-  description: "This specification assumes authentication is enabled. Local mode without configured tokens requires no authentication. Deployment roles are reader, writer, and admin. For dynamic accounts, Orbit checks grants by namespace, group, resource type, and resource name. The approval policy governs direct configuration writes. Use the X-Trace-Id response header to correlate requests with server logs. Request bodies are limited to 1 MiB. JSON rejects unknown fields and requires native numbers and booleans."
+  version: 0.0.3
+  description: "Requests need a username and password unless an operation says otherwise. The exception is a server started with Orbit__AllowAnonymous=true. Deployment roles are reader, writer, and admin. For dynamic accounts, Orbit checks grants by namespace, group, resource type, and resource name. The approval policy governs direct configuration writes. Use the X-Trace-Id response header to correlate requests with server logs. Request bodies are limited to 1 MiB. JSON rejects unknown fields and requires native numbers and booleans."
 servers:
   - {url: 'http://127.0.0.1:8848', description: "Default local node"}
 security:
+  - {Basic: []}
   - {Bearer: []}
   - {Cookie: []}
 paths:
@@ -58,7 +59,7 @@ paths:
       operationId: login
       tags: ["Sessions"]
       summary: "Sign in to the console"
-      description: "Available only when authentication is enabled. Deployment roles and personal accounts can sign in. Service accounts require Bearer authentication. Issues an HttpOnly session cookie for the current cluster with a fixed lifetime of four hours."
+      description: "Available only when authentication is enabled. Deployment roles and personal accounts can sign in. Service accounts cannot sign in. Issues an HttpOnly session cookie for the current cluster with a fixed lifetime of four hours."
       security: []
       requestBody:
         required: true
@@ -88,7 +89,7 @@ paths:
       security: []
       responses:
         '204':
-          description: "The current browser session was cleared. The account token remains valid."
+          description: "The current browser session was cleared. The account password remains valid."
           headers:
             Set-Cookie:
               description: "Sets or clears the sign-in cookie for the current cluster."
@@ -687,7 +688,7 @@ paths:
       operationId: listAccounts
       tags: ["Accounts"]
       summary: "List user and service accounts"
-      description: "Authenticated administrators only. Returns account grants and versions. Tokens and their digests are omitted."
+      description: "Authenticated administrators only. Returns account grants and versions. Passwords and their digests are omitted."
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
       responses:
@@ -704,8 +705,8 @@ paths:
     post:
       operationId: createAccount
       tags: ["Accounts"]
-      summary: "Create an account and issue a token"
-      description: "Authenticated administrators only. The token is shown once."
+      summary: "Create an account and generate its password"
+      description: "Authenticated administrators only. The password is returned once."
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Console'}
@@ -715,7 +716,7 @@ paths:
           application/json: {schema: {$ref: '#/components/schemas/CreateAccount'}}
       responses:
         '201':
-          description: "The new account and token. Save the token now because it is shown only once."
+          description: "The new account and its password. Save the password now because it is returned only once."
           content:
             application/json: {schema: {$ref: '#/components/schemas/IssuedCredential'}}
         '400': {$ref: '#/components/responses/Invalid'}
@@ -759,7 +760,7 @@ paths:
     post:
       operationId: rotateAccount
       tags: ["Accounts"]
-      summary: "Rotate the token and invalidate existing sessions"
+      summary: "Change the password and invalidate existing sessions"
       description: "Authenticated administrators only. Supply the current version as a precondition for the change."
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
@@ -771,7 +772,7 @@ paths:
           application/json: {schema: {$ref: '#/components/schemas/AccountVersion'}}
       responses:
         '200':
-          description: "The new token. Previous sessions have been revoked."
+          description: "The new password. Previous sessions have been revoked."
           content:
             application/json: {schema: {$ref: '#/components/schemas/IssuedCredential'}}
         '400': {$ref: '#/components/responses/Invalid'}
@@ -787,7 +788,7 @@ paths:
     post:
       operationId: revokeAccount
       tags: ["Accounts"]
-      summary: "Revoke all tokens and sessions"
+      summary: "Revoke the password and all sessions"
       description: "Authenticated administrators only. Supply the current version as a precondition for the change."
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
@@ -799,7 +800,7 @@ paths:
           application/json: {schema: {$ref: '#/components/schemas/AccountVersion'}}
       responses:
         '200':
-          description: "All tokens and sessions have been revoked."
+          description: "The password and all sessions have been revoked."
           content:
             application/json: {schema: {$ref: '#/components/schemas/Account'}}
         '400': {$ref: '#/components/responses/Invalid'}
@@ -1322,7 +1323,8 @@ paths:
         '503': {$ref: '#/components/responses/Unavailable'}
 components:
   securitySchemes:
-    Bearer: {type: http, scheme: bearer, description: "Deployment token or dynamic account token. An explicit Authorization header takes precedence over the browser session."}
+    Basic: {type: http, scheme: basic, description: "Username and password of the same account. An explicit Authorization header takes precedence over the browser session."}
+    Bearer: {type: http, scheme: bearer, description: "The password alone, for tools that accept a single value. An explicit Authorization header takes precedence over the browser session."}
     Cookie:
       type: apiKey
       in: cookie
@@ -1339,7 +1341,7 @@ components:
       name: X-Orbit
       in: header
       required: false
-      description: "Required for protected non-GET operations using a cookie. Optional when using Bearer authentication."
+      description: "Required for protected non-GET operations using a cookie. Optional with an Authorization header."
       schema: {type: string, enum: [console]}
     Namespace:
       name: namespaceId
@@ -1866,7 +1868,7 @@ components:
       required: [account, token]
       properties:
         account: {$ref: '#/components/schemas/Account'}
-        token: {type: string, format: password, description: "Returned only in this response. Do not log this value."}
+        token: {type: string, format: password, description: "The account password. Returned only in this response. Do not log this value."}
     ConfigMetadata:
       type: object
       required: [namespaceId, group, key, format, revision, modifiedAt]

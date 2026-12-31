@@ -95,8 +95,9 @@
       </div>
       <form id="login-form" method="post">
         <div class="between login-heading"><h1>登录 Orbit</h1><button type="button" class="language" data-language>English</button></div>
-        <label class="field"><span>用户名</span><input name="username" autocomplete="username" placeholder="输入个人账号或部署角色" required></label>
-        <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" placeholder="输入账号令牌" required></label>
+        <label class="field"><span>用户名</span><input name="username" autocomplete="username" placeholder="输入用户名" required></label>
+        <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" placeholder="输入密码" required></label>
+        <p class="muted">管理员用户名为 admin。部署时没有设置密码的，首次启动会自动生成并写入服务端日志。</p>
         <p class="error" id="login-error" role="alert" hidden></p>
         <button id="sign-in" class="primary">登录<svg aria-hidden="true"><use href="#arrow"/></svg></button>
       </form>

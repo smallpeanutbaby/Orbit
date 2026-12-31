@@ -14,7 +14,7 @@ import unittest
 from urllib.error import URLError
 from urllib.request import build_opener, ProxyHandler
 
-from orbit_http import CONFIGS, DISCOVERY, HISTORY, INSTANCES, request
+from orbit_http import CONFIGS, DISCOVERY, HISTORY, INSTANCES, admin_account, request
 
 
 DLL = Path(__file__).resolve().parents[1] / "src/Orbit/bin/Release/net10.0/Orbit.dll"
@@ -103,7 +103,7 @@ class MigrationTests(unittest.TestCase):
                         proc.wait()
 
     def call(self, method, path, values, **options):
-        return request(self.base, method, path, values, **options)
+        return request(self.base, method, path, values, account=admin_account(self.directory), **options)
 
     def history(self, key):
         return self.call("GET", HISTORY, key)["items"]

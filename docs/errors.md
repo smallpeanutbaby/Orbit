@@ -40,11 +40,11 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | 错误码 | 状态 | 原因与处理 |
 | --- | --- | --- |
 | `invalid_request` | 400 | 参数缺失、格式错误或超出范围。按 `detail` 修正请求，不要原样重试 |
-| `authentication_disabled` | 400 | 服务端未启用认证，无须登录 |
-| `authentication_required` | 401 | 没有有效凭据，或会话已失效。重新登录或更换令牌 |
-| `invalid_credentials` | 401 | 登录账号或口令不正确 |
+| `authentication_disabled` | 400 | 服务端已关闭认证，无须登录 |
+| `authentication_required` | 401 | 没有提供账号和密码，账号或密码不正确，或会话已失效。应用请核对接入账号，控制台请重新登录 |
+| `invalid_credentials` | 401 | 登录用户名或密码不正确 |
 | `permission_denied` | 403 | 账号没有目标资源的相应权限。联系管理员调整授权 |
-| `admin_required` | 403 | 只有管理员可以操作。未启用认证时，账号管理和跨集群管理也返回此错误码 |
+| `admin_required` | 403 | 只有管理员可以操作。关闭认证时，账号管理和跨集群管理也返回此错误码 |
 | `local_access_only` | 403 | 服务端只接受本机请求。远程访问须先设置 [`Orbit__AllowRemote`](settings.md) |
 | `cross_site_request` | 403 | 请求来自其他站点，或使用 Cookie 的写请求缺少 `X-Orbit: console` |
 | `proxy_not_trusted` | 403 | 浏览器使用 HTTPS，服务端收到的却是 HTTP。[登记可信代理](operations.md#通过-https-反向代理访问) |
@@ -99,7 +99,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `account_not_found` | 404 | 账号不存在 |
 | `account_exists` | 409 | 账号名已被使用 |
 | `account_changed` | 409 | 提交的 `version` 已过期。重新读取账号 |
-| `account_disabled` | 409 | 账号已停用。先启用再轮换凭据 |
+| `account_disabled` | 409 | 账号已停用。先启用再更换密码 |
 
 ## 命名空间与集群
 

@@ -14,22 +14,23 @@
 
 ```bash
 api=http://127.0.0.1:8848/api/v1
-rev=$(curl -fsS -X PUT "$api/configs" -H 'Content-Type: application/json' \
+auth="admin:$(cat src/Orbit/data/admin-password)"
+rev=$(curl -fsS -u "$auth" -X PUT "$api/configs" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"lab-a","key":"shipping","content":"启用","expectedRevision":0}' |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
-curl -fsS -X PUT "$api/configs/quota" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X PUT "$api/configs/quota" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"lab-b","maxKeys":1,"maxBytes":6}'
-curl -fsS -X POST "$api/configs/clone" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X POST "$api/configs/clone" -H 'Content-Type: application/json' \
   -d "{\"namespaceId\":\"lab-a\",\"key\":\"shipping\",\"sourceRevision\":$rev,\"targetNamespaceId\":\"lab-b\"}"
-curl -fsS "$api/configs/quota?namespaceId=lab-b"
+curl -fsS -u "$auth" "$api/configs/quota?namespaceId=lab-b"
 ```
 
 最后一条响应应包含 `"usedKeys":1` 和 `"usedBytes":6`。再新增一个键会得到 409，即使内容为空。测试后依次删除两个配置，最后解除目标空间限额。
 
 ```bash
-curl -fsS -X DELETE "$api/configs?namespaceId=lab-b&key=shipping"
-curl -fsS -X DELETE "$api/configs?namespaceId=lab-a&key=shipping"
-curl -fsS -X PUT "$api/configs/quota" -H 'Content-Type: application/json' \
+curl -fsS -u "$auth" -X DELETE "$api/configs?namespaceId=lab-b&key=shipping"
+curl -fsS -u "$auth" -X DELETE "$api/configs?namespaceId=lab-a&key=shipping"
+curl -fsS -u "$auth" -X PUT "$api/configs/quota" -H 'Content-Type: application/json' \
   -d '{"namespaceId":"lab-b","maxKeys":0,"maxBytes":0}'
 ```
 

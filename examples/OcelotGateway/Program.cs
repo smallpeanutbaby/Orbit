@@ -20,7 +20,8 @@ builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowA
 });
 builder.Services.AddSingleton(services => new OrbitClient(services.GetRequiredService<HttpClient>(),
     [new Uri(builder.Configuration["ORBIT_URL"] ?? "http://127.0.0.1:8848")],
-    builder.Configuration["ORBIT_TOKEN"], expectedClusterId: builder.Configuration["ORBIT_CLUSTER_ID"] ?? "default",
+    builder.Configuration["ORBIT_USERNAME"], builder.Configuration["ORBIT_PASSWORD"],
+    expectedClusterId: builder.Configuration["ORBIT_CLUSTER_ID"] ?? "default",
     appId: "ocelot-gateway"));
 builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(target);
 

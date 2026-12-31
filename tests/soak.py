@@ -36,7 +36,7 @@ class Soak:
         self.registrations, self.watches = [], []
 
     def client(self):
-        return OrbitClient([node.base for node in self.nodes], ADMIN, namespace="soak-" + RUN)
+        return OrbitClient([node.base for node in self.nodes], "admin", ADMIN, namespace="soak-" + RUN)
 
     def fail(self, text):
         with self.lock:
@@ -126,7 +126,7 @@ class Soak:
         eventually(lambda: all(value == self.confirmed[i] for i in range(KEYS) for value in self.seen[i]),
                    f"监听没有收到最后的内容：{self.seen} {self.confirmed}", 20)
         for node in self.nodes:
-            local = OrbitClient(node.base, ADMIN, namespace="soak-" + RUN)
+            local = OrbitClient(node.base, "admin", ADMIN, namespace="soak-" + RUN)
             for index in range(KEYS):
                 eventually(lambda: local.get_config(f"key-{index}").content == str(self.confirmed[index]), "节点之间的内容不一致")
             eventually(lambda: len(local.discover("orders")) == INSTANCES, "实例没有全部恢复", 20)

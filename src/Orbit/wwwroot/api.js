@@ -78,7 +78,7 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
       name:name || undefined,appId:appId || undefined
     }),
 
-    // 账号变更以读取时的版本为条件。令牌仅在创建和轮换时返回一次。
+    // 账号变更以读取时的版本为条件。密码仅在创建账号和更换密码时返回一次。
     accounts: () => request('GET', '/accounts'),
     createAccount: ({username,kind,grants}) => request('POST', '/accounts', {username,kind,grants}),
     updateAccount: ({username,version},enabled,grants) =>

@@ -73,7 +73,7 @@ await app.UseOcelot();
 await app.RunAsync();
 ```
 
-服务端启用认证后，用环境变量 `OrbitClient__Token` 提供有读取权限的令牌，业务请求不会携带它。
+用环境变量 `OrbitClient__Username` 和 `OrbitClient__Password` 提供有读取权限的服务账号，业务请求不会携带它们。
 
 启动后请求 `http://127.0.0.1:5081/orders/…`，网关会转发到 `orders` 的某个可用实例。实例上线、下线或调整权重后立即生效，不用重启网关。
 
@@ -113,7 +113,7 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 ## 与 Orbit 断线时
 
 - 沿用最后收到的地址，业务流量不中断，重连后自动更新。重连后的 30 秒内保留尚未重新注册的原有实例。
-- 令牌的读取权限被撤销后，下游地址会清空。
+- 账号的读取权限被撤销后，下游地址会清空。
 
 ## 不使用 Orbit.Extensions
 
@@ -125,7 +125,8 @@ builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowA
     Timeout = TimeSpan.FromSeconds(5)
 });
 builder.Services.AddSingleton(services => new Orbit.Client.OrbitClient(services.GetRequiredService<HttpClient>(),
-    [new Uri("http://127.0.0.1:8848")], builder.Configuration["ORBIT_TOKEN"], expectedClusterId: "default"));
+    [new Uri("http://127.0.0.1:8848")], builder.Configuration["ORBIT_USERNAME"],
+    builder.Configuration["ORBIT_PASSWORD"], expectedClusterId: "default"));
 ```
 
 ## 排查问题
@@ -205,7 +206,7 @@ await app.UseOcelot();
 await app.RunAsync();
 ```
 
-If the server requires authentication, supply a token with read access through the `OrbitClient__Token` environment variable. Proxied requests never carry it.
+Supply a service account with read access through the `OrbitClient__Username` and `OrbitClient__Password` environment variables. Proxied requests never carry them.
 
 Request `http://127.0.0.1:5081/orders/…` and the gateway forwards it to an available `orders` instance. Instances that start, stop or change weight take effect immediately without a gateway restart.
 
@@ -245,7 +246,7 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 ## When Orbit is unreachable
 
 - The gateway keeps the last addresses, so traffic continues. It updates again after reconnecting, and keeps instances that have not registered again for 30 seconds.
-- Downstream addresses are cleared when the token loses read access.
+- Downstream addresses are cleared when the account loses read access.
 
 ## Without Orbit.Extensions
 
@@ -257,7 +258,8 @@ builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowA
     Timeout = TimeSpan.FromSeconds(5)
 });
 builder.Services.AddSingleton(services => new Orbit.Client.OrbitClient(services.GetRequiredService<HttpClient>(),
-    [new Uri("http://127.0.0.1:8848")], builder.Configuration["ORBIT_TOKEN"], expectedClusterId: "default"));
+    [new Uri("http://127.0.0.1:8848")], builder.Configuration["ORBIT_USERNAME"],
+    builder.Configuration["ORBIT_PASSWORD"], expectedClusterId: "default"));
 ```
 
 ## Troubleshooting

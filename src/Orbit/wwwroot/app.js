@@ -120,7 +120,7 @@ function showLogin(message = '') {
   byId('login-error').hidden = !message;
   loginForm.elements.username.focus();
 }
-// 登录后沿用服务端写入的会话 Cookie。角色令牌不写入浏览器本地存储。
+// 登录后沿用服务端写入的会话 Cookie。密码不写入浏览器本地存储。
 loginForm.onsubmit = async event => {
   event.preventDefault();
   byId('sign-in').disabled = true;

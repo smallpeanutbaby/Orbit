@@ -1,5 +1,6 @@
 """Orbit 黑盒测试共用的 HTTP 请求和响应校验。只向用例提供的本机地址发送请求。"""
 
+import base64
 import json
 from pathlib import Path
 import re
@@ -25,14 +26,24 @@ ERROR_CODES = {code: int(status) for code, status in re.findall(
     r"^\| `(\w+)` \| (\d{3}) \|", (Path(__file__).resolve().parents[1] / "docs" / "errors.md").read_text(encoding="utf-8"), re.M)}
 
 
-def request(base, method, path, values=None, *, status=200, token=None, cookies=None,
+def admin_account(directory):
+    """没有设置管理员密码的服务端会自动生成，保存在数据目录中。"""
+    return "admin", (Path(directory) / "admin-password").read_text(encoding="ascii").strip()
+
+
+def request(base, method, path, values=None, *, status=200, token=None, account=None, cookies=None,
             headers=None, raw=None, code=None):
-    """查询和删除通过 URL 传参。写入使用 JSON，raw 仅用于测试损坏的请求，code 是预期的错误码。"""
+    """
+    查询和删除通过 URL 传参。写入使用 JSON，raw 仅用于测试损坏的请求，code 是预期的错误码。
+    account 是账号名和密码，优先于只有密码的 token。
+    """
     fields = {"Accept": "application/json, application/problem+json"}
     handlers = [ProxyHandler({})]
     if cookies is not None:
         handlers.append(HTTPCookieProcessor(cookies))
         fields["X-Orbit"] = "console"
+    elif account is not None:
+        fields["Authorization"] = "Basic " + base64.b64encode(":".join(account).encode()).decode()
     elif token is not None:
         fields["Authorization"] = f"Bearer {token}"
 
