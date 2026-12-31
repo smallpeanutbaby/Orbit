@@ -38,7 +38,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         await Sweep(db, now, ct);
         var rows = leases.OrderBy(lease => lease.Id, StringComparer.Ordinal)
             .SelectMany(lease => lease.Targets, (lease, target) => (lease, target));
-        await using var tx = await db.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await using var tx = new StoreTransaction(await db.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct));
         foreach (var chunk in rows.Chunk(RowsPerInsert))
         {
             var values = new DynamicParameters(new { now });
@@ -52,7 +52,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
                 return $"({string.Join(',', Enumerable.Range(0, 11).Select(Name))},@now,@now,{Name(11)})";
             });
             await db.ExecuteAsync(new CommandDefinition($"INSERT INTO orbit_streams({Columns}) VALUES {string.Join(',', lines)}",
-                values, tx, cancellationToken: ct));
+                values, tx.Current, cancellationToken: ct));
         }
         await tx.CommitAsync(ct);
     }
@@ -96,9 +96,9 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         await using var db = options.Create();
         await db.OpenAsync(ct);
         var cutoff = await Clock(db, ct) - LifetimeMs;
-        await using var tx = db is SqliteConnection sqlite
+        await using var tx = new StoreTransaction(db is SqliteConnection sqlite
             ? sqlite.BeginTransaction(deferred: true)
-            : await db.BeginTransactionAsync(options.ReadIsolation, ct);
+            : await db.BeginTransactionAsync(options.ReadIsolation, ct));
         var where = " FROM orbit_streams WHERE cluster_id=@cluster AND ns=@NamespaceId AND last_seen>@cutoff";
         if (filter.Kind is not null) where += " AND kind=@Kind";
         if (filter.Group is not null) where += " AND grp=@Group";
@@ -106,14 +106,14 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         if (filter.AppId is not null) where += " AND app_id=@AppId";
         var args = new { cluster, filter.NamespaceId, cutoff, filter.Kind, filter.Group, filter.Name, filter.AppId,
             filter.PageSize, skip = (filter.Page - 1L) * filter.PageSize };
-        var total = await db.ExecuteScalarAsync<long>(new CommandDefinition("SELECT COUNT(*)" + where, args, tx,
+        var total = await db.ExecuteScalarAsync<long>(new CommandDefinition("SELECT COUNT(*)" + where, args, tx.Current,
             cancellationToken: ct));
         var rows = await db.QueryAsync<Row>(new CommandDefinition("""
             SELECT item_id AS Id, ns AS NamespaceId, kind, grp AS GroupName, resource_name AS Name,
                 app_id AS AppId, client_id AS ClientId, actor, node_id AS NodeId, connected_at AS ConnectedAt,
                 last_seen AS LastSeen, protocol
             """ + where + " ORDER BY connected_at DESC,item_id" +
-            _dialect.Page("@PageSize", "@skip"), args, tx, cancellationToken: ct));
+            _dialect.Page("@PageSize", "@skip"), args, tx.Current, cancellationToken: ct));
         await tx.CommitAsync(ct);
         return new(total, filter.Page, filter.PageSize, rows.Select(row => new Subscription(row.Id, row.NamespaceId,
             row.Kind, row.GroupName, row.Name, row.AppId, row.ClientId, row.Actor, row.NodeId,
@@ -145,8 +145,8 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
     // 每批单独提交，事务内始终按主键顺序加锁。
     private static async Task Write(DbConnection db, string sql, object args, CancellationToken ct)
     {
-        await using var tx = await db.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
-        await db.ExecuteAsync(new CommandDefinition(sql, args, tx, cancellationToken: ct));
+        await using var tx = new StoreTransaction(await db.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct));
+        await db.ExecuteAsync(new CommandDefinition(sql, args, tx.Current, cancellationToken: ct));
         await tx.CommitAsync(ct);
     }
 }

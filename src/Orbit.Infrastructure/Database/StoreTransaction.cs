@@ -5,6 +5,7 @@ namespace Orbit.Infrastructure.Database;
 /// <summary>
 /// 一次数据库访问的事务，没有提交就释放时回滚。连接已经断开时回滚也会失败，此时不再报告，
 /// 否则会取代原来的错误，调用方无法判断是数据库不可用，读取也就不会改用副本。
+/// 连接在释放的同时断开时，SqlClient 会抛出 NullReferenceException，因此不能按错误类型区分。
 /// </summary>
 internal sealed class StoreTransaction(DbTransaction current) : IAsyncDisposable
 {
@@ -24,6 +25,6 @@ internal sealed class StoreTransaction(DbTransaction current) : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         try { await current.DisposeAsync(); }
-        catch (Exception error) when (!_committed && error is (InvalidOperationException or DbException or IOException)) { }
+        catch (Exception) when (!_committed) { }
     }
 }

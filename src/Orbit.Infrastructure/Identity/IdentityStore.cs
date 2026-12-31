@@ -187,8 +187,8 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
         using var turn = await database.EnterWrite(ct);
         await using var db = database.Create();
         await db.OpenAsync(ct);
-        await using var tx = await db.BeginTransactionAsync(ct);
-        var context = new SqlSessionContext(db, tx, _sql, scope.ClusterId, true, ct);
+        await using var tx = new StoreTransaction(await db.BeginTransactionAsync(ct));
+        var context = new SqlSessionContext(db, tx.Current, _sql, scope.ClusterId, true, ct);
         // 新建时目标行尚不存在，先取得与集群管理相同的锁，确保并发创建只有一个成功。
         await context.LockScope("");
         if (scope.ClusterId != server.ClusterId) await new NodeRepository(context).ReadLease();

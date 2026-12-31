@@ -18,11 +18,12 @@ Page results and counts stay consistent while rows are being added. SQL Server u
 
 ## Fixed in 0.0.5
 
-This issue exists in 0.0.4.
+These two issues exist in 0.0.4.
 
 | Scenario | Fix and verification |
 | --- | --- |
 | A service has thousands of instances and thousands of subscribers. After a node restarts, every connection comes back at once and receives the full list. With 3,000 instances, delivering all the lists took 10.9 seconds and slowed down heartbeats | The full list is compressed once and shared by all connections, subscription records and account queries are batched, and clients spread out their reconnects. The same test now takes 2.3 seconds and sends about one seventh of the data. [Streaming tests](../tests/streams.py) · [Measurements](performance.en.md#mass-reconnects-to-a-large-service) |
+| With SQL Server, a read whose connection broke midway occasionally returned 500 instead of using the copy in memory | An error while disposing the transaction no longer hides the original network error. [Outage tests](../tests/outage.py) |
 
 ## Fixed in 0.0.4
 
