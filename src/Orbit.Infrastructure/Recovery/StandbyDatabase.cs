@@ -12,11 +12,14 @@ namespace Orbit.Infrastructure.Recovery;
 /// <summary>把已签封的单集群快照应用到独立备库。写入、校验与更新水位都在一个事务中完成。</summary>
 public sealed class StandbyDatabase(DatabaseOptions database, Deployment server, ConfigProtection protection, IWriteConsensus consensus)
 {
-    // 一条语句写入多行，减少与数据库的往返。SQL Server 每条语句最多 2100 个参数，列最多的表为 18 列。
-    private const int BatchRows = 50;
     // 正文较大时提前写入，不超过 MySQL 默认的单包上限。
     private const int BatchCharacters = 1 << 20;
+    // 一条语句写入多行，减少与数据库的往返。SQL Server 的参数超过几百个后反而变慢。
+    private readonly int _batchRows = database.Engine == Engine.SqlServer ? 25 : 50;
     private readonly SqlDialect _sql = new(database.Engine);
+    // 备库独占数据库，可以整表清空。逐行删除几十万行要几分钟，还会在 PostgreSQL 中留下同样多的死行。
+    // MySQL 的 TRUNCATE 会立即提交事务，SQLite 没有这条语句，它对不带条件的 DELETE 已有同样的优化。
+    private readonly string _clear = database.Engine is Engine.PostgreSQL or Engine.SqlServer ? "TRUNCATE TABLE " : "DELETE FROM ";
 
     /// <summary>初始化备库并拒绝已有主库。备库不加入节点列表，也不接受业务写入。</summary>
     public async Task Prepare(CancellationToken ct)
@@ -48,7 +51,7 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
             // 旧格式不含后来增加的表。导入旧快照时不能遗留上一份快照的数据。
             if (header.Format < table.Since)
             {
-                await db.ExecuteAsync($"DELETE FROM {table.Name}", transaction: tx,
+                await db.ExecuteAsync(_clear + table.Name, transaction: tx,
                     commandTimeout: SqlSessionContext.MaintenanceSeconds);
                 continue;
             }
@@ -82,20 +85,25 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         if (input.Read<string>() != table.Name) throw new InvalidDataException("快照表顺序错误。");
         var fields = columns.Split(',');
         var index = Array.IndexOf(fields, "cluster_id");
-        await db.ExecuteAsync(new CommandDefinition($"DELETE FROM {table.Name}", transaction: tx,
+        await db.ExecuteAsync(new CommandDefinition(_clear + table.Name, transaction: tx,
             commandTimeout: SqlSessionContext.MaintenanceSeconds, cancellationToken: ct));
-        var (args, rows, characters) = (new DynamicParameters(), 0, 0);
+        // 直接添加参数。Dapper 每加一个参数都会查找重名，SQL Server 的驱动要逐个比较，处理器用时多出一倍以上。
+        await using var command = db.CreateCommand();
+        command.Transaction = tx;
+        command.CommandTimeout = SqlSessionContext.MaintenanceSeconds;
+        var (rows, characters) = (0, 0);
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             var row = input.Read<JsonElement[]>();
-            if (rows > 0 && (row.Length == 0 || rows == BatchRows || characters >= BatchCharacters))
+            if (rows > 0 && (row.Length == 0 || rows == _batchRows || characters >= BatchCharacters))
             {
                 var values = Enumerable.Range(0, rows).Select(line =>
                     $"({string.Join(',', fields.Select((_, i) => $"@v{line * fields.Length + i}"))})");
-                await db.ExecuteAsync(new CommandDefinition($"INSERT INTO {table.Name}({columns}) VALUES{string.Join(',', values)}",
-                    args, tx, SqlSessionContext.MaintenanceSeconds, cancellationToken: ct));
-                (args, rows, characters) = (new DynamicParameters(), 0, 0);
+                command.CommandText = $"INSERT INTO {table.Name}({columns}) VALUES{string.Join(',', values)}";
+                await command.ExecuteNonQueryAsync(ct);
+                command.Parameters.Clear();
+                (rows, characters) = (0, 0);
             }
             if (row.Length == 0) break;
             if (row.Length != fields.Length || row[index].GetString() != server.ClusterId)
@@ -110,8 +118,16 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
                     JsonValueKind.Null => null,
                     _ => throw new InvalidDataException("快照列类型异常。")
                 };
-                args.Add("v" + (rows * fields.Length + i), value);
-                if (value is string text) characters += text.Length;
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = "v" + (rows * fields.Length + i);
+                parameter.Value = value ?? DBNull.Value;
+                if (value is string text)
+                {
+                    // 固定长度档位，SQL Server 才能为同一条语句复用执行计划。
+                    parameter.Size = text.Length <= 4000 ? 4000 : -1;
+                    characters += text.Length;
+                }
+                command.Parameters.Add(parameter);
             }
             rows++;
         }

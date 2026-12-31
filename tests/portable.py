@@ -20,7 +20,7 @@ TARGETS = (("PostgreSQL", "ORBIT_TEST_FRESH_POSTGRES"),
 
 
 class PortableRecovery(unittest.TestCase):
-    """每次迁移都先停旧源、用同一快照恢复两次，再提升新库并验证下一次写入。"""
+    """每次迁移先接收一份快照，再停旧源并用第二份替换，损坏的文件不能导入，最后提升新库并验证下一次写入。"""
 
     def setUp(self):
         self.assertTrue(DLL.is_file(), "请先构建 Release 宿主")
@@ -47,7 +47,7 @@ class PortableRecovery(unittest.TestCase):
         self.addCleanup(node.stop)
         return node
 
-    def command(self, node, action, settings):
+    def command(self, node, action, settings, fails=False):
         """执行真实的离线命令，不在日志中输出数据库连接串或配置密钥。"""
         env = {k: v for k, v in os.environ.items()
                if not k.lower().startswith(("orbit__", "dotnet_orbit__", "aspnetcore_", "kestrel__"))}
@@ -56,7 +56,7 @@ class PortableRecovery(unittest.TestCase):
                    Orbit__UnhealthyAfterMs="1800", Orbit__ExpireAfterMs="4500")
         result = subprocess.run([os.getenv("DOTNET", "dotnet"), str(DLL)], env=env,
                                 capture_output=True, timeout=60, cwd=self.root)
-        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace")[-2200:])
+        self.assertEqual(result.returncode != 0, fails, result.stderr.decode(errors="replace")[-2200:])
         print(settings["Orbit__Provider"], result.stdout.decode(errors="replace").strip(), flush=True)
 
     def put(self, node, content):
@@ -144,11 +144,19 @@ class PortableRecovery(unittest.TestCase):
         self.audit_id = source.get(API + "/audit", self.ns)["items"][0]["id"]
         self.fill(source)
         for provider, variable in targets:
+            self.command(source, "backup", settings)
+            target, fresh = self.node(provider), dict(self.options, Orbit__Provider=provider, Orbit__ConnectionString=os.environ[variable])
+            self.command(target, "restore", fresh)
+            self.put(source, "第二份快照: " + provider + "\n")
+            self.audit_id = source.get(API + "/audit", self.ns)["items"][0]["id"]
             source.stop()
             self.command(source, "backup", settings)
-            self.assertNotIn("商品中心".encode(), self.snapshot.read_bytes())
-            target = self.node(provider)
-            settings = dict(self.options, Orbit__Provider=provider, Orbit__ConnectionString=os.environ[variable])
+            complete = self.snapshot.read_bytes()
+            self.assertNotIn("商品中心".encode(), complete)
+            self.snapshot.write_bytes(complete[:-9])
+            self.command(target, "restore", fresh, fails=True)
+            self.snapshot.write_bytes(complete)
+            settings = fresh
             self.command(target, "restore", settings)
             self.command(target, "restore", settings)
             self.command(target, "promote", settings)
