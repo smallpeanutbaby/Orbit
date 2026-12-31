@@ -43,7 +43,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     {
         if (options.Engine == Engine.SQLite)
         {
-            Directory.CreateDirectory(options.DirectoryPath);
+            PrivateDirectory.Create(options.DirectoryPath);
             if (server.Standalone)
                 _exclusive = new FileStream(Path.Combine(options.DirectoryPath, "server.lock"),
                     FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);

@@ -111,7 +111,7 @@ curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"remove\",\"items\
 
 ## Configuration and revisions
 
-A configuration key consists of `namespaceId`, `group`, and `key`. A snapshot contains the key, `format`, `content`, `revision`, and `modifiedAt`. Content can be an empty string and must fit in 256 KiB of UTF-8 without any null characters. Publication validates JSON, YAML, XML, and properties files. Orbit stores text and HTML as plain strings. JSON rejects duplicate properties, XML forbids DTDs, YAML allows at most 64 nested collections, and properties validation checks Unicode escapes.
+A configuration key consists of `namespaceId`, `group`, and `key`. A snapshot contains the key, `format`, `content`, `revision`, and `modifiedAt`. Content can be an empty string and must fit in 256 KiB of UTF-8 without any null characters. Publication validates JSON, YAML, XML, and properties files. Orbit stores text and HTML as plain strings. JSON rejects duplicate properties, XML forbids DTDs, JSON, YAML, and XML allow at most 64 nested levels, and properties validation checks Unicode escapes.
 
 | Method and path | Input | Result |
 | --- | --- | --- |

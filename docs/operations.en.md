@@ -132,6 +132,7 @@ scrape_configs:
 | Is the database connection slow, or is the whole transaction slow? | Compare the `orbit_connection_seconds` and `orbit_database_seconds` histograms. Connection time includes opening the connection and waiting for the pool |
 | Are releases conflicting or requests failing? | Apply `rate` to `orbit_conflicts_total`, `orbit_server_errors_total`, and `orbit_requests_total` |
 | Are node renewals, probes, or snapshots failing? | Check `orbit_renewal_failures_total`, `orbit_probe_failure_total`, `orbit_backup_failure_total`, and `orbit_alerts` |
+| Is someone repeatedly trying to sign in? | Apply `rate` to `orbit_login_failures_total`. The `登录失败` log entry records the source address. It omits the username, because a token may have been typed there by mistake |
 | Are configuration reads being served from the copy? | Check `orbit_outage_reads_total` and the `outage` alert. `orbit_outage_copy_age_seconds` is the time since the last check and is normally only a few seconds |
 | Are watchers seeing delays? | `orbit_watch_seconds` includes normal long-poll wait time. Measure publication-to-notification latency separately with the [load test](performance.en.md) |
 

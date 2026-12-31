@@ -52,7 +52,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `method_not_allowed` | 405 | The endpoint does not support this HTTP method |
 | `request_timeout` | 408 | The request body did not arrive in time |
 | `request_too_large` | 413 | The request body exceeds the server limit. Split it into batches |
-| `unsupported_media_type` | 415 | Writes require `application/json` |
+| `unsupported_media_type` | 415 | Writes require `application/json` encoded as UTF-8 |
 | `rate_limited` | 429 | Too many sign-in attempts. Wait a minute and try again |
 
 ## Configuration and releases

@@ -52,7 +52,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `method_not_allowed` | 405 | 接口不支持此请求方法 |
 | `request_timeout` | 408 | 请求正文未能及时传完 |
 | `request_too_large` | 413 | 请求正文超过服务端上限。分批提交 |
-| `unsupported_media_type` | 415 | 写请求须使用 `application/json` |
+| `unsupported_media_type` | 415 | 写请求须使用 UTF-8 编码的 `application/json` |
 | `rate_limited` | 429 | 登录过于频繁。等待一分钟后再试 |
 
 ## 配置与发布

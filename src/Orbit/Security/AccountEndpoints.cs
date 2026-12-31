@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Orbit.Application.Identity;
+using Orbit.Application.Operations;
+using Orbit.Infrastructure.Database;
 using Orbit.Infrastructure.Identity;
 
 namespace Orbit.Security;
@@ -24,7 +26,7 @@ public static class AccountEndpoints
         var keys = services.AddDataProtection().SetApplicationName("Orbit." + settings.Server.ClusterId);
         // 同集群节点需要相同的应用名、角色配置和密钥目录才能共用登录状态。
         if (settings.KeyDirectory is { } path)
-            keys.PersistKeysToFileSystem(Directory.CreateDirectory(path));
+            keys.PersistKeysToFileSystem(PrivateDirectory.Create(path));
         else keys.UseEphemeralDataProtectionProvider();
 
         services.AddAuthentication(Scheme).AddCookie(o =>
@@ -49,13 +51,19 @@ public static class AccountEndpoints
     public static void MapAccounts(this RouteGroupBuilder api, Access access)
     {
         api.MapAccountManagement();
-        api.MapPost("/session", async (HttpContext ctx, RequestAuthenticator auth) =>
+        api.MapPost("/session", async (HttpContext ctx, RequestAuthenticator auth, RuntimeMetrics metrics,
+            ILogger<RequestAuthenticator> log) =>
         {
             if (!access.Enabled) throw new ApiError(ApiErrorCode.AuthenticationDisabled, "本地模式无需登录。");
             var login = await ctx.Request.Body<LoginRequest>();
             var identity = await auth.Token(login.Password ?? "", true, ctx.RequestAborted);
             if (identity is null || identity.Username != login.Username)
+            {
+                // 只记录来源。用户可能把令牌误填到用户名中，用户名不能写入日志。
+                metrics.Count("login_failures");
+                log.LogWarning("登录失败，来源 {Address}", ctx.Connection.RemoteIpAddress);
                 throw new ApiError(ApiErrorCode.InvalidCredentials, "账号或口令不正确。");
+            }
             var principal = new ClaimsPrincipal(new ClaimsIdentity([
                 new Claim(ClaimTypes.Name, identity.Username),
                 new Claim(RequestAuthenticator.VersionClaim, identity.Version)

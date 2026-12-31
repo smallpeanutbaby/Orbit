@@ -132,6 +132,7 @@ scrape_configs:
 | 数据库连接变慢还是整个事务变慢 | 比较 `orbit_connection_seconds` 与 `orbit_database_seconds` 直方图。前者包含打开连接和等待连接池的时间 |
 | 发布冲突与请求失败 | 对 `orbit_conflicts_total`、`orbit_server_errors_total`、`orbit_requests_total` 使用 `rate` |
 | 节点续约、探活或快照异常 | 查看 `orbit_renewal_failures_total`、`orbit_probe_failure_total`、`orbit_backup_failure_total` 和 `orbit_alerts` |
+| 是否有人反复尝试登录 | 对 `orbit_login_failures_total` 使用 `rate`，日志中的“登录失败”记录来源地址。令牌可能被误填为用户名，因此不记录用户名 |
 | 是否正在用副本响应配置读取 | 查看 `orbit_outage_reads_total` 和告警 `outage`。`orbit_outage_copy_age_seconds` 是距上次核对的秒数，正常时只有几秒 |
 | 监听变慢 | `orbit_watch_seconds` 含正常长轮询等待。实际发布到通知耗时用[压测脚本](performance.md)分开测量 |
 
