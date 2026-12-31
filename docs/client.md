@@ -99,6 +99,7 @@ var ct = stop.Token;
 - 提供 `expectedClusterId` 后，每次发送业务请求前先读取该节点的 `GET /api/v1/identity`，跳过集群不匹配的地址。所有节点都不匹配会抛出 `InvalidDataException`。省略该参数时直接信任地址列表。代理后端也要指向同一集群。
 - `appId` 填[应用中心](applications.md)里的应用编码，便于管理员从订阅目录定位应用。它不参与授权。
 - `clientId` 是灰度分流使用的稳定标识，建议每个部署单元分配一个。它与注册实例的端口、可用区和认证令牌相互独立。令牌轮换后重新构造客户端。
+- `labels` 用于[按标签灰度](releases.md#指定-ip-或标签)，例如 `new Dictionary<string, string> { ["region"] = "hz" }`。读取和监听会自动带上。
 - `HttpClient.Timeout` 限制一次 HTTP 往返。可用链接的取消令牌为整次操作设置预算。多节点和身份探测可能产生多次往返，超时应结合心跳频率调整。
 
 ## 生产者托管租约
@@ -154,7 +155,21 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 
 `StreamAsync` 建立 [SSE 长连接](streams.md)并返回当前快照，之后报告增删、设置、健康状态或在线状态变化。普通心跳不会产生重复通知。无法转发 SSE 的环境仍可以用 `SubscribeAsync` 轮询，默认间隔 2 秒，最小间隔 100 毫秒。轮询每次都是单独的查询，无法显示在长连接目录。两种方式遇到网络故障、408、429、499 和 5xx 时都会换节点重试，期间交付一次 `IsStale=true` 的结果。权限错误仍会抛出异常并结束。
 
-默认只返回健康、启用且权重大于零的实例。`availableOnly: false` 可查看所有未过期实例。推送断线时会返回 `IsStale=true` 的空列表，采集时间为 `DateTimeOffset.MinValue`。恢复连接后回到实时列表。单次严格读取用 `DiscoverAsync`，允许降级时用 `ReadAsync`。
+默认只返回健康、启用且权重大于零的实例。服务的[保护阈值](api.md#保护阈值)生效时，也会返回不健康的实例。`availableOnly: false` 可查看所有未过期实例。推送断线时会返回 `IsStale=true` 的空列表，采集时间为 `DateTimeOffset.MinValue`。恢复连接后回到实时列表。单次严格读取用 `DiscoverAsync`，允许降级时用 `ReadAsync`。
+
+### 批量管理实例和服务设置
+
+管理工具可以一次处理同一空间的最多 100 个实例，任何一个失败时全部不生效。需要持续在线的应用仍应使用上面的托管租约。
+
+```csharp
+var first = new InstanceKey("orders", "10.0.0.1", 8080);
+var second = new InstanceKey("orders", "10.0.0.2", 8080);
+await orbit.Services.RegisterAllAsync(
+    [new(first, new() { Ephemeral = false }), new(second, new() { Ephemeral = false })], ct);
+await orbit.Services.UpdateAllAsync([new(first, new() { Weight = 5 }), new(second, new() { Enabled = false })], ct);
+await orbit.Services.SaveSettingsAsync(new("orders", ProtectThreshold: 0.6, Description: "订单服务"), ct);
+await orbit.Services.UnregisterAllAsync([new(first), new(second)], ct);
+```
 
 ### 按权重选择一个实例
 
@@ -194,7 +209,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
 
 - `GetAsync` 和 `WatchAsync` 自动使用同一个 `clientId`。省略时读取正式版。灰度转正式或撤销时修订号可能减小，只比较相等性。监听超时返回空集合，删除时对应游标重置为 0。应用成功切换配置后再推进游标。
 - 直接发布允许时，使用 `PutAsync(key, content, "json", expectedRevision: 0)` 仅创建。更新或删除时传入正式版修订号。冲突后重新读取并比较，避免覆盖别人的修改。历史通过 `HistoryAsync` 获取。审批、导入导出入口见 [HTTP 文档](api.md)。
-- GET 和心跳遇到连接、DNS、传输中断、超时或 502、503、504 时切换节点。每个不同地址单轮只尝试一次，后续优先上次成功的节点。写入和单次监听发送后不自动重放。遇到不确定的写入结果先查询实际状态。
+- GET 和心跳遇到连接、DNS、传输中断、超时或 502、503、504 时切换节点。每个不同地址单轮只尝试一次，后续优先上次成功的节点。节点[用内存副本响应](operations.md#数据库中断时继续读取配置)时，先询问其他节点，都只有副本时返回最新的一份，并在 `CapturedAt` 中给出副本的时间。写入和单次监听发送后不自动重放。遇到不确定的写入结果先查询实际状态。
 - 非成功响应抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)。按 `Code` 判断具体原因，例如 `OrbitErrorCodes.ConfigChanged`，取值见[错误码](errors.md)。旧版服务端和代理返回的错误没有 `Code`，此时按 `StatusCode` 处理。异常消息只含状态码和错误码，可以写入日志。避免记录令牌、正文或 `Detail`。
 
 ## 克隆配置、管理容量与查询在线订阅

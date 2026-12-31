@@ -1,3 +1,7 @@
+using System.Data.Common;
+using System.Text.RegularExpressions;
+using Dapper;
+
 namespace Orbit.Infrastructure.Database;
 
 /// <summary>集中处理四个驱动的 SQL 差异。只拼接内部定义的片段和标识符，业务值用 Dapper 参数绑定。</summary>
@@ -74,12 +78,29 @@ internal sealed record SqlDialect(Engine Engine)
     public string CreateTable(string name, string fields)
     {
         if (Engine != Engine.SqlServer) return $"CREATE TABLE IF NOT EXISTS {name} ({fields}){Suffix}";
-        var unicode = System.Text.RegularExpressions.Regex.Replace(fields, @"\b(VARCHAR\(\d+\)|TEXT|CHAR\(\d+\))", match =>
+        return $"IF OBJECT_ID(N'{name}', N'U') IS NULL CREATE TABLE {name} ({Unicode(fields)})";
+    }
+
+    private string Unicode(string fields) => Engine != Engine.SqlServer ? fields :
+        Regex.Replace(fields, @"\b(VARCHAR\(\d+\)|TEXT|CHAR\(\d+\))", match =>
         {
             var type = match.Value == "TEXT" ? "NVARCHAR(MAX)" : "N" + match.Value;
             return type + " COLLATE Latin1_General_100_BIN2";
         });
-        return $"IF OBJECT_ID(N'{name}', N'U') IS NULL CREATE TABLE {name} ({unicode})";
+
+    /// <summary>为升级前建立的表补充允许为空的列，已有该列时不做改动。</summary>
+    public async Task AddColumn(DbConnection db, DbTransaction? tx, string table, string column, string type)
+    {
+        var lookup = Engine switch
+        {
+            Engine.SQLite => $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{column}'",
+            Engine.SqlServer => $"SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID(N'{table}') AND name=N'{column}'",
+            Engine.MySQL => $"SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='{table}' AND column_name='{column}'",
+            _ => $"SELECT COUNT(*) FROM pg_attribute WHERE attrelid=to_regclass('{table}') AND attname='{column}' AND NOT attisdropped"
+        };
+        if (await db.ExecuteScalarAsync<int>(lookup, transaction: tx) != 0) return;
+        var add = Engine is Engine.SqlServer ? "ADD" : "ADD COLUMN";
+        await db.ExecuteAsync($"ALTER TABLE {table} {add} {column} {Unicode(type)}", transaction: tx);
     }
 
     /// <summary>MySQL 在建表时一并定义索引，此处只供其余数据库调用。</summary>

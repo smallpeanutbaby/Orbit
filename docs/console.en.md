@@ -83,14 +83,22 @@ Administrators can open **Subscriptions** from three places.
 
 Manual registration creates a persistent instance by default. The operator maintains its health state. Ephemeral instances require periodic renewals from the application process. The console sends no heartbeats on its behalf. Instances managed by the [SDK](client.en.md) continue renewing after changes to weight, enabled state, or application metadata. Before a planned shutdown, stop the managed session to prevent automatic re-registration when the client detects that its lease is gone.
 
+### Change several instances at once
+
+Expand a service and select instances, or use **Select all**. Then choose **Enable**, **Disable**, **Change weight**, or **Deregister**. Each operation covers up to 100 instances, and if one fails, none of them change. A common use is to disable a group of machines before a deployment and enable them again afterwards.
+
+### Set the protection threshold
+
+Select **Settings** next to a service and enter a protection threshold and a description. When the share of healthy instances falls below the threshold, **Protected** appears next to the service name and callers also receive unhealthy instances, so the few remaining healthy ones do not get all the traffic. If you are not sure what to choose, start with 50%. See [protection threshold](api.en.md#protection-threshold) for the exact rules.
+
 ## Publish configuration and verify a canary
 
 Use two browser sessions to practice approval. Sign in as `writer` or a user with configuration write access to submit the request. Use `admin` in the reviewer session. Administrators cannot approve their own requests. The console offers submission to other members with write access. Mandatory approval hides direct publication and bulk import controls.
 
 1. **Establish a baseline.** In **Configuration**, select **New configuration**. Enter key `orders.json`, group `DEFAULT_GROUP`, format `json`, and content `{"pageSize":20}`. Publish directly if allowed. Otherwise choose **Full release with approval** and ask the administrator to approve it under **Release approvals**.
-2. **Submit a canary.** Open the live configuration, change it to `{"pageSize":50}`, choose **Canary with approval**, enter 10, and submit. Only updates to existing configurations support a rollout percentage from 1 through 99.
+2. **Submit a canary.** Open the live configuration, change it to `{"pageSize":50}`, choose **Canary with approval**, enter 10, and submit. Only updates to existing configurations support a rollout percentage from 1 through 99. You can also fill in **Target IPs or CIDR blocks** and **Target labels** to give those clients the new version first. The percentage can then be 0. Write labels as `region=hz|sh, env=test`, with a vertical bar between accepted values.
 3. **Review independently.** In the same cluster and namespace, the administrator opens the request in **Release approvals**. Check the request ID, baseline revision, author, candidate content, and diff. Choose **Approve** or **Reject**, then select **Confirm decision**. Authors cannot review their own requests.
-4. **Observe the candidate.** Canary assignment uses a stable `clientId`. The console shows the live revision when you open a configuration. Verify actual responses with the [SDK](client.en.md) and a client ID. The percentage controls how IDs map to buckets. Small client populations can see a different proportion.
+4. **Observe the candidate.** Canary assignment uses a stable `clientId`, and [targeted IPs and labels](releases.en.md#target-ips-or-labels) match first. The console shows the live revision when you open a configuration. Verify actual responses with the [SDK](client.en.md) and a client ID. The percentage controls how IDs map to buckets. Small client populations can see a different proportion.
 5. **Promote or cancel.** An administrator can choose **Promote to all**. The author or original reviewer can cancel an unfinished request. After cancellation, clients read the stable revision again. If the baseline changed, cancel or reject the old request and submit a new one based on the latest content.
 
 The configuration list loads 15 metadata entries per page. Key names support substring search. Group names require exact matches. About 250 milliseconds after typing stops, the server filters before paginating. It reads content only for viewing, editing, comparing, reviewing, or exporting. Line numbers beside the content help you locate reported syntax errors. If you see **Metadata only**, grant read access to the relevant namespace, group, and key.

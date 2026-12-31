@@ -60,6 +60,25 @@ server {
 - **Pass Host unchanged.** Include the port when it is not the default. In nginx, use `$http_host`. Orbit does not read `X-Forwarded-Host`.
 - **Verify the result.** Sign in with a browser, publish a test configuration, and confirm in the developer tools that the cookie is Secure. If sign-in reports "The browser used HTTPS but the server received HTTP", check the registered address and `X-Forwarded-Proto`.
 
+## Keep reading configuration during a database outage
+
+With PostgreSQL, MySQL, or SQL Server, each node keeps a copy of its cluster's configuration in memory and checks it against the database every 3 seconds. If the database is unreachable or does not respond within 3 seconds, the node serves configuration reads from the copy, so applications can restart and still get their configuration. Once the database is back, the node reads current content again.
+
+| Request | During the outage |
+| --- | --- |
+| Read one configuration | Returns the content in the copy. Canary rules still apply. The `X-Orbit-Captured-At` header gives the time of the last check |
+| Read a configuration that is not in the copy | Returns 503 instead of 404, so applications do not conclude that it was deleted |
+| Tokens of existing accounts | Checked against the accounts and grants in the copy. A token that is not in the copy gets 503 |
+| Publishing, registration, heartbeats, discovery, watches, and everything else in the console | Returns 503. The SDKs keep the instance list they have and retry |
+
+- **An outage does not count towards instance leases.** After recovery, ephemeral instances that were healthy before the outage get a full new lease and have time to renew, so service lists do not suddenly turn empty. Instances that were already silent before the outage are still removed.
+- **The copy serves reads for up to 30 minutes.** Change this with `Orbit__OutageReadMinutes`, or set it to 0 to turn the feature off. A restarted node loses its copy and cannot serve reads until the database is back, so do not restart working nodes during an outage.
+- **The copy can be out of date.** Content published in the last few seconds before the outage may be missing. Read access that was just revoked can also keep working until the outage ends. If revocation must take effect immediately, turn the feature off.
+- **The copy uses memory.** If the total content exceeds `Orbit__OutageCacheMb` (64 by default), the node does not keep the excess. The log reports how many configurations are affected, and `orbit_outage_copy_omitted` rises above 0.
+- **Use `/health/read` to route read-only traffic.** `/health` returns 503 during an outage, which removes nodes that can still serve configuration. For liveness, use `/health/live`. It does not use the database, so an outage does not restart your nodes.
+
+When an SDK receives a copy, it asks the other nodes first and uses the copy only if no node has current content. In C#, `ConfigSnapshot.CapturedAt` tells you whether the content came from a copy.
+
 ## Inspect nodes and alerts
 
 ```bash
@@ -113,6 +132,7 @@ scrape_configs:
 | Is the database connection slow, or is the whole transaction slow? | Compare the `orbit_connection_seconds` and `orbit_database_seconds` histograms. Connection time includes opening the connection and waiting for the pool |
 | Are releases conflicting or requests failing? | Apply `rate` to `orbit_conflicts_total`, `orbit_server_errors_total`, and `orbit_requests_total` |
 | Are node renewals, probes, or snapshots failing? | Check `orbit_renewal_failures_total`, `orbit_probe_failure_total`, `orbit_backup_failure_total`, and `orbit_alerts` |
+| Are configuration reads being served from the copy? | Check `orbit_outage_reads_total` and the `outage` alert. `orbit_outage_copy_age_seconds` is the time since the last check and is normally only a few seconds |
 | Are watchers seeing delays? | `orbit_watch_seconds` includes normal long-poll wait time. Measure publication-to-notification latency separately with the [load test](performance.en.md) |
 
 The sample rules cover scrape failures, renewal problems, persistent alerts, and database latency. Adjust thresholds to your environment and configure receivers and routes in Alertmanager. Alerts and counters live in process memory and reset on restart. Use the monitoring system to retain long-term trends.
@@ -203,6 +223,7 @@ The command refuses to proceed while any node in the cluster remains online. Whe
 | Node exits during startup | Database account, password, and certificate, a node name already used by a running node, runtime mode, column types, migration version, standby role | Locate the conflicting node or verify the schema version. Avoid dropping tables manually. Promote a standby using the documented procedure |
 | 401 or 403 | Account validity, target cluster, namespace, resource grants, request origin | Verify the signed-in identity and grant version. Service accounts use Bearer tokens |
 | 409 | `expectedRevision`, `expectedState`, approval or canary state, target cluster release policy | Read and compare the current state before resubmitting. Bulk imports without a revision can only create keys |
+| Unhealthy instances of a service are still returned | Whether `protected` is true in the response, and the [protection threshold](api.en.md#protection-threshold) of the service | Find out why the instances turned unhealthy together. If they really are down, disable them or set the threshold to 0 |
 | Readiness returns 503 | Primary database reads and writes, [connection limit](#set-the-database-connection-pool), node clock, session replacement | Stop routing traffic to the affected node. After recovery, check its identity and verify reads and writes |
 | A healthy instance cannot be discovered | Namespace, group, zone, grants, enabled flag, weight | Compare results with and without `availableOnly`. A healthy instance with weight 0 cannot receive traffic |
 | A new deployment cannot read history | Missing old keys in the keyring, changed cluster ID | Restore the old keys and retry. Test rotation on an isolated copy using the [release guide](releases.en.md) first |

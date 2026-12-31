@@ -56,6 +56,15 @@ Create external databases in advance. The account needs permission to create tab
 
 If the database is unreachable at startup, the server retries for about one minute and logs the reason. This covers network failures, connection timeouts, and a database that is still starting. The server does not listen on its port during this time. If it still cannot connect, the process exits, so let your platform restart it. A wrong account, password, or certificate makes it exit immediately.
 
+### Configuration reads during a database outage
+
+| Environment variable | Default | Rules |
+| --- | --- | --- |
+| `Orbit__OutageReadMinutes` | 30 | 0 to 1440. How many minutes a node may serve configuration reads from memory after the database becomes unavailable. 0 turns this off |
+| `Orbit__OutageCacheMb` | 64 | 1 to 4096. Memory limit for content in the copy. Configurations beyond it cannot be read during an outage |
+
+This applies to PostgreSQL, MySQL, and SQL Server. SQLite keeps no copy. The [operations guide](operations.en.md#keep-reading-configuration-during-a-database-outage) lists what each type of request returns during an outage.
+
 **Changing the provider, connection string, or cluster ID selects a different target and leaves existing data in place.** To move data across databases, follow the [snapshot restore procedure](recovery.en.md).
 
 Choose one of the three Bash examples to start a node. Each listens only on loopback. The external database examples assume the platform has supplied a provider-specific connection string and administrator token. For a first trial, use a dedicated empty database.
@@ -92,7 +101,7 @@ Server node renewals determine cluster membership. Application instance renewals
 
 | Environment variable | Default | Validation and effect |
 | --- | --- | --- |
-| `Orbit__NodeHeartbeatMs` | 2000 | 100 to 60000. Interval between node renewals in the shared database |
+| `Orbit__NodeHeartbeatMs` | 2000 | 100 to 60000. Interval between node renewals in the shared database. If no node renews for three intervals, Orbit treats it as a database outage and [pauses instance leases](operations.en.md#keep-reading-configuration-during-a-database-outage) |
 | `Orbit__NodeTimeoutMs` | 10000 | At least 3 times the node heartbeat interval. The member goes offline at this threshold |
 | `Orbit__UnhealthyAfterMs` | 15000 | At least 300. An ephemeral instance becomes unhealthy after this long without contact |
 | `Orbit__ExpireAfterMs` | 30000 | Must exceed the unhealthy threshold. Ephemeral instances disappear from discovery at this threshold |

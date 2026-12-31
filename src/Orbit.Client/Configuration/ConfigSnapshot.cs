@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Orbit.Client.Configuration;
 
 /// <summary>一次配置读取或发布返回的完整版本。更新和删除时使用此处的修订号检查并发修改。</summary>
@@ -11,6 +13,12 @@ namespace Orbit.Client.Configuration;
 public sealed record ConfigSnapshot(
     string NamespaceId, string Group, string Key, string Format, string Content, long Revision, long ModifiedAt)
 {
+    /// <summary>
+    /// 服务端数据库中断、由节点内存中的副本响应时，为副本最后一次与数据库核对的时间。读到当前值时为空。
+    /// </summary>
+    [JsonIgnore]
+    public DateTimeOffset? CapturedAt { get; init; }
+
     // 拒绝来源不匹配或版本无效的响应，避免后续条件写入使用了错误的版本。
     internal void Verify(ConfigKey requested)
     {

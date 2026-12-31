@@ -9,7 +9,7 @@ import time
 import unittest
 
 from cluster import DLL, Node, RUN, WRITER, eventually
-from orbit_http import API, CONFIGS, HISTORY, INSTANCES, OVERVIEW
+from orbit_http import API, CONFIGS, HISTORY, INSTANCES, OVERVIEW, SERVICES
 from releases import new_key, RELEASES
 
 
@@ -49,6 +49,7 @@ class Recovery(unittest.TestCase):
         host = dict(service="shipping", ip="127.0.0.1", port=9020)
         source.call("POST", INSTANCES, dict(host, ephemeral=False, weight=2.5), status=201)
         source.call("POST", INSTANCES, dict(host, port=9021), status=201)
+        source.call("PUT", SERVICES + "/settings", dict(service="shipping", protectThreshold=0.4))
         source.call("POST", API + "/accounts", dict(username="audit", kind="service",
                     grants=[dict(namespaceId="public", group="*", resource="config", name="*", access="read")]), status=201)
         self.command(source, "backup")
@@ -81,6 +82,7 @@ class Recovery(unittest.TestCase):
         replica.get(CONFIGS, dict(key="obsolete"), status=404)
         self.assertEqual(replica.get(INSTANCES, host)["weight"], 2.5)
         replica.get(INSTANCES, dict(host, port=9021), status=404)
+        self.assertEqual(replica.get(SERVICES + "/settings", dict(service="shipping"))["protectThreshold"], 0.4)
         self.assertEqual(len(replica.get(OVERVIEW)["nodes"]), 1)
         self.assertEqual(replica.get(API + "/accounts")["items"][0]["username"], "audit")
         self.assertEqual(replica.get(RELEASES)["items"][0]["id"], proposal["id"])

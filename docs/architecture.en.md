@@ -135,9 +135,15 @@ sequenceDiagram
 
 **Write conditions.** [Change](../src/Orbit.Domain/Configuration/Change.cs) checks the expected revision before validating size, format, and whether anything changed. Identical content and format preserve the revision. A deletion consumes one history slot. Clients see revision 0 for a missing key. A bulk import runs in one namespace and one transaction. Any failed item rolls back the entire import.
 
-**Approval and canaries.** With mandatory approval enabled, direct changes are rejected. A request fixes the target key and baseline, which Orbit rechecks at approval and rollout. Authors cannot approve or roll out their own requests. Partial rollout requires an existing configuration. Reads and watches use the same [bucketing rule](../src/Orbit.Domain/Configuration/Canary.cs) to select a candidate by configuration key and `clientId`. The canary cursor only indicates whether the value changed. Canceling a canary leaves the stable version untouched and may decrease the cursor. See [configuration releases](releases.en.md).
+**Approval and canaries.** With mandatory approval enabled, direct changes are rejected. A request fixes the target key and baseline, which Orbit rechecks at approval and rollout. Authors cannot approve or roll out their own requests. Partial rollout requires an existing configuration. Reads and watches use the same [bucketing rule](../src/Orbit.Domain/Configuration/Canary.cs) to select a candidate. It first checks whether the client is among the [targeted IPs or labels](../src/Orbit.Domain/Configuration/CanaryTargets.cs), then assigns a bucket by configuration key and `clientId`. The canary cursor only indicates whether the value changed. Canceling a canary leaves the stable version untouched and may decrease the cursor. See [configuration releases](releases.en.md).
 
 **Waiting and notification.** Watch requests share the [change loop](../src/Orbit.Application/Streaming/ClusterFeed.cs) with SSE and do not query the database on their own while waiting. At intervals of up to 400 milliseconds, the loop runs one query to compare the highest audit ID in each namespace. It then rereads only the subscribed keys in namespaces with new commits. A request covers at most 256 keys and lasts up to 30 seconds. Several changes may produce a single notification. After successfully applying the content, consumers should resume watching from the revision they actually read.
+
+**Reads during a database outage.** Nodes with an external database check their [copy](../src/Orbit.Application/Outage/OutageMirror.cs) every 3 seconds and reread only the namespaces that have new commits. Reading one configuration still goes to the database first. The copy is used only if that fails or takes longer than 3 seconds. A configuration or token that is missing from the copy counts as a database outage. The copy exists only in memory, and encrypted content is decrypted only when it is used.
+
+**Protection threshold.** Queries and subscriptions share [one filter](../src/Orbit.Application/Streaming/InstanceFilter.cs). It calculates the healthy share and decides whether to include unhealthy instances, so both always return the same result.
+
+**Leases after a database outage.** Applications cannot renew during an outage. If leases kept running, all working instances would expire together when the database returns. When no node in the cluster has renewed for three heartbeat intervals, the [session](../src/Orbit.Infrastructure/Persistence/SqlSession.cs) does not count that time towards leases. The first node renewal after recovery restarts the lease of every ephemeral instance that was healthy before the outage. As long as one node can renew, leases run normally, because applications can switch to that node.
 
 ## Transactions, locks, and health
 
@@ -150,7 +156,7 @@ sequenceDiagram
 | Instance heartbeats | Lock the existing instance row directly | Frequent renewals avoid competing for the namespace lock with all other writes |
 | Removal of expired instances and subscriptions | Find candidates without locking, then lock or delete them by primary key | Locks are taken in the same order as for renewals. Deleting by time locks the index first and also locks the neighboring live record, which deadlocks with heartbeats on MySQL |
 | Audit entries | Lock the row for the entry's namespace before assigning an ID. Account changes and node retirement write to `public` and take the cluster lock before the namespace lock | IDs within a namespace rise in commit order, so subscriptions can use the highest ID to detect new commits |
-| Regular reads, total counts, and current pages | Repeatable read on PostgreSQL and MySQL, serializable on SQL Server, deferred read transactions on SQLite | Queries in one operation see a consistent snapshot |
+| Regular reads, total counts, and current pages | Repeatable read on PostgreSQL and MySQL, snapshot isolation on SQL Server (serializable if the database has it turned off), deferred read transactions on SQLite | Queries in one operation see a consistent snapshot |
 
 PostgreSQL, MySQL, and SQL Server use read committed for resource writes and release explicit row locks at transaction end. SQLite acquires write access when the transaction starts, and writes within one process queue in arrival order. Writes to different keys in a busy namespace still queue. The overview skips configuration bodies but reads instances and configuration metadata for the namespace. Use paged endpoints for large queries. See [performance measurements](performance.en.md) for tested volumes.
 
@@ -164,6 +170,7 @@ PostgreSQL, MySQL, and SQL Server use read committed for resource writes and rel
 | --- | --- | --- |
 | `orbit_applications` | Application profiles, links, dependencies, and edit tags | Included |
 | `orbit_quotas` | Namespaces with limits and current usage | Included |
+| `orbit_services` | Protection threshold and description of a service | Included |
 | `orbit_streams` | SSE and batch watch connection leases | Rebuilt when clients reconnect |
 | `orbit_fences` | Consensus group, primary identity, and committed confirmation number | Included |
 | `orbit_candidate` | Handoff identifier of the independent standby | Generated only by the standby |
@@ -176,7 +183,7 @@ PostgreSQL, MySQL, and SQL Server use read committed for resource writes and rel
 | `orbit_spaces` | Explicit namespaces and descriptions | Included |
 | `orbit_hosts` | Services, endpoints, zones, weights, metadata, and last heartbeat | Persistent instances only |
 | `orbit_versions` | Current configurations, history, and deletions | Included |
-| `orbit_releases` | Requested content, baseline, percentage, author, reviewer, and status | Included |
+| `orbit_releases` | Requested content, baseline, percentage, targeted IPs and labels, author, reviewer, and status | Included |
 | `orbit_accounts` | Accounts, credential digests, session versions, and grants | Included |
 | `orbit_events` | Actor, action, target, time, and ingress node | Included |
 
@@ -196,4 +203,4 @@ The [overview](../src/Orbit/wwwroot/overview.js) shows only data visible to the 
 
 [OrbitTransport](../src/Orbit.Client/Http/OrbitTransport.cs) can check the ingress cluster before sending a request. Ordinary GET requests and instance renewals can switch endpoints on transient failures. The SDK does not automatically replay ordinary writes it has already sent. [Managed registration](../src/Orbit.Client/Services/ServiceRegistration.cs) renews at the returned interval and registers again after confirming lease loss. For service subscriptions, `SubscribeAsync` polls discovery results, while `StreamAsync` receives the latest snapshot over SSE and reconnects after disconnection. With [local snapshots](../src/Orbit.Client/Snapshots) enabled, fallback reads return `IsStale` and `CapturedAt` so the caller can decide whether to use the data.
 
-`/health` checks the age of the process's last successful renewal, database ownership of the node session, and lease validity. [RuntimeMetrics](../src/Orbit.Application/Operations/RuntimeMetrics.cs) provides in-process counters, latency distributions, and an ActivitySource named `Orbit`. Only administrators can access [Prometheus metrics](../src/Orbit/Http/Management/Prometheus.cs) and current alerts. See [operations](operations.en.md) for collection and troubleshooting.
+`/health/live` only confirms that the process responds, and `/health/read` confirms that it can serve configuration. `/health` checks the age of the process's last successful renewal, database ownership of the node session, and lease validity. [RuntimeMetrics](../src/Orbit.Application/Operations/RuntimeMetrics.cs) provides in-process counters, latency distributions, and an ActivitySource named `Orbit`. Only administrators can access [Prometheus metrics](../src/Orbit/Http/Management/Prometheus.cs) and current alerts. See [operations](operations.en.md) for collection and troubleshooting.

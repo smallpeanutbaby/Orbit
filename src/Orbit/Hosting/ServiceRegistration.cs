@@ -37,6 +37,9 @@ internal static class ServiceRegistration
         services.AddSingleton(probes);
         services.AddHostedService<ProbeWorker>();
         services.AddSingleton<ConfigurationCenter>();
+        services.AddSingleton(settings.Outage);
+        services.AddSingleton<Orbit.Application.Outage.OutageMirror>();
+        if (settings.Outage.Enabled) services.AddHostedService<OutageWorker>();
         services.AddSingleton<ConsoleService>();
         services.AddSingleton<NamespaceService>();
         services.AddSingleton<ClusterManager>();

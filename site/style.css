@@ -232,7 +232,7 @@ table{border-collapse:collapse;text-align:left}
 @media(max-width:700px){
   .limits thead{display:none}
   .limits tr{display:block;padding:16px 0;border-bottom:1px solid var(--edge)}
-  .limits tbody :is(td,th){display:block;width:auto;padding:3px 0;border:0}
+  .limits tbody :is(td,th,td:last-child){display:block;width:auto;padding:3px 0;border:0}
 }
 
 /* 收尾。页脚接在行星表面上。 */

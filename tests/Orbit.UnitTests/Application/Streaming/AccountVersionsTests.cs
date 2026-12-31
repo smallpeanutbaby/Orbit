@@ -70,6 +70,7 @@ public sealed class AccountVersionsTests
             return usernames.Where(name => name != "missing").ToDictionary(name => name, _ => version);
         }
 
+        public Task<IReadOnlyDictionary<string, Account>> Credentials(string cluster, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<Account>> List(string cluster, CancellationToken ct) => throw new NotSupportedException();
         public Task<Account?> Find(string cluster, string username, CancellationToken ct) => throw new NotSupportedException();
         public Task<Account?> Resolve(string cluster, string digest, CancellationToken ct) => throw new NotSupportedException();

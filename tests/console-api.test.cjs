@@ -163,11 +163,12 @@ test('申请保留原始正文、比例和基线，删除申请省略正文，�
   const config = {...key,format:'text',content:'hello\r\n',revision:8};
   const {api,calls} = fixture(Response.json(config),Response.json({}),Response.json({}),Response.json({}));
   await api.config(config);
-  await api.propose(config,8,10);
-  await api.propose(config,8,100,true);
+  await api.propose(config,8,{percentage:10,targets:{ips:['10.0.1.8'],labels:{}}});
+  await api.propose(config,8,undefined,true);
   await api.decide({namespaceId:'lab',id:20}, 'promote');
   assert.deepEqual(calls[0].query,key);
-  assert.deepEqual(calls[1].body,{...key,format:'text',content:'hello\r\n',expectedRevision:8,percentage:10,delete:false});
+  assert.deepEqual(calls[1].body,{...key,format:'text',content:'hello\r\n',expectedRevision:8,percentage:10,
+    targets:{ips:['10.0.1.8'],labels:{}},delete:false});
   assert.deepEqual(calls[2].body,{...key,format:'text',expectedRevision:8,percentage:100,delete:true});
   assert.equal(calls[3].method,'POST');
   assert.equal(calls[3].path,'/api/v1/configs/releases/20/promote');

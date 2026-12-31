@@ -18,8 +18,11 @@ public sealed class OrbitOptions
     /// <summary>期望的服务端集群标识。生产环境应提供，启用本地快照时必填。</summary>
     public string? ClusterId { get; set; }
 
-    /// <summary>灰度分桶使用的稳定标识。省略时只读取正式版。</summary>
+    /// <summary>灰度分桶使用的稳定标识。标识和标签都省略时只读取正式版。</summary>
     public string? ClientId { get; set; }
+
+    /// <summary>应用所在地域、环境等标签，用于命中按标签灰度的配置。环境变量写作 OrbitClient__Labels__region。</summary>
+    public IDictionary<string, string> Labels { get; } = new Dictionary<string, string>();
 
     /// <summary>应用中心编码，用于在订阅目录中定位此应用。</summary>
     public string? AppId { get; set; }

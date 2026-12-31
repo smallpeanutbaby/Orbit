@@ -9,11 +9,11 @@ internal sealed class RequestAuthenticator(ServerOptions options, IdentityServic
     internal const string VersionClaim = "orbit:version";
 
     /// <summary>个人账号和固定角色可登录控制台。服务账号只能通过显式令牌调用。</summary>
-    internal async Task<AuthenticatedAccount?> Token(string token, bool browser, CancellationToken ct)
+    internal async Task<AuthenticatedAccount?> Token(string token, bool browser, CancellationToken ct, bool duringOutage = false)
     {
         if (token.Length is < 24 or > 512) return null;
         if (options.Access.Resolve(token) is { } role) return options.Access.BuiltIn(role);
-        return AuthenticatedAccount.From(await identities.Authenticate(options.Server.ClusterId, token, browser, ct));
+        return AuthenticatedAccount.From(await identities.Authenticate(options.Server.ClusterId, token, browser, ct, duringOutage));
     }
 
     /// <summary>固定角色由部署配置定义，核对时不访问数据库。</summary>

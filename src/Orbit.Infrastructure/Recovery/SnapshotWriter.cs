@@ -28,8 +28,7 @@ public sealed class SnapshotWriter(DatabaseOptions database, string cluster)
         await using var db = database.Create();
         await db.OpenAsync(ct);
         await using var tx = db is SqliteConnection sqlite ? sqlite.BeginTransaction(deferred: true)
-            : await db.BeginTransactionAsync(database.Engine == Engine.SqlServer
-                ? IsolationLevel.Serializable : IsolationLevel.RepeatableRead, ct);
+            : await db.BeginTransactionAsync(database.ReadIsolation, ct);
         var clock = new SqlDialect(database.Engine).Clock;
         var args = new { cluster };
         var stamp = await db.ExecuteScalarAsync<long>(clock, transaction: tx);
@@ -39,7 +38,7 @@ public sealed class SnapshotWriter(DatabaseOptions database, string cluster)
             """, args, tx);
         await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         using var output = new SnapshotStream(file, key, true);
-        output.Write(new SnapshotHeader(2, cluster, stamp, policy.Unhealthy, policy.Expiry));
+        output.Write(new SnapshotHeader(SnapshotTable.CurrentFormat, cluster, stamp, policy.Unhealthy, policy.Expiry));
         foreach (var table in SnapshotTable.Durable)
         {
             output.Write(table.Name);

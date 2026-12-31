@@ -14,7 +14,7 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 
 ## Upgrade
 
-1. Stop all nodes in the cluster so that old and new versions do not write to the same database.
+1. Stop all nodes in the cluster so that old and new versions do not write to the same database. If you use a [standby](recovery.en.md), upgrade it first.
 2. Start one node with the new version, using the same cluster ID and settings. It upgrades the database before it accepts requests.
 3. Check that `/health` reports ready and compare the data you recorded. Then start the remaining nodes and reload the console.
 4. After all nodes are upgraded, update the client packages in your applications.

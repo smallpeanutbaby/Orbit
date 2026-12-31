@@ -95,7 +95,7 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
                     failing = null;
                 }
                 catch (Exception) when (!ct.IsCancellationRequested &&
-                                        Stopwatch.GetElapsedTime(failing ??= started) < Tolerance) { }
+                                        Stopwatch.GetElapsedTime(failing ??= Stopwatch.GetTimestamp()) < Tolerance) { }
                 await _wake.WaitAsync(Interval, ct);
                 if (Spacing - Stopwatch.GetElapsedTime(started) is { Ticks: > 0 } rest) await Task.Delay(rest, ct);
             }
@@ -159,13 +159,15 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
             {
                 var hosts = await db.Hosts(scope.Key.NamespaceId, scope.Key.Group, [.. batch.Select(target => target.Name)]);
                 var services = Registry.Active(hosts, db).ToLookup(host => host.ServiceName, StringComparer.Ordinal);
+                var settings = await Registry.Settings(db, scope.Key.NamespaceId, scope.Key.Group,
+                    [.. services.Where(Registry.NeedsSettings).Select(service => service.Key)]);
                 foreach (var target in batch)
                 {
                     // SDK 应用增量后按同样的规则排序，所有订阅者看到的顺序一致。
                     Instance[] active = [.. services[target.Name]
                         .OrderBy(host => host.Ip, StringComparer.Ordinal).ThenBy(host => host.Port)
                         .ThenBy(host => host.ClusterName, StringComparer.Ordinal)];
-                    states[target] = (new(active), FeedTopic.NextCheck(active, db.Lease, db.Now));
+                    states[target] = (new(active, Settings: settings.GetValueOrDefault(target.Name)), FeedTopic.NextCheck(active, db.Lease, db.Now));
                 }
             }
         return true;

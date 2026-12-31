@@ -23,7 +23,7 @@ internal sealed class ActiveConnection(Subscriptions subscriptions, StreamLease 
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         try { await subscriptions.Close(lease, deadline.Token); }
-        catch (Exception ex) when (ex is DbException or OperationCanceledException or TimeoutException)
+        catch (Exception ex) when (ex is DbException or EndOfStreamException or OperationCanceledException or TimeoutException)
         {
             logger.LogWarning("订阅目录清理失败，记录将按租约过期，原因 {Reason}", ex.GetType().Name);
         }

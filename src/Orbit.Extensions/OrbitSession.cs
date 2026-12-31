@@ -28,7 +28,7 @@ internal sealed class OrbitSession : IHostedService, IDisposable
         })
         { Timeout = options.Timeout };
         Client = new(_http, options.Endpoints, options.Token, options.ClusterId, options.Snapshots,
-            options.ClientId, options.AppId);
+            options.ClientId, options.AppId, options.Labels);
     }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;

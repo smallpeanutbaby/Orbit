@@ -95,7 +95,7 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
     await ReloadAsync();
 ```
 
-- `Services.StreamAsync` 默认使用 `availableOnly=true`，仅推送启用、健康且权重大于零的实例。断线时交付一次 `IsStale=true` 的空列表，恢复后重新交付当前路由表。若允许断网时使用旧数据，请显式调用已启用缓存的 `ReadAsync` 并检查时间。
+- `Services.StreamAsync` 默认使用 `availableOnly=true`，仅推送启用、健康且权重大于零的实例。服务的[保护阈值](api.md#保护阈值)生效时也包含不健康的实例，此时事件中的 `protected` 为 true。断线时交付一次 `IsStale=true` 的空列表，恢复后重新交付当前路由表。若允许断网时使用旧数据，请显式调用已启用缓存的 `ReadAsync` 并检查时间。
 - `Configs.StreamAsync` 交付修订通知，断线期间不会编造删除事件。重连后与最后一次修订号比较，灰度回退时修订号可能减小。通知不含正文，用 `ReadAsync` 读取才会更新[离线快照](client.md)，`GetAsync` 不会。配置内容的校验、切换、失败重试及降级由应用负责。
 - SDK 用 `ResponseHeadersRead` 读取无限响应，连接建立阶段沿用 `HttpClient.Timeout`。读取帧等待超过 18 秒、收到 EOF、遇到暂时网络错误，或收到 408、429、499 和 5xx 时，会重新选择入口并带抖动退避重连。每次连接仍会校验指定的 `expectedClusterId`。授权拒绝、其他 4xx 或响应格式错误会终止枚举。
 - 服务端只保留每条连接最新的待发视图。变更可能合并，不保证逐条送达，重连时也不会按历史编号补发。需要逐次变更记录时请使用审计与配置历史。
@@ -109,7 +109,7 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 | `POST /api/v1/configs/watch` | 批量监听请求体另可传 `appId`。同一请求内对重复键去重登记，`timeoutMs=0` 的立即比较不登记 |
 | `GET /api/v1/subscriptions` | 管理员按 `namespaceId` 查看当前连接。可按 `kind=service` 或 `kind=config`、`group`、`name`、`appId` 精确筛选。默认第 1 页，每页 50 行，最多 500 行 |
 
-两个 SSE 地址均可传 `namespaceId`、`group`、`appId` 和 `clientId`。应用编码和灰度标识由客户端声明，真实访问身份由认证结果中的用户名决定。目录按目标集群与空间隔离，`connectedAt` 和 `lastSeen` 使用数据库 Unix 毫秒时间。一次性读取以及旧版 `SubscribeAsync` 服务轮询不建立长期会话。
+两个 SSE 地址均可传 `namespaceId`、`group`、`appId` 和 `clientId`，配置订阅另可传[灰度标签](releases.md#指定-ip-或标签) `labels`。应用编码和灰度标识由客户端声明，真实访问身份由认证结果中的用户名决定。目录按目标集群与空间隔离，`connectedAt` 和 `lastSeen` 使用数据库 Unix 毫秒时间。一次性读取以及旧版 `SubscribeAsync` 服务轮询不建立长期会话。
 
 ## 部署与诊断
 

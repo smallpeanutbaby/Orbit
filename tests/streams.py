@@ -114,7 +114,7 @@ class Streams(unittest.TestCase):
         self.b.get(DIRECTORY, dict(filters, kind="unknown"), status=400)
         self.b.get(SERVICE, dict(service, appId="Bad/App"), status=400)
         with connect(self.a, SERVICE, dict(service, **CLIENT, zones="east", availableOnly=True)) as stream:
-            self.assertEqual(receive(stream, "service"), {"items": []})
+            self.assertEqual(receive(stream, "service"), {"items": [], "protected": False})
             page = self.b.get(DIRECTORY, filters)
             self.assertEqual(page["total"], 1)
             row = page["items"][0]

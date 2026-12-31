@@ -151,4 +151,46 @@ public sealed class ServiceClientTests
         Assert.Equal("/api/v1/services", handler.Calls[1].Uri.AbsolutePath);
         Assert.Contains("pageSize=10", handler.Calls[1].Uri.Query);
     }
+
+    /// <summary>批量操作共用一个地址，每项的字段与单个实例的接口相同。结果不明确时同样不重发。</summary>
+    [Fact]
+    public async Task SendsBatchesOnceWithTheSameFieldsAsSingleWrites()
+    {
+        var handler = new RecordingHandler(i => i <= 2 ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable)
+        {
+            JsonBody = i => i == 1 ? """{"count":1,"items":[""" + Instance + "]}" : """{"count":1,"items":[]}"""
+        };
+        using var http = new HttpClient(handler);
+        var services = new OrbitClient(http, Nodes).Services;
+        Assert.Equal("east", Assert.Single(await services.RegisterAllAsync([new(Key, new(Weight: 0))])).Zone);
+        Assert.Equal(1, await services.UnregisterAllAsync([new(Key, ExpectedState: "tag")]));
+        await Assert.ThrowsAsync<OrbitException>(() => services.UpdateAllAsync([new(Key, new(Enabled: false))]));
+
+        Assert.Equal(3, handler.Calls.Count);
+        Assert.All(handler.Calls, call => Assert.Equal("/api/v1/instances/batch", call.Uri.AbsolutePath));
+        Assert.Contains("\"action\":\"register\"", handler.Calls[0].Body);
+        Assert.Contains("\"weight\":0", handler.Calls[0].Body);
+        Assert.Contains("\"expectedState\":\"tag\"", handler.Calls[1].Body);
+        Assert.Contains("\"enabled\":false", handler.Calls[2].Body);
+        Assert.DoesNotContain("weight", handler.Calls[2].Body);
+    }
+
+    /// <summary>服务设置按完整的服务标识读取、保存和移除。</summary>
+    [Fact]
+    public async Task ReadsAndSavesServiceSettings()
+    {
+        const string body = """{"namespaceId":"team","group":"shop","service":"orders","protectThreshold":0.5,"description":"订单"}""";
+        var handler = new RecordingHandler(_ => HttpStatusCode.OK) { JsonBody = _ => body };
+        using var http = new HttpClient(handler);
+        var services = new OrbitClient(http, Nodes).Services;
+        var settings = await services.GetSettingsAsync("orders", "team", "shop");
+        Assert.Equal(new ServiceSettings("orders", 0.5, "team", "shop", "订单"), settings);
+        Assert.Equal(settings, await services.SaveSettingsAsync(settings));
+        await services.ResetSettingsAsync("orders", "team", "shop");
+
+        Assert.Equal([HttpMethod.Get, HttpMethod.Put, HttpMethod.Delete], handler.Calls.Select(call => call.Method));
+        Assert.All(handler.Calls, call => Assert.Equal("/api/v1/services/settings", call.Uri.AbsolutePath));
+        Assert.Contains("\"protectThreshold\":0.5", handler.Calls[1].Body);
+        Assert.Contains("group=shop", handler.Calls[2].Uri.Query);
+    }
 }

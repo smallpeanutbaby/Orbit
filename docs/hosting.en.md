@@ -49,7 +49,8 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | `Token` | Empty | Raw Bearer token. Supply it through an environment variable or a secret store |
 | `ClusterId` | Empty | Expected cluster ID. Set it in production |
 | `NamespaceId`, `Group` | `public`, `DEFAULT_GROUP` | Default scope for configuration and registration. Namespaces usually separate environments |
-| `ClientId` | Empty | Stable ID for [canary assignment](releases.en.md). Without it, the application reads only stable releases |
+| `ClientId` | Empty | Stable ID for [canary assignment](releases.en.md). Without it and `Labels`, the application reads only stable releases |
+| `Labels` | Empty | [Canary labels](releases.en.md#target-ips-or-labels), for example `"Labels": { "region": "hz" }`. As an environment variable, use `OrbitClient__Labels__region=hz` |
 | `AppId` | Empty | Application catalog code shown in the subscription directory |
 | `Timeout` | 5 seconds | Limit for one HTTP round trip |
 

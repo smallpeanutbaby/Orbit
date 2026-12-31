@@ -15,7 +15,7 @@ public sealed class OrbitServiceTargetTests
     private static RecordingHandler Registry(params ServiceInstance[] items) =>
         new(_ => HttpStatusCode.OK) { JsonBody = _ => JsonSerializer.Serialize(new { items }, JsonSerializerOptions.Web) };
 
-    /// <summary>过滤停用、权重为零、不健康和范围外的实例。跨区重复地址只出现一次。</summary>
+    /// <summary>过滤停用、权重为零和范围外的实例，跨区重复地址只出现一次。不健康的实例只在保护生效时返回，需要保留。</summary>
     [Fact]
     public async Task DeliversOnlyDistinctAvailableEndpoints()
     {
@@ -28,7 +28,7 @@ public sealed class OrbitServiceTargetTests
             East with { Ip = "::1", Port = 8443 });
         using var http = new HttpClient(handler);
         var result = await target.ResolveAsync(new OrbitClient(http, [new Uri("https://registry.local")]));
-        Assert.Equal(new[] { "127.0.0.1:8080", "[::1]:8443" }, result.Select(endpoint => endpoint.ToString()));
+        Assert.Equal(new[] { "127.0.0.1:8080", "127.0.0.1:9002", "[::1]:8443" }, result.Select(endpoint => endpoint.ToString()));
         var query = Uri.UnescapeDataString(Assert.Single(handler.Calls).Uri.Query);
         Assert.Contains("zones=east,west", query);
         Assert.Contains("availableOnly=true", query);

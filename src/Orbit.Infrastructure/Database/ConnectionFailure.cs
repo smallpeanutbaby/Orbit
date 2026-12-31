@@ -1,10 +1,12 @@
 using System.Data.Common;
 using System.Security.Authentication;
 using Microsoft.Data.SqlClient;
+using MySqlConnector;
+using Npgsql;
 
 namespace Orbit.Infrastructure.Database;
 
-/// <summary>区分数据库尚未就绪和连接配置错误。前者等待后可能恢复，后者需要立即报告。</summary>
+/// <summary>区分数据库尚未就绪、连接配置错误和事务冲突，调用方据此决定等待、立即报告或重新执行。</summary>
 internal static class ConnectionFailure
 {
     /// <summary>网络不通、连接超时或数据库正在启动时返回真。账号、密码和证书错误返回假。</summary>
@@ -22,4 +24,13 @@ internal static class ConnectionFailure
             _ => false
         };
     }
+
+    /// <summary>与其他事务互相等待，被数据库选中回滚。数据库本身正常，重新执行即可。</summary>
+    public static bool IsDeadlock(Exception error) => error switch
+    {
+        SqlException sql => sql.Number == 1205,
+        MySqlException my => my.ErrorCode == MySqlErrorCode.LockDeadlock,
+        PostgresException pg => pg.SqlState == PostgresErrorCodes.DeadlockDetected,
+        _ => false
+    };
 }

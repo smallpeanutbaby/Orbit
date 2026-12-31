@@ -88,6 +88,7 @@ function resetData() {
   data = undefined;
   services = [];
   expanded.clear();
+  selectedHosts.clear();
   resetFilters();
   resetRemotePage();
   byId('board').replaceChildren();
@@ -206,14 +207,7 @@ async function refresh(force = false) {
     cluster.title = tr('服务端集群 · ') + cluster.value;
     choose(ns, choices, next.namespaceId);
     ns.title = tr('命名空间 · ') + ns.value;
-    // 同名服务在不同分组下分别统计。用数组编码复合键，避免名称中分隔符造成歧义。
-    const map = new Map();
-    for (const host of data.instances) {
-      const key = JSON.stringify([host.group, host.service]);
-      if (!map.has(key)) map.set(key, { key, name:host.service, group:host.group, hosts:[] });
-      map.get(key).hosts.push(host);
-    }
-    services = Array.from(map.values());
+    services = groupServices(data.instances,data.services);
     applyProfile();
     if (!pageVisible(data, page)) {
       history.replaceState(null, '', '#overview');

@@ -25,12 +25,13 @@ public sealed class ConsoleService(IOrbitStore store)
             var admin = permissions.Role == "admin";
             NodeView[] nodes = admin ? (await db.Nodes()).Select(n => ClusterManager.View(n, db.Now)).ToArray() : [];
             // 权限和空间选择器共用精简快照。跳过三次资源查询，保留节点页所需的成员信息。
-            if (compact) return new Snapshot(spaces, [], [], nodes, []);
+            if (compact) return new Snapshot(spaces, [], [], nodes, [], []);
             var hosts = Registry.Active(await db.Hosts(ns), db)
                 .Where(h => permissions.Allows(h.Identity().Service)).OrderBy(h => h.ServiceName)
                 .ThenBy(h => h.GroupName).ThenBy(h => h.Ip).ThenBy(h => h.Port).ToArray();
             var configs = (await db.ConfigMetadata(ns))
                 .Where(c => permissions.AllowsMetadata(new(c.NamespaceId, c.Group, c.Key))).ToList();
-            return new Snapshot(spaces, hosts, configs, nodes, admin ? await db.Events(ns) : []);
+            var services = (await db.ServiceSettings(ns)).Where(item => permissions.Allows(item.Service)).ToList();
+            return new Snapshot(spaces, hosts, configs, nodes, admin ? await db.Events(ns) : [], services);
         }, cancel);
 }

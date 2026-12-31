@@ -20,11 +20,15 @@ class ManagedClient(unittest.TestCase):
         with tempfile.TemporaryDirectory() as data:
             foreign = Node(data, "other-" + RUN, "other")
             target = Node(data, "managed-" + RUN, "target")
+            # 客户端不知道这个节点。它持续续约，集群没有中断，实例的租约才会照常过期。
+            witness = Node(data, target.cluster, "witness")
             try:
                 foreign.start()
                 target.start()
-                self.run_demo(foreign, target)
+                witness.start()
+                self.run_demo(foreign, target, witness)
             finally:
+                witness.stop()
                 target.stop()
                 foreign.stop()
 
@@ -135,7 +139,7 @@ class ManagedClient(unittest.TestCase):
                 if demo.poll() is None:
                     demo.kill()
 
-    def run_demo(self, foreign, target):
+    def run_demo(self, foreign, target, witness):
         env = dict(os.environ, ORBIT_URL=f"{foreign.base},{target.base}",
                    ORBIT_CLUSTER_ID=target.cluster, ORBIT_TOKEN=WRITER)
         with subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(DEMO), "--managed"],
@@ -164,6 +168,7 @@ class ManagedClient(unittest.TestCase):
                 target.proc.send_signal(signal.SIGSTOP)
                 try:
                     time.sleep(6)
+                    self.assertEqual(witness.get(DISCOVERY, query)["items"], [])
                     self.assertEqual(foreign.get(DISCOVERY, query)["items"], [])
                 finally:
                     target.proc.send_signal(signal.SIGCONT)

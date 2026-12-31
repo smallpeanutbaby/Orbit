@@ -170,7 +170,7 @@ function startPanel() {
 }
 
 function dashboard(board) {
-  const matrix = !services.length && !data.configs.length ? startPanel() : serviceMatrix(services);
+  const matrix = !services.length && !data.configs.length ? startPanel() : serviceMatrix(services.filter(s => s.hosts.length));
   const health = readinessChart(availability(data.instances));
   const left = el('div','overview-column',matrix);
   const right = el('div','overview-column',health);

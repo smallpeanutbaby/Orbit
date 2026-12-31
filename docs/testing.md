@@ -20,6 +20,10 @@ node --test tests/*.test.cjs
 | 领域规则与客户端行为 | [Orbit.UnitTests](../tests/Orbit.UnitTests) | 过期边界、乐观锁、审批流、授权、缓存及故障切换 |
 | 应用中心、依赖、配置容量 | [applications.py](../tests/applications.py) · [quota.py](../tests/quota.py) | 关联冲突、权限裁剪、源与目标修订校验、批处理回滚、加密计量 |
 | SSE 订阅与监听 | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | 跨节点事件、撤销权限、断连清理、SDK 重连 |
+| 服务设置与批量管理 | [services.py](../tests/services.py) | 整批成功或全部回滚、保护阈值在查询和推送中一致、权限与删除空间 |
+| 数据库中断 | [outage.py](../tests/outage.py) | 需要外部数据库。断开和挂起时用副本读取，缺失的键返回 503，恢复后读到新值。所有节点都无法续约时租约暂停，仍有节点可用时照常计时 |
+| Java、Go、Python、Node.js SDK | [sdks.py](../tests/sdks.py) | 四种语言执行相同的命令，核对读写、灰度标签、续约、节点切换和副本 |
+| 长时间运行 | [soak.py](../tests/soak.py) | 反复停止节点和数据库，核对配置不回退、通知不丢失、实例不误删、内存不增长 |
 | 写入共识 | [consensus.py](../tests/consensus.py) | 需单独提供 etcd，真实选举、失去多数、恢复、交接后旧主拒写 |
 | 迁移与恢复 | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | 残缺旧库、跨批删除、类型漂移、密钥不符、快照损坏回滚、提升后写入 |
 | 启动与数据库就绪 | [startup.py](../tests/startup.py) | 数据库晚于服务就绪时等待重试，密码错误立即退出。指定外部数据库时另测真实连接 |
@@ -52,7 +56,7 @@ do
   else
     export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
   fi
-  for suite in startup cluster identity releases operations applications quota streams
+  for suite in startup cluster identity releases services operations applications quota streams outage
   do
     python3 "tests/$suite.py"
   done
@@ -69,6 +73,24 @@ python3 tests/portable.py
 ```
 
 这项测试将中文配置、不同换行风格、删除标记、待审申请、应用、容量与持久实例从 SQLite 迁到 PostgreSQL，再迁到 MySQL。在每个目标重复应用同一快照，确认可提升、临时实例未复制、新的审计和版本号继续递增。
+
+## 其他语言的 SDK
+
+需要 Python 3.9+、Node.js 18+、Go 1.21+、JDK 17+ 和 Maven。先构建服务端 Release，再运行全部语言，或只指定其中几种。
+
+```bash
+dotnet build src/Orbit -c Release
+python3 tests/sdks.py
+python3 tests/sdks.py python node
+```
+
+## 长时间运行
+
+[soak.py](../tests/soak.py) 让两个节点持续承受读写、监听和心跳，同时轮流强制结束节点、断开数据库。默认运行 1 分钟，用 `--minutes` 延长。没有指定外部数据库时使用 SQLite，只测试节点故障。
+
+```bash
+python3 tests/soak.py --minutes 60
+```
 
 ## 页面与运维验收
 

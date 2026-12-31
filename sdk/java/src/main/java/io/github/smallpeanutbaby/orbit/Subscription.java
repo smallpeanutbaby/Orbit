@@ -1,0 +1,103 @@
+package io.github.smallpeanutbaby.orbit;
+
+import com.google.gson.JsonObject;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
+/** 一个后台订阅。断线后自动重连，期间保持最后收到的内容不变。 */
+public final class Subscription implements AutoCloseable {
+    private static final System.Logger LOG = System.getLogger(Subscription.class.getName());
+
+    private final Consumer<Exception> onError;
+    private Thread thread;
+    private AutoCloseable connection;
+    private volatile boolean closed;
+    private volatile Exception error;
+
+    Subscription(Consumer<Exception> onError) {
+        this.onError = onError;
+    }
+
+    /** 使订阅结束的错误，例如权限失效。订阅仍在进行或正常关闭时为 null。 */
+    public Exception error() {
+        return error;
+    }
+
+    /** 停止订阅并断开连接，之后不再开始新的回调。 */
+    @Override
+    public void close() {
+        synchronized (this) {
+            closed = true;
+            notifyAll();
+            disconnect();
+        }
+    }
+
+    void start(Transport transport, String path, Map<String, ?> query, BiConsumer<String, JsonObject> receive, Runnable disconnected) {
+        thread = new Thread(() -> run(transport, path, query, receive, disconnected), "orbit-watch");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /** 回调中的异常只影响这一次通知，订阅继续。 */
+    <T> void deliver(Consumer<T> handler, T value) {
+        if (closed) return;
+        try {
+            handler.accept(value);
+        } catch (RuntimeException failure) {
+            report(failure);
+        }
+    }
+
+    private void report(Exception failure) {
+        if (onError != null) onError.accept(failure);
+        else LOG.log(System.Logger.Level.ERROR, "Orbit 订阅出错", failure);
+    }
+
+    private void run(Transport transport, String path, Map<String, ?> query, BiConsumer<String, JsonObject> receive, Runnable disconnected) {
+        var delay = new long[] {250};
+        while (!closed) {
+            try {
+                transport.events(path, query, this::connect, (name, data) -> {
+                    delay[0] = 250;
+                    if (!closed) receive.accept(name, data);
+                });
+            } catch (RuntimeException failure) {
+                if (closed) return;
+                if (!(failure instanceof OrbitException problem && problem.retryable())) {
+                    error = failure;
+                    closed = true;
+                    report(failure);
+                    return;
+                }
+                transport.preferNext();
+                disconnected.run();
+            }
+            pause(delay[0] + ThreadLocalRandom.current().nextLong(delay[0] / 3));
+            delay[0] = Math.min(5000, delay[0] * 2);
+        }
+    }
+
+    private synchronized void connect(AutoCloseable opened) {
+        connection = opened;
+        if (closed) disconnect();
+    }
+
+    private void disconnect() {
+        try {
+            if (connection != null) connection.close();
+        } catch (Exception ignored) {
+            // 连接本来就要断开。
+        }
+    }
+
+    private synchronized void pause(long millis) {
+        try {
+            if (!closed) wait(millis);
+        } catch (InterruptedException interrupted) {
+            closed = true;
+        }
+    }
+}

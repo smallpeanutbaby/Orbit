@@ -20,6 +20,10 @@ The first command clears external application and test database environment vari
 | Domain rules and client behavior | [Orbit.UnitTests](../tests/Orbit.UnitTests) | Expiration boundaries, optimistic concurrency, approvals, grants, caching, and failover |
 | Applications, dependencies, and configuration capacity | [applications.py](../tests/applications.py) · [quota.py](../tests/quota.py) | Conflicting associations, permission filtering, source and target revision checks, batch rollback, and quota accounting with encryption |
 | SSE subscriptions and watches | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | Cross-node events, access revocation, disconnect cleanup, and SDK reconnection |
+| Service settings and bulk changes | [services.py](../tests/services.py) | Batches that succeed or roll back as a whole, the same protection result in queries and pushes, permissions, and namespace deletion |
+| Database outage | [outage.py](../tests/outage.py) | Requires an external database. Reads from the copy while the database is disconnected or hangs, 503 for missing keys, and current values after recovery. Leases pause when no node can renew and keep running while another node works |
+| Java, Go, Python, and Node.js SDKs | [sdks.py](../tests/sdks.py) | All four languages run the same commands. Checks reads and writes, canary labels, renewal, failover, and copies |
+| Long runs | [soak.py](../tests/soak.py) | Repeatedly stops nodes and the database. Checks that configuration never goes back, no notification is lost, no instance is wrongly removed, and memory does not grow |
 | Write consensus | [consensus.py](../tests/consensus.py) | Supply etcd separately. Test actual elections, loss of quorum, recovery, and rejection of writes by the former primary after handoff |
 | Migration and recovery | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | Incomplete legacy databases, deletions across batches, type drift, key mismatches, rollback on snapshot corruption, and writes after promotion |
 | Startup and database readiness | [startup.py](../tests/startup.py) | Retries while the database comes online, and an immediate exit on a wrong password. Also tests a real connection when an external database is configured |
@@ -52,7 +56,7 @@ do
   else
     export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
   fi
-  for suite in startup cluster identity releases operations applications quota streams
+  for suite in startup cluster identity releases services operations applications quota streams outage
   do
     python3 "tests/$suite.py"
   done
@@ -69,6 +73,24 @@ python3 tests/portable.py
 ```
 
 The test moves configuration with Chinese characters and different line endings, deletion markers, pending requests, applications, capacity settings, and persistent instances from SQLite to PostgreSQL and then to MySQL. It applies the same snapshot repeatedly to each target and verifies that promotion succeeds, ephemeral instances stay behind, and new audit IDs and revisions continue to increase.
+
+## SDKs for other languages
+
+You need Python 3.9+, Node.js 18+, Go 1.21+, JDK 17+, and Maven. Build the server in Release mode first. Then run all languages, or name only some of them.
+
+```bash
+dotnet build src/Orbit -c Release
+python3 tests/sdks.py
+python3 tests/sdks.py python node
+```
+
+## Long runs
+
+[soak.py](../tests/soak.py) keeps two nodes busy with reads, writes, watches, and heartbeats while it kills nodes and disconnects the database in turn. It runs for 1 minute by default. Use `--minutes` for longer runs. Without an external database it uses SQLite and tests only node failures.
+
+```bash
+python3 tests/soak.py --minutes 60
+```
 
 ## Console and operations acceptance checks
 

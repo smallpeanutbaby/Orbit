@@ -7,12 +7,13 @@ import tempfile
 import unittest
 
 from cluster import DLL, Node, RUN, WRITER
-from orbit_http import API, CONFIGS, HISTORY, INSTANCES, OVERVIEW
+from orbit_http import API, CONFIGS, HISTORY, INSTANCES, OVERVIEW, SERVICES
 from releases import CATALOG, RELEASES, new_key
 
 
 APPLICATIONS = API + "/applications"
 QUOTA = CONFIGS + "/quota"
+SETTINGS = SERVICES + "/settings"
 TARGETS = (("PostgreSQL", "ORBIT_TEST_FRESH_POSTGRES"),
            ("MySQL", "ORBIT_TEST_FRESH_MYSQL"),
            ("SqlServer", "ORBIT_TEST_FRESH_SQLSERVER"))
@@ -66,7 +67,8 @@ class PortableRecovery(unittest.TestCase):
 
     def propose(self, node, provider):
         release = node.call("POST", RELEASES, dict(self.key, content="候选 · " + provider,
-                            expectedRevision=self.versions[0]["revision"], percentage=25), token=WRITER)
+                            expectedRevision=self.versions[0]["revision"], percentage=25,
+                            targets=dict(ips=["10.0.0.0/8"], labels=dict(region=["hz", "sh"]))), token=WRITER)
         self.assertGreater(release["id"], self.proposals[-1]["id"] if self.proposals else 0)
         self.proposals.append(release)
 
@@ -95,6 +97,7 @@ class PortableRecovery(unittest.TestCase):
         self.assertEqual(node.get(CATALOG, dict(self.ns, deleted="true"))["items"], [self.tombstone])
         self.assertEqual(node.get(INSTANCES, self.host), self.persisted)
         node.get(INSTANCES, dict(self.host, port=9124), status=404)
+        self.assertEqual(node.get(SETTINGS, self.settings), self.settings)
         for release in self.proposals:
             self.assertEqual(node.get(f"{RELEASES}/{release['id']}", self.ns), release)
         latest = node.get(API + "/audit", self.ns)["items"][0]["id"]
@@ -115,6 +118,8 @@ class PortableRecovery(unittest.TestCase):
         self.tombstone = source.get(CATALOG, dict(self.ns, deleted="true"))["items"][0]
         self.persisted = source.call("POST", INSTANCES, dict(self.host, ephemeral=False, weight=2.5,
                                      metadata={"班次": "一班 & 二班"}), status=201)
+        self.settings = source.call("PUT", SETTINGS, dict(self.ns, group=self.host["group"], service=self.host["service"],
+                                    protectThreshold=0.35, description="配送 · 华东"))
         self.propose(source, "SQLite")
         self.application = source.call("PUT", APPLICATIONS, dict(self.ns, code="shipping", name="配送中心",
             owner="李敏", services=[dict(group=self.host["group"], service=self.host["service"])],

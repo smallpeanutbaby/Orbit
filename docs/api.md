@@ -4,7 +4,7 @@
 
 [首页](../README.md) · [OpenAPI 3.0](openapi.yaml) · [账号与授权](identity.md) · [配置发布](releases.md) · [C# 客户端](client.md) · [升级说明](upgrade.md)
 
-每次请求先选服务端集群，再用命名空间和分组定位业务资源。服务通过 `service` 识别，配置通过 `key` 识别。下文业务路径都省略 `/api/v1`，只有 `/health` 和 `/metrics` 直接挂在站点根路径。
+每次请求先选服务端集群，再用命名空间和分组定位业务资源。服务通过 `service` 识别，配置通过 `key` 识别。下文业务路径都省略 `/api/v1`，只有 `/health`、`/health/live`、`/health/read` 和 `/metrics` 直接挂在站点根路径。
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
@@ -63,15 +63,51 @@ curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
 | GET `/instances` | 实例键 | 200，返回实例。已过期或不存在返回 404 |
 | PATCH `/instances` | 实例键、待修改字段和可选 `expectedState` | 200，返回新设置。提交 `metadata` 将替换业务元数据 |
 | DELETE `/instances` | 实例键及可选 `expectedState` | 204，无正文 |
+| POST `/instances/batch` | `action` 为 `register`、`update` 或 `remove`，`items` 为 1 到 100 项实例键与设置 | 200，返回 `count` 和处理后的 `items`。任何一项失败时整批不生效 |
 | POST `/instances/heartbeat` | 实例键及可选 `expectedState` | 200，返回 `intervalMs`。过期返回 404，设置不匹配返回 409 |
-| GET `/services/instances` | 服务名、空间、分组，可选 `zones`、`availableOnly` | 200，返回 `items` 数组，无匹配项时为空 |
+| GET `/services/instances` | 服务名、空间、分组，可选 `zones`、`availableOnly` | 200，返回 `items` 数组和保护是否生效 `protected`，无匹配项时数组为空 |
 | GET `/services` | 空间、分组、`page`、`pageSize` | 200，返回可见服务总数 `total` 和服务名数组 `items`。默认第 1 页，每页 20，最多 1000 |
+| GET、PUT、DELETE `/services/settings` | 空间、分组、`service`，保存时另传 `protectThreshold` 和 `description` | 读取、保存服务设置，或恢复默认值。DELETE 返回 204 |
 
 **可用性。** `weight` 取 0 到 10000，默认 1。`enabled`、`healthy`、`ephemeral` 默认 true。`metadata` 是字符串字典，规范化 JSON 最大 16 KiB。`availableOnly=true` 筛选启用、健康且权重大于零的实例。默认排除过期实例，保留未过期但不健康的实例。可用区列表用逗号分隔。
 
 **续约。** 临时实例按响应的 `intervalMs` 安排下次续约。默认每 5 秒续约，失联满 15 秒变为不健康，满 30 秒过期。404 时先核对入口集群和实例键，再决定是否重新注册。持久实例设置 `ephemeral:false`，可由管理员配置[主动探活](settings.md)。心跳时间和临时健康变化不会改变 `stateTag`。手动注册删除后以完全相同的设置重建可能得到相同标记。
 
 **托管实例**使用 `metadata` 内的保留键 `orbit.registration`。临时注册请求带此键时服务端分配新的注册标识，客户端不能指定最终值。业务字段与保留键合计仍受 16 KiB 限制。PATCH 省略、清空或整体替换业务元数据时，保留同一临时实例的标识。修改该标识会返回 409，转为持久实例会移除标识。建议业务调用方直接使用 [MaintainAsync](client.md)，不要在自定义元数据中加入此键。
+
+### 批量管理实例
+
+一次提交可以处理同一空间的 1 到 100 个实例，要么全部生效，要么全部不生效。错误消息以“第 N 项”开头，指出哪一项有问题。同一批中不能重复出现同一个实例。
+
+```bash
+curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"register\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"ephemeral\":false},
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080,\"ephemeral\":false}]}"
+curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"update\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"weight\":5},
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080,\"healthy\":false}]}"
+```
+
+`update` 只修改每一项中明确给出的字段。`remove` 会跳过已经不存在的实例，`count` 是实际移除的数量。各项都可以带 `expectedState`，防止覆盖别人刚做的修改。
+
+### 保护阈值
+
+大量实例同时变得不健康，往往是网络或注册中心一侧的问题，应用本身仍能工作。这时如果只返回剩下的少数健康实例，全部流量会把它们压垮。为服务设置保护阈值后，健康实例的占比一旦低于阈值，`availableOnly=true` 的查询和订阅会同时返回不健康的实例，并给出 `protected: true`。
+
+```bash
+curl -fsS -X PUT "$base/services/settings" -H "$json" \
+  -d "{\"namespaceId\":\"$ns\",\"service\":\"orders\",\"protectThreshold\":0.6,\"description\":\"订单服务\"}"
+curl -fsS "$base/services/instances?namespaceId=$ns&service=orders&availableOnly=true"
+curl -fsS -X DELETE "$base/services/settings?namespaceId=$ns&service=orders"
+curl -fsS "$base/instances/batch" -H "$json" -d "{\"action\":\"remove\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080},
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.2\",\"port\":8080}]}"
+```
+
+- `protectThreshold` 取 0 到 1，默认 0，表示不保护。上例中两个实例只有一个健康，占比 50% 低于 60%，所以两个都会返回。
+- 占比在请求选定的可用区内计算，分母是已启用且权重大于零的实例。
+- 停用、权重为零和已经过期的实例始终不会返回。临时实例失联超过过期时间后仍会移除，保护只在此之前有效。
+- 没有实例的服务也可以先保存设置，它会出现在服务列表中。
 
 ## 配置与修订
 
@@ -80,11 +116,11 @@ curl -fsS -X DELETE "$base/instances?$target&expectedState=$tag"
 | 方法与资源 | 输入 | 结果 |
 | --- | --- | --- |
 | PUT `/configs` | 配置键、`content`、可选 `format`、`expectedRevision` | 200，返回本次提交的快照 |
-| GET `/configs` | 配置键、可选 `clientId` | 200，返回生效快照。已删除或未创建返回 404 |
+| GET `/configs` | 配置键、可选 `clientId` 和 `labels` | 200，返回生效快照。已删除或未创建返回 404 |
 | DELETE `/configs` | 配置键和可选 `expectedRevision` | 204，无正文 |
 | GET `/configs/history` | 配置键 | 200，`items` 按修订号倒序，跳过删除记录 |
 | POST `/configs/restore` | 配置键、来源 `revision`、当前 `expectedRevision` | 200，复制历史正文和格式，返回生效快照 |
-| POST `/configs/watch` | `items` 中每项为配置键和上次读取的 `revision`，可选 `timeoutMs`、`clientId` | 200，返回 `changes` 数组 |
+| POST `/configs/watch` | `items` 中每项为配置键和上次读取的 `revision`，可选 `timeoutMs`、`clientId`、`labels` | 200，返回 `changes` 数组 |
 
 `expectedRevision=0` 表示当前键必须不存在，正整数要求与当前稳定版完全一致。直接发布和删除省略时不检查版本。相同正文和格式的重复发布沿用原版本，只改格式也会产生新版本。稳定版修订号在全库分配，同一键的编号可能不连续。每个键保留最近 30 次变更，删除记录也占一个名额。
 
@@ -103,6 +139,10 @@ curl -fsS "$base/configs/restore" -H "$json" \
 ```
 
 每次可监听 1 至 256 项，等待范围 0 到 30000 毫秒，默认 30000。没有变化时响应为 `{"changes":[]}`。删除后对应项为 `revision: 0, deleted: true`。读取新快照并应用成功后再更新本地修订号。长轮询只报告当前差异，无法重放期间的每一次变更。
+
+`labels` 用于[按标签灰度](releases.md#指定-ip-或标签)。查询串中写成 `labels=region=hz,env=test`，监听请求体中是 `{"region":"hz","env":"test"}` 这样的对象。最多 16 个标签，名和值各 1 到 64 个字符，不能含逗号和等号。
+
+响应头 `X-Orbit-Captured-At` 只在数据库不可用时出现，表示内容来自节点内存中的副本，值为副本最后一次与数据库核对的时间。见[数据库中断时继续读取配置](operations.md#数据库中断时继续读取配置)。
 
 ## 列表与批量迁移
 
@@ -128,7 +168,7 @@ curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
 
 | 方法与资源 | 输入与约束 |
 | --- | --- |
-| POST `/configs/releases` | 发布内容与必填的 `expectedRevision`。删除时传 `delete:true` 并省略 `content`。默认 `percentage=100`，只有更新已有键时可指定 1 到 99 |
+| POST `/configs/releases` | 发布内容与必填的 `expectedRevision`。删除时传 `delete:true` 并省略 `content`。默认 `percentage=100`，只有更新已有键时可指定 1 到 99。`targets` 指定[优先命中的 IP 和标签](releases.md#指定-ip-或标签)，此时 `percentage` 可以是 0 到 99，默认 0 |
 | GET `/configs/releases` | 指定 `namespaceId`，按编号倒序返回可读申请摘要 `items`。最多 50 条，下一页传 `before=<上一页最后的 id>` |
 | GET `/configs/releases/{id}` | 指定 `namespaceId`，返回申请详情和候选正文 |
 | POST `/configs/releases/{id}/approve` | 管理员批准待审申请。全量申请直接生效，灰度申请进入 `canary` |
@@ -136,7 +176,7 @@ curl -fsS "$base/configs?namespaceId=$ns-copy&key=color"
 | POST `/configs/releases/{id}/promote` | 管理员将灰度版本转为稳定版 |
 | POST `/configs/releases/{id}/cancel` | 有写权限的原作者或原审核者可撤销待审或灰度申请。灰度期间稳定版保持原值 |
 
-四个状态变更操作通过查询串传 `namespaceId`，无需正文。审核和放量都会重新校验稳定版，基线过期应重新核对变更后提交申请。一个键同时只能有一个生效中的灰度。查询和监听使用相同的 `clientId` 才能命中相同的灰度结果。省略它时使用稳定版。灰度修订号仅用于相等比较，撤销或全量发布后数值可能变小。
+四个状态变更操作通过查询串传 `namespaceId`，无需正文。审核和放量都会重新校验稳定版，基线过期应重新核对变更后提交申请。一个键同时只能有一个生效中的灰度。查询和监听使用相同的 `clientId` 和 `labels` 才能命中相同的灰度结果。两者都省略时使用稳定版。灰度修订号仅用于相等比较，撤销或全量发布后数值可能变小。
 
 以下独立示例使用启用认证的测试节点。将 `ORBIT_WRITER` 设为可写入 `public` 下默认分组的非管理员令牌，`ORBIT_ADMIN` 设为管理员令牌。先审批新建，再审批 10% 灰度并撤销，最后审批删除演示键。
 
@@ -181,6 +221,8 @@ curl -fsS -X POST "$base/configs/releases/$cleanup/approve" -H "$admin"
 | 方法与资源 | 可见范围与结果 |
 | --- | --- |
 | GET `/health`（站点根路径） | 公开就绪检查，同时检查节点续约、数据库会话归属和租约有效期。成功为 200，未就绪为 503 |
+| GET `/health/live`（站点根路径） | 公开存活检查，不访问数据库。进程能响应即为 200 |
+| GET `/health/read`（站点根路径） | 公开读取检查，就绪或能用内存副本响应配置读取时为 200，否则为 503。`status` 分别为 `UP` 和 `DEGRADED` |
 | GET `/metrics`（站点根路径） | 管理员读取入口进程的 Prometheus 文本指标 |
 | GET `/identity` | 入口的 `clusterId`、`nodeId`、`version`、`requireApproval`，不随请求头选择改变 |
 | GET `/overview` | 按 `namespaceId` 返回授权内实例与配置元数据、空间列表、身份和授权。只有管理员有节点及最近 100 条审计。配置正文须按键读取 |

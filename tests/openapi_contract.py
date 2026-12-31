@@ -144,7 +144,7 @@ class OpenApiTests(unittest.TestCase):
                 operation = section[verb]
                 self.assertTrue(operation["summary"])
                 self.assertTrue(any(status.startswith("2") for status in operation["responses"]))
-                if path in ("/health", "/api/v1/session"):
+                if path in ("/health", "/health/live", "/health/read", "/api/v1/session"):
                     self.assertEqual(operation["security"], [])
                 else:
                     self.assertTrue(operation.get("security", doc["security"]))

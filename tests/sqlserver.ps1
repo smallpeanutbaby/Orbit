@@ -56,7 +56,7 @@ try {
     $created = $true
     & $localdb start $instance
     if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed' }
-    & $sqlcmd -S $server -E -C -b -l 30 -d master -Q "CREATE DATABASE [$instance]"
+    & $sqlcmd -S $server -E -C -b -l 30 -d master -Q "CREATE DATABASE [$instance]; ALTER DATABASE [$instance] SET ALLOW_SNAPSHOT_ISOLATION ON"
     if ($LASTEXITCODE -ne 0) { throw 'Cannot create empty database for SQL Server verification' }
     $databaseCreated = $true
 
@@ -66,7 +66,7 @@ try {
     Remove-Item Env:ORBIT_TEST_FRESH_SQLSERVER
     $env:ORBIT_TEST_PROVIDER = 'SqlServer'
     $env:ORBIT_TEST_CONNECTION_STRING = $dsn
-    foreach ($suite in @('cluster', 'identity', 'releases', 'operations', 'quota', 'applications', 'streams')) {
+    foreach ($suite in @('cluster', 'identity', 'releases', 'services', 'operations', 'quota', 'applications', 'streams')) {
         Invoke-OrbitSuite $suite
     }
     $verified = $true

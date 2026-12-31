@@ -1,0 +1,218 @@
+package io.github.smallpeanutbaby.orbit;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonPrimitive;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.net.ConnectException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
+
+/** 按顺序尝试各节点，并记住最近成功的一个。 */
+final class Transport {
+    static final String API = "/api/v1";
+    static final String INSTANCES = API + "/instances";
+    static final String HEARTBEAT = INSTANCES + "/heartbeat";
+    static final Gson JSON = new Gson();
+
+    // 服务端每隔几秒发送一次 ping，超过这个时间没有任何数据说明连接已经失效。
+    private static final Duration STREAM_TIMEOUT = Duration.ofSeconds(18);
+    private static final Set<Integer> OUTAGE = Set.of(502, 503, 504);
+    private static final ScheduledExecutorService WATCHDOG = watchdog();
+
+    final List<String> nodes;
+    private final String token;
+    private final Duration timeout;
+    private final HttpClient http;
+    private final AtomicInteger preferred = new AtomicInteger();
+
+    Transport(List<String> nodes, String token, Duration timeout) {
+        this.nodes = nodes.stream().map(Transport::root).distinct().toList();
+        if (this.nodes.isEmpty()) throw new IllegalArgumentException("至少需要一个节点地址。");
+        this.token = token;
+        this.timeout = timeout;
+        // 不跟随重定向，避免把令牌带到其他地址。
+        this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(timeout)
+            .followRedirects(HttpClient.Redirect.NEVER).build();
+    }
+
+    /** 响应正文和服务端副本的时间，取自数据库时 capturedAt 为 null。 */
+    record Reply(JsonObject body, Long capturedAt) {
+    }
+
+    private interface Reader<T> {
+        T read(HttpResponse<InputStream> response) throws IOException;
+    }
+
+    void preferNext() {
+        preferred.updateAndGet(index -> (index + 1) % nodes.size());
+    }
+
+    Reply request(String method, String path, Map<String, ?> query, Object body) {
+        return open(method, path, query, body, timeout, response -> {
+            try (var stream = response.body()) {
+                var text = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+                var captured = response.headers().firstValue("X-Orbit-Captured-At").map(Long::valueOf).orElse(null);
+                return new Reply(text.isEmpty() ? new JsonObject() : JSON.fromJson(text, JsonObject.class), captured);
+            }
+        });
+    }
+
+    /**
+     * 逐个处理事件，包括 ping。只会以异常结束，连接断开时为可以重试的错误。
+     *
+     * @param opened 接收已建立的连接，关闭它可以立即停止订阅
+     */
+    void events(String path, Map<String, ?> query, Consumer<AutoCloseable> opened, BiConsumer<String, JsonObject> receive) {
+        var response = open("GET", path, query, null, STREAM_TIMEOUT, value -> value);
+        opened.accept(response.body());
+        var idle = expire(response.body(), STREAM_TIMEOUT);
+        try (var reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            var name = "";
+            var data = new StringBuilder();
+            for (String line; (line = reader.readLine()) != null; ) {
+                if (line.startsWith("event:")) name = line.substring(6).trim();
+                else if (line.startsWith("data:")) data.append(data.isEmpty() ? "" : "\n").append(line.substring(5));
+                else if (line.isEmpty() && !data.isEmpty()) {
+                    if (name.equals("denied")) throw new OrbitException(403, "permission_denied", "订阅授权已失效。", null);
+                    // 处理通知的时间不计入网络超时。
+                    idle.cancel(false);
+                    receive.accept(name, JSON.fromJson(data.toString(), JsonObject.class));
+                    idle = expire(response.body(), STREAM_TIMEOUT);
+                    name = "";
+                    data.setLength(0);
+                }
+            }
+            throw new OrbitException(0, null, "订阅连接已断开。", null);
+        } catch (IOException | JsonParseException error) {
+            throw new OrbitException(0, null, "订阅连接已断开。", error);
+        } finally {
+            idle.cancel(false);
+        }
+    }
+
+    private <T> T open(String method, String path, Map<String, ?> query, Object body, Duration limit, Reader<T> reader) {
+        var target = path + (query == null ? "" : "?" + encode(query));
+        // 只重发读取和续约。其他写入可能已经生效，由调用方核对后再决定。
+        var repeat = method.equals("GET") || path.equals(HEARTBEAT);
+        var start = preferred.get();
+        OrbitException failure = null;
+        for (var attempt = 0; attempt < nodes.size(); attempt++) {
+            var index = (start + attempt) % nodes.size();
+            var request = HttpRequest.newBuilder(URI.create(nodes.get(index) + target));
+            if (token != null && !token.isEmpty()) request.header("Authorization", "Bearer " + token);
+            if (body == null) request.method(method, HttpRequest.BodyPublishers.noBody());
+            else request.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(JSON.toJson(body)));
+            try {
+                var result = exchange(request.build(), limit, reader);
+                preferred.set(index);
+                return result;
+            } catch (OrbitException error) {
+                if (!repeat || !OUTAGE.contains(error.status())) throw error;
+                failure = error;
+            } catch (IOException | TimeoutException | JsonParseException | NumberFormatException error) {
+                // 代理可能用 200 返回登录页，内容不是 JSON 时同样换一个节点。
+                failure = new OrbitException(0, null, "节点 " + nodes.get(index) + " 没有返回有效响应。", error);
+                // 连接都没有建立时，写入一定没有生效，可以换一个节点。
+                if (!repeat && !(error instanceof ConnectException)) throw failure;
+            }
+        }
+        throw failure;
+    }
+
+    private <T> T exchange(HttpRequest request, Duration limit, Reader<T> reader) throws IOException, TimeoutException {
+        var pending = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
+        try {
+            var response = pending.get(limit.toMillis(), TimeUnit.MILLISECONDS);
+            // 请求超时只计算到响应头，正文停滞时由定时任务关闭连接。
+            var idle = expire(response.body(), limit);
+            try {
+                if (response.statusCode() / 100 != 2) throw problem(response);
+                return reader.read(response);
+            } finally {
+                idle.cancel(false);
+            }
+        } catch (ExecutionException error) {
+            if (error.getCause() instanceof IOException cause) throw cause;
+            throw new IOException(error.getCause());
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new OrbitException(0, null, "请求已中断。", error);
+        } finally {
+            pending.cancel(true);
+        }
+    }
+
+    private static OrbitException problem(HttpResponse<InputStream> response) {
+        JsonObject body = null;
+        try (var stream = response.body()) {
+            body = JSON.fromJson(new String(stream.readNBytes(65536), StandardCharsets.UTF_8), JsonObject.class);
+        } catch (IOException | JsonParseException ignored) {
+            // 代理可能返回纯文本，保留状态码即可。
+        }
+        var detail = text(body, "detail");
+        return new OrbitException(response.statusCode(), text(body, "code"), detail == null ? "请求未完成。" : detail, null);
+    }
+
+    private static String text(JsonObject body, String name) {
+        return body != null && body.get(name) instanceof JsonPrimitive value ? value.getAsString() : null;
+    }
+
+    private static String root(String node) {
+        var uri = URI.create(node);
+        var path = uri.getPath();
+        if (!("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) || uri.getHost() == null ||
+            !(path == null || path.isEmpty() || path.equals("/")) || uri.getQuery() != null || uri.getUserInfo() != null)
+            throw new IllegalArgumentException("节点地址须为 HTTP(S) 根地址：" + node);
+        return uri.getScheme() + "://" + uri.getAuthority();
+    }
+
+    private static String encode(Map<String, ?> query) {
+        return query.entrySet().stream().filter(pair -> pair.getValue() != null)
+            .map(pair -> pair.getKey() + "=" + URLEncoder.encode(pair.getValue().toString(), StandardCharsets.UTF_8))
+            .collect(Collectors.joining("&"));
+    }
+
+    private static ScheduledFuture<?> expire(InputStream stream, Duration limit) {
+        return WATCHDOG.schedule(() -> {
+            try {
+                stream.close();
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        }, limit.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    private static ScheduledExecutorService watchdog() {
+        var executor = new ScheduledThreadPoolExecutor(1, work -> {
+            var thread = new Thread(work, "orbit-timeout");
+            thread.setDaemon(true);
+            return thread;
+        });
+        executor.setRemoveOnCancelPolicy(true);
+        return executor;
+    }
+}

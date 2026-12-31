@@ -75,6 +75,7 @@ public sealed class ConnectionChecksTests
         public Task Register(StreamLease lease, CancellationToken ct) => throw new NotSupportedException();
         public Task Remove(StreamLease lease, CancellationToken ct) => throw new NotSupportedException();
         public Task<SubscriptionPage> List(string cluster, SubscriptionFilter filter, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyDictionary<string, Account>> Credentials(string cluster, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<Account>> List(string cluster, CancellationToken ct) => throw new NotSupportedException();
         public Task<Account?> Find(string cluster, string username, CancellationToken ct) => throw new NotSupportedException();
         public Task<Account?> Resolve(string cluster, string digest, CancellationToken ct) => throw new NotSupportedException();

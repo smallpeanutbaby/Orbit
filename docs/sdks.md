@@ -1,0 +1,233 @@
+# 用 Java、Go、Python 和 Node.js 接入
+
+**简体中文** · [English](sdks.en.md)
+
+[返回首页](../README.md) · [HTTP API](api.md) · [C# 客户端](client.md) · [源码](../sdk)
+
+四个 SDK 的功能相同，都能读取和监听配置、注册实例并自动续约、发现服务，也支持多节点切换和灰度标签。它们由[同一套验收测试](../tests/sdks.py)对照真实服务端验证。
+
+| 语言 | 最低版本 | 第三方依赖 |
+| --- | --- | --- |
+| [Java](../sdk/java) | Java 17 | Gson |
+| [Go](../sdk/go) | Go 1.21 | 无 |
+| [Python](../sdk/python) | Python 3.9 | 无 |
+| [Node.js](../sdk/node) | Node.js 18，附 TypeScript 类型 | 无 |
+
+## 安装
+
+SDK 目前没有发布到 Maven Central、PyPI 和 npm，请从源码安装。Go 和 Python 可以直接从仓库获取。
+
+```bash
+go get github.com/smallpeanutbaby/Orbit/sdk/go@main
+```
+
+```bash
+pip install "git+https://github.com/smallpeanutbaby/Orbit.git#subdirectory=sdk/python"
+```
+
+Node.js 和 Java 需要先克隆仓库，再打包到自己的项目或本机的 Maven 仓库。
+
+```bash
+git clone https://github.com/smallpeanutbaby/Orbit.git
+```
+
+```bash
+npm pack ./Orbit/sdk/node && npm install ./orbit-client-0.0.1.tgz
+```
+
+```bash
+mvn -f Orbit/sdk/java/pom.xml install
+```
+
+然后在 Java 项目中添加依赖。
+
+```xml
+<dependency>
+  <groupId>io.github.smallpeanutbaby</groupId>
+  <artifactId>orbit-client</artifactId>
+  <version>0.0.1</version>
+</dependency>
+```
+
+## 示例
+
+下面的程序先发布一份配置并监听它，再把自己注册为 `orders`，按权重选出一个实例，等待 30 秒后注销退出。运行前请先[启动服务端](../README.md#快速启动)。等待期间在控制台修改 `orders.json`，终端会打印新内容。
+
+### Java
+
+```java
+import io.github.smallpeanutbaby.orbit.Instance;
+import io.github.smallpeanutbaby.orbit.InstanceOptions;
+import io.github.smallpeanutbaby.orbit.OrbitClient;
+import java.util.Map;
+
+public class Main {
+    public static void main(String[] args) throws InterruptedException {
+        var client = OrbitClient.builder("http://127.0.0.1:8848")
+            .token(System.getenv("ORBIT_TOKEN"))
+            .clientId("orders-1")
+            .label("region", "hz")
+            .build();
+
+        client.putConfig("orders.json", "{\"maxItems\": 20}", "json", null);
+        try (var watch = client.watchConfig("orders.json", config ->
+                 System.out.println("config: " + config.map(c -> c.content()).orElse("deleted")));
+             var self = client.register(InstanceOptions.of("orders", "127.0.0.1", 8080)
+                 .withMetadata(Map.of("version", "1.0")))) {
+            Instance.pick(client.discover("orders"))
+                .ifPresent(target -> System.out.println("call http://" + target.address() + "/"));
+            Thread.sleep(30_000);
+        }
+    }
+}
+```
+
+### Go
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	orbit "github.com/smallpeanutbaby/Orbit/sdk/go"
+)
+
+func main() {
+	client, err := orbit.New(orbit.Options{
+		Nodes:    []string{"http://127.0.0.1:8848"},
+		Token:    os.Getenv("ORBIT_TOKEN"),
+		ClientID: "orders-1",
+		Labels:   map[string]string{"region": "hz"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+
+	key := orbit.ConfigKey{Key: "orders.json"}
+	if _, err := client.PutConfig(ctx, key, `{"maxItems": 20}`, orbit.PutOptions{Format: "json"}); err != nil {
+		log.Fatal(err)
+	}
+	go func() {
+		err := client.WatchConfig(ctx, key, func(config *orbit.Config) {
+			if config == nil {
+				fmt.Println("config: deleted")
+				return
+			}
+			fmt.Println("config:", config.Content)
+		})
+		if ctx.Err() == nil {
+			log.Println("watch ended:", err)
+		}
+	}()
+
+	self, err := client.Register(ctx, orbit.InstanceOptions{Service: "orders", IP: "127.0.0.1", Port: 8080,
+		Metadata: map[string]string{"version": "1.0"}})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer self.Close(context.Background())
+
+	instances, err := client.Discover(ctx, orbit.ServiceQuery{Service: "orders"})
+	if err != nil {
+		log.Println(err)
+	} else if target, ok := orbit.Pick(instances); ok {
+		fmt.Println("call http://" + target.Address() + "/")
+	}
+	<-ctx.Done()
+}
+```
+
+### Python
+
+```python
+import os
+import time
+
+from orbit_client import OrbitClient
+
+client = OrbitClient(["http://127.0.0.1:8848"], os.environ.get("ORBIT_TOKEN"),
+                     client_id="orders-1", labels={"region": "hz"})
+
+client.put_config("orders.json", '{"maxItems": 20}', format="json")
+
+with client.watch_config("orders.json", lambda config: print("config:", config.content if config else "deleted")), \
+        client.register("orders", "127.0.0.1", 8080, metadata={"version": "1.0"}):
+    target = client.pick(client.discover("orders"))
+    if target:
+        print(f"call http://{target.address}/")
+    time.sleep(30)
+```
+
+### Node.js
+
+```js
+import {setTimeout as sleep} from 'node:timers/promises';
+import {OrbitClient} from 'orbit-client';
+
+const client = new OrbitClient({
+  nodes: ['http://127.0.0.1:8848'],
+  token: process.env.ORBIT_TOKEN,
+  clientId: 'orders-1',
+  labels: {region: 'hz'}
+});
+
+await client.putConfig('orders.json', '{"maxItems": 20}', {format: 'json'});
+const watch = client.watchConfig('orders.json', config => console.log('config:', config?.content ?? 'deleted'));
+const self = await client.register({service: 'orders', ip: '127.0.0.1', port: 8080, metadata: {version: '1.0'}});
+
+const target = OrbitClient.pick(await client.discover('orders'));
+if (target) console.log(`call http://${target.address}/`);
+await sleep(30000);
+
+await self.close();
+watch.close();
+```
+
+## 连接选项
+
+| 选项 | 默认值 | 用途 |
+| --- | --- | --- |
+| 节点地址 | 必填 | 同一集群的一个或多个根地址，不能带路径 |
+| 令牌 | 无 | 服务账号或管理员令牌，请从环境变量或密钥服务读取 |
+| 命名空间、分组 | `public`、`DEFAULT_GROUP` | 各操作的默认范围 |
+| 客户端标识 | 无 | 按比例灰度时决定是否命中，重启后应保持不变 |
+| 标签 | 无 | [按标签灰度](releases.md#指定-ip-或标签)时使用，例如 `region=hz`，最多 16 个 |
+| 应用编码 | 无 | 显示在控制台的 **订阅与监听** 中 |
+| 请求超时 | 5 秒 | 单个节点的等待时间 |
+
+访问其他命名空间或分组时，Java 用 `client.in("orders", "shop")`，另外三种语言在调用时传入 `namespace` 和 `group`。
+
+## 出现故障时的行为
+
+| 情况 | SDK 的处理 |
+| --- | --- |
+| 节点连不上，或返回 502、503、504 | 读取和心跳换下一个节点重试。其他写入只在确定没有送达时才换节点，避免重复执行 |
+| 配置来自[数据库中断期间的副本](operations.md#数据库中断时继续读取配置) | 先询问其他节点，都没有当前内容时返回最新的副本，并给出副本的时间 `capturedAt` |
+| 订阅断开 | 自动重连，最长间隔约 6 秒。期间保留最后的配置和实例列表，不会通知空列表 |
+| 注册中心停机后恢复 | 原有实例在 10 秒内没有重新出现才从列表中移除，时间可以调整 |
+| 租约已经过期 | 自动重新注册 |
+| 管理员修改了权重或元数据 | 保留管理员的修改，继续续约 |
+| 进程崩溃后马上重启 | 等待旧租约过期后再注册，最多 60 秒，时间可以调整 |
+| 地址已被其他进程占用、令牌失效或没有权限 | 停止续约或订阅，并报告错误。需要处理原因后重新调用 |
+
+错误带有 HTTP 状态码和[错误码](errors.md)，状态码 0 表示没有收到响应。请按错误码判断原因，不要解析错误消息。读取不存在的配置会得到状态码 404，监听时则收到空值。
+
+Java、Python 和 Node.js 在后台监听，出错时调用传入的 `onError`（Python 为 `on_error`），没有传入则写入日志。Go 的 `WatchConfig` 和 `WatchService` 会一直阻塞，直到取消上下文或出错返回，请放在单独的 goroutine 中。
+
+通知按顺序逐个执行，回调中请不要长时间等待。每次监听占用一个连接，监听大量配置键时，请改用[批量长轮询接口](api.md#配置与修订)。
+
+## 与 C# 客户端的差别
+
+以下功能目前只有 [C# 客户端](client.md)提供，其他语言可以调用 [HTTP API](api.md)。
+
+- 加密的本地快照，用于 Orbit 完全不可用时启动应用
+- 连接前核对集群 ID
+- 批量管理实例，以及修改服务的保护阈值
+- 与 `IConfiguration`、`HttpClient` 这类框架集成。Spring、Gin 等框架需要自行接入

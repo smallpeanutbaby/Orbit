@@ -12,6 +12,9 @@ public interface IReleaseQueries
     /// <summary>按编号倒序分页显示申请，分页游标为上一页最后一项编号。</summary>
     Task<List<ReleaseSummary>> List(string ns, long? before, Permissions permissions);
 
+    /// <summary>读取命名空间内正在灰度的申请，包含正文。</summary>
+    Task<List<ConfigRelease>> Active(string ns);
+
     /// <summary>批量查找处于灰度状态的配置，供单键读取、监听和写冲突检查使用。</summary>
     Task<List<Canary>> Canaries(ConfigKey[] keys);
 }

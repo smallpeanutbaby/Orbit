@@ -22,6 +22,12 @@ public interface IWriteSession : IReadSession
     /// <summary>仅移除指定服务集群和端点的记录。</summary>
     Task RemoveInstance(InstanceKey key);
 
+    /// <summary>保存或替换一个服务的设置。</summary>
+    Task SaveServiceSettings(ServiceSettings settings);
+
+    /// <summary>移除服务设置，不影响实例。没有保存过时返回 false。</summary>
+    Task<bool> RemoveServiceSettings(ServiceKey service);
+
     /// <summary>追加发布或删除记录，并按键裁剪超过保留上限的历史。</summary>
     Task Append(Change change, int historyLimit);
 
