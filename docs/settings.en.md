@@ -1,4 +1,4 @@
-# Orbit 0.0.1 server settings
+# Orbit 0.0.2 server settings
 
 [简体中文](settings.md) · **English**
 
@@ -25,6 +25,39 @@ All three examples below set the node name to `alpha-1`. In environment variable
 | JSON | `{"Orbit":{"NodeId":"alpha-1"}}` |
 | Environment variable | `Orbit__NodeId=alpha-1` |
 | Command line | `dotnet run --project src/Orbit -- --Orbit:NodeId alpha-1` |
+
+### Mount a configuration file in Docker
+
+You can prepare a configuration file before the container starts and mount it at `/app/appsettings.Production.json`. Include only the settings you want to change. The rest come from `appsettings.json` in the image. For example, create `orbit.json` in the current directory.
+
+```json
+{
+  "Orbit": {
+    "AllowRemote": true,
+    "AdminToken": "<random-admin-token>",
+    "ClusterId": "prod",
+    "NodeId": "prod-1",
+    "Provider": "PostgreSQL",
+    "ConnectionString": "Host=db.example.internal;Port=5432;Database=orbit;Username=orbit;Password=...;Maximum Pool Size=30"
+  }
+}
+```
+
+Build the image from the repository root and start the container. With a published image, skip the build and replace the final `orbit` with the image address.
+
+```bash
+docker build --tag orbit .
+docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
+  --volume "$PWD/orbit.json:/app/appsettings.Production.json:ro" \
+  --volume orbit-data:/var/lib/orbit/data \
+  --volume orbit-keys:/var/lib/orbit/keys \
+  orbit
+```
+
+- **Environment variables take precedence.** The image already sets the listening address, data directory, and key directory through environment variables. Changing these three in the file has no effect. Use `--env` instead.
+- **File permissions.** The container runs as an unprivileged user that must be able to read the file. Find the user ID with `docker run --rm --entrypoint id orbit -u`, make that ID the owner of the file, and set its mode to `0400`. The file contains a token and a password, so keep it out of source control.
+- **Restart to apply.** After changing the file, run `docker restart orbit`.
+- **Server settings only.** Your applications' configuration is stored in the database. Add it after startup through the console or the [bulk import endpoint](api.en.md).
 
 ## Listening addresses and clusters
 
