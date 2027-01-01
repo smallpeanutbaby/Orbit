@@ -116,6 +116,29 @@ await foreach (var change in orbit.Configs.StreamAsync(config, ct))
 
 通知只含修订号，不含正文，因此每次都重新读取。灰度撤销后修订号可能减小，只能比较是否相等，不能比较大小。订阅在断线、限流和 5xx 错误后自动重连，权限错误会抛出异常。
 
+## 按模式订阅
+
+要同时跟踪一批服务或配置，并自动发现以后新增的，用带 `*` 的名称订阅。`*` 匹配任意长度的字符。需要服务端 0.0.6 或更高版本。
+
+```csharp
+await foreach (var result in orbit.Services.StreamPatternAsync("order-*", ct: ct))
+{
+    if (result.IsStale) continue;
+    foreach (var (service, instances) in result.Value)
+        Console.WriteLine($"{service}: {instances.Count}");
+}
+```
+
+每次返回全部匹配的服务，键为服务名。断线时返回一次 `IsStale` 为 `true` 的空字典。
+
+```csharp
+await foreach (var changes in orbit.Configs.StreamPatternAsync("app-*.json", ct: ct))
+    foreach (var item in changes)
+        Console.WriteLine(item.Deleted ? $"{item.Key} deleted" : $"{item.Key}: revision {item.Revision}");
+```
+
+第一批列出全部已有的配置，之后新建、修改和删除各通知一次。正文仍用 `ReadAsync` 读取。两者都只返回账号能读取的内容，不使用本地快照。
+
 ## 发布配置
 
 更新时传入读取到的修订号，别人已经先改过时会被拒绝，不会覆盖对方的内容。
@@ -286,6 +309,29 @@ await foreach (var change in orbit.Configs.StreamAsync(config, ct))
 ```
 
 Notifications carry a revision, not the content, so read again each time. A revision can go down when a canary is withdrawn. Compare for equality only. The subscription reconnects after network failures, throttling and 5xx responses, and throws on permission errors.
+
+## Subscribe by pattern
+
+To follow many services or configurations and discover new ones automatically, subscribe to a name with `*`. It matches any number of characters. This needs server 0.0.6 or later.
+
+```csharp
+await foreach (var result in orbit.Services.StreamPatternAsync("order-*", ct: ct))
+{
+    if (result.IsStale) continue;
+    foreach (var (service, instances) in result.Value)
+        Console.WriteLine($"{service}: {instances.Count}");
+}
+```
+
+Each result contains every matching service, keyed by service name. A disconnect delivers one empty dictionary with `IsStale` set to `true`.
+
+```csharp
+await foreach (var changes in orbit.Configs.StreamPatternAsync("app-*.json", ct: ct))
+    foreach (var item in changes)
+        Console.WriteLine(item.Deleted ? $"{item.Key} deleted" : $"{item.Key}: revision {item.Revision}");
+```
+
+The first batch lists every existing configuration. Each later creation, change or deletion is reported once. Read the content with `ReadAsync`. Both return only what the account can read and do not use local snapshots.
 
 ## Publish configuration
 
