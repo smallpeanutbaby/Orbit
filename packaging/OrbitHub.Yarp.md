@@ -1,4 +1,4 @@
-# Orbit.Yarp
+# OrbitHub.Yarp
 
 用 Orbit 为 YARP 2.3 提供服务发现，适用于 .NET 10。路由和策略由网关定义，目标地址随 Orbit 中的实例自动更新。
 
@@ -10,12 +10,14 @@ Orbit service discovery for YARP 2.3 on .NET 10. The gateway owns routes and pol
 
 ## 安装
 
-使用前需要一个可访问的 Orbit 服务端。推荐同时安装 `Orbit.Extensions`，由它建立连接。
+使用前需要一个可访问的 Orbit 服务端。推荐同时安装 `OrbitHub.Extensions`，由它建立连接。
 
 ```bash
-dotnet add package Orbit.Yarp
-dotnet add package Orbit.Extensions
+dotnet add package OrbitHub.Yarp
+dotnet add package OrbitHub.Extensions
 ```
+
+包名以 `OrbitHub` 开头，代码中仍引用 `Orbit`，例如 `using Orbit.Yarp;`。
 
 ## 完整示例
 
@@ -102,7 +104,7 @@ builder.Services.AddReverseProxy()
 - 启动后还没有取得实例列表时，没有可转发的目标，返回 503。
 - 账号的读取权限被撤销后，目标地址会清空。
 
-## 不使用 Orbit.Extensions
+## 不使用 OrbitHub.Extensions
 
 自己注册一个单例 `OrbitClient`，代替 `builder.AddOrbit()`，其余代码不变：
 
@@ -131,12 +133,14 @@ builder.Services.AddSingleton(services => new Orbit.Client.OrbitClient(services.
 
 ## Install
 
-You need a running Orbit server. Install `Orbit.Extensions` as well and let it set up the connection.
+You need a running Orbit server. Install `OrbitHub.Extensions` as well and let it set up the connection.
 
 ```bash
-dotnet add package Orbit.Yarp
-dotnet add package Orbit.Extensions
+dotnet add package OrbitHub.Yarp
+dotnet add package OrbitHub.Extensions
 ```
+
+The package name starts with `OrbitHub`, while code still uses `Orbit`, for example `using Orbit.Yarp;`.
 
 ## Complete example
 
@@ -223,7 +227,7 @@ builder.Services.AddReverseProxy()
 - Until the first instance list arrives there are no destinations, and requests return 503.
 - Destinations are cleared when the account loses read access.
 
-## Without Orbit.Extensions
+## Without OrbitHub.Extensions
 
 Register a singleton `OrbitClient` yourself instead of calling `builder.AddOrbit()`. Everything else stays the same:
 

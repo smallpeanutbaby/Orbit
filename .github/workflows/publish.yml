@@ -22,7 +22,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       actions: read # 读取验证流程保存的包
       id-token: write # 向 nuget.org 证明仓库和流程的身份
@@ -42,7 +42,7 @@ jobs:
             exit 1
           fi
           gh run download "$run" --repo "$GITHUB_REPOSITORY" --name orbit-nuget --dir packages
-          printf '%s\n' Orbit.{Client,Extensions,Ocelot,Yarp}."$VERSION".nupkg > expected.txt
+          printf '%s\n' OrbitHub.{Client,Extensions,Ocelot,Yarp}."$VERSION".nupkg > expected.txt
           (cd packages && printf '%s\n' *) | diff expected.txt - || {
             echo "::error::The verified packages do not match version $VERSION"
             exit 1
@@ -53,13 +53,38 @@ jobs:
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ inputs.user }}
-      # 其他包依赖 Orbit.Client，因此最先上传。中途失败可以重新运行，已上传的包会跳过。
+      # 其他包依赖 OrbitHub.Client，因此最先上传。中途失败可以重新运行，已经公开的包会跳过。
+      # 不使用 --skip-duplicate。包名前缀被他人保留时也返回 409，它会当作重复跳过，流程没有发布任何包却显示成功。
       - name: Push to nuget.org
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
           VERSION: ${{ inputs.version }}
         run: |
           for name in Client Extensions Ocelot Yarp; do
-            dotnet nuget push "packages/Orbit.$name.$VERSION.nupkg" --skip-duplicate \
-              --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+            id="orbithub.${name,,}"
+            if curl -fsSL -o /dev/null "https://api.nuget.org/v3-flatcontainer/$id/$VERSION/$id.$VERSION.nupkg" 2> /dev/null; then
+              echo "OrbitHub.$name $VERSION is already on nuget.org"
+              continue
+            fi
+            dotnet nuget push "packages/OrbitHub.$name.$VERSION.nupkg" \
+              --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json || {
+              echo "::error::nuget.org rejected OrbitHub.$name $VERSION. A 409 means that the version was already uploaded or that the name prefix is reserved for someone else"
+              exit 1
+            }
+          done
+      # 上传后还要经过 nuget.org 的检查，能够下载才算发布完成。
+      - name: Wait until the packages can be downloaded
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          for name in client extensions ocelot yarp; do
+            id="orbithub.$name"
+            until curl -fsSL -o /dev/null "https://api.nuget.org/v3-flatcontainer/$id/$VERSION/$id.$VERSION.nupkg" 2> /dev/null; do
+              if [ "$SECONDS" -gt 1200 ]; then
+                echo "::error::$id $VERSION was uploaded but is not available yet. Check its status on nuget.org"
+                exit 1
+              fi
+              sleep 15
+            done
+            echo "$id $VERSION is available" | tee -a "$GITHUB_STEP_SUMMARY"
           done

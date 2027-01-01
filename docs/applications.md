@@ -55,7 +55,7 @@ curl -fsS -u "$auth" "$api/applications/orders?namespaceId=shop-demo"
 
 ## 在 C# 项目中维护应用
 
-引用 [Orbit.Client](../src/Orbit.Client) 后，将下列示例放入 .NET 10 控制台程序。先执行上方两个 HTTP 写入命令。这里使用本机默认节点，用环境变量 `ORBIT_USERNAME` 和 `ORBIT_PASSWORD` 提供管理员的用户名和密码。
+引用 [OrbitHub.Client](../src/Orbit.Client) 后，将下列示例放入 .NET 10 控制台程序。先执行上方两个 HTTP 写入命令。这里使用本机默认节点，用环境变量 `ORBIT_USERNAME` 和 `ORBIT_PASSWORD` 提供管理员的用户名和密码。
 
 ```csharp
 using Orbit.Client;

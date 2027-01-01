@@ -7,13 +7,13 @@
         "resolved": "8.0.0",
         "contentHash": "ne1843evDugl0md7Fjzy6QjJrzsjh46ZKbhf8GwBXb5f/gw97J4bxMs0NQKifDuThh/f0bZ0e62NPl1jzTuRqA=="
       },
-      "orbit.client": {
+      "OrbitHub.Client": {
         "type": "Project"
       },
-      "orbit.yarp": {
+      "OrbitHub.Yarp": {
         "type": "Project",
         "dependencies": {
-          "Orbit.Client": "[0.0.1, )",
+          "OrbitHub.Client": "[0.0.1, )",
           "Yarp.ReverseProxy": "[2.3.0, )"
         }
       },

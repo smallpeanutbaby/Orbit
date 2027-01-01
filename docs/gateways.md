@@ -12,15 +12,15 @@
 
 | 项目 | 直接引用 | 由 NuGet 带入 | 示例 |
 | --- | --- | --- | --- |
-| 普通应用 | `Orbit.Client` | 无第三方依赖 | [DemoClient](../examples/DemoClient) |
-| [通用宿主应用](hosting.md) | `Orbit.Extensions` | Orbit.Client、Microsoft.Extensions 10.0.16、YamlDotNet 18.1.2 | [OrdersApi](../examples/OrdersApi/Program.cs) |
-| YARP 网关 | `Orbit.Yarp` | Orbit.Client、Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
-| Ocelot 网关 | `Orbit.Ocelot` | Orbit.Client、Ocelot 25.0.3、MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
+| 普通应用 | `OrbitHub.Client` | 无第三方依赖 | [DemoClient](../examples/DemoClient) |
+| [通用宿主应用](hosting.md) | `OrbitHub.Extensions` | OrbitHub.Client、Microsoft.Extensions 10.0.16、YamlDotNet 18.1.2 | [OrdersApi](../examples/OrdersApi/Program.cs) |
+| YARP 网关 | `OrbitHub.Yarp` | OrbitHub.Client、Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
+| Ocelot 网关 | `OrbitHub.Ocelot` | OrbitHub.Client、Ocelot 25.0.3、MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
 
-版本发布到 nuget.org 后，在已有的 ASP.NET Core 项目中安装。下面演示 YARP，使用 Ocelot 时将包名换为 `Orbit.Ocelot`。尚未发布的版本请先[添加本地包源](client.md#使用本地包)。
+在已有的 ASP.NET Core 项目中安装。下面演示 YARP，使用 Ocelot 时将包名换为 `OrbitHub.Ocelot`。
 
 ```bash
-dotnet add package Orbit.Yarp --version 0.0.1
+dotnet add package OrbitHub.Yarp --version 0.0.1
 ```
 
 ## 连接注册中心
@@ -108,7 +108,7 @@ Ocelot 在 `ocelot.json` 的路由中指定：
 
 ## 把路由也放进 Orbit
 
-再引用 [Orbit.Extensions](hosting.md)，网关路由就能像其他配置一样发布、审批和回滚，发布后无需重启。它同时注册了 `OrbitClient`，可以省去上面手工创建客户端的代码。
+再引用 [OrbitHub.Extensions](hosting.md)，网关路由就能像其他配置一样发布、审批和回滚，发布后无需重启。它同时注册了 `OrbitClient`，可以省去上面手工创建客户端的代码。
 
 ```csharp
 builder.AddOrbit().AddConfig("gateway.json");

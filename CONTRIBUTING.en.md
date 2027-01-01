@@ -61,7 +61,7 @@ ORBIT_ETCD=/path/to/etcd node screenshots.mjs
 
 ## Publishing NuGet packages
 
-The four libraries are published under the MIT license. Their version comes from `OrbitPackageVersion` in [Directory.Build.props](Directory.Build.props). A version on nuget.org cannot be replaced or deleted, so raise the version whenever the contents change.
+The four libraries are published under the MIT license, with package names that start with `OrbitHub`. Their version comes from `OrbitPackageVersion` in [Directory.Build.props](Directory.Build.props). A version on nuget.org cannot be replaced or deleted, so raise the version whenever the contents change.
 
 The readmes in [packaging](packaging) ship inside the packages and cannot be changed after publication either. Keep links to this repository out of the readmes and package metadata. Each readme has the full Chinese guide first and the English one second. Their code samples must match, which the [documentation tests](tests/documentation.py) check.
 
@@ -69,7 +69,9 @@ The readmes in [packaging](packaging) ship inside the packages and cannot be cha
 2. Wait for verification to pass on the latest commit to `main`.
 3. In GitHub Actions, run [Publish NuGet packages](.github/workflows/publish.yml) from `main` with the version and your nuget.org username.
 
-The workflow uploads the exact packages verified for that commit. It does not rebuild them, and the repository stores no API key. If a run fails partway, run it again. Packages that are already uploaded are skipped.
+The workflow uploads the exact packages verified for that commit. It does not rebuild them, and the repository stores no API key. After the upload, it waits up to 20 minutes until all four packages can be downloaded. If a run fails partway, run it again. Packages that are already public are skipped.
+
+A 409 from nuget.org does not always mean a duplicate version. It can also mean that the name prefix is reserved for someone else, which is why names that start with `Orbit.` cannot be used.
 
 ## Publishing the server image
 

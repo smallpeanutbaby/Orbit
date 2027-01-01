@@ -79,7 +79,7 @@ For local tests without accounts, set `Orbit__AllowAnonymous=true` to restore th
 
 Deployments that already set `Orbit__AdminToken` are not affected. Existing accounts and their passwords, previously called tokens, remain valid. When you upgrade the clients:
 
-- **The parameters have new names.** The clients for all five languages take a username and a password in place of the token. Set both. For `Orbit.Extensions`, `OrbitClient__Token` is replaced by `OrbitClient__Username` and `OrbitClient__Password`.
+- **The parameters have new names.** The clients for all five languages take a username and a password in place of the token. Set both. For `OrbitHub.Extensions`, `OrbitClient__Token` is replaced by `OrbitClient__Username` and `OrbitClient__Password`.
 - **Upgrade the server before the clients.** A 0.0.2 server does not accept a username and password.
 - **Older clients still work.** The server continues to accept `Authorization: Bearer <password>`.
 

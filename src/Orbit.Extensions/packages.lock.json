@@ -211,7 +211,7 @@
           "System.Security.Cryptography.Pkcs": "10.0.16"
         }
       },
-      "orbit.client": {
+      "OrbitHub.Client": {
         "type": "Project"
       }
     }

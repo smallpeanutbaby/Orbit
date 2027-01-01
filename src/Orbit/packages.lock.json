@@ -141,7 +141,7 @@
       "orbit.application": {
         "type": "Project",
         "dependencies": {
-          "Orbit.Domain": "[0.0.3, )"
+          "Orbit.Domain": "[0.0.5, )"
         }
       },
       "orbit.domain": {
@@ -158,8 +158,8 @@
           "Microsoft.Data.Sqlite": "[10.0.16, )",
           "MySqlConnector": "[2.6.2, )",
           "Npgsql": "[10.0.4, )",
-          "Orbit.Application": "[0.0.3, )",
-          "Orbit.Domain": "[0.0.3, )"
+          "Orbit.Application": "[0.0.5, )",
+          "Orbit.Domain": "[0.0.5, )"
         }
       },
       "Dapper": {

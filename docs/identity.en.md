@@ -159,7 +159,7 @@ Create a service account for each application, then give the application its use
 
 | Integration | Where to set them |
 | --- | --- |
-| `Orbit.Extensions` | The `OrbitClient__Username` and `OrbitClient__Password` environment variables |
+| `OrbitHub.Extensions` | The `OrbitClient__Username` and `OrbitClient__Password` environment variables |
 | Other .NET code, Java, Go, Python, or Node.js | Pass them when you create the client. See the [C# client](client.en.md) and [other SDKs](sdks.en.md) |
 | Direct HTTP calls | Standard HTTP Basic authentication, for example `curl -u "username:password"` |
 | Tools that accept a single value, such as Prometheus | `Authorization: Bearer <password>`, without a username |

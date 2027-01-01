@@ -55,7 +55,7 @@ Every update replaces the entire profile. Omitted optional arrays become empty l
 
 ## Manage applications in C#
 
-Reference [Orbit.Client](../src/Orbit.Client) in a .NET 10 console application. First run the two HTTP write commands above. The following example targets the default local node. Supply the administrator username and password through the `ORBIT_USERNAME` and `ORBIT_PASSWORD` environment variables.
+Reference [OrbitHub.Client](../src/Orbit.Client) in a .NET 10 console application. First run the two HTTP write commands above. The following example targets the default local node. Supply the administrator username and password through the `ORBIT_USERNAME` and `ORBIT_PASSWORD` environment variables.
 
 ```csharp
 using Orbit.Client;

@@ -159,7 +159,7 @@ POST /api/v1/accounts
 
 | 接入方式 | 填写位置 |
 | --- | --- |
-| `Orbit.Extensions` | 环境变量 `OrbitClient__Username` 和 `OrbitClient__Password` |
+| `OrbitHub.Extensions` | 环境变量 `OrbitClient__Username` 和 `OrbitClient__Password` |
 | 其他 .NET 代码、Java、Go、Python、Node.js | 创建客户端时传入，见 [C# 客户端](client.md)和[其他语言的 SDK](sdks.md) |
 | 直接调用 HTTP 接口 | 标准的 HTTP Basic 认证，例如 `curl -u "用户名:密码"` |
 | 只能填写一个值的工具，例如 Prometheus | `Authorization: Bearer <密码>`，不需要用户名 |

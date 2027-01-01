@@ -61,7 +61,7 @@ ORBIT_ETCD=/path/to/etcd node screenshots.mjs
 
 ## 发布 NuGet 包
 
-四个类库以 MIT 许可证发布，版本号取自 [Directory.Build.props](Directory.Build.props) 的 `OrbitPackageVersion`。nuget.org 上的版本不能覆盖或删除，内容有变化时先提高版本号。
+四个类库以 `OrbitHub` 开头的包名和 MIT 许可证发布，版本号取自 [Directory.Build.props](Directory.Build.props) 的 `OrbitPackageVersion`。nuget.org 上的版本不能覆盖或删除，内容有变化时先提高版本号。
 
 [packaging](packaging) 中的说明随包发布，发布后同样不能修改。说明和包信息中不要放指向仓库的链接。每份说明先中文后英文，两部分的代码保持一致，由 [文档测试](tests/documentation.py)检查。
 
@@ -69,7 +69,9 @@ ORBIT_ETCD=/path/to/etcd node screenshots.mjs
 2. 等待主分支最新提交的验证流程通过。
 3. 在 GitHub Actions 中选择 [Publish NuGet packages](.github/workflows/publish.yml)，从 `main` 运行，填写版本号和 nuget.org 用户名。
 
-流程只上传该提交通过验证的原包，不重新编译，也不需要在仓库中保存 API Key。中途失败可以重新运行，已上传的包会跳过。
+流程只上传该提交通过验证的原包，不重新编译，也不需要在仓库中保存 API Key。上传后会等待四个包都能下载，最多 20 分钟。中途失败可以重新运行，已经公开的包会跳过。
+
+nuget.org 返回 409 时不一定是版本重复，也可能是包名前缀已被其他人保留。`Orbit.` 开头的名字就因此无法使用。
 
 ## 发布服务端镜像
 

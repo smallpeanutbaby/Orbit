@@ -67,7 +67,7 @@
           "Newtonsoft.Json": "12.0.1"
         }
       },
-      "orbit.client": {
+      "OrbitHub.Client": {
         "type": "Project"
       }
     }
