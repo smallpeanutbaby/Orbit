@@ -25,9 +25,9 @@ final class ServiceView {
         return shown != null;
     }
 
-    /** 列表与注册中心一致，没有等待重新注册的实例。 */
+    /** 列表与注册中心一致，连接没有断开，也没有等待重新注册的实例。 */
     boolean settled() {
-        return retained.isEmpty();
+        return !lost && retained.isEmpty();
     }
 
     /** 启动时使用快照中的列表，效果与断线前收到过它相同。 */

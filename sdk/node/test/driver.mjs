@@ -25,6 +25,10 @@ const operations = {
   watch: a => { handles.set(a.name,client.watchConfig(a.key,value => write({event:'config',name:a.name,value:config(value)}),{onError:report(a)})); },
   follow: a => { handles.set(a.name,client.watchService(a.service,items => write({event:'service',name:a.name,value:instances(items)}),
     {reconnectGraceMs:(a.grace ?? 10) * 1000,onError:report(a)})); },
+  watchAll: a => { handles.set(a.name,client.watchConfigs(a.key,(key,value) => write({event:'config',name:a.name,value:[key,config(value)]}),
+    {onError:report(a)})); },
+  followAll: a => { handles.set(a.name,client.watchServices(a.service,(service,items) => write({event:'service',name:a.name,value:[service,instances(items)]}),
+    {reconnectGraceMs:(a.grace ?? 10) * 1000,onError:report(a)})); },
   register: async a => { handles.set(a.name,await client.register({service:a.service,ip:a.ip,port:a.port,zone:a.zone,weight:a.weight,
     metadata:a.metadata,takeoverTimeoutMs:(a.takeover ?? 0) * 1000,onError:report(a)})); },
   close: a => handles.get(a.name).close()

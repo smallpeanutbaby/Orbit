@@ -126,6 +126,19 @@ func main() {
 					write(fields{"event": "service", "name": c.Name, "value": instances(items)})
 				})
 			})
+		case "watchAll":
+			watch(c.Name, func(scope context.Context) error {
+				return client.WatchConfigs(scope, key, func(key string, value *orbit.Config) {
+					write(fields{"event": "config", "name": c.Name, "value": []any{key, config(value)}})
+				})
+			})
+		case "followAll":
+			query := orbit.ServiceQuery{Service: c.Service, ReconnectGrace: time.Duration(c.Grace * float64(time.Second))}
+			watch(c.Name, func(scope context.Context) error {
+				return client.WatchServices(scope, query, func(service string, items []orbit.Instance) {
+					write(fields{"event": "service", "name": c.Name, "value": []any{service, instances(items)}})
+				})
+			})
 		case "register":
 			takeover := time.Duration(c.Takeover * float64(time.Second))
 			if takeover == 0 {

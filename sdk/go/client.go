@@ -205,13 +205,6 @@ func (c *Client) WatchConfig(ctx context.Context, key ConfigKey, handler func(*C
 			handler(config)
 		}
 	}
-	read := func() (*Config, error) {
-		config, err := c.GetConfig(ctx, key)
-		if IsNotFound(err) {
-			return nil, nil
-		}
-		return config, err
-	}
 	receive := func(name string, data []byte) error {
 		var change struct{ Revision int64 }
 		if name != "config" {
@@ -223,24 +216,15 @@ func (c *Client) WatchConfig(ctx context.Context, key ConfigKey, handler func(*C
 		if change.Revision == delivered {
 			return nil
 		}
-		if change.Revision == 0 {
-			c.snapshots.drop("config", c.configQuery(key))
-			deliver(nil)
-			return nil
+		config, err := c.announced(ctx, key, change.Revision)
+		if err == nil {
+			deliver(config)
 		}
-		config, err := read()
-		if err != nil {
-			return err
-		}
-		if config != nil && config.CapturedAt != 0 && config.Revision != change.Revision {
-			return &Error{Message: "只读到了旧副本，稍后重试"}
-		}
-		deliver(config)
-		return nil
+		return err
 	}
 	disconnected := func() {
 		if delivered < 0 {
-			if config, err := read(); err == nil && config != nil {
+			if config, err := c.find(ctx, key); err == nil && config != nil {
 				deliver(config)
 			}
 		}
@@ -258,8 +242,31 @@ func (c *Client) WatchConfig(ctx context.Context, key ConfigKey, handler func(*C
 	return err
 }
 
+// find 读取配置，不存在时返回 nil。
+func (c *Client) find(ctx context.Context, key ConfigKey) (*Config, error) {
+	config, err := c.GetConfig(ctx, key)
+	if IsNotFound(err) {
+		return nil, nil
+	}
+	return config, err
+}
+
+// announced 读取刚收到通知的版本，修订号为零表示已经删除。
+func (c *Client) announced(ctx context.Context, key ConfigKey, revision int64) (*Config, error) {
+	if revision == 0 {
+		c.snapshots.drop("config", c.configQuery(key))
+		return nil, nil
+	}
+	config, err := c.find(ctx, key)
+	if err == nil && config != nil && config.CapturedAt != 0 && config.Revision != revision {
+		return nil, &Error{Message: "只读到了旧副本，稍后重试"}
+	}
+	return config, err
+}
+
 // ServiceQuery 描述要查询或监听的服务。
 type ServiceQuery struct {
+	// Service 是服务名，用于 WatchServices 时是包含星号的模式。
 	Service   string
 	Group     string
 	Namespace string
@@ -269,6 +276,13 @@ type ServiceQuery struct {
 	IncludeUnavailable bool
 	// ReconnectGrace 只用于监听。重新连接后，原有实例在此时间内没有重新出现才移除，默认 10 秒。
 	ReconnectGrace time.Duration
+}
+
+func (q ServiceQuery) grace() time.Duration {
+	if q.ReconnectGrace <= 0 {
+		return 10 * time.Second
+	}
+	return q.ReconnectGrace
 }
 
 func (c *Client) serviceQuery(query ServiceQuery) url.Values {
@@ -300,11 +314,7 @@ func (c *Client) Discover(ctx context.Context, query ServiceQuery) ([]Instance, 
 // 它会一直阻塞，断线后自动重连，直到 ctx 取消或权限失效。
 // 启用快照后，启动时 Orbit 不可用则先通知快照中的列表。
 func (c *Client) WatchService(ctx context.Context, query ServiceQuery, handler func([]Instance)) error {
-	grace := query.ReconnectGrace
-	if grace <= 0 {
-		grace = 10 * time.Second
-	}
-	view := &serviceView{grace: grace, deliver: func(items []Instance) {
+	view := &serviceView{grace: query.grace(), deliver: func(items []Instance) {
 		if ctx.Err() == nil {
 			handler(items)
 		}

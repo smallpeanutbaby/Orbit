@@ -8,13 +8,16 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
@@ -147,13 +150,77 @@ public final class OrbitClient {
         subscription.start(transport, CONFIGS + "/stream", query, (name, data) -> {
             if (!name.equals("config")) return;
             var revision = data.get("revision").getAsLong();
-            if (revision == delivered.get()) return;
-            if (revision == 0 && snapshots != null) snapshots.drop("config", address);
-            var config = revision == 0 ? Optional.<Config>empty() : findConfig(key);
-            if (config.isPresent() && config.get().capturedAt() != null && config.get().revision() != revision)
-                throw new OrbitException(0, null, "只读到了旧副本，稍后重试。", null);
-            deliver.accept(config);
+            if (revision != delivered.get()) deliver.accept(announced(key, revision));
         }, disconnected, prepare, forget("config", address));
+        return subscription;
+    }
+
+    // 读取刚收到通知的版本，修订号为零表示已经删除。
+    private Optional<Config> announced(String key, long revision) {
+        if (revision == 0) {
+            if (snapshots != null) snapshots.drop("config", configQuery(key));
+            return Optional.empty();
+        }
+        var config = findConfig(key);
+        if (config.isPresent() && config.get().capturedAt() != null && config.get().revision() != revision)
+            throw new OrbitException(0, null, "只读到了旧副本，稍后重试。", null);
+        return config;
+    }
+
+    // 按模式监听时，403 只表示这个配置不再允许读取，按删除通知，其余配置继续监听。
+    private Optional<Config> allowed(String key, long revision) {
+        try {
+            return announced(key, revision);
+        } catch (OrbitException failure) {
+            if (failure.status() == 403) return Optional.empty();
+            throw failure;
+        }
+    }
+
+    /** 监听键名符合模式的全部配置，错误写入日志。 */
+    public Subscription watchConfigs(String pattern, BiConsumer<String, Optional<Config>> handler) {
+        return watchConfigs(pattern, handler, null);
+    }
+
+    /**
+     * 监听键名符合模式的全部配置。先逐个通知已有的配置，之后新建、修改和删除时各通知一次，删除时传入空值。
+     * 断线重连后补发期间的变化。需要服务端 0.0.6 或更高版本。
+     *
+     * @param pattern 包含星号的键名，例如 app-*.json
+     * @param onError 订阅因权限等原因结束，或回调抛出异常时调用
+     */
+    public Subscription watchConfigs(String pattern, BiConsumer<String, Optional<Config>> handler, Consumer<Exception> onError) {
+        var subscription = new Subscription(onError);
+        var delivered = new HashMap<String, Long>();
+        ObjLongConsumer<String> update = (key, revision) -> {
+            if (revision == delivered.getOrDefault(key, 0L)) return;
+            var config = allowed(key, revision);
+            var known = delivered.remove(key) != null;
+            config.ifPresent(current -> delivered.put(key, current.revision()));
+            if (known || config.isPresent()) subscription.deliver(current -> handler.accept(key, current), config);
+        };
+        var query = query(Map.of("pattern", pattern));
+        query.putAll(reader);
+        query.put("appId", appId);
+        subscription.start(transport, CONFIGS + "/stream", query, (name, data) -> {
+            if (name.equals("config")) update.accept(data.get("key").getAsString(), data.get("revision").getAsLong());
+            if (!name.equals("configs")) return;
+            var current = new LinkedHashMap<String, Long>();
+            for (var item : data.getAsJsonArray("items"))
+                current.put(item.getAsJsonObject().get("key").getAsString(), item.getAsJsonObject().get("revision").getAsLong());
+            // 断线期间删除的配置不在列表中。
+            for (var key : List.copyOf(delivered.keySet())) if (!current.containsKey(key)) update.accept(key, 0);
+            OrbitException damaged = null;
+            for (var item : current.entrySet())
+                try {
+                    update.accept(item.getKey(), item.getValue());
+                } catch (OrbitException failure) {
+                    // 一个配置损坏时先通知其余配置，再重新连接。服务端不可用时不必逐个尝试。
+                    if (failure.status() != 500) throw failure;
+                    damaged = failure;
+                }
+            if (damaged != null) throw damaged;
+        }, () -> { }, () -> { }, failure -> delivered.keySet().forEach(key -> forget("config", configQuery(key)).accept(failure)));
         return subscription;
     }
 
@@ -216,6 +283,38 @@ public final class OrbitClient {
                 if (failure.retryable()) disconnected.run();
             }
         }, forget("service", address));
+        return subscription;
+    }
+
+    /** 监听名称符合模式的全部服务中可以接收流量的实例，错误写入日志。 */
+    public Subscription watchServices(String pattern, BiConsumer<String, List<Instance>> handler) {
+        return watchServices(ServiceQuery.of(pattern), handler, null);
+    }
+
+    /**
+     * 监听名称符合模式的全部服务，之后新出现的服务也会通知。每次传入服务名和它的完整实例列表，服务消失时列表为空。
+     * 断线期间的处理与 watchService 相同，但不使用本地快照。需要服务端 0.0.6 或更高版本。
+     *
+     * @param services 服务名为包含星号的模式，例如 order-*
+     * @param onError  订阅因权限等原因结束，或回调抛出异常时调用
+     */
+    public Subscription watchServices(ServiceQuery services, BiConsumer<String, List<Instance>> handler, Consumer<Exception> onError) {
+        var subscription = new Subscription(onError);
+        var family = new ServiceFamily((service, items) -> subscription.deliver(list -> handler.accept(service, list), items),
+            services.reconnectGrace());
+        var query = query(services);
+        query.put("pattern", query.remove("service"));
+        query.put("appId", appId);
+        query.put("clientId", reader.get("clientId"));
+        subscription.start(transport, SERVICES + "/stream", query, (name, data) -> {
+            switch (name) {
+                case "service" -> family.receive(data.get("service").getAsString(), instances(data));
+                case "services" -> family.keep(StreamSupport.stream(data.getAsJsonArray("names").spliterator(), false)
+                    .map(JsonElement::getAsString).collect(Collectors.toSet()));
+                case "ping" -> family.settle();
+                default -> { }
+            }
+        }, family::lose, () -> { }, failure -> { });
         return subscription;
     }
 

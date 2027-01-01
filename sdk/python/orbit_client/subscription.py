@@ -45,12 +45,12 @@ class Subscription:
     def __exit__(self, *_):
         self.close()
 
-    def notify(self, handler: Callable, value) -> None:
+    def notify(self, handler: Callable, *values) -> None:
         """回调中的异常只影响这一次通知，订阅继续。"""
         if self.closed:
             return
         try:
-            handler(value)
+            handler(*values)
         except Exception as error:  # noqa: BLE001 回调由应用提供
             self.report(error)
 
@@ -102,8 +102,8 @@ class ServiceView:
 
     @property
     def settled(self) -> bool:
-        """列表与注册中心一致，没有等待重新注册的实例。"""
-        return not self._retained
+        """列表与注册中心一致，连接没有断开，也没有等待重新注册的实例。"""
+        return not self._lost and not self._retained
 
     def restore(self, items: list) -> None:
         """启动时使用快照中的列表，效果与断线前收到过它相同。"""
@@ -132,3 +132,35 @@ class ServiceView:
         if current != self._shown:
             self._shown = current
             self._deliver(list(current))
+
+
+class ServiceFamily:
+    """按模式订阅的全部服务，每个服务各有一份列表。"""
+
+    def __init__(self, deliver: Callable[[str, list], None], grace: float):
+        self._deliver, self._grace = deliver, grace
+        self._views, self._names = {}, set()
+
+    def receive(self, service: str, live: list) -> None:
+        view = self._views.get(service)
+        if view is None:
+            view = self._views[service] = ServiceView(lambda items: self._deliver(service, items), self._grace)
+        view.receive(live)
+
+    def keep(self, names: list) -> None:
+        """名称列表之外的服务已经没有实例。刚重新连接时，它们可能只是尚未重新注册。"""
+        self._names = set(names)
+        for service, view in self._views.items():
+            if service not in self._names:
+                view.receive([])
+        self.settle()
+
+    def settle(self) -> None:
+        for service, view in list(self._views.items()):
+            view.settle()
+            if view.settled and service not in self._names:
+                del self._views[service]
+
+    def lose(self) -> None:
+        for view in self._views.values():
+            view.lose()

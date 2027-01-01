@@ -55,6 +55,11 @@ def run(op, name, a):
     elif op == "follow":
         handles[name] = client.watch_service(a["service"], lambda items: write(event="service", name=name, value=instances(items)),
                                              reconnect_grace=a.get("grace", 10), on_error=report)
+    elif op == "watchAll":
+        handles[name] = client.watch_configs(a["key"], lambda key, value: write(event="config", name=name, value=[key, config(value)]), on_error=report)
+    elif op == "followAll":
+        handles[name] = client.watch_services(a["service"], lambda service, items: write(event="service", name=name, value=[service, instances(items)]),
+                                              reconnect_grace=a.get("grace", 10), on_error=report)
     elif op == "register":
         handles[name] = client.register(a["service"], a["ip"], a["port"], zone=a.get("zone", "DEFAULT"), weight=a.get("weight", 1),
                                         metadata=a.get("metadata"), takeover_timeout=a.get("takeover", 0), on_error=report)

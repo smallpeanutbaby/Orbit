@@ -100,6 +100,12 @@ export class OrbitClient {
   /** 监听配置，先通知当前内容，之后每次变化通知一次，删除或不存在时传入 null。 */
   watchConfig(key: string, handler: (config: Config | null) => void | Promise<void>, options?: WatchOptions): Subscription;
 
+  /**
+   * 监听键名符合模式的全部配置，例如 app-*.json。先逐个通知已有的配置，之后新建、修改和删除时各通知一次，删除时传入 null。
+   * 断线重连后补发期间的变化。需要服务端 0.0.6 或更高版本。
+   */
+  watchConfigs(pattern: string, handler: (key: string, config: Config | null) => void | Promise<void>, options?: WatchOptions): Subscription;
+
   /** 注册实例并在后台续约。进程崩溃后马上重启时，最多等待 takeoverTimeoutMs，直到旧租约过期，默认 60 秒。 */
   register(options: Scope & {
     service: string;
@@ -122,6 +128,13 @@ export class OrbitClient {
    * 启用快照后，启动时 Orbit 不可用则先通知快照中的列表。
    */
   watchService(service: string, handler: (instances: Instance[]) => void | Promise<void>,
+    options?: ServiceOptions & WatchOptions & { reconnectGraceMs?: number }): Subscription;
+
+  /**
+   * 监听名称符合模式的全部服务，例如 order-*，之后新出现的服务也会通知。每次传入服务名和它的完整实例列表，服务消失时列表为空。
+   * 断线期间的处理与 watchService 相同，但不使用本地快照。需要服务端 0.0.6 或更高版本。
+   */
+  watchServices(pattern: string, handler: (service: string, instances: Instance[]) => void | Promise<void>,
     options?: ServiceOptions & WatchOptions & { reconnectGraceMs?: number }): Subscription;
 
   /** 按权重随机选择一个实例，没有可选的实例时返回 null。 */

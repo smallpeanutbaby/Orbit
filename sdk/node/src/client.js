@@ -1,7 +1,7 @@
 import {OrbitError} from './errors.js';
 import {parseInstance, Registration} from './registration.js';
 import {Snapshots} from './snapshots.js';
-import {ServiceView, Subscription} from './subscription.js';
+import {ServiceFamily, ServiceView, Subscription} from './subscription.js';
 import {api, Transport} from './transport.js';
 
 export {OrbitError};
@@ -77,28 +77,71 @@ export class OrbitClient {
       delivered = revision;
       await subscription.notify(handler,config);
     };
-    const read = async () => {
-      try { return await this.getConfig(key,scope); }
-      catch (error) { if (error.status === 404) return null; throw error; }
-    };
     const receive = async (name,data) => {
-      if (name !== 'config' || data.revision === delivered) return;
-      if (!data.revision) await this.#forget('config',address);
-      const config = data.revision ? await read() : null;
-      if (config?.capturedAt && config.revision !== data.revision) throw new OrbitError(0,null,'只读到了旧副本，稍后重试。');
-      await deliver(config);
+      if (name === 'config' && data.revision !== delivered) await deliver(await this.#announced(key,data.revision,scope));
     };
     // 启动时数据库不可用则先使用服务端保留的副本或本地快照，订阅继续在后台重连。
     const disconnected = async () => {
       if (delivered !== null) return;
       try {
-        const config = await read();
+        const config = await this.#find(key,scope);
         if (config) await deliver(config);
       } catch (error) { if (!(error instanceof OrbitError)) throw error; }
     };
     // 启用快照时先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
     subscription.run(this.#transport,configs + '/stream',{...address,appId:this.#appId},
       {receive,disconnected,prepare:this.#snapshots && disconnected,ended:error => this.#forget('config',address,error)});
+    return subscription;
+  }
+
+  async #find(key, scope) {
+    try { return await this.getConfig(key,scope); }
+    catch (error) { if (error.status === 404) return null; throw error; }
+  }
+
+  // 读取刚收到通知的版本，修订号为零表示已经删除。
+  async #announced(key, revision, scope) {
+    if (!revision) {
+      await this.#forget('config',this.#config(key,scope));
+      return null;
+    }
+    const config = await this.#find(key,scope);
+    if (config?.capturedAt && config.revision !== revision) throw new OrbitError(0,null,'只读到了旧副本，稍后重试。');
+    return config;
+  }
+
+  watchConfigs(pattern, handler, {onError,...scope} = {}) {
+    const subscription = new Subscription(onError),delivered = new Map();
+    const update = async (key,revision) => {
+      if (revision === (delivered.get(key) ?? 0)) return;
+      let config = null;
+      try { config = await this.#announced(key,revision,scope); }
+      // 只是这个配置不再允许读取，按删除通知，其余配置继续监听。
+      catch (error) { if (error.status !== 403) throw error; }
+      const known = delivered.delete(key);
+      if (config) delivered.set(key,config.revision);
+      if (config || known) await subscription.notify(handler,key,config);
+    };
+    const receive = async (name,data) => {
+      if (name === 'config') return update(data.key,data.revision);
+      if (name !== 'configs') return;
+      const current = new Map(data.items.map(item => [item.key,item.revision]));
+      // 断线期间删除的配置不在列表中。
+      for (const key of [...delivered.keys()]) if (!current.has(key)) await update(key,0);
+      let failure;
+      for (const [key,revision] of current) {
+        try { await update(key,revision); }
+        catch (error) {
+          // 一个配置损坏时先通知其余配置，再重新连接。服务端不可用时不必逐个尝试。
+          if (error.status !== 500) throw error;
+          failure = error;
+        }
+      }
+      if (failure) throw failure;
+    };
+    const ended = async error => { for (const key of delivered.keys()) await this.#forget('config',this.#config(key,scope),error); };
+    subscription.run(this.#transport,configs + '/stream',{...this.#scope(scope),pattern,...this.#reader,appId:this.#appId},
+      {receive,disconnected:() => {},ended});
     return subscription;
   }
 
@@ -143,8 +186,23 @@ export class OrbitClient {
     return subscription;
   }
 
-  #service(service, {zones,availableOnly = true,...scope} = {}) {
-    return {...this.#scope(scope),service,zones:zones?.length ? zones.join(',') : undefined,availableOnly};
+  watchServices(pattern, handler, {onError,reconnectGraceMs = 10000,...options} = {}) {
+    const subscription = new Subscription(onError);
+    const family = new ServiceFamily((name,items) => subscription.notify(handler,name,items),reconnectGraceMs);
+    const receive = (name,data) => {
+      if (name === 'service') return family.receive(data.service,data.items.map(parseInstance));
+      if (name === 'services') return family.keep(data.names);
+      if (name === 'ping') return family.settle();
+    };
+    subscription.run(this.#transport,services + '/stream',
+      {...this.#selection(options),pattern,appId:this.#appId,clientId:this.#reader.clientId},{receive,disconnected:() => family.lose()});
+    return subscription;
+  }
+
+  #service(service, options) { return {...this.#selection(options),service}; }
+
+  #selection({zones,availableOnly = true,...scope} = {}) {
+    return {...this.#scope(scope),zones:zones?.length ? zones.join(',') : undefined,availableOnly};
   }
 
   static pick(instances) {
