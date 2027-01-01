@@ -17,7 +17,7 @@
 | YARP 网关 | `Orbit.Yarp` | Orbit.Client、Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
 | Ocelot 网关 | `Orbit.Ocelot` | Orbit.Client、Ocelot 25.0.3、MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
 
-版本发布到 nuget.org 后，在已有的 ASP.NET Core 项目中安装。下面演示 YARP，使用 Ocelot 时将包名换为 `Orbit.Ocelot`。尚未发布的版本请先[添加本地包源](client.md#使用本地包)。
+在已有的 ASP.NET Core 项目中安装。下面演示 YARP，使用 Ocelot 时将包名换为 `Orbit.Ocelot`。
 
 ```bash
 dotnet add package Orbit.Yarp --version 0.0.1

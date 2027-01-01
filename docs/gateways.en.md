@@ -17,7 +17,7 @@ These packages were tested with .NET 10 and Orbit server 0.0.5. All packages use
 | YARP gateway | `Orbit.Yarp` | Orbit.Client, Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
 | Ocelot gateway | `Orbit.Ocelot` | Orbit.Client, Ocelot 25.0.3, MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
 
-Once a version is published to nuget.org, install it in your ASP.NET Core project. The following example installs YARP. For Ocelot, replace the package name with `Orbit.Ocelot`. For versions that are not yet published, first [add a local package source](client.en.md#use-local-packages).
+Install the package in your ASP.NET Core project. The following example installs YARP. For Ocelot, replace the package name with `Orbit.Ocelot`.
 
 ```bash
 dotnet add package Orbit.Yarp --version 0.0.1

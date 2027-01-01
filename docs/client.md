@@ -10,7 +10,7 @@ ASP.NET Core 和 Worker 应用推荐从 [Orbit.Extensions](hosting.md) 开始，
 
 ## 安装
 
-业务应用只需引用 `Orbit.Client`，服务端单独部署。版本发布到 nuget.org 后，在自己的 .NET 10 应用目录中执行以下命令。
+业务应用只需引用 `Orbit.Client`，服务端单独部署。在自己的 .NET 10 应用目录中执行以下命令。
 
 ```bash
 dotnet add package Orbit.Client --version 0.0.1
@@ -20,7 +20,7 @@ dotnet add package Orbit.Client --version 0.0.1
 
 ### 使用本地包
 
-尚未发布的版本可以从源码生成，以下步骤适用于全部四个包。先在仓库根目录打包。
+要试用还没有发布的改动时，可以从源码生成包，以下步骤适用于全部四个包。先提高 [Directory.Build.props](../Directory.Build.props) 中的 `OrbitPackageVersion`，避免与 nuget.org 上的同版本混淆，再在仓库根目录打包。
 
 ```bash
 dotnet restore Orbit.slnx --locked-mode
@@ -33,7 +33,7 @@ dotnet pack Orbit.slnx -c Release --no-restore -o ./artifacts/packages
 dotnet nuget add source /absolute/path/to/Orbit/artifacts/packages --name orbit-local
 ```
 
-之后照常执行 `dotnet add package`。也可以在 [GitHub Actions](https://github.com/smallpeanutbaby/Orbit/actions/workflows/verify.yml) 中打开主分支通过验证的推送记录，下载并解压 `orbit-nuget`，用它代替自己生成的目录。NuGet 按版本号缓存包，内容变化后请先提高版本号再打包。
+之后执行 `dotnet add package` 时指定新的版本号。NuGet 按版本号缓存包，每次修改后都要提高版本号再打包。
 
 ## 跑通一次注册与发现
 

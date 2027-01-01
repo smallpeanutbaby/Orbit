@@ -103,12 +103,7 @@ All packages target .NET 10. If you’re not sure which one you need, choose `Or
 
 The other three packages build on `Orbit.Client` and include it, so you don’t need to install it separately. With `Orbit.Extensions` in a gateway project, one call to `builder.AddOrbit()` sets up the connection, and you can publish routes through Orbit too. Java, Go, Python, and Node.js applications have [their own SDKs](docs/sdks.en.md).
 
-The four packages share one version number and are upgraded independently of the server. Until 0.0.1 is published to nuget.org, build the packages from the repository root and add the output directory as a NuGet source. You only need to do this once. Keep the nuget.org source, which provides the third-party dependencies.
-
-```bash
-dotnet pack Orbit.slnx -c Release -o artifacts/packages
-dotnet nuget add source "$PWD/artifacts/packages" --name orbit-local
-```
+The four packages are on nuget.org. They share one version number and are upgraded independently of the server.
 
 ## Connect a .NET application
 
@@ -326,7 +321,7 @@ See [server settings](docs/settings.en.md) for every parameter and its default.
 <details>
 <summary>The Orbit.Extensions package can’t be found</summary>
 
-Until 0.0.1 is published to nuget.org, [build the packages and add the local source](#choose-a-nuget-package) first. If you rebuild a package and see no change, NuGet is using its cached copy of that version. Raise the version number before you pack again.
+The packages come from nuget.org. Run `dotnet nuget list source` and check that `https://api.nuget.org/v3/index.json` is enabled. If you use a company feed or a mirror, check that it has the package.
 
 </details>
 

@@ -8,7 +8,7 @@
 
 ## 安装
 
-版本发布到 nuget.org 后，在自己的 .NET 10 项目中安装。尚未发布的版本请先[添加本地包源](client.md#使用本地包)。
+在自己的 .NET 10 项目中安装。
 
 ```bash
 dotnet add package Orbit.Extensions --version 0.0.1

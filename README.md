@@ -103,12 +103,7 @@ dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 
 另外三个包都以 `Orbit.Client` 为基础并自动带入它，不用重复安装。网关项目同时安装 `Orbit.Extensions`，一行 `builder.AddOrbit()` 就能完成连接，路由也可以放进 Orbit 发布。Java、Go、Python 和 Node.js 应用使用[对应的 SDK](docs/sdks.md)。
 
-四个包使用同一个版本号，与服务端分开升级。0.0.1 发布到 nuget.org 之前，先在仓库根目录打包，并把输出目录添加为 NuGet 源。这一步只需做一次，请保留 nuget.org 源，用来还原第三方依赖。
-
-```bash
-dotnet pack Orbit.slnx -c Release -o artifacts/packages
-dotnet nuget add source "$PWD/artifacts/packages" --name orbit-local
-```
+四个包都发布在 nuget.org，使用同一个版本号，与服务端分开升级。
 
 ## 接入 .NET 应用
 
@@ -326,7 +321,7 @@ Docker、systemd 和 Kubernetes 的安装步骤见[部署](docs/deployment.md)�
 <details>
 <summary>找不到 Orbit.Extensions 这个包</summary>
 
-0.0.1 发布到 nuget.org 之前，需要先[在本地打包并添加包源](#选择-nuget-包)。重新打包后内容没有变化，是因为 NuGet 按版本号缓存，请先提高版本号再打包。
+包从 nuget.org 下载。运行 `dotnet nuget list source`，确认 `https://api.nuget.org/v3/index.json` 已经启用。使用公司内部源或镜像时，确认它已经同步这个包。
 
 </details>
 
