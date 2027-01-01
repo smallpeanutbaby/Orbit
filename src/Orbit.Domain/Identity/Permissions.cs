@@ -66,6 +66,9 @@ public sealed class Permissions
     /// <summary>此账号是否可列出指定分组的服务，列表内容仍须按服务名过滤。</summary>
     public bool AllowsServices(string ns, string group) => FullAccess || Grants.Any(g => g.Covers("service", ns, group));
 
+    /// <summary>此账号是否可读取指定分组的部分配置正文，按模式监听时仍须按配置键过滤。</summary>
+    public bool AllowsConfigs(string ns, string group) => FullAccess || Grants.Any(g => g.Covers("config", ns, group) && Reads(g));
+
     /// <summary>仅判断能否列出配置元数据，不能由此推断可读正文或历史。</summary>
     public bool AllowsMetadata(ConfigKey key) =>
         FullAccess || Grants.Any(g => g.Matches("config", key.NamespaceId, key.Group, key.Name));
@@ -85,5 +88,8 @@ public sealed class Permissions
 
     private bool Allows(string resource, string ns, string group, string name, bool write) =>
         FullAccess ? !write || Role != "reader" : Grants.Any(g =>
-            g.Matches(resource, ns, group, name) && (g.Access == "write" || (!write && g.Access is ("read" or "approve"))));
+            g.Matches(resource, ns, group, name) && (g.Access == "write" || (!write && Reads(g))));
+
+    // 只有元数据权限时不能得知正文的变化。
+    private static bool Reads(ResourceGrant grant) => grant.Access is "read" or "write" or "approve";
 }

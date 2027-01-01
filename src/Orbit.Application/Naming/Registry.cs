@@ -1,39 +1,60 @@
 using Orbit.Application.Abstractions;
+using Orbit.Application.Merging;
 using Orbit.Application.Streaming;
+using Orbit.Domain.Auditing;
 using Orbit.Domain.Common;
 using Orbit.Domain.Naming;
 
 namespace Orbit.Application.Naming;
 
-/// <summary>组织注册、发现和续约。所有租约判断都使用本次会话的数据库时间。</summary>
+/// <summary>
+/// 组织注册、发现和续约。所有租约判断都使用本次会话的数据库时间。
+/// 同时到达的续约合并为一个事务，同一命名空间同时到达的注册、更新和注销也合并为一个事务，每次调用仍得到各自的结果。
+/// </summary>
 public sealed class Registry(IOrbitStore store)
 {
-    /// <summary>一批最多处理的实例数。整批共用一个事务，数量过多会长时间占用命名空间的写锁。</summary>
+    /// <summary>一个事务最多写入的实例数，也是批量接口的上限。数量过多会长时间占用命名空间的写锁。</summary>
     public const int BatchLimit = 100;
 
+    // 续约不使用命名空间的写锁，可以一次处理更多实例。
+    private const int BeatLimit = 500;
+
+    private static readonly InstancePatch Nothing = new(null, null, null, null, null);
+
+    private enum Operation { Register, Update, Remove }
+
+    private sealed record Write(Operation Operation, string Actor, InstanceChange Change, CancellationToken Cancel);
+
+    private readonly MergedCalls<string, (InstanceKey Key, string? ExpectedState), int?> _beats =
+        new((cluster, beats, cancel) => RenewAll(store, cluster, beats, cancel), BeatLimit);
+
+    private readonly MergedCalls<(string Cluster, string NamespaceId), Write, Instance> _writes =
+        new((target, writes, cancel) => store.Write<IReadOnlyList<Outcome<Instance>>>(target.Cluster, target.NamespaceId,
+            async db => await Apply(db, writes), cancel), BatchLimit);
+
     /// <summary>注册要求键尚未使用，局部更新要求实例仍然存在，成功时返回本次事务写入的状态。</summary>
-    public Task<Instance> Register(UserScope scope, InstanceKey key, InstancePatch patch,
+    public async Task<Instance> Register(UserScope scope, InstanceKey key, InstancePatch patch,
         bool update, CancellationToken cancel, string? expectedState = null) =>
-        store.Write(scope.ClusterId, key.Service.NamespaceId,
-            db => Save(db, scope.Actor, new(key, patch, expectedState), update), cancel);
+        (await _writes.Run((scope.ClusterId, key.Service.NamespaceId),
+            new(update ? Operation.Update : Operation.Register, scope.Actor, new(key, patch, expectedState), cancel), cancel))!;
 
     /// <summary>按实例身份注销。没有存储记录时返回 false，不重复写入审计。</summary>
-    public Task<bool> Remove(UserScope scope, InstanceKey key, CancellationToken cancel, string? expectedState = null) =>
-        store.Write(scope.ClusterId, key.Service.NamespaceId, db => Remove(db, scope.Actor, key, expectedState), cancel);
+    public async Task<bool> Remove(UserScope scope, InstanceKey key, CancellationToken cancel, string? expectedState = null) =>
+        await _writes.Run((scope.ClusterId, key.Service.NamespaceId),
+            new(Operation.Remove, scope.Actor, new(key, Nothing, expectedState), cancel), cancel) is not null;
 
     /// <summary>在一个事务内注册或更新多个实例，任何一项失败时整批不生效。</summary>
     /// <returns>按提交顺序返回写入后的实例。</returns>
-    public Task<List<Instance>> RegisterAll(UserScope scope, IReadOnlyList<InstanceChange> changes, bool update,
-        CancellationToken cancel) => Batch(scope, changes, (db, change) => Save(db, scope.Actor, change, update), cancel);
+    public async Task<List<Instance>> RegisterAll(UserScope scope, IReadOnlyList<InstanceChange> changes, bool update,
+        CancellationToken cancel) => (await Batch(scope, changes, update ? Operation.Update : Operation.Register, cancel)).ConvertAll(host => host!);
 
     /// <summary>在一个事务内注销多个实例，不存在的实例直接跳过。</summary>
     /// <returns>实际移除的数量。</returns>
     public async Task<int> RemoveAll(UserScope scope, IReadOnlyList<InstanceChange> changes, CancellationToken cancel) =>
-        (await Batch(scope, changes, (db, change) => Remove(db, scope.Actor, change.Key, change.ExpectedState), cancel))
-            .Count(removed => removed);
+        (await Batch(scope, changes, Operation.Remove, cancel)).Count(removed => removed is not null);
 
-    private Task<List<T>> Batch<T>(UserScope scope, IReadOnlyList<InstanceChange> changes,
-        Func<IWriteSession, InstanceChange, Task<T>> apply, CancellationToken cancel)
+    private Task<List<Instance?>> Batch(UserScope scope, IReadOnlyList<InstanceChange> changes, Operation operation,
+        CancellationToken cancel)
     {
         if (changes.Count is < 1 or > BatchLimit) throw Fault.Invalid($"每批需包含 1 至 {BatchLimit} 个实例。");
         var ns = changes[0].Key.Service.NamespaceId;
@@ -41,50 +62,103 @@ public sealed class Registry(IOrbitStore store)
         if (changes.DistinctBy(change => change.Key).Count() != changes.Count) throw Fault.Invalid("本批实例重复。");
         return store.Write(scope.ClusterId, ns, async db =>
         {
-            var results = new List<T>(changes.Count);
-            foreach (var change in changes)
-            {
-                try { results.Add(await apply(db, change)); }
-                // 指出是哪一项，调用方不必逐个重试。
-                catch (Fault fault) { throw new Fault(fault.Code, $"第 {results.Count + 1} 项：{fault.Message}"); }
-            }
-            return results;
+            var results = await Apply(db, [.. changes.Select(change => new Write(operation, scope.Actor, change, default))]);
+            // 抛出后整个事务回滚。指出是哪一项，调用方不必逐个重试。
+            var failed = Array.FindIndex(results, result => result.Error is not null);
+            if (failed >= 0) throw new Fault(results[failed].Error!.Code, $"第 {failed + 1} 项：{results[failed].Error!.Message}");
+            return results.Select(result => result.Value).ToList();
         }, cancel);
     }
 
-    private static async Task<Instance> Save(IWriteSession db, string actor, InstanceChange change, bool update)
+    // 先一次读取并锁定涉及的实例，按顺序算出每一项的结果，再成批写入。业务错误只影响所在的一项。
+    private static async Task<Outcome<Instance>[]> Apply(IWriteSession db, IReadOnlyList<Write> writes)
+    {
+        var stored = (await db.LockInstances([.. writes.Select(write => write.Change.Key).Distinct()]))
+            .ToDictionary(host => host.Identity());
+        // 同一实例可能在一批中出现多次，后面的操作须看到前面的结果。空值表示已经移除。
+        var changed = new Dictionary<InstanceKey, Instance?>();
+        var audit = new List<AuditItem>(writes.Count);
+        var results = new Outcome<Instance>[writes.Count];
+        for (var i = 0; i < writes.Count; i++)
+        {
+            var (operation, actor, change, cancel) = writes[i];
+            // 等待写锁期间，调用方可能已经超时断开。此时再写入会留下没有人续约的实例。
+            if (cancel.IsCancellationRequested) continue;
+            var old = changed.TryGetValue(change.Key, out var latest) ? latest : stored.GetValueOrDefault(change.Key);
+            try
+            {
+                var (name, host) = operation == Operation.Remove
+                    ? Remove(old, change, db) : Save(old, change, operation == Operation.Update, db);
+                if (name is not null)
+                {
+                    changed[change.Key] = operation == Operation.Remove ? null : host;
+                    audit.Add(new(name, Target(change.Key), actor));
+                }
+                results[i] = new(host, null);
+            }
+            catch (Fault fault) { results[i] = new(null, fault); }
+        }
+        await db.AddInstances([.. changed.Values.OfType<Instance>().Where(host => !stored.ContainsKey(host.Identity()))]);
+        foreach (var host in changed.Values.OfType<Instance>().Where(host => stored.ContainsKey(host.Identity())))
+            await db.SaveInstance(host);
+        await db.RemoveInstances([.. changed.Where(pair => pair.Value is null && stored.ContainsKey(pair.Key)).Select(pair => pair.Key)]);
+        await db.Audit(writes[0].Change.Key.Service.NamespaceId, audit);
+        return results;
+    }
+
+    private static (string? Audit, Instance Host) Save(Instance? stored, InstanceChange change, bool update, IReadSession db)
     {
         // 先排除尚未被后台移除的过期记录，以免旧实例挡住重新注册。
-        var old = (await db.Host(change.Key))?.At(db.Now, db.Lease);
+        var old = stored?.At(db.Now, db.Lease);
         if (update && old is null) throw new Fault(ErrorCode.InstanceNotFound, "实例不存在。");
         if (!update && old is not null) throw new Fault(ErrorCode.InstanceExists, "该实例已存在，请直接编辑。");
         CheckState(old, change.ExpectedState);
-        var host = Instance.Apply(change.Key, update ? old : null, change.Patch, db.Now);
-        await db.SaveInstance(host);
-        await db.Audit(host.NamespaceId, old is null ? "instance.register" : "instance.update", Target(change.Key), actor);
-        return host;
+        return (old is null ? "instance.register" : "instance.update",
+            Instance.Apply(change.Key, old, change.Patch, db.Now));
     }
 
-    private static async Task<bool> Remove(IWriteSession db, string actor, InstanceKey key, string? expectedState)
+    private static (string? Audit, Instance? Host) Remove(Instance? stored, InstanceChange change, IReadSession db)
     {
-        var old = await db.Host(key);
-        CheckState(old?.At(db.Now, db.Lease), expectedState);
-        if (old is null) return false;
-        await db.RemoveInstance(key);
-        await db.Audit(key.Service.NamespaceId, "instance.delete", Target(key), actor);
-        return true;
+        CheckState(stored?.At(db.Now, db.Lease), change.ExpectedState);
+        return (stored is null ? null : "instance.delete", stored);
     }
 
     /// <summary>临时实例续约后恢复健康。持久实例只确认存在，过期或缺失时由客户端重新注册。</summary>
-    public Task<int?> Renew(UserScope scope, InstanceKey key, CancellationToken cancel, string? expectedState = null) =>
-        store.Write<int?>(scope.ClusterId, null, async db =>
+    public async Task<int?> Renew(UserScope scope, InstanceKey key, CancellationToken cancel, string? expectedState = null) =>
+        await _beats.Run(scope.ClusterId, (key, expectedState), cancel)
+            // 合并时没有找到的实例可能正被其他事务修改。单独等待并确认，不拖慢同一批的其他实例。
+            ?? await store.Write<int?>(scope.ClusterId, null, async db =>
+            {
+                var host = (await db.Host(key))?.At(db.Now, db.Lease);
+                if (host is null) return null;
+                CheckState(host, expectedState);
+                if (host.Ephemeral) await db.RenewInstances([key]);
+                return db.Lease.BeatIntervalMs;
+            }, cancel);
+
+    // 只处理没有被其他事务锁住的实例。持有行锁时从不等待其他行锁，因此不会与注册、清理或其他节点的续约死锁。
+    private static Task<IReadOnlyList<Outcome<int?>>> RenewAll(IOrbitStore store, string cluster,
+        IReadOnlyList<(InstanceKey Key, string? ExpectedState)> beats, CancellationToken cancel) =>
+        store.Write<IReadOnlyList<Outcome<int?>>>(cluster, null, async db =>
         {
-            var host = (await db.Host(key))?.At(db.Now, db.Lease);
-            if (host is null) return null;
-            CheckState(host, expectedState);
-            // 心跳可能在等待行锁后才执行，较早打开的事务不应把心跳时间向前回拨。
-            if (host.Ephemeral) await db.SaveInstance(host with { LastBeat = Math.Max(host.LastBeat, db.Now), Healthy = true });
-            return db.Lease.BeatIntervalMs;
+            var hosts = (await db.LockFreeInstances([.. beats.Select(beat => beat.Key).Distinct()]))
+                .Select(host => host.At(db.Now, db.Lease)).OfType<Instance>().ToDictionary(host => host.Identity());
+            var renewed = new HashSet<InstanceKey>();
+            var results = new Outcome<int?>[beats.Count];
+            for (var i = 0; i < beats.Count; i++)
+            {
+                var (key, expectedState) = beats[i];
+                if (!hosts.TryGetValue(key, out var host)) continue;
+                try
+                {
+                    CheckState(host, expectedState);
+                    if (host.Ephemeral) renewed.Add(key);
+                    results[i] = new(db.Lease.BeatIntervalMs, null);
+                }
+                catch (Fault fault) { results[i] = new(null, fault); }
+            }
+            await db.RenewInstances(renewed);
+            return results;
         }, cancel);
 
     /// <summary>查询单一端点。过期与从未注册使用相同的缺失语义。</summary>
@@ -140,7 +214,7 @@ public sealed class Registry(IOrbitStore store)
         store.Read(scope.ClusterId, db => db.Services(filter), cancel);
 
     /// <summary>对同一批实例使用同一时刻，保留尚未过期的不健康实例供管理端展示。</summary>
-    internal static IEnumerable<Instance> Active(List<Instance> hosts, IReadSession db) =>
+    internal static IEnumerable<Instance> Active(IEnumerable<Instance> hosts, IReadSession db) =>
         hosts.Select(h => h.At(db.Now, db.Lease)).OfType<Instance>();
 
     // 读取、校验与变更处于同一个写事务。未传标记时不要求匹配之前的设置。

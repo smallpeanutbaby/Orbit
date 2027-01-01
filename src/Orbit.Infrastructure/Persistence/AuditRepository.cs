@@ -8,15 +8,17 @@ namespace Orbit.Infrastructure.Persistence;
 internal sealed class AuditRepository(SqlSessionContext context, string sourceNode)
 {
     /// <summary>随业务变更写入动作、目标标识、操作者角色和入口节点，不保存配置正文。</summary>
-    public async Task Append(string ns, string action, string target, string actor, long now)
+    public Task Append(string ns, string action, string target, string actor, long now) => Append(ns, [new(action, target, actor)], now);
+
+    /// <summary>按顺序写入同一空间的多条审计，共用一条语句。</summary>
+    public async Task Append(string ns, IReadOnlyCollection<AuditItem> items, long now)
     {
+        if (items.Count == 0) return;
         // 订阅用最大编号判断有无新提交。账号和节点管理也写入 public，必须先取得空间锁，
         // 否则较小的编号可能晚于较大的编号提交，使同一空间的业务变更被漏掉。
         await context.LockScope(ns);
-        await context.Execute("""
-            INSERT INTO orbit_events(cluster_id,ns,event_name,target,actor,created_at,node_id)
-            VALUES(@cluster,@ns,@action,@target,@actor,@now,@node)
-            """, new { cluster = context.Cluster, ns, action, target, actor, now, node = sourceNode });
+        await context.Insert("orbit_events(cluster_id,ns,event_name,target,actor,created_at,node_id)",
+            items.Select(item => new object[] { context.Cluster, ns, item.Action, item.Target, item.Actor, now, sourceNode }));
     }
 
     /// <summary>逐个空间取最大编号，每个都只需读取索引末端，与审计总量无关。</summary>

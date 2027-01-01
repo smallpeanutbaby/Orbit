@@ -17,4 +17,7 @@ public interface IReleaseQueries
 
     /// <summary>批量查找处于灰度状态的配置，供单键读取、监听和写冲突检查使用。</summary>
     Task<List<Canary>> Canaries(ConfigKey[] keys);
+
+    /// <summary>查找命名空间内全部灰度，不读取正文，供按模式监听使用。</summary>
+    Task<List<Canary>> Canaries(string ns);
 }

@@ -158,10 +158,11 @@ class Fleet:
         return percentiles(elapsed for due, elapsed in self.beat if first <= due < last)
 
     async def subscribe(self, number, ready):
-        """保持一条 SSE 订阅，断开后重连。收到首个实例列表时放行 ready。"""
-        service = f"service-{number % self.args.services:04}"
+        """保持一条 SSE 订阅，断开后重连。收到首个实例列表时放行 ready，按模式订阅时等到全部服务。"""
+        service = None if self.args.all else f"service-{number % self.args.services:04}"
+        target = dict(pattern="service-*") if self.args.all else dict(service=service)
         link = Connection(self.nodes[(number + 1) % len(self.nodes)].base, self.token)
-        query = urlencode(dict(namespaceId=NAMESPACE, group="load", service=service, appId="fleet",
+        query = urlencode(dict(namespaceId=NAMESPACE, group="load", appId="fleet", **target,
                                clientId=str(number), incremental=not self.args.full))
         # HTTP/1.0 响应不分块，可以直接按空行切分 SSE 帧。
         message = link.head("GET", f"{API}/services/stream?{query}", "HTTP/1.0", compressed=not self.args.plain)
@@ -182,10 +183,12 @@ class Fleet:
                     self.received += len(frame)
                     if packed:
                         # 订阅者与服务端共用处理器。大列表只抽查一部分能否解压，避免测到压测端自身的耗时。
-                        skip = opening and number % 50 and len(frame) > 4096 and not self.changes.get(service)
+                        skip = service and opening and number % 50 and len(frame) > 4096 and not self.changes.get(service)
                         frame = b"event: service\n" if skip else zlib.decompress(frame + b"\x03\x00", -15)
                         require(skip or frame.endswith(b"\n\n"), "压缩后的事件不完整")
-                    if not frame.startswith((b"event: service\n", b"event: service-changes\n")):
+                    if not frame.startswith((b"event: service\n", b"event: service-changes\n", b"event: services\n")):
+                        continue
+                    if first and not service and b"event: services\n" not in frame:
                         continue
                     if first:
                         first = False
@@ -211,7 +214,7 @@ class Fleet:
 
     def accept(self, number, service, frame, now):
         self.frames += 1
-        for change in self.changes.get(service, []):
+        for change in self.changes.get(service, []) if service else [item for items in self.changes.values() for item in items]:
             if number in change.waiting and change.marker in frame:
                 change.waiting.discard(number)
                 self.notify.append((now - change.started) * 1000)
@@ -227,7 +230,8 @@ class Fleet:
         self.instances[index] = self.instance(index, generation)
         service = self.instances[index]["service"]
         marker = self.metadata(index, generation)["marker"]
-        watchers = range(index % self.args.services, self.args.subscribers, self.args.services)
+        watchers = range(self.args.subscribers) if self.args.all else \
+            range(index % self.args.services, self.args.subscribers, self.args.services)
         change = Change(marker, service, set(watchers))
         self.changes.setdefault(service, []).append(change)
         await self.register(index, generation)
@@ -347,6 +351,8 @@ async def exercise(nodes, token, args):
         report, end = measured.report(), time.perf_counter()
         result[name] = dict(client_lag=percentiles(fleet.lag), **report, heartbeat=await fleet.beats_between(begin, end))
 
+    # .NET 启动后会陆续编译常用的代码。等编译结束再测量，平稳期的耗时和处理器用量才准确。
+    await asyncio.sleep(args.warmup)
     await phase("steady", asyncio.sleep(args.seconds))
 
     if args.reconnect:
@@ -399,15 +405,16 @@ async def exercise(nodes, token, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name, default in dict(instances=1000, services=100, subscribers=1000, nodes=1, seconds=15,
-                              concurrency=100, replace=10, crash=0, spread=2000).items():
+                              concurrency=100, replace=10, crash=0, spread=2000, warmup=12).items():
         parser.add_argument("--" + name, type=int, default=default)
     parser.add_argument("--full", action="store_true", help="每次变更都接收完整列表，与不支持增量的客户端一致")
+    parser.add_argument("--all", action="store_true", help="每个订阅者按模式订阅全部服务")
     parser.add_argument("--plain", action="store_true", help="不接受压缩后的事件流")
     parser.add_argument("--reconnect", action="store_true", help="同时断开全部订阅，测量集中重连。--spread 为首次重连的最长等待毫秒数")
     args = parser.parse_args()
     if not (1 <= args.services <= args.instances <= 60000 and 0 <= args.replace <= 100 and 0 <= args.crash <= 100
             and 1 <= args.subscribers <= 60000 and 1 <= args.nodes <= 5 and args.seconds >= 6 and args.concurrency >= 1
-            and args.spread >= 100):
+            and args.spread >= 100 and args.warmup >= 0):
         parser.error("请检查参数范围。服务数不能超过实例数，测量时间至少 6 秒。")
     require(DLL.is_file(), "请先执行 dotnet build Orbit.slnx -c Release")
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)

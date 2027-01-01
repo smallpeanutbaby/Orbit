@@ -13,6 +13,9 @@ internal sealed class StreamAccess(HttpRequest request, Func<Permissions, bool> 
     /// <summary>最近一次通过核对的动态账号。固定角色和未启用认证时为空，无须查询数据库。</summary>
     internal string? Account => _verified?.Username is { } name && !RequestAuthenticator.IsBuiltIn(name) ? name : null;
 
+    /// <summary>最近一次核对得到的授权，按模式订阅时用于筛选可见的名称。</summary>
+    internal Permissions Permissions => _verified?.Permissions ?? request.Permissions();
+
     /// <summary>从数据库读取最新账号，撤销、轮换和授权编辑都会立即反映。</summary>
     private async Task<bool> Allowed(CancellationToken ct)
     {

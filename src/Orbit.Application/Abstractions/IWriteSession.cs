@@ -1,3 +1,4 @@
+using Orbit.Domain.Auditing;
 using Orbit.Domain.Clusters;
 using Orbit.Application.Applications;
 using Orbit.Application.Configuration;
@@ -16,11 +17,23 @@ public interface IWriteSession : IReadSession
     /// <summary>受命名空间写锁保护的应用资料变更。</summary>
     IApplicationStore ApplicationCommands { get; }
 
+    /// <summary>读取并锁定一批实例，正被其他事务修改的实例要等待。不存在的实例不出现在结果中。</summary>
+    Task<List<Instance>> LockInstances(IReadOnlyCollection<InstanceKey> keys);
+
+    /// <summary>只读取并锁定没有被其他事务占用的实例，从不等待。不存在和被占用的实例都不出现在结果中。</summary>
+    Task<List<Instance>> LockFreeInstances(IReadOnlyCollection<InstanceKey> keys);
+
+    /// <summary>成批插入新实例，调用方须持有命名空间的写锁并确认这些键没有记录。</summary>
+    Task AddInstances(IReadOnlyCollection<Instance> hosts);
+
     /// <summary>按完整实例键插入或覆盖，包括最近一次心跳时间。</summary>
     Task SaveInstance(Instance host);
 
+    /// <summary>把已经锁定的临时实例标为健康并从现在开始重新计时，不会把较新的心跳时间改早。</summary>
+    Task RenewInstances(IReadOnlyCollection<InstanceKey> keys);
+
     /// <summary>仅移除指定服务集群和端点的记录。</summary>
-    Task RemoveInstance(InstanceKey key);
+    Task RemoveInstances(IReadOnlyCollection<InstanceKey> keys);
 
     /// <summary>保存或替换一个服务的设置。</summary>
     Task SaveServiceSettings(ServiceSettings settings);
@@ -42,6 +55,9 @@ public interface IWriteSession : IReadSession
 
     /// <summary>与业务变更一起记录审计，避免仅其中一项提交。</summary>
     Task Audit(string ns, string action, string target, string actor);
+
+    /// <summary>按顺序记录同一空间的多条审计。</summary>
+    Task Audit(string ns, IReadOnlyCollection<AuditItem> items);
 
     /// <summary>登记会话或更新心跳，调用方先校验节点身份。</summary>
     Task SaveNode(Member node);

@@ -31,12 +31,27 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
     }
 
     /// <inheritdoc />
-    public Task<Account?> Find(string cluster, string username, CancellationToken ct) =>
-        Lookup(cluster, "username", username, ct);
+    public async Task<Account?> Find(string cluster, string username, CancellationToken ct)
+    {
+        await using var db = database.Create();
+        await db.OpenAsync(ct);
+        var row = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
+            "SELECT profile FROM orbit_accounts WHERE cluster_id=@cluster AND username=@username",
+            new { cluster, username }, commandTimeout: 15, cancellationToken: ct));
+        return row is null ? null : Read(row);
+    }
 
     /// <inheritdoc />
-    public Task<Account?> Resolve(string cluster, string digest, CancellationToken ct) =>
-        Lookup(cluster, "token_hash", digest, ct);
+    public async Task<IReadOnlyDictionary<string, Account>> Resolve(string cluster, IReadOnlyCollection<string> digests,
+        CancellationToken ct)
+    {
+        await using var db = database.Create();
+        await db.OpenAsync(ct);
+        var rows = await db.QueryAsync<(string Digest, string Profile)>(new CommandDefinition(
+            "SELECT token_hash,profile FROM orbit_accounts WHERE cluster_id=@cluster AND token_hash" + _sql.AnyKey("@digests"),
+            new { cluster, digests = digests.ToArray() }, commandTimeout: 15, cancellationToken: ct));
+        return rows.ToDictionary(row => row.Digest, row => Read(row.Profile), StringComparer.Ordinal);
+    }
 
     /// <inheritdoc />
     public async Task<IReadOnlyDictionary<string, Account>> Credentials(string cluster, CancellationToken ct)
@@ -66,18 +81,6 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
                 versions[name] = stamp;
         }
         return versions;
-    }
-
-    // 仅由上述两个方法提供固定列名。用户名、令牌摘要与集群均通过参数绑定。
-    private async Task<Account?> Lookup(string cluster, string column, string value, CancellationToken ct)
-    {
-        await using var db = database.Create();
-        await db.OpenAsync(ct);
-        var match = column == "token_hash" ? _sql.Key("@value") : "@value";
-        var row = await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition(
-            $"SELECT profile FROM orbit_accounts WHERE cluster_id=@cluster AND {column}={match}",
-            new { cluster, value }, commandTimeout: 15, cancellationToken: ct));
-        return row is null ? null : Read(row);
     }
 
     private static Account Read(string profile) => JsonSerializer.Deserialize<Account>(profile)

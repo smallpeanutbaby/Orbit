@@ -130,10 +130,28 @@ internal sealed class SqlSession : IWriteSession
         (await _instances.List(ns, group, services)).ConvertAll(Resume);
 
     /// <inheritdoc />
+    public async Task<List<Instance>> HostsByPrefix(string ns, string group, string prefix) =>
+        (await _instances.ListByPrefix(ns, group, prefix)).ConvertAll(Resume);
+
+    /// <inheritdoc />
+    public async Task<List<Instance>> LockInstances(IReadOnlyCollection<InstanceKey> keys) =>
+        (await _instances.Lock(keys)).ConvertAll(Resume);
+
+    /// <inheritdoc />
+    public async Task<List<Instance>> LockFreeInstances(IReadOnlyCollection<InstanceKey> keys) =>
+        (await _instances.Lock(keys, free: true)).ConvertAll(Resume);
+
+    /// <inheritdoc />
+    public Task AddInstances(IReadOnlyCollection<Instance> hosts) => _instances.Add(hosts);
+
+    /// <inheritdoc />
     public Task SaveInstance(Instance host) => _instances.Save(host);
 
     /// <inheritdoc />
-    public Task RemoveInstance(InstanceKey key) => _instances.Remove(key);
+    public Task RenewInstances(IReadOnlyCollection<InstanceKey> keys) => _instances.Renew(keys, Now);
+
+    /// <inheritdoc />
+    public Task RemoveInstances(IReadOnlyCollection<InstanceKey> keys) => _instances.Remove(keys);
 
     /// <inheritdoc />
     public Task<ConfigVersion?> Config(ConfigKey key) => _configs.Current(key);
@@ -155,6 +173,10 @@ internal sealed class SqlSession : IWriteSession
 
     /// <inheritdoc />
     public Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys) => _configs.Revisions(keys);
+
+    /// <inheritdoc />
+    public Task<Dictionary<ConfigKey, long>> RevisionsByPrefix(string ns, string group, string prefix) =>
+        _configs.RevisionsByPrefix(ns, group, prefix);
 
     /// <inheritdoc />
     public Task Append(Change change, int historyLimit) => _configs.Append(change, Now, historyLimit);
@@ -193,6 +215,9 @@ internal sealed class SqlSession : IWriteSession
     /// <inheritdoc />
     public Task Audit(string ns, string action, string target, string actor) =>
         _audit.Append(ns, action, target, actor, Now);
+
+    /// <inheritdoc />
+    public Task Audit(string ns, IReadOnlyCollection<AuditItem> items) => _audit.Append(ns, items, Now);
 
     /// <inheritdoc />
     public Task<List<AuditEntry>> Events(string ns) => _audit.Recent(ns);

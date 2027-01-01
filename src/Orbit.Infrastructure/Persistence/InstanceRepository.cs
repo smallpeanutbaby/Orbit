@@ -50,6 +50,21 @@ internal sealed class InstanceRepository(SqlSessionContext context)
         return row?.Map();
     }
 
+    /// <summary>
+    /// 在写事务中锁定并读取一批实例。一律按主键从小到大加锁，同时锁定多行的事务不会互相等待。
+    /// free 为真时跳过被其他事务锁住的行，从不等待。
+    /// </summary>
+    public async Task<List<Instance>> Lock(IReadOnlyCollection<InstanceKey> keys, bool free = false)
+    {
+        var ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray();
+        return ids.Length == 0 ? [] : (await Lock(ids, free)).ConvertAll(row => row.Map());
+    }
+
+    // 主键已经包含集群。条件只含主键，避免数据库改用集群或到期时间的索引，锁住无关的行。
+    private Task<List<HostRow>> Lock(string[] ids, bool free = false) => context.Query<HostRow>(
+        HostSql + (free ? context.Dialect.FreeHint : context.UpdateHint) + " WHERE host_key" + context.Dialect.AnyKey("@ids") +
+        " ORDER BY host_key" + (free ? context.Dialect.ForUpdateFree : context.RowLock), new { ids });
+
     /// <summary>读取命名空间中的候选实例。指定服务时额外限定分组和服务名，保留尚未清理的过期行供上层判断。</summary>
     public async Task<List<Instance>> List(string ns, ServiceKey? service)
     {
@@ -68,6 +83,26 @@ internal sealed class InstanceRepository(SqlSessionContext context)
             new { cluster = context.Cluster, ns, group, services });
         return rows.Select(r => r.Map()).ToList();
     }
+
+    /// <summary>读取同一分组内服务名以指定内容开头的实例，供按模式订阅使用。</summary>
+    public async Task<List<Instance>> ListByPrefix(string ns, string group, string prefix)
+    {
+        var filter = prefix.Length == 0 ? "" : " AND " + SqlDialect.StartsWith("service_name", "@prefix");
+        var rows = await context.Query<HostRow>(HostSql + " WHERE cluster_id=@cluster AND ns=@ns AND grp=@group" + filter,
+            new { cluster = context.Cluster, ns, group, prefix = SqlDialect.Prefix(prefix) });
+        return rows.Select(r => r.Map()).ToList();
+    }
+
+    /// <summary>成批插入还没有记录的实例。</summary>
+    public Task Add(IReadOnlyCollection<Instance> hosts) => context.Insert("""
+        orbit_hosts(host_key,cluster_id,ns,grp,service_name,zone_name,ip,port,
+            weight,enabled,healthy,ephemeral,metadata,last_beat)
+        """, hosts.Select(host => new object[]
+        {
+            RecordKey.Host(context.Cluster, host.Identity()), context.Cluster, host.NamespaceId, host.GroupName,
+            host.ServiceName, host.ClusterName, host.Ip, host.Port, host.Weight, host.Enabled ? 1 : 0, host.Healthy ? 1 : 0,
+            host.Ephemeral ? 1 : 0, JsonSerializer.Serialize(host.Metadata), host.LastBeat
+        }));
 
     /// <summary>按实例键插入或更新。身份字段固定，只替换可变属性、元数据和心跳时间。</summary>
     public async Task Save(Instance host)
@@ -92,20 +127,40 @@ internal sealed class InstanceRepository(SqlSessionContext context)
     }
 
     /// <summary>删除当前服务端集群中的指定实例。注销审计由调用方在同一事务内写入。</summary>
-    public Task Remove(InstanceKey key) => context.Execute(
-        $"DELETE FROM orbit_hosts WHERE host_key={context.Dialect.Key("@id")} AND cluster_id=@cluster",
-        new { id = RecordKey.Host(context.Cluster, key), cluster = context.Cluster });
+    public async Task Remove(IReadOnlyCollection<InstanceKey> keys)
+    {
+        var ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray();
+        if (ids.Length > 0) await Delete(ids);
+    }
+
+    /// <summary>更新已经锁定的实例的心跳。等待行锁时其他节点可能已经续约，不能把较新的时间改早。</summary>
+    public async Task Renew(IReadOnlyCollection<InstanceKey> keys, long now)
+    {
+        var ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray();
+        if (ids.Length > 0) await Update(ids, Beat + ",healthy=1", now);
+    }
+
+    // 批量更新和删除只能访问已经锁定的行，否则会与其他事务互相等待。
+    private Task Update(string[] ids, string set, long now) => context.Execute(
+        context.Dialect.Update("orbit_hosts", set) + " WHERE host_key" + context.Dialect.AnyKey("@ids"), new { ids, now });
+
+    private Task Delete(string[] ids) => context.Execute(
+        context.Dialect.Delete("orbit_hosts") + " WHERE host_key" + context.Dialect.AnyKey("@ids"), new { ids });
+
+    private const string Beat = "last_beat=CASE WHEN last_beat<@now THEN @now ELSE last_beat END";
 
     /// <summary>让最后心跳晚于 since 的临时实例从 now 开始重新计算租约。</summary>
     public async Task Resume(long since, long now)
     {
         // 与清理相同，先不加锁查出候选，再只按主键更新，避免与心跳互相等待。
         var keys = await context.Query<string>(
-            "SELECT host_key FROM orbit_hosts WHERE cluster_id=@cluster AND ephemeral=1 AND last_beat>@since AND last_beat<@now",
+            "SELECT host_key FROM orbit_hosts WHERE cluster_id=@cluster AND ephemeral=1 AND last_beat>@since AND last_beat<@now ORDER BY host_key",
             new { cluster = context.Cluster, since, now });
         foreach (var ids in keys.Chunk(500))
-            await context.Execute("UPDATE orbit_hosts SET last_beat=CASE WHEN last_beat<@now THEN @now ELSE last_beat END WHERE host_key" +
-                context.Dialect.AnyKey("@ids"), new { ids, now });
+        {
+            await Lock(ids);
+            await Update(ids, Beat, now);
+        }
     }
 
     /// <summary>删除最后心跳不晚于指定时刻的临时实例，持久实例不参与清理。</summary>
@@ -114,17 +169,13 @@ internal sealed class InstanceRepository(SqlSessionContext context)
         // 直接按到期时间删除会先锁索引再锁数据行，还会锁住相邻的正常实例。心跳的加锁顺序相反，两者会死锁。
         // 因此先不加锁查出候选，再像心跳一样从主键开始锁定，取得锁后重新确认仍然过期。
         var keys = await context.Query<string>(
-            "SELECT host_key FROM orbit_hosts WHERE cluster_id=@cluster AND ephemeral=1 AND last_beat<=@cutoff",
+            "SELECT host_key FROM orbit_hosts WHERE cluster_id=@cluster AND ephemeral=1 AND last_beat<=@cutoff ORDER BY host_key",
             new { cluster = context.Cluster, cutoff });
         foreach (var ids in keys.Chunk(500))
         {
-            // 条件只含主键，避免数据库改用到期时间的索引。
-            var rows = await context.Query<HostRow>(HostSql + context.UpdateHint + " WHERE host_key" +
-                context.Dialect.AnyKey("@ids") + context.RowLock, new { ids });
-            var expired = rows.Select(row => row.Map()).Where(host => host.Ephemeral && host.LastBeat <= cutoff)
+            var expired = (await Lock(ids)).Select(row => row.Map()).Where(host => host.Ephemeral && host.LastBeat <= cutoff)
                 .Select(host => RecordKey.Host(context.Cluster, host.Identity())).ToArray();
-            if (expired.Length > 0)
-                await context.Execute("DELETE FROM orbit_hosts WHERE host_key" + context.Dialect.AnyKey("@expired"), new { expired });
+            if (expired.Length > 0) await Delete(expired);
         }
     }
 }

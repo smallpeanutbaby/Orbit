@@ -1,3 +1,4 @@
+using System.Buffers;
 using Microsoft.AspNetCore.Http.Features;
 using Orbit.Application.Operations;
 using Orbit.Application.Streaming;
@@ -20,7 +21,8 @@ internal static class EventWriter
     private static readonly byte[] Denied = EventFrame.Encode("denied", new { });
 
     internal static async Task Run(HttpRequest request, IHostApplicationLifetime lifetime,
-        StreamTarget target, StreamClient client, Func<Permissions, bool> allows, Func<StreamSnapshot, byte[]?> select,
+        StreamTarget target, StreamClient client, Func<Permissions, bool> allows,
+        Func<StreamSnapshot, Permissions, IReadOnlyList<byte[]>> select,
         bool paced = false, bool compressible = false)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(request.HttpContext.RequestAborted,
@@ -38,14 +40,16 @@ internal static class EventWriter
         response.ContentType = "text/event-stream; charset=utf-8";
         if (compressible) response.Headers.Vary = "Accept-Encoding";
         var compressed = compressible && AcceptsGzip(request);
-        var ping = compressed ? EventFrame.Compress(Ping) : Ping;
+        ReadOnlyMemory<byte> Pack(byte[] frame) => compressed ? EventFrame.Compress(frame) : frame;
         using var view = services.GetRequiredService<ChangeFeed>().Observe(request.Scope().ClusterId, target);
         var heartbeatAt = NextHeartbeat();
         var resumeAt = 0L;
+        var started = false;
+        Permissions? granted = null;
         while (true)
         {
-            byte[] frame;
-            bool allowed;
+            StreamSnapshot? snapshot;
+            bool allowed, beat = false;
             long? changedAt = null;
             if (heartbeatAt - Environment.TickCount64 is var left and > 0)
             {
@@ -56,48 +60,53 @@ internal static class EventWriter
                 }
                 if (!await view.WaitAsync(TimeSpan.FromMilliseconds(left), ct)) continue;
                 changedAt = view.TakeChangeTime();
-                if (select(view[target]) is not { } update) continue;
+                // 先取内容再核对授权，核对之后才提交的变更不会随本次推送发出。
+                snapshot = view[target];
+                started = true;
                 allowed = await access.Current(ct);
-                frame = compressed ? EventFrame.Compress(update) : update;
-                if (paced)
-                    resumeAt = Environment.TickCount64 +
-                        Math.Min(MaxPauseMs, frame.Length * (long)view.Observers(target) / BytesPerMs);
             }
             else
             {
+                beat = true;
+                snapshot = started ? view[target] : null;
                 var state = await services.GetRequiredService<ConnectionChecks>().CheckAsync(connection.Lease, access.Account, ct);
                 if (!state.Alive) return;
                 allowed = await access.StillAllowed(state.AccountVersion, ct);
-                frame = ping;
                 heartbeatAt = NextHeartbeat();
             }
             if (!allowed)
             {
                 if (!response.HasStarted) throw new ApiError(ApiErrorCode.PermissionDenied, "订阅授权已失效。");
-                await Send(response, compressed ? EventFrame.Compress(Denied) : Denied, ct);
+                await Send(response, [Pack(Denied)], ct);
                 return;
             }
+            // 授权改变后，即使内容没有变化，能看到的名称也可能不同。
+            ReadOnlyMemory<byte>[] frames = snapshot is null || beat && ReferenceEquals(granted, access.Permissions) ? []
+                : [.. select(snapshot, granted = access.Permissions).Select(Pack)];
+            if (frames.Length == 0 && !beat) continue;
             if (compressed && !response.HasStarted)
             {
                 // 确定不会改为返回错误之后才能声明压缩。
                 response.Headers.ContentEncoding = "gzip";
                 await response.Body.WriteAsync(EventFrame.GzipHeader, ct);
             }
-            if (frame == ping)
+            if (frames.Length == 0)
             {
-                await Send(response, frame, ct);
+                await Send(response, [Pack(Ping)], ct);
                 continue;
             }
+            var size = frames.Sum(frame => (long)frame.Length);
+            if (paced) resumeAt = Environment.TickCount64 + Math.Min(MaxPauseMs, size * view.Observers(target) / BytesPerMs);
             try
             {
-                await Send(response, frame, ct);
+                await Send(response, frames, ct);
             }
             catch (Exception) when (!lifetime.ApplicationStopping.IsCancellationRequested)
             {
                 metrics.Fail();
                 throw;
             }
-            metrics.Record(frame.Length, changedAt);
+            metrics.Record(size, changedAt);
         }
     }
 
@@ -106,17 +115,28 @@ internal static class EventWriter
 
     private static long NextHeartbeat() => (Environment.TickCount64 + HeartbeatMs) / SlotMs * SlotMs;
 
-    private static async Task Send(HttpResponse response, ReadOnlyMemory<byte> frame, CancellationToken ct)
+    private static async Task Send(HttpResponse response, IReadOnlyList<ReadOnlyMemory<byte>> frames, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        // 分块写出并逐块计时。大列表不会整个积压在内存中，接收较慢但仍有进展的连接也不会断开。
-        while (frame.Length > 0)
+        var pending = 0;
+        foreach (var frame in frames)
+            // 分块写出并逐块计时。大列表不会整个积压在内存中，接收较慢但仍有进展的连接也不会断开。
+            for (var rest = frame; rest.Length > 0;)
+            {
+                var size = Math.Min(rest.Length, ChunkSize - pending);
+                response.BodyWriter.Write(rest.Span[..size]);
+                rest = rest[size..];
+                // 很多小帧凑满一块再写出，不必逐帧调用网络接口。
+                if ((pending += size) < ChunkSize) continue;
+                await Flush();
+                pending = 0;
+            }
+        if (pending > 0) await Flush();
+
+        async Task Flush()
         {
-            var size = Math.Min(frame.Length, ChunkSize);
             deadline.CancelAfter(TimeSpan.FromSeconds(10));
-            await response.Body.WriteAsync(frame[..size], deadline.Token);
-            frame = frame[size..];
+            await response.BodyWriter.FlushAsync(deadline.Token);
         }
-        await response.Body.FlushAsync(deadline.Token);
     }
 }

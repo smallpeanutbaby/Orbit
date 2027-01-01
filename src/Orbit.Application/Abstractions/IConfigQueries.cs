@@ -33,6 +33,9 @@ public interface IConfigQueries
     /// <summary>批量取当前修订号，未发布或已删除的键按 0 处理。</summary>
     Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys);
 
+    /// <summary>取同一分组内以指定内容开头的全部配置的当前修订号，空字符串表示整个分组。不含已删除的键。</summary>
+    Task<Dictionary<ConfigKey, long>> RevisionsByPrefix(string ns, string group, string prefix);
+
     /// <summary>只读取已持久化的限额，未启用的空间返回空。</summary>
     Task<ConfigQuota?> Quota(string ns);
 

@@ -23,4 +23,7 @@ public interface IInstanceQueries
 
     /// <summary>一次查询同一分组内的多个服务，结果不保证顺序。</summary>
     Task<List<Instance>> Hosts(string ns, string group, string[] services);
+
+    /// <summary>查询同一分组内服务名以指定内容开头的全部实例，空字符串表示整个分组。</summary>
+    Task<List<Instance>> HostsByPrefix(string ns, string group, string prefix);
 }

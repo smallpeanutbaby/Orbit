@@ -80,14 +80,32 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         return query(this);
     }
 
+    /// <summary>设置后，写事务开始时先等它完成，让测试控制哪些请求进入同一批。</summary>
+    public Task? Gate { get; set; }
+
+    /// <summary>每个写事务开始时释放一次。</summary>
+    public SemaphoreSlim Entered { get; } = new(0);
+
+    /// <summary>写事务的总数。</summary>
+    public int Writes => _writes;
+
+    private int _writes;
+    private readonly SemaphoreSlim _turn = new(1);
+
     /// <summary>记录应用请求的保护范围，直接执行回调。测试替身不模拟数据库锁。</summary>
-    public Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command,
+    public async Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command,
         CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref _writes);
+        Entered.Release();
+        if (Gate is { } gate) await gate;
         Cluster = cluster;
         Guard = guard;
-        return command(this);
+        // 字典不支持并发修改。
+        await _turn.WaitAsync(cancel);
+        try { return await command(this); }
+        finally { _turn.Release(); }
     }
 
     // 故意保留过期行，让被测注册中心自行判断租约，避免在替身中重复实现过期规则。
@@ -110,6 +128,10 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         Task.FromResult(Instances.Values.Where(h => h.NamespaceId == ns && h.GroupName == group &&
             services.Contains(h.ServiceName)).ToList());
 
+    public Task<List<Instance>> HostsByPrefix(string ns, string group, string prefix) =>
+        Task.FromResult(Instances.Values.Where(h => h.NamespaceId == ns && h.GroupName == group &&
+            h.ServiceName.StartsWith(prefix, StringComparison.Ordinal)).ToList());
+
     public Dictionary<ServiceKey, ServiceSettings> Settings { get; } = [];
     public Task<List<ServiceSettings>> ServiceSettings(string ns, string? group = null, string[]? services = null) =>
         Task.FromResult(Settings.Values.Where(s => s.Service.NamespaceId == ns && (group is null || s.Service.GroupName == group) &&
@@ -129,17 +151,47 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         return Task.CompletedTask;
     }
 
-    public Task RemoveInstance(InstanceKey key)
+    /// <summary>被其他事务占用的实例。成批续约应跳过它们。</summary>
+    public HashSet<InstanceKey> Busy { get; } = [];
+
+    public Task<List<Instance>> LockInstances(IReadOnlyCollection<InstanceKey> keys) =>
+        Task.FromResult(keys.Where(Instances.ContainsKey).Select(key => Instances[key]).ToList());
+
+    public Task<List<Instance>> LockFreeInstances(IReadOnlyCollection<InstanceKey> keys) =>
+        LockInstances([.. keys.Except(Busy)]);
+
+    // 数据库的插入语句遇到重复的键会失败，替身保持一致。
+    public Task AddInstances(IReadOnlyCollection<Instance> hosts)
     {
-        Instances.Remove(key);
+        foreach (var host in hosts) Instances.Add(host.Identity(), host);
         return Task.CompletedTask;
     }
+
+    public Task RenewInstances(IReadOnlyCollection<InstanceKey> keys)
+    {
+        foreach (var key in keys)
+            Instances[key] = Instances[key] with { LastBeat = Math.Max(Instances[key].LastBeat, Now), Healthy = true };
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveInstances(IReadOnlyCollection<InstanceKey> keys)
+    {
+        foreach (var key in keys) Instances.Remove(key);
+        return Task.CompletedTask;
+    }
+
+    public Task Audit(string ns, IReadOnlyCollection<AuditItem> items) =>
+        Task.WhenAll(items.Select(item => Audit(ns, item.Action, item.Target, item.Actor)));
 
     public Task<ConfigVersion?> Config(ConfigKey key) => Task.FromResult(Versions.GetValueOrDefault(key));
     public Task<List<ConfigVersion>> Configs(ConfigKey[] keys) =>
         Task.FromResult(keys.Where(Versions.ContainsKey).Select(key => Versions[key]).ToList());
     public Task<List<string>> ConfigNamespaces() => Task.FromResult(Versions.Keys.Select(key => key.NamespaceId).Distinct().ToList());
     public bool IsUnavailable(Exception error) => false;
+    public Task<Dictionary<ConfigKey, long>> RevisionsByPrefix(string ns, string group, string prefix) =>
+        Task.FromResult(Versions.Where(v => v.Key.NamespaceId == ns && v.Key.Group == group &&
+            v.Key.Name.StartsWith(prefix, StringComparison.Ordinal)).ToDictionary(v => v.Key, v => v.Value.Revision));
+
     public Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys) =>
         Task.FromResult(keys.Where(Versions.ContainsKey).ToDictionary(k => k, k => Versions[k].Revision));
 

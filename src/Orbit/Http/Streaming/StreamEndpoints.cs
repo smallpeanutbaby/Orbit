@@ -1,4 +1,6 @@
 using Orbit.Application.Streaming;
+using Orbit.Domain.Common;
+using Orbit.Domain.Identity;
 using Orbit.Domain.Streaming;
 using Orbit.Http.Configuration;
 using Orbit.Http.Naming;
@@ -17,56 +19,66 @@ internal static class StreamEndpoints
 
     private static Task Config(HttpRequest request, IHostApplicationLifetime lifetime)
     {
-        var key = ConfigAddress.FromQuery(request);
-        request.Demand(key);
         var client = new StreamClient(request.Field("appId"), request.Field("clientId"));
         var reader = request.Reader();
+        if (Pattern(request, "key") is { } pattern)
+        {
+            var (ns, group) = (ApiInput.Namespace(request.Field("namespaceId")), ApiInput.Group(request.Field("group")));
+            request.DemandConfigs(ns, group);
+            return EventWriter.Run(request, lifetime, new(ns, group, StreamTarget.ConfigKind, pattern, true), client,
+                p => p.AllowsConfigs(ns, group), new ConfigFamily(ns, group, reader).Select);
+        }
+        var key = ConfigAddress.FromQuery(request);
+        request.Demand(key);
         long? previous = null;
 
-        byte[]? Select(StreamSnapshot snapshot)
+        IReadOnlyList<byte[]> Select(StreamSnapshot snapshot, Permissions permissions)
         {
             var revision = snapshot.ForReader(reader);
-            if (previous == revision) return null;
+            if (previous == revision) return [];
             previous = revision;
-            return EventFrame.Encode(StreamTarget.ConfigKind,
-                new { key.NamespaceId, key.Group, key = key.Name, revision, deleted = revision == 0 });
+            return [ConfigFamily.Changed(key, revision)];
         }
 
-        return EventWriter.Run(request, lifetime, StreamTarget.Config(key), client,
-            p => p.Allows(key), Select);
+        return EventWriter.Run(request, lifetime, StreamTarget.Config(key), client, p => p.Allows(key), Select);
     }
 
     private static Task Service(HttpRequest request, IHostApplicationLifetime lifetime)
     {
-        var key = InstanceAddress.ForService(request.Field("namespaceId"), request.Field("group"), request.Field("service"));
-        request.Demand(key);
         var client = new StreamClient(request.Field("appId"), request.Field("clientId"));
         var filter = new InstanceFilter((request.Field("zones") ?? "").Split(',',
             StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), Flag(request, "availableOnly"));
-        var incremental = Flag(request, "incremental");
+        var frames = new ServiceFrames(filter, Flag(request, "incremental"));
+        if (Pattern(request, "service") is { } pattern)
+        {
+            var (ns, group) = (ApiInput.Namespace(request.Field("namespaceId")), ApiInput.Group(request.Field("group")));
+            request.DemandServices(ns, group);
+            return EventWriter.Run(request, lifetime, new(ns, group, StreamTarget.ServiceKind, pattern, true), client,
+                p => p.AllowsServices(ns, group), new ServiceFamily(ns, group, frames).Select,
+                paced: !frames.Incremental, compressible: true);
+        }
+        var key = InstanceAddress.ForService(request.Field("namespaceId"), request.Field("group"), request.Field("service"));
+        request.Demand(key);
         ServiceView? previous = null;
 
-        byte[]? Select(StreamSnapshot snapshot)
+        IReadOnlyList<byte[]> Select(StreamSnapshot snapshot, Permissions permissions)
         {
             var current = snapshot.View(filter);
-            var changes = previous is null ? null : current.ChangesSince(previous);
+            var frame = frames.Next(key.ServiceName, current, previous);
             previous = current;
-            // 纯续约只改变 lastBeat，避免对所有消费端反复广播相同的路由表。
-            if (changes is { IsEmpty: true }) return null;
-            return incremental && changes is { IsMinor: true }
-                ? EventFrame.Share(changes, "service-changes", delta => new
-                {
-                    updated = delta.Updated.Select(View),
-                    removed = delta.Removed.Select(address => new { zone = address.ClusterName, address.Ip, address.Port }),
-                    delta.Total, delta.Protected
-                })
-                : EventFrame.Share(current, StreamTarget.ServiceKind, view => new { items = view.Items.Select(View), view.Protected });
+            return frame is null ? [] : [frame];
         }
 
-        return EventWriter.Run(request, lifetime, StreamTarget.Service(key), client,
-            p => p.Allows(key), Select, paced: !incremental, compressible: true);
+        return EventWriter.Run(request, lifetime, StreamTarget.Service(key), client, p => p.Allows(key), Select,
+            paced: !frames.Incremental, compressible: true);
+    }
 
-        static InstanceView View(ServiceItem item) => InstanceView.From(item.Host, item.StateTag);
+    // 名称本身可以含有星号，因此按模式订阅使用单独的参数，不能与名称同时出现。
+    private static string? Pattern(HttpRequest request, string name)
+    {
+        if (request.Field("pattern") is not { } raw) return null;
+        if (request.Field(name) is not null) throw Fault.Invalid($"{name} 与 pattern 只能填写一个。");
+        return NamePattern.Parse(ApiInput.Name(raw, "pattern")).Text;
     }
 
     private static bool Flag(HttpRequest request, string name) =>

@@ -3,8 +3,11 @@ using Orbit.Domain.Naming;
 
 namespace Orbit.Domain.Streaming;
 
-/// <summary>订阅的唯一目标。资源类型参与比较，避免同名服务与配置共享状态。</summary>
-public readonly record struct StreamTarget(string NamespaceId, string Group, string Kind, string Name)
+/// <summary>
+/// 订阅的唯一目标。资源类型参与比较，避免同名服务与配置共享状态。
+/// IsPattern 为真时 Name 是匹配模式，一个目标对应分组内全部符合的名称。名称本身也可能含有星号，因此不能只看内容。
+/// </summary>
+public readonly record struct StreamTarget(string NamespaceId, string Group, string Kind, string Name, bool IsPattern = false)
 {
     /// <summary>服务目标的类型，也是推送事件名。</summary>
     public const string ServiceKind = "service";

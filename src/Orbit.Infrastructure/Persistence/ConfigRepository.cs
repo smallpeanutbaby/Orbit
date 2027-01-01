@@ -28,9 +28,9 @@ internal sealed class ConfigRepository(SqlSessionContext context)
 
     private readonly DescriptionRepository _descriptions = new(context);
 
-    // 按记录键查询、修改时使用的索引提示。
-    private readonly string _seek = context.Dialect.SeekRecord("orbit_versions", "ix_versions_key");
-    private readonly string _target = context.Dialect.SeekTarget("orbit_versions", "ix_versions_key");
+    // 按记录键查询和修改都使用这个索引。
+    private const string KeyIndex = "ix_versions_key";
+    private readonly string _seek = context.Dialect.SeekRecord("orbit_versions", KeyIndex);
 
     // 身份键与格式从数据库行重建，确保密文与配置对象匹配。
     internal ConfigVersion Read(VersionRow row)
@@ -175,13 +175,24 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         return rows.ToDictionary(r => new ConfigKey(r.NamespaceId, r.GroupName, r.DataId), r => r.Revision);
     }
 
+    /// <summary>取同一分组内以指定内容开头的全部生效版本的修订号，不读取正文。</summary>
+    public async Task<Dictionary<ConfigKey, long>> RevisionsByPrefix(string ns, string group, string prefix)
+    {
+        var filter = prefix.Length == 0 ? "" : " AND " + SqlDialect.StartsWith("data_id", "@prefix");
+        var rows = await context.Query<(string Name, long Revision)>(
+            "SELECT data_id,revision FROM orbit_versions WHERE cluster_id=@cluster AND ns=@ns AND grp=@group AND live=1" + filter,
+            new { cluster = context.Cluster, ns, group, prefix = SqlDialect.Prefix(prefix) });
+        return rows.ToDictionary(row => new ConfigKey(ns, group, row.Name), row => row.Revision);
+    }
+
     /// <summary>在同一写事务内撤销旧版本的生效状态、追加新修订并裁剪超出条数限制的历史。</summary>
     public async Task Append(Change change, long now, int historyLimit)
     {
         var key = change.Key;
         var id = RecordKey.Config(context.Cluster, key);
         var match = context.Dialect.Key("@id");
-        await context.Execute($"UPDATE orbit_versions SET live=0{_target} WHERE cluster_id=@cluster AND record_key={match} AND live=1",
+        await context.Execute(context.Dialect.Update("orbit_versions", "live=0", KeyIndex) +
+            $" WHERE cluster_id=@cluster AND record_key={match} AND live=1",
             new { cluster = context.Cluster, id });
         var binding = ConfigProtection.Binding(id, change.Format, now);
         var body = context.Protection.Protect(change.Content, binding);
@@ -199,7 +210,7 @@ internal sealed class ConfigRepository(SqlSessionContext context)
             """ + context.Dialect.Page("1", "@historyLimit") + _seek, new { id, cluster = context.Cluster, historyLimit });
         if (obsolete.HasValue)
             await context.Execute(
-                $"DELETE FROM orbit_versions{_target} WHERE record_key={match} AND cluster_id=@cluster AND revision<=@obsolete",
+                context.Dialect.Delete("orbit_versions", KeyIndex) + $" WHERE record_key={match} AND cluster_id=@cluster AND revision<=@obsolete",
                 new { id, cluster = context.Cluster, obsolete });
     }
 }

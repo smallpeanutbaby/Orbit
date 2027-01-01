@@ -188,7 +188,7 @@ public sealed class OutageMirrorTests
 
         public Task<IReadOnlyList<Account>> List(string cluster, CancellationToken ct) => throw new NotSupportedException();
         public Task<Account?> Find(string cluster, string username, CancellationToken ct) => throw new NotSupportedException();
-        public Task<Account?> Resolve(string cluster, string digest, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyDictionary<string, Account>> Resolve(string cluster, IReadOnlyCollection<string> digests, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyDictionary<string, string>> Versions(string cluster, IReadOnlyCollection<string> usernames, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task<Account> Save(UserScope scope, Account account, string? expectedVersion, string? digest, string action, CancellationToken ct) =>

@@ -127,6 +127,91 @@ public sealed class RegistryTests
         Assert.DoesNotContain(Key, _store.Instances.Keys);
     }
 
+    /// <summary>同时到达的注册、更新和注销共用一个事务。一项出错不影响其他项，同一实例的操作按到达顺序生效。</summary>
+    [Fact]
+    public async Task MergedWritesKeepIndividualResultsAndOrder()
+    {
+        var gate = new TaskCompletionSource();
+        _store.Gate = gate.Task;
+        var first = _registry.Register(Scope, Key with { Port = 1 }, Defaults, false, default);
+        await _store.Entered.WaitAsync(TimeSpan.FromSeconds(10));
+        var exists = _registry.Register(Scope, Key, Defaults, false, default);
+        var invalid = _registry.Register(Scope, Key with { Port = 2 }, Defaults with { Weight = -1 }, false, default);
+        var added = _registry.Register(Scope with { Actor = "other" }, Key with { Port = 3 }, Defaults, false, default);
+        var updated = _registry.Register(Scope, Key with { Port = 3 }, Defaults with { Weight = 7 }, true, default);
+        var removed = _registry.Remove(Scope, Key, default);
+        var again = _registry.Remove(Scope, Key, default);
+        var renewed = _registry.Register(Scope, Key, Defaults with { Weight = 9 }, false, default);
+        gate.SetResult();
+
+        await first;
+        Assert.Equal(ErrorCode.InstanceExists, (await Assert.ThrowsAsync<Fault>(() => exists)).Code);
+        Assert.Equal(ErrorCode.InvalidRequest, (await Assert.ThrowsAsync<Fault>(() => invalid)).Code);
+        Assert.Equal(1, (await added).Weight);
+        Assert.Equal(7, (await updated).Weight);
+        Assert.True(await removed);
+        Assert.False(await again);
+        Assert.Equal(9, (await renewed).Weight);
+
+        Assert.Equal(2, _store.Writes);
+        Assert.Equal([1, 3, 8080], _store.Instances.Keys.Select(key => key.Port).Order());
+        Assert.Equal(7, _store.Instances[Key with { Port = 3 }].Weight);
+        Assert.Equal(9, _store.Instances[Key].Weight);
+        Assert.Equal(["instance.register worker 1", "instance.register other 3", "instance.update worker 3",
+            "instance.delete worker 8080", "instance.register worker 8080"],
+            _store.AuditLog.Select(entry => $"{entry.Action} {entry.Actor} {entry.Target.Split(':')[^1]}"));
+    }
+
+    /// <summary>同时到达的续约共用一个事务。被占用的实例单独等待，过期和设置已变化的实例各自得到结果。</summary>
+    [Fact]
+    public async Task MergedBeatsSkipBusyInstancesAndKeepIndividualResults()
+    {
+        InstanceKey busy = Key with { Port = 1 }, expired = Key with { Port = 2 }, plain = Key with { Port = 3 }, changed = Key with { Port = 4 };
+        foreach (var key in new[] { busy, expired, plain, changed }) _store.Instances[key] = Instance.Apply(key, null, Defaults, _store.Now);
+        _store.Instances[plain] = _store.Instances[plain] with { Ephemeral = false };
+        _store.Instances[expired] = _store.Instances[expired] with { LastBeat = 0 };
+        _store.Busy.Add(busy);
+        var saved = _store.Now;
+        _store.Now += 1000;
+        var gate = new TaskCompletionSource();
+        _store.Gate = gate.Task;
+        var first = _registry.Renew(Scope, Key, default);
+        await _store.Entered.WaitAsync(TimeSpan.FromSeconds(10));
+        var beats = new[] { busy, expired, plain, Key }.Select(key => _registry.Renew(Scope, key, default)).ToArray();
+        var conflict = _registry.Renew(Scope, changed, default, "old");
+        gate.SetResult();
+
+        var interval = _store.Lease.BeatIntervalMs;
+        Assert.Equal(interval, await first);
+        Assert.Equal([interval, null, interval, interval], await Task.WhenAll(beats));
+        Assert.Equal(ErrorCode.InstanceChanged, (await Assert.ThrowsAsync<Fault>(() => conflict)).Code);
+        // 两批续约之后，被占用和已经过期的实例各自再确认一次。
+        Assert.Equal(4, _store.Writes);
+        Assert.Equal([_store.Now, _store.Now, 0, saved, saved],
+            new[] { Key, busy, expired, plain, changed }.Select(key => _store.Instances[key].LastBeat));
+        Assert.Empty(_store.AuditLog);
+    }
+
+    /// <summary>等待写锁期间已经断开的调用方不再注册，否则会留下没有人续约的实例。同一批的其他注册不受影响。</summary>
+    [Fact]
+    public async Task AbandonedRegistrationsAreNotWritten()
+    {
+        InstanceKey abandoned = Key with { Port = 1 }, kept = Key with { Port = 2 };
+        var gate = new TaskCompletionSource();
+        _store.Gate = gate.Task;
+        using var caller = new CancellationTokenSource();
+        var first = _registry.Register(Scope, abandoned, Defaults, false, caller.Token);
+        await _store.Entered.WaitAsync(TimeSpan.FromSeconds(10));
+        var second = _registry.Register(Scope, kept, Defaults, false, default);
+        await caller.CancelAsync();
+        gate.SetResult();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        Assert.Equal(kept, (await second).Identity());
+        Assert.False(_store.Instances.ContainsKey(abandoned));
+        Assert.Single(_store.AuditLog);
+    }
+
     private Instance InstancePort(int port) => Instance.Apply(Key with { Port = port }, null, Defaults, _store.Now);
 
     /// <summary>旧注册者续约时的状态冲突不能延长新注册者的租期。</summary>
