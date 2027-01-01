@@ -21,7 +21,7 @@ Orbit also links each application’s owner, dependencies, instances, configurat
 
 **Server 0.0.6** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.0.1** · OrbitHub.Extensions · OrbitHub.Client · OrbitHub.Yarp · OrbitHub.Ocelot, all under the MIT license
+**NuGet 0.0.2** · OrbitHub.Extensions · OrbitHub.Client · OrbitHub.Yarp · OrbitHub.Ocelot, all under the MIT license
 
 ![Orbit dashboard with available instances by service and zone, server nodes, and recent activity](docs/images/overview.en.png)
 
@@ -126,7 +126,7 @@ Run these commands outside the Orbit repository, so the new project doesn’t in
 ```bash
 dotnet new web -n OrdersApi
 cd OrdersApi
-dotnet add package OrbitHub.Extensions --version 0.0.1
+dotnet add package OrbitHub.Extensions --version 0.0.2
 ```
 
 ### 3. Add the connection settings

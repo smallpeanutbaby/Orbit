@@ -13,7 +13,7 @@ For ASP.NET Core and Worker applications, start with [OrbitHub.Extensions](hosti
 Your application references only `OrbitHub.Client`. Deploy the server separately. Run this command in your .NET 10 application directory.
 
 ```bash
-dotnet add package OrbitHub.Client --version 0.0.1
+dotnet add package OrbitHub.Client --version 0.0.2
 ```
 
 The package name starts with `OrbitHub`, while code still uses `Orbit`, for example `using Orbit.Client;`. Within the same solution, you can use a project reference instead, as shown in [DemoClient](../examples/DemoClient/DemoClient.csproj). Choose one reference method per application.
@@ -182,7 +182,7 @@ await foreach (var changes in orbit.Configs.StreamPatternAsync("app-*.json", ct:
         Console.WriteLine(change.Deleted ? $"{change.Key} deleted" : $"{change.Key} is at revision {change.Revision}");
 ```
 
-Both return only what the account can read, do not use offline snapshots, and need server 0.0.6 or later. For event formats and permissions, see [Subscribe to many services or configurations by pattern](streams.en.md#subscribe-to-many-services-or-configurations-by-pattern).
+Both return only what the account can read, do not use offline snapshots, and need OrbitHub.Client 0.0.2 and server 0.0.6, or later versions. For event formats and permissions, see [Subscribe to many services or configurations by pattern](streams.en.md#subscribe-to-many-services-or-configurations-by-pattern).
 
 ### Manage instances in bulk and change service settings
 

@@ -21,7 +21,7 @@ Orbit 帮 .NET 团队管理两件事：服务现在有哪些可用的实例，�
 
 **服务端 0.0.6**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.0.1**　OrbitHub.Extensions · OrbitHub.Client · OrbitHub.Yarp · OrbitHub.Ocelot，均采用 MIT 许可证
+**NuGet 0.0.2**　OrbitHub.Extensions · OrbitHub.Client · OrbitHub.Yarp · OrbitHub.Ocelot，均采用 MIT 许可证
 
 ![Orbit 控制台，按服务和可用区显示实例可用数、服务端节点和近期操作](docs/images/overview.png)
 
@@ -126,7 +126,7 @@ dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 ```bash
 dotnet new web -n OrdersApi
 cd OrdersApi
-dotnet add package OrbitHub.Extensions --version 0.0.1
+dotnet add package OrbitHub.Extensions --version 0.0.2
 ```
 
 ### 3. 填写连接信息

@@ -8,7 +8,7 @@
       "OrbitHub.Extensions": {
         "type": "Project",
         "dependencies": {
-          "OrbitHub.Client": "[0.0.1, )",
+          "OrbitHub.Client": "[0.0.2, )",
           "YamlDotNet": "[18.1.2, )"
         }
       },
