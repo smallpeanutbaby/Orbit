@@ -120,7 +120,7 @@
 
 - **跨区容灾**。Orbit 可定期传送加密快照并手工提升独立备库，存在复制间隔，切主仍需隔离旧主。Nacos [部署总览](https://nacos.io/docs/latest/manual/admin/deployment/deployment-overview/)仍将多集群模式列为 TODO，未将跨机房同步多写、零数据丢失或外部关系库自动切主算作 Nacos 的通用承诺。[复制测试](../tests/replication.py) · [切换手册](recovery.md)
 - **业务分布式锁**。Nacos [3.3.0 发行说明](https://github.com/alibaba/nacos/releases/tag/3.3.0)列出分布式锁，[专项文档](https://nacos.io/docs/latest/experimental/distributed-lock/)仍标注实验性。Orbit 的内部事务锁和写入仲裁不开放给业务应用。[API 清单](openapi.yaml)
-- **客户端生态**　Orbit 有 C#、[Java、Go、Python 和 Node.js SDK](sdks.md) 和 HTTP 契约。后四种没有发布到各语言的包仓库。未提供 [Prometheus HTTP 服务发现](https://nacos.io/docs/latest/ecology/use-nacos-prometheus-sd/)目标列表。已有的指标出口用于监测 Orbit 自身。
+- **客户端生态**　Orbit 有 C#、[Java、Go、Python 和 Node.js SDK](sdks.md) 和 HTTP 契约。Python 和 Node.js 的 SDK 已发布到 PyPI 和 npm，Go 从仓库获取，Java 需要从源码安装。未提供 [Prometheus HTTP 服务发现](https://nacos.io/docs/latest/ecology/use-nacos-prometheus-sd/)目标列表。已有的指标出口用于监测 Orbit 自身。
 - **生态接入**　仓库未提供 [Spring Cloud、Dubbo](https://nacos.io/docs/latest/ecology/overview/)、[Istio 服务下发](https://nacos.io/docs/latest/ecology/use-nacos-with-istio/)、[异构注册中心同步](https://nacos.io/docs/latest/ecology/use-nacos-sync/)适配。NacosSync 属于独立组件。[Kubernetes 服务同步与控制器](https://nacos.io/docs/latest/experimental/ecosystem-integrations/)仍属实验能力，和 Kubernetes 部署本身分开评估。
 
 建议优先验证三种业务场景。数据库暂时不可用时，应用重启后仍能读到配置。滚动升级时验证长连接能排空并重连。配置发布时可量化订阅者收到变更的延迟和失败率。

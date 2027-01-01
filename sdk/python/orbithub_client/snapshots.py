@@ -13,7 +13,7 @@ from typing import Callable, List, Optional, Tuple
 
 from .models import OrbitError
 
-log = logging.getLogger("orbit_client")
+log = logging.getLogger("orbithub_client")
 
 # 内容没有变化时，每分钟最多更新一次快照的时间。
 REFRESH = 60.0
@@ -26,7 +26,7 @@ class Snapshots:
         try:
             from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         except ImportError as error:
-            raise RuntimeError("离线快照需要 cryptography，请安装 orbit-client[snapshots]。") from error
+            raise RuntimeError("离线快照需要 cryptography，请安装 orbithub-client[snapshots]。") from error
         if not password:
             raise ValueError("离线快照用账号的密码加密，请提供账号和密码。")
         self._folder = os.path.abspath(folder)

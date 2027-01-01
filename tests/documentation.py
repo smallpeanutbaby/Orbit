@@ -1,5 +1,6 @@
 """在 CI 检查仓库内文档链接、图片、版本号和脚本示例，外部网址不发请求。"""
 from collections import Counter
+import json
 from pathlib import Path
 import re
 import unittest
@@ -9,7 +10,7 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 READMES = (ROOT / "README.md", ROOT / "README.en.md")
-PACKAGES = sorted(ROOT.glob("packaging/*.md"))
+PACKAGES = [*sorted(ROOT.glob("packaging/*.md")), ROOT / "sdk/python/README.md", ROOT / "sdk/node/README.md"]
 GUIDES = [*ROOT.glob("CONTRIBUTING*.md"), *ROOT.glob("docs/**/*.md"), *ROOT.glob("deploy/**/*.md")]
 
 
@@ -141,6 +142,20 @@ class Documentation(unittest.TestCase):
                 self.assertTrue(code.findall(chinese))
                 self.assertEqual(code.findall(chinese), code.findall(english))
                 self.assertEqual(re.findall(r"\]\((?!https://)[^)]*\)|github\.com", source), [])
+
+    def test_sdk_packages(self):
+        """Python 和 Node.js 使用相同的包名。包说明中的示例与两种语言的使用说明一致，许可证随包分发。"""
+        python = (ROOT / "sdk/python/pyproject.toml").read_text(encoding="utf-8")
+        node = json.loads((ROOT / "sdk/node/package.json").read_text(encoding="utf-8"))
+        self.assertIn(f'\nname = "{node["name"]}"\n', python)
+        guides = [(ROOT / "docs" / name).read_text(encoding="utf-8") for name in ("sdks.md", "sdks.en.md")]
+        for folder, language, install in (("python", "python", "pip"), ("node", "js", "npm")):
+            source = (ROOT / "sdk" / folder / "README.md").read_text(encoding="utf-8")
+            example = re.search(rf"^```{language}\n.*?^```$", source, re.M | re.S)[0]
+            for text in (source, *guides):
+                self.assertIn(example, text)
+                self.assertIn(f"{install} install {node['name']}\n", text)
+            self.assertEqual((ROOT / "sdk" / folder / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
 
 
 if __name__ == "__main__":

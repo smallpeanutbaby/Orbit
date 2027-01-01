@@ -15,24 +15,28 @@
 
 ## 安装
 
-SDK 目前没有发布到 Maven Central、PyPI 和 npm，请从源码安装。Go 和 Python 可以直接从仓库获取。
+Python 和 Node.js 的包名都是 `orbithub-client`，可以直接从 PyPI 和 npm 安装。Python 代码中的导入名是 `orbithub_client`。
+
+```bash
+pip install orbithub-client
+```
+
+```bash
+npm install orbithub-client
+```
+
+> PyPI 和 npm 上的 `orbit-client` 属于其他项目，不是 Orbit 的客户端。以前从源码安装过同名旧版的，请先卸载，再把代码中的导入名改为新名称。
+
+Go 直接从仓库获取。
 
 ```bash
 go get github.com/smallpeanutbaby/Orbit/sdk/go@main
 ```
 
-```bash
-pip install "git+https://github.com/smallpeanutbaby/Orbit.git#subdirectory=sdk/python"
-```
-
-Node.js 和 Java 需要先克隆仓库，再打包到自己的项目或本机的 Maven 仓库。
+Java 没有发布到 Maven Central，需要先克隆仓库，再安装到本机的 Maven 仓库。
 
 ```bash
 git clone https://github.com/smallpeanutbaby/Orbit.git
-```
-
-```bash
-npm pack ./Orbit/sdk/node && npm install ./orbit-client-0.0.1.tgz
 ```
 
 ```bash
@@ -151,7 +155,7 @@ func main() {
 import os
 import time
 
-from orbit_client import OrbitClient
+from orbithub_client import OrbitClient
 
 client = OrbitClient(["http://127.0.0.1:8848"], os.environ.get("ORBIT_USERNAME"),
                      os.environ.get("ORBIT_PASSWORD"), client_id="orders-1", labels={"region": "hz"})
@@ -170,7 +174,7 @@ with client.watch_config("orders.json", lambda config: print("config:", config.c
 
 ```js
 import {setTimeout as sleep} from 'node:timers/promises';
-import {OrbitClient} from 'orbit-client';
+import {OrbitClient} from 'orbithub-client';
 
 const client = new OrbitClient({
   nodes: ['http://127.0.0.1:8848'],
@@ -257,7 +261,7 @@ Java、Python 和 Node.js 在后台监听，出错时调用传入的 `onError`�
 Python 还要安装加密用的依赖。
 
 ```bash
-pip install "orbit-client[snapshots] @ git+https://github.com/smallpeanutbaby/Orbit.git#subdirectory=sdk/python"
+pip install "orbithub-client[snapshots]"
 ```
 
 - **什么时候使用。** 所有节点都连不上，或都返回 502、503、504 时才用快照。配置的 `capturedAt` 不为空，值为取得内容的时间。实例列表没有这个标记，请照常处理连接失败。
