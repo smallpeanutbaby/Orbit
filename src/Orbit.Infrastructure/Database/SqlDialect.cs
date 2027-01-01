@@ -25,6 +25,13 @@ internal sealed record SqlDialect(Engine Engine)
     /// <summary>读后更新所需的行锁子句。SQLite 通过写事务取得写权限。</summary>
     public string ForUpdate => Engine is Engine.SQLite or Engine.SqlServer ? "" : " FOR UPDATE";
 
+    /// <summary>
+    /// 限制 MySQL 的一条语句等待行锁的时间，默认为 50 秒。切换主库时，旧主库要等正在执行的写入结束才能让出，
+    /// 等锁的语句会让所有写入一起停顿。数据库设置得更短时不变，其余数据库返回空串。
+    /// </summary>
+    public string LimitLockWait(int seconds) => Engine == Engine.MySQL
+        ? $"SET innodb_lock_wait_timeout=CAST(LEAST(@@innodb_lock_wait_timeout,{seconds}) AS UNSIGNED);" : "";
+
     /// <summary>从数据库取得 Unix 毫秒时间，作为同一次会话处理租约和记录变更的时间基准。</summary>
     public string Clock => Engine switch
     {

@@ -1,15 +1,17 @@
 """客户端入口。"""
 
 import random
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Union
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .models import Config, Instance, OrbitError
 from .registration import Registration
+from .snapshots import Snapshots
 from .subscription import ServiceView, Subscription
 from .transport import API, Transport
 
 CONFIGS = API + "/configs"
 SERVICES = API + "/services"
+IDENTITY = API + "/identity"
 
 
 class OrbitClient:
@@ -17,15 +19,18 @@ class OrbitClient:
 
     def __init__(self, nodes: Union[str, Sequence[str]], username: Optional[str] = None, password: Optional[str] = None,
                  *, namespace: str = "public", group: str = "DEFAULT_GROUP", client_id: Optional[str] = None,
-                 labels: Optional[Dict[str, str]] = None, app_id: Optional[str] = None, timeout: float = 5.0):
+                 labels: Optional[Dict[str, str]] = None, app_id: Optional[str] = None, timeout: float = 5.0,
+                 snapshot_dir: Optional[str] = None):
         """
         nodes 为同一集群的一个或多个根地址。username 和 password 是管理员为应用创建的账号和密码。
         client_id 和 labels 决定灰度发布时读到哪个版本，client_id 应在重启后保持不变。timeout 是单个节点的请求超时秒数。
+        snapshot_dir 是本应用独占的目录，设置后保存加密的快照，Orbit 不可用时重启仍能读到最后的配置和实例列表。
         """
         self.namespace, self.group = namespace, group
         self._transport = Transport([nodes] if isinstance(nodes, str) else list(nodes), username, password, timeout)
         self._reader = {"clientId": client_id, "labels": _labels(labels)}
         self._app_id = app_id
+        self._snapshots = Snapshots(snapshot_dir, self._transport.nodes, username, password) if snapshot_dir else None
 
     def _scope(self, group: Optional[str], namespace: Optional[str]) -> dict:
         return {"namespaceId": namespace or self.namespace, "group": group or self.group}
@@ -33,8 +38,24 @@ class OrbitClient:
     # 配置
 
     def get_config(self, key: str, *, group: Optional[str] = None, namespace: Optional[str] = None) -> Config:
-        """读取配置，不存在时抛出 status 为 404 的 OrbitError。所有节点都连不上数据库时返回服务端保留的副本。"""
-        query = dict(self._scope(group, namespace), key=key, **self._reader)
+        """
+        读取配置，不存在时抛出 status 为 404 的 OrbitError。所有节点都连不上数据库时返回服务端保留的副本，
+        连不上任何节点时返回本地快照。
+        """
+        return _config(*self._read("config", self._config_query(key, group, namespace), self._fetch_config))
+
+    def _config_query(self, key, group, namespace) -> dict:
+        return dict(self._scope(group, namespace), key=key, **self._reader)
+
+    def _read(self, kind: str, query: dict, fetch: Callable[[dict], Tuple[dict, Optional[int]]]) -> Tuple[dict, Optional[int]]:
+        return self._snapshots.read(kind, query, lambda: fetch(query)) if self._snapshots else fetch(query)
+
+    def _forget(self, kind: str, query: dict, error: Optional[Exception] = None) -> None:
+        """内容已经改变或不再允许访问，快照不能继续使用。"""
+        if self._snapshots and (error is None or getattr(error, "status", 0) in (401, 403, 404)):
+            self._snapshots.drop(kind, query)
+
+    def _fetch_config(self, query: dict) -> Tuple[dict, Optional[int]]:
         best = None
         for _ in self._transport.nodes:
             try:
@@ -43,12 +64,11 @@ class OrbitClient:
                 if best and error.retryable:
                     break
                 raise
-            config = _config(row, captured)
             if captured is None:
-                return config
+                return row, None
             # 可能只有这个节点连不上数据库，先问其他节点。
-            if best is None or captured > best.captured_at:
-                best = config
+            if best is None or captured > best[1]:
+                best = row, captured
             self._transport.prefer_next()
         return best
 
@@ -58,20 +78,24 @@ class OrbitClient:
         body = dict(self._scope(group, namespace), key=key, content=content, format=format)
         if expected_revision is not None:
             body["expectedRevision"] = expected_revision
-        return _config(self._transport.request("PUT", CONFIGS, body=body)[0], None)
+        config = _config(self._transport.request("PUT", CONFIGS, body=body)[0], None)
+        self._forget("config", self._config_query(key, group, namespace))
+        return config
 
     def delete_config(self, key: str, *, expected_revision: Optional[int] = None,
                       group: Optional[str] = None, namespace: Optional[str] = None) -> None:
         """删除配置。"""
         self._transport.request("DELETE", CONFIGS, dict(self._scope(group, namespace), key=key, expectedRevision=expected_revision))
+        self._forget("config", self._config_query(key, group, namespace))
 
     def watch_config(self, key: str, handler: Callable[[Optional[Config]], None], *, group: Optional[str] = None,
                      namespace: Optional[str] = None, on_error: Optional[Callable[[Exception], None]] = None) -> Subscription:
         """
         在后台线程中监听配置，先通知当前内容，之后每次变化通知一次，删除或不存在时传入 None。
-        启动时数据库不可用则先通知服务端保留的副本，恢复后再通知变化。
+        启动时数据库不可用则先通知服务端保留的副本或本地快照，恢复后再通知变化。
         """
         delivered = None
+        address = self._config_query(key, group, namespace)
 
         def deliver(config: Optional[Config]) -> None:
             nonlocal delivered
@@ -91,6 +115,8 @@ class OrbitClient:
         def receive(name: str, data: dict) -> None:
             if name != "config" or data["revision"] == delivered:
                 return
+            if not data["revision"]:
+                self._forget("config", address)
             config = read() if data["revision"] else None
             if config and config.captured_at and config.revision != data["revision"]:
                 raise OrbitError(0, None, "只读到了旧副本，稍后重试。")
@@ -105,8 +131,10 @@ class OrbitClient:
                 except OrbitError:
                     pass  # 订阅会继续重连。
 
-        query = dict(self._scope(group, namespace), key=key, appId=self._app_id, **self._reader)
-        subscription = Subscription(self._transport, CONFIGS + "/stream", query, receive, disconnected, on_error)
+        # 启用快照时先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
+        subscription = Subscription(self._transport, CONFIGS + "/stream", dict(address, appId=self._app_id), receive, disconnected, on_error,
+                                    prepare=disconnected if self._snapshots else lambda: None,
+                                    ended=lambda error: self._forget("config", address, error))
         return subscription.start()
 
     # 服务
@@ -123,9 +151,13 @@ class OrbitClient:
 
     def discover(self, service: str, *, zones: Optional[Iterable[str]] = None, available_only: bool = True,
                  group: Optional[str] = None, namespace: Optional[str] = None) -> List[Instance]:
-        """查询实例，默认只返回可以接收流量的。保护阈值生效时也会包含不健康的实例。"""
-        rows = self._transport.request("GET", SERVICES + "/instances", self._service(service, zones, available_only, group, namespace))[0]
-        return [Instance.parse(row) for row in rows["items"]]
+        """
+        查询实例，默认只返回可以接收流量的。保护阈值生效时也会包含不健康的实例。
+        启用快照后，Orbit 不可用时返回最后一次查询或监听到的列表。
+        """
+        rows, _ = self._read("service", self._service(service, zones, available_only, group, namespace),
+                             lambda query: (self._transport.request("GET", SERVICES + "/instances", query)[0], None))
+        return _instances(rows)
 
     def watch_service(self, service: str, handler: Callable[[List[Instance]], None], *, zones: Optional[Iterable[str]] = None,
                       available_only: bool = True, group: Optional[str] = None, namespace: Optional[str] = None,
@@ -133,18 +165,42 @@ class OrbitClient:
         """
         在后台线程中监听实例列表，每次变化都通知完整列表。断线期间保持原来的列表，
         重新连接后，原有实例在 reconnect_grace 秒内没有重新出现才移除。
+        启用快照后，启动时 Orbit 不可用则先通知快照中的列表。
         """
+        address = self._service(service, zones, available_only, group, namespace)
+        unsaved = None
         view = ServiceView(lambda items: subscription.notify(handler, items), reconnect_grace)
 
         def receive(name: str, data: dict) -> None:
+            nonlocal unsaved
             if name == "service":
-                view.receive([Instance.parse(row) for row in data["items"]])
+                unsaved = data
+                view.receive(_instances(data))
             elif name == "ping":
                 view.settle()
+            # 注册中心刚恢复时列表可能不完整，等实例重新注册或宽限期结束后再保存。
+            if self._snapshots and unsaved and view.settled:
+                self._snapshots.save("service", address, unsaved, self._snapshots.ticket())
+                unsaved = None
 
-        query = dict(self._service(service, zones, available_only, group, namespace),
-                     appId=self._app_id, clientId=self._reader["clientId"])
-        subscription = Subscription(self._transport, SERVICES + "/stream", query, receive, view.lose, on_error)
+        def disconnected() -> None:
+            saved = self._snapshots.load("service", address) if self._snapshots and not view.known else None
+            if saved:
+                view.restore(_instances(saved[0]))
+            view.lose()
+
+        def prepare() -> None:
+            # 节点没有响应时尽快使用快照，不必等到订阅超时。
+            try:
+                self._transport.request("GET", IDENTITY)
+            except OrbitError as error:
+                if error.retryable:
+                    disconnected()
+
+        query = dict(address, appId=self._app_id, clientId=self._reader["clientId"])
+        subscription = Subscription(self._transport, SERVICES + "/stream", query, receive, disconnected, on_error,
+                                    prepare=prepare if self._snapshots else lambda: None,
+                                    ended=lambda error: self._forget("service", address, error))
         return subscription.start()
 
     def _service(self, service, zones, available_only, group, namespace) -> dict:
@@ -161,6 +217,10 @@ class OrbitClient:
 def _config(row: dict, captured: Optional[int]) -> Config:
     return Config(row["namespaceId"], row["group"], row["key"], row["format"], row["content"], row["revision"],
                   row["modifiedAt"], captured)
+
+
+def _instances(rows: dict) -> List[Instance]:
+    return [Instance.parse(row) for row in rows["items"]]
 
 
 def _labels(labels: Optional[Dict[str, str]]) -> Optional[str]:

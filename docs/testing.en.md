@@ -19,6 +19,7 @@ The first command clears external application and test database environment vari
 | Request or response contracts | [openapi_contract.py](../tests/openapi_contract.py) · [integration.py](../tests/integration.py) | Paths, methods, component references, actual responses, and version conflicts |
 | Domain rules and client behavior | [Orbit.UnitTests](../tests/Orbit.UnitTests) | Expiration boundaries, optimistic concurrency, approvals, grants, caching, and failover |
 | Applications, dependencies, and configuration capacity | [applications.py](../tests/applications.py) · [quota.py](../tests/quota.py) | Conflicting associations, permission filtering, source and target revision checks, batch rollback, and quota accounting with encryption |
+| Configuration search, bulk deletion, and descriptions | [catalog.py](../tests/catalog.py) | Identical results for plain and encrypted storage, no leaks from unreadable content, batches deleted completely or not at all, and descriptions kept by exports and clones |
 | SSE subscriptions and watches | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | Cross-node events, access revocation, disconnect cleanup, and SDK reconnection |
 | Service settings and bulk changes | [services.py](../tests/services.py) | Batches that succeed or roll back as a whole, the same protection result in queries and pushes, permissions, and namespace deletion |
 | Database outage | [outage.py](../tests/outage.py) | Requires an external database. Reads from the copy while the database is disconnected or hangs, also under concurrent requests, 503 for missing keys, and current values after recovery. Leases pause when no node can renew and keep running while another node works |
@@ -28,7 +29,7 @@ The first command clears external application and test database environment vari
 | Migration and recovery | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | Incomplete legacy databases, deletions across batches, type drift, key mismatches, rollback on snapshot corruption, and writes after promotion |
 | Startup and database readiness | [startup.py](../tests/startup.py) | Retries while the database comes online, and an immediate exit on a wrong password. Also tests a real connection when an external database is configured |
 | Multi-process service registry | [cluster.py](../tests/cluster.py) | Cross-node renewal, concurrent writes against the same revision, cluster isolation, shutdown, and restart |
-| Access control and hostile input | [security.py](../tests/security.py) | Every documented operation needs a token, scoped accounts cannot reach other resources, bad encodings and hostile documents, sign-in failure records, data directory permissions |
+| Access control and hostile input | [security.py](../tests/security.py) | Every documented operation needs a token, scoped accounts cannot reach other resources or release requests in other namespaces, bad encodings, repeated fields and hostile documents, static files stay inside their directory, sign-in failure records, data directory permissions |
 | Reverse proxy and sign-in origin | [proxy.py](../tests/proxy.py) | Same-origin checks, Secure cookies, per-client limits, forged forwarded headers, and invalid settings |
 | Default authentication | [authentication.py](../tests/authentication.py) | Generated administrator password, matching username and password, several processes starting for the first time together, and startup limits for external databases and anonymous access |
 | Identity and configuration controls | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | Session ticket revocation, grant-aware pagination, approval races, key rotation, and import rollback |
@@ -58,7 +59,7 @@ do
   else
     export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
   fi
-  for suite in startup cluster identity releases services operations applications quota streams outage
+  for suite in startup cluster identity releases services operations applications quota catalog streams outage
   do
     python3 "tests/$suite.py"
   done
@@ -112,4 +113,4 @@ python3 tests/soak.py --minutes 60
 
 - `python3 tests/documentation.py` checks relative links, code blocks, versions in the guides, and screenshots without sending requests to external websites.
 - `python3 tests/migration_load.py` creates 20,000 legacy configuration revisions locally. It uses only temporary directories. Duration depends on disk performance and concurrent workload.
-- `promtool check rules deploy/prometheus/orbit.rules.yml` parses the four alerting rules. After checking syntax, tune thresholds and notifications in the actual monitoring environment.
+- `promtool check rules deploy/prometheus/orbit.rules.yml` parses the six alerting rules. `promtool test rules deploy/prometheus/orbit.rules.test.yml` uses sample data to check when the push alerts fire. Tune thresholds and notifications in the actual monitoring environment.

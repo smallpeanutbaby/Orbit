@@ -134,9 +134,36 @@ scrape_configs:
 | 节点续约、探活或快照异常 | 查看 `orbit_renewal_failures_total`、`orbit_probe_failure_total`、`orbit_backup_failure_total` 和 `orbit_alerts` |
 | 是否有人反复尝试登录 | 对 `orbit_login_failures_total` 使用 `rate`，日志中的“登录失败”记录来源地址。密码可能被误填为用户名，因此不记录用户名 |
 | 是否正在用副本响应配置读取 | 查看 `orbit_outage_reads_total` 和告警 `outage`。`orbit_outage_copy_age_seconds` 是距上次核对的秒数，正常时只有几秒 |
-| 监听变慢 | `orbit_watch_seconds` 含正常长轮询等待。实际发布到通知耗时用[压测脚本](performance.md)分开测量 |
+| 推送是否及时 | 用 `orbit_push_seconds` 直方图计算分位数，见[推送监控](#推送监控) |
+| 推送是否送达 | 比较 `orbit_push_failures_total` 与 `orbit_pushes_total` 的 `rate` |
+| 有多少客户端在线 | `orbit_push_connections`，节点之间差距很大时检查负载均衡 |
+| 长轮询的等待时间 | `orbit_watch_seconds`，包含没有变更时的正常等待，不能用来判断推送快慢 |
 
-告警规则覆盖抓取失败、续约异常、持续告警和数据库延迟。阈值是示例，通知接收人和路由由自己的 Alertmanager 配置。告警和计数保存在进程内，重启后从头统计，长期趋势由采集端保留。
+### 推送监控
+
+这组指标都带 `kind` 标签，取值为 `config`（配置）或 `service`（服务实例）。
+
+| 指标 | 含义 |
+| --- | --- |
+| `orbit_push_connections` | 当前打开的推送连接和正在等待的长轮询 |
+| `orbit_pushes_total` | 已经写出的推送，包括连接后的第一份内容，不包括心跳 |
+| `orbit_push_failures_total` | 没有写完就超时或断开的推送。客户端重连后会收到最新内容 |
+| `orbit_push_bytes_total` | 推送连接写出的字节数，不包括长轮询和心跳 |
+| `orbit_push_seconds` | 从变更提交到写出推送的时间 |
+
+下面的查询给出每类推送的 P95 延迟，以及推送的失败率。
+
+```promql
+histogram_quantile(0.95, sum by (kind, le) (rate(orbit_push_seconds_bucket[5m])))
+sum by (kind) (rate(orbit_push_failures_total[5m])) / sum by (kind) (rate(orbit_pushes_total[5m]) + rate(orbit_push_failures_total[5m]))
+```
+
+- **起点是提交时间。** 其他节点提交的变更也会计入，时间由数据库时钟推算，不受各节点系统时间影响。实例失联从租约到期算起。
+- **终点是节点写出推送。** 不包括网络传输，以及客户端处理和应用生效的时间。
+- **正常情况下不到半秒。** 其他节点每 0.4 秒检查一次变更。没有使用增量推送的客户端订阅很大的服务时，会合并最多 5 秒内的变化，延迟相应增加。
+- **第一份内容不计入延迟。** 长轮询在两次请求之间发生的变更会立即返回，也不计入延迟。
+
+告警规则覆盖抓取失败、续约异常、持续告警、数据库延迟、推送失败和推送延迟。阈值是示例，通知接收人和路由由自己的 Alertmanager 配置。告警和计数保存在进程内，重启后从头统计，长期趋势由采集端保留。
 
 请求支持 W3C `traceparent`，响应返回 `X-Trace-Id`。将 `Logging__LogLevel__Orbit.Http.RequestBoundary` 设为 `Debug` 可记录跟踪号、路由模板、状态和耗时。需要数据库子跨度时，在部署的 .NET 跟踪采集器中订阅名为 `Orbit` 的 ActivitySource。仓库不内置跟踪存储。
 
@@ -156,7 +183,7 @@ Host=db.example.internal;Port=5432;Database=orbit;Username=orbit;Password=...;Ma
 
 Orbit 的所有节点共用一个数据库。数据库中断时，已经运行的应用继续使用手上的配置和实例地址，但不能发布配置，也不能注册新实例。增加 Orbit 节点不能避免这种中断，生产环境需要让数据库自动切换。
 
-下面的方案已经在 PostgreSQL 16 上[验证](performance.md#断电与断网实测)。
+三种数据库的做法不同。下面是 PostgreSQL 的方案，已经在 PostgreSQL 16 上[验证](performance.md#断电与断网实测)。其他数据库见 [MySQL](#mysql-主备切换) 和 [SQL Server](#sql-server-主备切换)。
 
 1. 用 [Patroni](https://patroni.readthedocs.io/) 管理两台 PostgreSQL，开启 `synchronous_mode`。这样切换时不会丢失已经确认的写入。
 2. 准备三个 etcd 成员，分布在三个位置。只有两个机房时，把第三个成员放在另一处，否则含多数成员的机房断网后，另一个机房无法选出主库。
@@ -191,7 +218,43 @@ Patroni 默认约 30 秒后才更换主库。测试使用 `ttl: 20`、`loop_wait
 
 不要只在连接字符串里写 `Host=db1,db2;Target Session Attributes=primary`。这种写法能够切换，但旧主库断电没有响应时，驱动会反复尝试连接它。旧主库修好之前，请求每隔几秒到半分钟就停顿一次，默认每次约 15 秒，设置 `Timeout=3` 后约 3 秒。
 
-MySQL 和 SQL Server 的自动切换没有验证，上线前请用自己的方案演练。
+### MySQL 主备切换
+
+下面的方案已经在 MySQL 8.4 上[验证](performance.md#mysql-与-sql-server-主备切换)，主库断电后约 22 秒恢复写入。
+
+1. 用 [InnoDB Cluster](https://dev.mysql.com/doc/mysql-shell/8.4/en/mysql-innodb-cluster.html) 管理三台 MySQL，使用默认的单主模式。
+2. 创建集群时指定 XCOM 通信方式，并放行三台数据库之间的 33061 端口。默认的方式在主库失去响应时可能无法选出新主库，测试中等待 60 秒仍没有恢复。
+3. 在每个 Orbit 节点旁边运行一个 [MySQL Router](https://dev.mysql.com/doc/mysql-router/8.4/en/)，版本不低于数据库。8.0 版的 Router 找不到 8.4 的主库。
+
+```js
+// 在 MySQL Shell 中创建集群
+dba.createCluster('orbit', { communicationStack: 'XCOM' })
+```
+
+```bash
+mysqlrouter --bootstrap root@db1.example.internal:3306 --directory /opt/orbit-router --user mysqlrouter
+```
+
+Orbit 连接 Router 的读写端口，并缩短连接超时。
+
+```text
+Server=127.0.0.1;Port=6446;Database=orbit;User ID=orbit;Password=...;Maximum Pool Size=30;Connection Timeout=3;Keepalive=5
+```
+
+不要用 HAProxy 逐台询问谁是主库。失去响应的主库恢复后，约 1 秒内仍认为自己是主库，应用会读到旧配置。Router 会核对整个集群的状态，同样的测试中没有读到旧配置。
+
+计划内更换主库最快不到 1 秒。旧主库要等正在执行的写入结束，写入正好互相等待时会停顿约 15 秒，发布频繁时更容易遇到。把数据库的 `innodb_lock_wait_timeout` 调小可以缩短，例如设为 10 时约停顿 10 秒。
+
+### SQL Server 主备切换
+
+在 SQL Server 2022 上[验证](performance.md#mysql-与-sql-server-主备切换)过由 Pacemaker 自动切换 Always On 同步副本。主库断电后约 12 秒恢复写入，计划内更换主库停顿 2 到 3 秒，已确认的写入没有丢失。测试使用自己编写的资源脚本，不是微软的 `mssql-server-ha`。Windows 故障转移群集没有验证。上线前请用自己的方案演练，并检查以下几点：
+
+- **开启隔离。** 主库失去响应时，集群管理软件应先强制关闭它，再提升副本，否则可能同时有两台主库。
+- **至少三台参与表决。** 只有两台数据库时，再加一台只存放配置的副本（configuration-only replica）。
+- **使用同步提交。** 异步提交的副本在切换时会丢失最后几次写入。
+- **只提升已经同步的副本。** `is_failover_ready` 为 1 时才能提升。强制提升没有同步的副本会丢失数据。
+- **由集群管理软件决定谁是主库。** 旧主库恢复后仍认为自己是主库，应先降级为副本并恢复同步，再允许 Orbit 连接。
+- **缩短连接超时。** 在连接字符串中设置 `Connect Timeout=3`。
 
 ### Orbit 节点与数据库的距离
 

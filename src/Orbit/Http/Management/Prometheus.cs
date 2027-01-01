@@ -13,18 +13,30 @@ internal static class Prometheus
         var text = new StringBuilder();
         void Metric(string name, string type, long value) =>
             text.Append($"# TYPE orbit_{name} {type}\norbit_{name} {value}\n");
-        void Histogram(string name, DurationHistogram histogram)
+        void Series(string key, DurationHistogram histogram, string label = "")
         {
-            var key = $"orbit_{name}_seconds";
-            text.Append($"# TYPE {key} histogram\n");
             long total = 0;
             foreach (var (upper, count) in histogram.Read())
             {
                 var le = upper?.ToString(CultureInfo.InvariantCulture) ?? "+Inf";
-                text.Append($"{key}_bucket{{le=\"{le}\"}} {count}\n");
+                text.Append($"{key}_bucket{{{(label == "" ? "" : label + ",")}le=\"{le}\"}} {count}\n");
                 total = count;
             }
-            text.Append($"{key}_sum {histogram.Seconds.ToString(CultureInfo.InvariantCulture)}\n{key}_count {total}\n");
+            var labels = label == "" ? "" : $"{{{label}}}";
+            text.Append($"{key}_sum{labels} {histogram.Seconds.ToString(CultureInfo.InvariantCulture)}\n{key}_count{labels} {total}\n");
+        }
+        void Histogram(string name, DurationHistogram histogram)
+        {
+            text.Append($"# TYPE orbit_{name}_seconds histogram\n");
+            Series($"orbit_{name}_seconds", histogram);
+        }
+        // kind 只有 config 和 service 两个取值，不会随资源数量增加。
+        (string Label, PushMetrics Push)[] kinds =
+            [("kind=\"config\"", metrics.ConfigPush), ("kind=\"service\"", metrics.ServicePush)];
+        void Pushes(string name, string type, Func<PushMetrics, long> value)
+        {
+            text.Append($"# TYPE orbit_{name} {type}\n");
+            foreach (var (label, push) in kinds) text.Append($"orbit_{name}{{{label}}} {value(push)}\n");
         }
         Metric("ready", "gauge", worker.Ready ? 1 : 0);
         Metric("alerts", "gauge", metrics.Alerts.Length);
@@ -42,6 +54,12 @@ internal static class Prometheus
         Histogram("database", metrics.Database);
         Histogram("connection", metrics.Connect);
         Histogram("watch", metrics.Watch);
+        Pushes("push_connections", "gauge", push => push.Connections);
+        Pushes("pushes_total", "counter", push => push.Sent);
+        Pushes("push_failures_total", "counter", push => push.Failed);
+        Pushes("push_bytes_total", "counter", push => push.Bytes);
+        text.Append("# TYPE orbit_push_seconds histogram\n");
+        foreach (var (label, push) in kinds) Series("orbit_push_seconds", push.Latency, label);
         return Results.Text(text.ToString(), "text/plain; version=0.0.4; charset=utf-8");
     }
 }

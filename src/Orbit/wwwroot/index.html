@@ -203,6 +203,7 @@
         <!-- 列表区在服务、配置、命名空间和审计之间复用，渲染时按页面切换控件。 -->
         <section class="panel list" aria-labelledby="heading" hidden>
           <div class="filters">
+            <select id="search-scope" hidden aria-label="搜索范围"><option value="key">按配置键</option><option value="content">按正文</option></select>
             <div class="search"><svg aria-hidden="true"><use href="#search-icon"/></svg><input id="search" type="search" placeholder="搜索服务名、IP 或可用区" aria-label="搜索列表"></div>
             <input id="config-group" hidden type="search" placeholder="精确匹配分组" aria-label="配置分组">
             <select id="group" aria-label="按分组筛选"><option value="">全部分组</option></select>
@@ -210,6 +211,7 @@
             <select id="health-filter" aria-label="健康状态"><option value="">全部状态</option><option value="ok">健康</option><option value="bad">不健康</option><option value="off">已禁用</option><option value="ready">可用</option><option value="unavailable">不可用</option></select>
             <button type="button" class="link" id="clear">重置</button>
           </div>
+          <div id="config-tools" class="host-tools" hidden></div>
           <div id="cols" class="row titles"></div>
           <div id="results"></div>
       <!-- 无数据和无匹配项共用此区域，按钮随筛选条件及角色切换。 -->

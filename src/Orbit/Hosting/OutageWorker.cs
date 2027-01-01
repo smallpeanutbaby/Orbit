@@ -23,9 +23,13 @@ internal sealed class OutageWorker(OutageMirror mirror, RuntimeMetrics metrics, 
                 failing = false;
                 metrics.Alert("outage", null);
                 var missing = mirror.Count().Omitted;
-                if (missing > 0 && missing != omitted)
+                // 超出上限后每次发布都可能改变数量，翻倍时才再次提醒，避免刷满日志。
+                if (missing > 0 && (omitted == 0 || missing >= omitted * 2L))
+                {
                     log.LogWarning("有 {Count} 项配置超出 Orbit__OutageCacheMb，数据库中断时无法读取。", missing);
-                omitted = missing;
+                    omitted = missing;
+                }
+                if (missing == 0) omitted = 0;
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {

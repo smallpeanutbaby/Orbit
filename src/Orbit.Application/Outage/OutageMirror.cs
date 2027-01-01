@@ -153,7 +153,7 @@ public sealed class OutageMirror(IOrbitStore store, IIdentityStore identities, D
     {
         var (headers, releases) = await store.Read(server.ClusterId, async db =>
             (await db.ConfigMetadata(ns), await db.Releases.Active(ns)), ct);
-        var canaries = releases.ToDictionary(release => release.Change.Key);
+        var canaries = releases.ToLookup(release => release.Change.Key);
         lock (_gate)
         {
             var live = new HashSet<ConfigKey>();
@@ -163,7 +163,7 @@ public sealed class OutageMirror(IOrbitStore store, IIdentityStore identities, D
                 live.Add(key);
                 if (!_configs.TryGetValue(key, out var copy)) _configs[key] = copy = new(key);
                 copy.Revision = header.Revision;
-                copy.Canary = canaries.GetValueOrDefault(key);
+                copy.SetCanaries([.. canaries[key]]);
             }
             foreach (var key in _configs.Keys.Where(key => key.NamespaceId == ns && !live.Contains(key)).ToArray()) _configs.Remove(key);
         }

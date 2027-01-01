@@ -29,6 +29,9 @@ internal sealed class VersionRow
     /// <summary>旧版 SQLite 导入时保留原有字段，新接口无需读取该字段。</summary>
     public string Digest { get; set; } = "";
 
+    /// <summary>此行所属的配置键。</summary>
+    public ConfigKey Identity() => new(NamespaceId, GroupName, DataId);
+
     /// <summary>只转换带有正文的版本，避免将删除标记误作空配置返回。</summary>
     public ConfigVersion Map() => new(NamespaceId, GroupName, DataId, Kind,
         Content ?? throw new InvalidDataException("配置记录异常。"), Revision, Modified);

@@ -423,6 +423,7 @@ main{max-width:1550px;margin:0 auto;padding:26px var(--gutter) 40px}
 .resource-row>.actions{flex-wrap:wrap}
 .resource-row .muted{margin-top:5px}
 .resource-title strong{font-size:15px}
+#board>.panel+.panel{margin-top:20px}
 .status.published{background:#e5f8f1;color:var(--teal)}
 .status.rejected{background:#ffebef;color:var(--red)}
 .status.canary{background:#eef0ff;color:#4f4fd8}

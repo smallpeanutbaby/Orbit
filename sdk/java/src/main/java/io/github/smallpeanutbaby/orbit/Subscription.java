@@ -10,6 +10,10 @@ import java.util.function.Consumer;
 public final class Subscription implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(Subscription.class.getName());
 
+    // 节点重启时所有订阅者同时断开，首次重连就要在较长的范围内错开，避免同时取回完整列表。
+    private static final long FIRST_DELAY = 2000;
+    private static final long MAX_DELAY = 10_000;
+
     private final Consumer<Exception> onError;
     private Thread thread;
     private AutoCloseable connection;
@@ -35,8 +39,22 @@ public final class Subscription implements AutoCloseable {
         }
     }
 
-    void start(Transport transport, String path, Map<String, ?> query, BiConsumer<String, JsonObject> receive, Runnable disconnected) {
-        thread = new Thread(() -> run(transport, path, query, receive, disconnected), "orbit-watch");
+    /**
+     * 在后台线程中运行。
+     *
+     * @param prepare 首次连接前执行
+     * @param ended   订阅因错误结束时执行
+     */
+    void start(Transport transport, String path, Map<String, ?> query, BiConsumer<String, JsonObject> receive, Runnable disconnected,
+               Runnable prepare, Consumer<Exception> ended) {
+        thread = new Thread(() -> {
+            prepare.run();
+            run(transport, path, query, receive, disconnected);
+            if (error != null) {
+                ended.accept(error);
+                report(error);
+            }
+        }, "orbit-watch");
         thread.setDaemon(true);
         thread.start();
     }
@@ -57,11 +75,11 @@ public final class Subscription implements AutoCloseable {
     }
 
     private void run(Transport transport, String path, Map<String, ?> query, BiConsumer<String, JsonObject> receive, Runnable disconnected) {
-        var delay = new long[] {250};
+        var delay = new long[] {FIRST_DELAY};
         while (!closed) {
             try {
                 transport.events(path, query, this::connect, (name, data) -> {
-                    delay[0] = 250;
+                    delay[0] = FIRST_DELAY;
                     if (!closed) receive.accept(name, data);
                 });
             } catch (RuntimeException failure) {
@@ -69,14 +87,13 @@ public final class Subscription implements AutoCloseable {
                 if (!(failure instanceof OrbitException problem && problem.retryable())) {
                     error = failure;
                     closed = true;
-                    report(failure);
                     return;
                 }
                 transport.preferNext();
                 disconnected.run();
             }
-            pause(delay[0] + ThreadLocalRandom.current().nextLong(delay[0] / 3));
-            delay[0] = Math.min(5000, delay[0] * 2);
+            pause(ThreadLocalRandom.current().nextLong(100, delay[0]));
+            delay[0] = Math.min(MAX_DELAY, delay[0] * 2);
         }
     }
 

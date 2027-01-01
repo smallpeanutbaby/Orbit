@@ -21,7 +21,7 @@ Each request selects a server cluster first, then identifies resources by namesp
 
 ## Request conventions
 
-- GET and DELETE accept query parameters. For requests with a body, send a UTF-8 `application/json` object with native JSON numbers and booleans. The server rejects unknown fields. Send only the fields the command accepts.
+- GET and DELETE accept query parameters. For requests with a body, send a UTF-8 `application/json` object with native JSON numbers and booleans. The server rejects unknown and repeated fields. Send only the fields the command accepts.
 - Request bodies are limited to 1 MiB. Timestamps are Unix milliseconds. Resource identifiers must be 1–200 characters after trimming and cannot contain control characters. Encode each query value separately, including spaces and plus signs. For example, use `curl -G --data-urlencode`.
 - Programs send a username and password with HTTP Basic authentication. In curl, use `-u "username:password"`. The password alone also works as `Authorization: Bearer <password>`. An explicit authorization header takes precedence over a browser session even if the header is invalid. Browsers use an HttpOnly cookie and must also send `X-Orbit: console` on protected requests other than GET.
 - Server clusters and availability zones are independent. Changing the target cluster leaves the request on the same entry node.
@@ -149,9 +149,11 @@ The `X-Orbit-Captured-At` response header appears only while the database is una
 
 | Method and path | Parameters | Result |
 | --- | --- | --- |
-| GET `/configs/list` | `namespaceId`, exact `group`, key substring `key`, `page`, `pageSize`, and `deleted` | Defaults to 50 entries per page. Returns `total` and metadata in `items`. `deleted=true` selects only keys that remain deleted |
+| GET `/configs/list` | `namespaceId`, exact `group`, key substring `key`, text in the content `content`, `page`, `pageSize`, and `deleted` | Defaults to 50 entries per page. Returns `total` and metadata in `items`. `deleted=true` selects only keys that remain deleted |
 | GET `/configs/export` | Same as listing, except deleted entries cannot be queried | Defaults to 100 entries per page. Returns `namespaceId` and `items` with content. Headers `X-Orbit-Total` and `X-Orbit-Page` identify the total readable count and current page |
 | POST `/configs/import` | One `namespaceId` and 1–100 entries in `items` | Returns `imported`. A duplicate key, missing write access, or invalid entry rolls back the entire batch |
+| POST `/configs/delete` | One `namespaceId` and 1–100 entries in `items`, each with `key` and its current `expectedRevision` | Returns `deleted`. If any entry has changed, has an active canary, or is not writable, everything is kept |
+| PUT `/configs/description` | `namespaceId`, `group`, `key`, `description` | Returns the saved description. Send an empty string to remove it |
 
 Listing and export start at page 1 and accept at most 100 entries per page. Export skips keys for which you can read only metadata. It uses stable versions and sets `expectedRevision` to 0 on every entry. Omitting this field on import also allows only new keys. To overwrite a key, explicitly supply its current revision in the target database. If writes occur during a multi-page transfer, compare the source and target inventories. Large values can make a single export page exceed 1 MiB. Split it before importing. The example copies the restored configuration to a new namespace and passes the content through a pipeline.
 
@@ -163,21 +165,42 @@ curl -fsS -u "$auth" "$base/configs/export?namespaceId=$ns&pageSize=10" |
 curl -fsS -u "$auth" "$base/configs?namespaceId=$ns-copy&key=color"
 ```
 
+### Search by content
+
+Use `content` to find configurations whose content includes a piece of text. `match` on each entry gives the line number and the line of the first hit. Long lines keep only 160 characters around it.
+
+```bash
+curl -fsS -u "$auth" -G "$base/configs/list" --data-urlencode "namespaceId=$ns" --data-urlencode "content=blue"
+```
+
+- The search is case-sensitive, allows up to 200 characters, and stays within one line. It combines with `group` and `key`, but not with `deleted`.
+- It covers only configurations you can read. Entries you can see only as metadata are left out of both the list and the total.
+- With [content encryption](releases.en.md#storage-keys-and-rotation), the server decrypts entries one by one to compare them. One search covers at most 5000 entries. Beyond that, specify a group or key first.
+- The text appears in the request URL, and proxies may write it to access logs. Do not use it to search for passwords.
+
+### Configuration descriptions
+
+A description records what a configuration is for and who owns it, in up to 400 characters. It is not part of the content. Editing it creates no revision and notifies no watchers. Mandatory approvals apply only to content, so descriptions can be edited directly, and each edit is audited.
+
+`PUT /configs` and imports also accept `description`. Omit it to keep the current one. Exports, clones, and backups carry descriptions, and a restored configuration still has its description.
+
+Descriptions stay in plain text even when content is encrypted, and accounts with metadata access can read them. Do not put passwords in them.
+
 ## Approvals and canaries
 
 `GET /identity` reports the entry cluster's `requireApproval` setting. When approvals are mandatory, direct publication, deletion, import, and restoration return 409. An account with write access to the target key submits a request, and another approver handles it. An approver is `admin` or an account with [`approve` access](identity.en.md#set-up-approvers) to the key. Nobody can approve their own request.
 
 | Method and path | Input and constraints |
 | --- | --- |
-| POST `/configs/releases` | Supply the content to publish and the required `expectedRevision`. To delete, set `delete:true` and omit `content`. `percentage` defaults to 100. Values from 1 to 99 are valid only for updates to existing keys. `targets` names [IPs and labels that get the candidate first](releases.en.md#target-ips-or-labels). `percentage` can then be 0 to 99 and defaults to 0 |
+| POST `/configs/releases` | Supply the content to publish and the required `expectedRevision`. To delete, set `delete:true` and omit `content`. `percentage` defaults to 100. Values from 1 to 99 are valid only for updates to existing keys. `targets` names [IPs and labels that get the candidate first](releases.en.md#target-ips-or-labels). `percentage` can then be 0 to 99 and defaults to 0. A canary can set its [checking order](releases.en.md#run-several-canaries-at-once) with `priority`, from 1 to 100, default 50 |
 | GET `/configs/releases` | Supply `namespaceId`. Returns readable request summaries in `items`, newest ID first. For the next page of up to 50 entries, pass `before=<last ID on the previous page>` |
 | GET `/configs/releases/{id}` | Supply `namespaceId` to get request details and candidate content |
 | POST `/configs/releases/{id}/approve` | An approver approves a pending request. A full release takes effect immediately. A gradual release enters `canary` |
 | POST `/configs/releases/{id}/reject` | An approver rejects a pending request |
-| POST `/configs/releases/{id}/promote` | An approver makes the canary version stable |
+| POST `/configs/releases/{id}/promote` | An approver makes the canary version stable. Other canaries of the same key end |
 | POST `/configs/releases/{id}/cancel` | The original author or reviewer can cancel a pending request or active canary while they still have write or approve access. The stable value remains unchanged during the canary |
 
-For all four state transitions, pass `namespaceId` in the query string and omit the body. Approval and promotion recheck the stable version. If the baseline is stale, review the changes and submit a new request. Only one canary can be active per key. Use the same `clientId` and `labels` for reads and watches to get the same canary assignment. Omitting both selects the stable version. Compare canary revision numbers only for equality. The value can decrease after cancellation or promotion.
+For all four state transitions, pass `namespaceId` in the query string and omit the body. Approval and promotion recheck the stable version. If the baseline is stale, review the changes and submit a new request. A key can have [up to 10 canaries at once](releases.en.md#run-several-canaries-at-once). Use the same `clientId` and `labels` for reads and watches to get the same canary assignment. Omitting both selects the stable version. Compare canary revision numbers only for equality. The value can decrease after cancellation or promotion.
 
 This example needs two accounts. Set `ORBIT_WRITER` to the password of a non-administrator that can write to the default group in `public`, and `ORBIT_ADMIN` to the administrator password. The example approves a new key, approves and cancels a 10% canary, then approves deletion of the example key.
 

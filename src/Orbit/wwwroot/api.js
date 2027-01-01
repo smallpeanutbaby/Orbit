@@ -80,9 +80,14 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
 
     // 账号变更以读取时的版本为条件。密码仅在创建账号和更换密码时返回一次。
     accounts: () => request('GET', '/accounts'),
-    createAccount: ({username,kind,grants}) => request('POST', '/accounts', {username,kind,grants}),
-    updateAccount: ({username,version},enabled,grants) =>
-      request('PUT', '/accounts/' + encodeURIComponent(username), {enabled,grants,version}),
+    createAccount: ({username,kind,grants,roles}) => request('POST', '/accounts', {username,kind,grants,roles}),
+    roles: () => request('GET', '/roles'),
+    createRole: ({name,description,grants}) => request('POST', '/roles', {name,description,grants}),
+    updateRole: ({name,version},description,grants) =>
+      request('PUT', '/roles/' + encodeURIComponent(name), {version,description,grants}),
+    deleteRole: ({name,version}) => request('DELETE', '/roles/' + encodeURIComponent(name), {version}),
+    updateAccount: ({username,version},enabled,grants,roles) =>
+      request('PUT', '/accounts/' + encodeURIComponent(username), {enabled,grants,roles,version}),
     rotate: ({username,version}) => request('POST', '/accounts/' + encodeURIComponent(username) + '/rotate', {version}),
     revoke: ({username,version}) => request('POST', '/accounts/' + encodeURIComponent(username) + '/revoke', {version}),
 
@@ -96,8 +101,10 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
 
     // 概览仅含元数据，进入编辑、历史和审批时才请求正文。
     config: c => request('GET', '/configs', configTarget(c)),
-    catalog: (namespaceId,page,pageSize,group,key) => request('GET','/configs/list',
-      {namespaceId,page,pageSize,group:group?.trim() || undefined,key:key?.trim() || undefined}),
+    // 正文按原文查找，保留首尾空格。
+    catalog: (namespaceId,page,pageSize,{group,key,content} = {}) => request('GET','/configs/list',
+      {namespaceId,page,pageSize,group:group?.trim() || undefined,key:key?.trim() || undefined,
+        content:content?.trim() ? content : undefined}),
     quota: namespaceId => request('GET','/configs/quota',{namespaceId}),
     saveQuota: (namespaceId,maxKeys,maxBytes) => request('PUT','/configs/quota',{namespaceId,maxKeys,maxBytes}),
     cloneConfig: (source,target,expectedRevision = 0) => request('POST','/configs/clone',{
@@ -110,16 +117,19 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
     exportPage: (namespaceId,page,pageSize = 100) => request('GET', '/configs/export',
       {namespaceId,page,pageSize}, {exportPage:true}),
     importConfigs: (namespaceId,items) => request('POST', '/configs/import', {namespaceId,items}),
-    propose: (c,expectedRevision,{percentage,targets} = {percentage:100},remove = false) => request('POST', '/configs/releases', {
-      ...configTarget(c),format:c.format,content:remove ? undefined : c.content,expectedRevision,percentage,targets,delete:remove
+    propose: (c,expectedRevision,{percentage,targets,priority} = {percentage:100},remove = false) => request('POST', '/configs/releases', {
+      ...configTarget(c),format:c.format,content:remove ? undefined : c.content,expectedRevision,percentage,targets,priority,delete:remove
     }),
     releases: (namespaceId,before) => request('GET', '/configs/releases', {namespaceId,before}),
     release: ({id,namespaceId}) => request('GET', '/configs/releases/' + id, {namespaceId}),
     decide: ({id,namespaceId},action) =>
       request('POST', '/configs/releases/' + id + '/' + action, {namespaceId}, {queryOnly:true}),
     publishConfig: (config,expectedRevision) => request('PUT', '/configs', {
-      ...configTarget(config), format:config.format, content:config.content, expectedRevision
+      ...configTarget(config), format:config.format, content:config.content, expectedRevision, description:config.description
     }),
+    describeConfig: (config,description) => request('PUT', '/configs/description', {...configTarget(config),description}),
+    deleteConfigs: (namespaceId,items) => request('POST', '/configs/delete',
+      {namespaceId,items:items.map(({group,key,revision}) => ({group,key,expectedRevision:revision}))}),
     deleteConfig: config => request('DELETE', '/configs', {
       ...configTarget(config), expectedRevision:config.revision
     }),

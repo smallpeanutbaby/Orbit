@@ -45,16 +45,15 @@ public sealed class IdentityService(IIdentityStore store, OutageMirror? mirror =
 
     /// <summary>新建账号并签发一次性展示的令牌，重复用户名返回冲突。</summary>
     public Task<IssuedCredential> Create(UserScope scope, string username, string kind,
-        IReadOnlyList<ResourceGrant> grants, CancellationToken ct) =>
-        Issue(scope, Account.Create(username, kind, grants), null, "account.create", ct);
+        IReadOnlyList<ResourceGrant>? grants, IReadOnlyList<string>? roles, CancellationToken ct) =>
+        Issue(scope, Account.Create(username, kind, grants, roles), null, "account.create", ct);
 
-    /// <summary>整体替换授权并更新启用状态。旧浏览器票据始终作废。</summary>
+    /// <summary>整体替换授权并更新启用状态，省略角色时保留原来的角色。旧浏览器票据始终作废。</summary>
     public async Task<Account> Edit(UserScope scope, string username, string version, bool enabled,
-        IReadOnlyList<ResourceGrant> grants, CancellationToken ct)
+        IReadOnlyList<ResourceGrant>? grants, IReadOnlyList<string>? roles, CancellationToken ct)
     {
-        var account = (await Current(scope, username, version, ct)).Edit(enabled, grants);
-        await store.Save(scope, account, version, null, enabled ? "account.update" : "account.disable", ct);
-        return account;
+        var account = (await Current(scope, username, version, ct)).Edit(enabled, grants, roles);
+        return await store.Save(scope, account, version, null, enabled ? "account.update" : "account.disable", ct);
     }
 
     /// <summary>撤销所有旧凭据并为已启用的账号签发新令牌。</summary>
@@ -68,15 +67,57 @@ public sealed class IdentityService(IIdentityStore store, OutageMirror? mirror =
     public async Task<Account> Revoke(UserScope scope, string username, string version, CancellationToken ct)
     {
         var account = (await Current(scope, username, version, ct)).ChangeCredential(false);
-        await store.Save(scope, account, version, null, "account.revoke", ct);
-        return account;
+        return await store.Save(scope, account, version, null, "account.revoke", ct);
+    }
+
+    /// <summary>列出自定义角色，以及绑定每个角色的账号。</summary>
+    public async Task<RoleMembers[]> Roles(UserScope scope, CancellationToken ct)
+    {
+        var roles = await store.Roles(scope.ClusterId, ct);
+        var members = (await store.List(scope.ClusterId, ct))
+            .SelectMany(account => account.Roles.Select(name => (name, account.Username))).ToLookup(pair => pair.name, pair => pair.Username);
+        return [.. roles.Select(role => new RoleMembers(role, [.. members[role.Name]]))];
+    }
+
+    /// <summary>新建角色，重名时返回冲突。</summary>
+    public async Task<Role> CreateRole(UserScope scope, string name, string? description, IReadOnlyList<ResourceGrant>? grants,
+        CancellationToken ct)
+    {
+        var role = Role.Create(name, description, grants);
+        await store.SaveRole(scope, role, null, ct);
+        return role;
+    }
+
+    /// <summary>整体替换角色的说明和授权，绑定账号的权限立即随之改变。</summary>
+    public async Task<Role> EditRole(UserScope scope, string name, string version, string? description,
+        IReadOnlyList<ResourceGrant>? grants, CancellationToken ct)
+    {
+        CheckRole(name, version);
+        var current = (await store.Roles(scope.ClusterId, ct)).FirstOrDefault(role => role.Name == name)
+            ?? throw new Fault(ErrorCode.RoleNotFound, "角色不存在。");
+        if (current.Version != version) throw new Fault(ErrorCode.RoleChanged, "角色已更新，请刷新后再操作。");
+        var role = current.Edit(description, grants);
+        await store.SaveRole(scope, role, version, ct);
+        return role;
+    }
+
+    /// <summary>删除角色。仍有账号使用时拒绝，避免账号在不知情时失去权限。</summary>
+    public Task DropRole(UserScope scope, string name, string version, CancellationToken ct)
+    {
+        CheckRole(name, version);
+        return store.DropRole(scope, name, version, ct);
+    }
+
+    private static void CheckRole(string name, string version)
+    {
+        Role.ValidateName(name);
+        if (!Guid.TryParseExact(version, "N", out _)) throw Fault.Invalid("须提交角色当前的 version。");
     }
 
     private async Task<IssuedCredential> Issue(UserScope scope, Account account, string? previous, string action, CancellationToken ct)
     {
         var token = Prefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        await store.Save(scope, account, previous, Digest(token), action, ct);
-        return new(account, token);
+        return new(await store.Save(scope, account, previous, Digest(token), action, ct), token);
     }
 
     // 先返回易懂的版本错误，再由仓储在实际写入时执行同一条件，避免并发改动被覆盖。

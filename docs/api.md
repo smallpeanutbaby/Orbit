@@ -21,7 +21,7 @@
 
 ## 请求约定
 
-- GET 与 DELETE 使用查询串。包含请求体时发送 UTF-8 的 `application/json` 对象。数字和布尔值要用 JSON 原生类型。服务端会拒绝未知字段，提交修改时只传命令允许的字段。
+- GET 与 DELETE 使用查询串。包含请求体时发送 UTF-8 的 `application/json` 对象。数字和布尔值要用 JSON 原生类型。服务端会拒绝未知字段和重复字段，提交修改时只传命令允许的字段。
 - 单次请求体最大 1 MiB。时间戳为 Unix 毫秒。业务标识去掉首尾空白后长度为 1 到 200，禁止控制字符。含空格、加号等特殊字符的查询值应分别编码，可使用 `curl -G --data-urlencode`。
 - 程序用 HTTP Basic 认证提供账号和密码，curl 写作 `-u "用户名:密码"`。也可以只用密码，写作 `Authorization: Bearer <密码>`。显式提供认证头时，即使无效也不会回退到浏览器会话。浏览器使用 HttpOnly Cookie，发出受保护的非 GET 请求还须带 `X-Orbit: console`。
 - 下表中的服务端集群与可用区彼此独立。切换集群不会改变实际处理请求的入口节点。
@@ -149,9 +149,11 @@ curl -fsS -u "$auth" "$base/configs/restore" -H "$json" \
 
 | 方法与资源 | 参数 | 结果 |
 | --- | --- | --- |
-| GET `/configs/list` | `namespaceId`、精确 `group`、键名子串 `key`、`page`、`pageSize`、`deleted` | 默认每页 50 条，返回 `total` 和元数据 `items`。`deleted=true` 只列仍处于删除状态的键 |
+| GET `/configs/list` | `namespaceId`、精确 `group`、键名子串 `key`、正文文字 `content`、`page`、`pageSize`、`deleted` | 默认每页 50 条，返回 `total` 和元数据 `items`。`deleted=true` 只列仍处于删除状态的键 |
 | GET `/configs/export` | 同列表，但不支持查询删除记录 | 默认每页 100 条，返回 `namespaceId` 和带正文的 `items`。响应头 `X-Orbit-Total`、`X-Orbit-Page` 标明可读总量和当前页 |
 | POST `/configs/import` | 同一空间的 `namespaceId` 及 1 到 100 项 `items` | 返回 `imported`。键重复、无权写入或任一项校验失败时整批回滚 |
+| POST `/configs/delete` | 同一空间的 `namespaceId` 及 1 到 100 项 `items`，每项有 `key` 和当前的 `expectedRevision` | 返回 `deleted`。任何一项已变化、正在灰度或无权修改时全部保留 |
+| PUT `/configs/description` | `namespaceId`、`group`、`key`、`description` | 返回保存后的说明。传空字符串可移除 |
 
 列表和导出都从第 1 页开始，每页最多 100 条。只有元数据权限的键不会导出。导出使用稳定版，各项的 `expectedRevision` 为 0。导入时若省略该字段，同样只允许新建。覆盖已有键须显式提交目标库中该键当前的修订号。多页期间如有并发写入，应核对源和目标清单。大正文可能使单页导出超过 1 MiB，请拆分后导入。下面把刚恢复的配置复制到新的空间，正文只通过管道传递。
 
@@ -163,21 +165,42 @@ curl -fsS -u "$auth" "$base/configs/export?namespaceId=$ns&pageSize=10" |
 curl -fsS -u "$auth" "$base/configs?namespaceId=$ns-copy&key=color"
 ```
 
+### 按正文查找
+
+用 `content` 查找正文中包含某段文字的配置。每项的 `match` 给出第一处匹配的行号和这一行的内容，长行只保留附近的 160 个字符。
+
+```bash
+curl -fsS -u "$auth" -G "$base/configs/list" --data-urlencode "namespaceId=$ns" --data-urlencode "content=blue"
+```
+
+- 区分大小写，最多 200 个字符，不能换行。可以和 `group`、`key` 一起使用，不能和 `deleted` 一起使用。
+- 只在有读取权限的配置中查找。只能查看元数据的配置不会出现，也不计入总数。
+- 启用[正文加密](releases.md#存储密钥和轮换)后，服务端需要逐条解密再比较，一次最多检查 5000 条，超过时先指定分组或配置键。
+- 查找的文字会出现在请求地址中，代理可能把它写进访问日志，所以不要用它查找密码。
+
+### 配置说明
+
+说明用来记录配置的用途和负责人，最多 400 个字符。它不属于正文：修改说明不会产生新版本，也不会通知正在监听的应用。强制审批只约束正文，说明可以直接修改，修改会写入审计。
+
+`PUT /configs` 和导入也可以带上 `description`，省略时保留原来的说明。导出、克隆和备份会带走说明，删除后再找回时说明还在。
+
+启用正文加密后，说明仍以明文保存，只能查看元数据的账号也能看到。不要在说明里写密码。
+
 ## 审批与灰度
 
 `GET /identity` 返回入口集群的 `requireApproval`。启用强制审批后，直接发布、删除、导入、恢复均返回 409。先由具有目标键写权限的账号提交申请，再由另一个审批人处理。审批人是 `admin`，或对该键有 [`approve` 权限](identity.md#设置审批人)的账号。任何人都不能审批自己提交的申请。
 
 | 方法与资源 | 输入与约束 |
 | --- | --- |
-| POST `/configs/releases` | 发布内容与必填的 `expectedRevision`。删除时传 `delete:true` 并省略 `content`。默认 `percentage=100`，只有更新已有键时可指定 1 到 99。`targets` 指定[优先命中的 IP 和标签](releases.md#指定-ip-或标签)，此时 `percentage` 可以是 0 到 99，默认 0 |
+| POST `/configs/releases` | 发布内容与必填的 `expectedRevision`。删除时传 `delete:true` 并省略 `content`。默认 `percentage=100`，只有更新已有键时可指定 1 到 99。`targets` 指定[优先命中的 IP 和标签](releases.md#指定-ip-或标签)，此时 `percentage` 可以是 0 到 99，默认 0。灰度申请可以用 `priority` 设置[判断顺序](releases.md#同时灰度多个版本)，范围 1 到 100，默认 50 |
 | GET `/configs/releases` | 指定 `namespaceId`，按编号倒序返回可读申请摘要 `items`。最多 50 条，下一页传 `before=<上一页最后的 id>` |
 | GET `/configs/releases/{id}` | 指定 `namespaceId`，返回申请详情和候选正文 |
 | POST `/configs/releases/{id}/approve` | 审批人批准待审申请。全量申请直接生效，灰度申请进入 `canary` |
 | POST `/configs/releases/{id}/reject` | 审批人驳回待审申请 |
-| POST `/configs/releases/{id}/promote` | 审批人将灰度版本转为稳定版 |
+| POST `/configs/releases/{id}/promote` | 审批人将灰度版本转为稳定版，同一配置的其他灰度随之结束 |
 | POST `/configs/releases/{id}/cancel` | 原作者或原审核者可撤销待审或灰度申请，须仍有写权限或审批权限。灰度期间稳定版保持原值 |
 
-四个状态变更操作通过查询串传 `namespaceId`，无需正文。审核和放量都会重新校验稳定版，基线过期应重新核对变更后提交申请。一个键同时只能有一个生效中的灰度。查询和监听使用相同的 `clientId` 和 `labels` 才能命中相同的灰度结果。两者都省略时使用稳定版。灰度修订号仅用于相等比较，撤销或全量发布后数值可能变小。
+四个状态变更操作通过查询串传 `namespaceId`，无需正文。审核和放量都会重新校验稳定版，基线过期应重新核对变更后提交申请。一个键最多可以[同时灰度 10 个版本](releases.md#同时灰度多个版本)。查询和监听使用相同的 `clientId` 和 `labels` 才能命中相同的灰度结果。两者都省略时使用稳定版。灰度修订号仅用于相等比较，撤销或全量发布后数值可能变小。
 
 以下示例需要两个账号。将 `ORBIT_WRITER` 设为可写入 `public` 下默认分组的非管理员密码，`ORBIT_ADMIN` 设为管理员密码。先审批新建，再审批 10% 灰度并撤销，最后审批删除演示键。
 

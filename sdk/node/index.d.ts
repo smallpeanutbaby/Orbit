@@ -1,4 +1,4 @@
-/** 一条配置。capturedAt 不为空时，内容来自服务端在数据库中断前保留的副本，值为 Unix 毫秒时间。 */
+/** 一条配置。capturedAt 不为空时，内容是服务端在数据库中断前保留的副本或本地快照，值为取得内容的 Unix 毫秒时间。 */
 export interface Config {
   readonly namespace: string;
   readonly group: string;
@@ -79,12 +79,17 @@ export interface OrbitOptions extends Scope {
   appId?: string;
   /** 单个节点的请求超时，默认 5000 毫秒。 */
   timeoutMs?: number;
+  /**
+   * 本应用独占的目录。设置后保存加密的快照，Orbit 不可用时重启仍能读到最后的配置和实例列表。
+   * 快照用 password 加密，因此必须提供账号和密码。
+   */
+  snapshotDir?: string;
 }
 
 export class OrbitClient {
   constructor(options: OrbitOptions);
 
-  /** 读取配置，不存在时抛出 status 为 404 的 OrbitError。所有节点都连不上数据库时返回服务端保留的副本。 */
+  /** 读取配置，不存在时抛出 status 为 404 的 OrbitError。所有节点都连不上数据库时返回服务端保留的副本，连不上任何节点时返回本地快照。 */
   getConfig(key: string, options?: Scope): Promise<Config>;
 
   /** 发布配置。expectedRevision 为 0 时只允许新建，为正数时要求版本匹配，省略时不检查。 */
@@ -108,11 +113,13 @@ export class OrbitClient {
     onError?: (error: Error) => void;
   }): Promise<Registration>;
 
+  /** 查询实例。启用快照后，Orbit 不可用时返回最后一次查询或监听到的列表。 */
   discover(service: string, options?: ServiceOptions): Promise<Instance[]>;
 
   /**
    * 监听实例列表，每次变化都通知完整列表。断线期间保持原来的列表，
    * 重新连接后，原有实例在 reconnectGraceMs 内没有重新出现才移除，默认 10 秒。
+   * 启用快照后，启动时 Orbit 不可用则先通知快照中的列表。
    */
   watchService(service: string, handler: (instances: Instance[]) => void | Promise<void>,
     options?: ServiceOptions & WatchOptions & { reconnectGraceMs?: number }): Subscription;

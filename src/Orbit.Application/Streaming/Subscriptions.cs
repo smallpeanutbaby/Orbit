@@ -7,20 +7,45 @@ namespace Orbit.Application.Streaming;
 /// <summary>管理长连接和长轮询在订阅目录中的临时租约。变更本身由 <see cref="ChangeFeed"/> 提供。</summary>
 public sealed class Subscriptions(IStreamStore directory, Deployment server)
 {
+    // 节点重启后几千条连接同时到达，逐条写入会占满数据库连接，连心跳也要排队。
+    private const int BatchSize = 500;
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+    private readonly SharedCalls<StreamLease, bool> _opening = new(batch => Write(batch, directory.Register), BatchSize);
+    private readonly SharedCalls<StreamLease, bool> _closing = new(batch => Write(batch, directory.Remove), BatchSize);
+
     /// <summary>为 SSE 或批量长轮询登记临时租约。重复的查询项只计一次。</summary>
     public async Task<StreamLease> Open(UserScope scope, StreamClient client, string protocol,
         IEnumerable<StreamTarget> targets, CancellationToken ct)
     {
         var lease = new StreamLease(Guid.NewGuid().ToString("N"), scope, server.NodeId, protocol, client,
             targets.Distinct().ToArray());
-        await directory.Register(lease, ct);
+        var saved = _opening.Run(lease);
+        try
+        {
+            await saved.WaitAsync(ct);
+        }
+        catch (OperationCanceledException) when (!saved.IsCompleted)
+        {
+            // 客户端已经离开，同批的登记仍会提交。提交后随即移除，避免目录中留下不存在的连接。
+            _ = saved.ContinueWith(_ => _closing.Run(lease), CancellationToken.None,
+                TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            throw;
+        }
         return lease;
     }
 
     /// <summary>正常结束后主动释放目录记录，进程崩溃则由超时清理。</summary>
-    public Task Close(StreamLease lease, CancellationToken ct) => directory.Remove(lease, ct);
+    public Task Close(StreamLease lease, CancellationToken ct) => _closing.Run(lease).WaitAsync(ct);
 
     /// <summary>管理端查询活动连接，跨节点合并由目录负责。</summary>
     public Task<SubscriptionPage> List(UserScope scope, SubscriptionFilter filter, CancellationToken ct) =>
         directory.List(scope.ClusterId, filter, ct);
+
+    private static async Task<bool> Write(IReadOnlyCollection<StreamLease> leases,
+        Func<IReadOnlyCollection<StreamLease>, CancellationToken, Task> write)
+    {
+        using var limit = new CancellationTokenSource(Limit);
+        await write(leases, limit.Token);
+        return true;
+    }
 }

@@ -168,7 +168,7 @@ class MigrationTests(unittest.TestCase):
             pass
 
     def test_first_release_gains_canary_targets(self):
-        """0.0.1 的库没有灰度指定客户端的列。升级后补上该列，升级前的申请仍可读取。"""
+        """0.0.1 的库没有灰度指定客户端和优先级的列。升级后补上，升级前的申请仍可读取。"""
         releases = CONFIGS + "/releases"
         with self.server():
             self.call("PUT", CONFIGS, dict(KEY, content="v: 1", format="yaml"))
@@ -176,16 +176,18 @@ class MigrationTests(unittest.TestCase):
             body = dict(KEY, content="v: 2", format="yaml", expectedRevision=current["revision"], percentage=20)
             release = self.call("POST", releases, body)
             self.assertIsNone(release["targets"])
+            self.assertEqual(release["priority"], 50)
         with closing(sqlite3.connect(self.file)) as db:
             db.execute("ALTER TABLE orbit_releases DROP COLUMN targets")
-            db.execute("DELETE FROM orbit_schema WHERE step_id=6")
+            db.execute("ALTER TABLE orbit_releases DROP COLUMN priority")
+            db.execute("DELETE FROM orbit_schema WHERE step_id>=6")
             db.commit()
         with self.server():
             self.assertEqual(self.call("GET", releases + "/" + str(release["id"]), dict(namespaceId=NS)), release)
-            targeted = self.call("POST", releases, dict(body, content="v: 3", percentage=0, targets=dict(ips=["10.0.1.8"])))
-            self.assertEqual(targeted["targets"], dict(ips=["10.0.1.8"], labels={}))
+            targeted = self.call("POST", releases, dict(body, content="v: 3", percentage=0, targets=dict(ips=["10.0.1.8"]), priority=80))
+            self.assertEqual((targeted["targets"], targeted["priority"]), (dict(ips=["10.0.1.8"], labels={}), 80))
         with closing(sqlite3.connect(self.file)) as db:
-            self.assertEqual(db.execute("SELECT MAX(step_id) FROM orbit_schema").fetchone(), (6,))
+            self.assertEqual(db.execute("SELECT MAX(step_id) FROM orbit_schema").fetchone(), (7,))
 
     def test_required_column_type_aborts_startup(self):
         """存储类型漂移时停止，保留现场供管理员修复。"""

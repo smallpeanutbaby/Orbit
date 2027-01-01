@@ -65,7 +65,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `release_not_found` | 404 | The release request does not exist |
 | `config_changed` | 409 | The supplied revision is out of date. On creation, the key already exists. Read it again and compare before resubmitting |
 | `config_unchanged` | 409 | The candidate matches the current configuration, so no request is needed |
-| `config_canary_active` | 409 | A canary is active. Promote or cancel it first |
+| `config_canary_active` | 409 | A canary is active, so the configuration cannot be changed directly. Promote or cancel it first. When you approve a canary, this means it conflicts with [another canary](releases.en.md#run-several-canaries-at-once) or the limit is reached. Follow the message |
 | `approval_required` | 409 | This cluster requires approval. [Submit a release request](releases.en.md) instead |
 | `quota_exceeded` | 409 | The key count or total size exceeds the [namespace quota](capacity.en.md) |
 | `release_state_conflict` | 409 | The request is closed or its state does not allow this action. Read it again |
@@ -100,6 +100,10 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `account_exists` | 409 | The username is taken |
 | `account_changed` | 409 | The supplied `version` is out of date. Read the account again |
 | `account_disabled` | 409 | The account is disabled. Enable it before changing its password |
+| `role_not_found` | 404 | The custom role does not exist. Create it before assigning it |
+| `role_exists` | 409 | The role name is already taken |
+| `role_changed` | 409 | The submitted `version` is out of date. Read the role again |
+| `role_in_use` | 409 | Accounts still use this role. Remove it from them before deleting it |
 
 ## Namespaces and clusters
 

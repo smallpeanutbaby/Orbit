@@ -28,8 +28,9 @@ public sealed class ConfigManagement(IOrbitStore store, ReleasePolicy policy)
     {
         if (source == target) throw Fault.Invalid("克隆目标不能与来源相同。");
         if (sourceRevision <= 0 || expectedRevision < 0) throw Fault.Invalid("请核对源和目标修订号。");
-        var snapshot = await store.Read(scope.ClusterId, db => db.Config(source), ct)
-            ?? throw new Fault(ErrorCode.ConfigNotFound, "源配置不存在。");
+        var (snapshot, description) = await store.Read(scope.ClusterId, async db =>
+            (await db.Config(source) ?? throw new Fault(ErrorCode.ConfigNotFound, "源配置不存在。"),
+                await db.ConfigDescription(source)), ct);
         if (snapshot.Revision != sourceRevision) throw new Fault(ErrorCode.ConfigChanged, "源配置已变化，请刷新后再克隆。");
         var change = new Change(target, snapshot.Format, snapshot.Content, expectedRevision);
         return await store.Write(scope.ClusterId, target.NamespaceId, async db =>
@@ -43,6 +44,9 @@ public sealed class ConfigManagement(IOrbitStore store, ReleasePolicy policy)
             }
             else
             {
+                // 目标已经填写说明时保留，否则沿用源配置的说明。
+                if (description.Length > 0 && await db.ConfigDescription(target) is "")
+                    change = change with { Description = description };
                 var saved = await ConfigurationCenter.Apply(db, scope.Actor, change)
                     ?? throw new InvalidDataException("未能读取克隆结果。");
                 result = new(saved.Revision, 0);

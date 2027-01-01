@@ -11,7 +11,7 @@ internal static class SchemaCheck
     [
         "step_id", "slot_id", "snapshot_at", "unhealthy_ms", "expire_ms", "standalone", "last_seen", "timeout_ms",
         "port", "enabled", "healthy", "ephemeral", "last_beat", "revision", "modified", "live", "event_id",
-        "created_at", "release_id", "baseline", "percentage", "updated_at", "max_keys", "max_bytes", "used_keys", "used_bytes", "connected_at", "confirmed"
+        "created_at", "release_id", "baseline", "percentage", "updated_at", "max_keys", "max_bytes", "used_keys", "used_bytes", "connected_at", "confirmed", "priority"
     ];
 
     internal static async Task Validate(DbConnection db, DbTransaction? tx, CancellationToken ct)

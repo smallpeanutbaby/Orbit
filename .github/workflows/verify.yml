@@ -107,6 +107,7 @@ jobs:
           python3 tests/operations.py
           python3 tests/applications.py
           python3 tests/quota.py
+          python3 tests/catalog.py
           python3 tests/streams.py
           python3 tests/outage.py
           python3 tests/soak.py
@@ -124,6 +125,7 @@ jobs:
           python3 tests/operations.py
           python3 tests/applications.py
           python3 tests/quota.py
+          python3 tests/catalog.py
           python3 tests/streams.py
           python3 tests/outage.py
           python3 tests/soak.py
@@ -163,7 +165,9 @@ jobs:
           test -z "$(gofmt -l .)"
           go vet ./...
       - name: Java, Go, Python and Node.js SDKs against two server nodes
-        run: python3 tests/sdks.py
+        run: |
+          python3 -m pip install --disable-pip-version-check './sdk/python[snapshots]'
+          python3 tests/sdks.py
 
   sqlserver:
     runs-on: windows-2025

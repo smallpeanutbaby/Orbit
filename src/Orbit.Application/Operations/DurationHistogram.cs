@@ -5,7 +5,7 @@ namespace Orbit.Application.Operations;
 /// <summary>记录低基数的累计毫秒桶。每次只增加命中的单桶，读取时再累加，避免并发快照出现倒序。</summary>
 public sealed class DurationHistogram
 {
-    private static readonly int[] Bounds = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 5000, 30000];
+    private static readonly int[] Bounds = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 30000];
     private readonly long[] _counts = new long[Bounds.Length + 1];
     private long _ticks;
 

@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -19,9 +20,11 @@ import time
 import unittest
 
 from cluster import ADMIN, READER, RUN, WRITER, Node, eventually
-from orbit_http import CONFIGS, INSTANCES
+from load import scrape
+from orbit_http import API, CONFIGS, INSTANCES
 
 
+ACCOUNTS = API + "/accounts"
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / "sdk"
 BUILD = tempfile.TemporaryDirectory()
@@ -232,6 +235,19 @@ class SdkTests(unittest.TestCase):
         watcher.until("orders", lambda items: items == [], "注销后仍在列表中")
         self.assertEqual([row for row in sdk.events if row.get("event") == "error"], [])
 
+    def test_large_service(self):
+        """完整列表以压缩方式接收，内容和之后的变化都正确。"""
+        host = dict(self.scope, service="large", port=8080, ephemeral=False, metadata={"version": "1.4.2", "owner": "测试"})
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda i: self.nodes[0].call("POST", INSTANCES, dict(host, ip=f"10.2.0.{i}"), status=201), range(1, 201)))
+        raw = len(json.dumps(self.nodes[0].get("/api/v1/services/instances", dict(self.scope, service="large"))))
+        sdk = self.driver(nodes=[self.nodes[0].base])
+        sdk.call("follow", "large", service="large")
+        sdk.until("large", lambda items: len(items) == 200, "没有收到完整列表")
+        self.assertLess(scrape(self.nodes[0])['orbit_push_bytes_total{kind="service"}'] * 2, raw)
+        self.nodes[0].call("PATCH", INSTANCES, dict(host, ip="10.2.0.7", weight=9), token=ADMIN)
+        sdk.until("large", lambda items: any(item["weight"] == 9 for item in items), "没有收到变化")
+
     def test_failover(self):
         """节点停机时切换。全部停机时保留实例列表，恢复后继续续约和通知。"""
         self.nodes[0].call("PUT", CONFIGS, dict(self.scope, key="color", content="blue"))
@@ -258,6 +274,89 @@ class SdkTests(unittest.TestCase):
         # 停机期间租约已经过期，但客户端看到的列表不能变空。
         counts = [len(items) for items in sdk.seen("orders")]
         self.assertNotIn(0, counts[counts.index(1):])
+
+    def test_snapshots(self):
+        """Orbit 完全不可用时，重启后的应用用快照启动，恢复后更新。删除和失去权限后快照作废。"""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        cache = Path(folder.name) / "orbit"
+        node, url = self.nodes[0], self.nodes[0].base
+        self.nodes[1].stop()
+        for key, content in (("color", "机密-blue"), ("size", "机密-small"), ("gone", "机密-old")):
+            node.call("PUT", CONFIGS, dict(self.scope, key=key, content=content))
+        host = dict(self.scope, service="orders", port=8080, ephemeral=False)
+        node.call("POST", INSTANCES, dict(host, ip="10.0.0.1"), status=201)
+        created = node.call("POST", ACCOUNTS, dict(username="shop", kind="service", grants=[
+            dict(self.scope, resource=resource, name="*", access="write") for resource in ("config", "service")]), token=ADMIN, status=201)
+
+        def start(**options):
+            return self.driver([url], **dict(dict(username="shop", password=created["token"], snapshotDir=str(cache)), **options))
+
+        first = start()
+        self.assertEqual(first.call("get", key="color")["content"], "机密-blue")
+        self.assertEqual(first.call("get", key="gone")["content"], "机密-old")
+        first.call("watch", "size", key="size")
+        first.call("follow", "orders", service="orders")
+        first.until("size", lambda value: value, "没有收到配置")
+        first.until("orders", lambda items: len(items) == 1, "没有发现实例")
+        eventually(lambda: len(list(cache.iterdir())) == 4, "没有保存全部快照")
+        # 监听到的变化也会保存。
+        node.call("PUT", CONFIGS, dict(self.scope, key="size", content="机密-large"))
+        node.call("POST", INSTANCES, dict(host, ip="10.0.0.2"), status=201)
+        first.until("size", lambda value: value["content"] == "机密-large", "没有收到变化")
+        first.until("orders", lambda items: len(items) == 2, "没有发现第二个实例")
+        # 发布和删除后，旧快照立即作废。
+        first.call("delete", key="gone")
+        first.stop()
+        files = list(cache.iterdir())
+        self.assertEqual(len(files), 3)
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+        for file in files:
+            self.assertRegex(file.name, r"^[0-9a-f]{64}\.orbit$")
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(any(word.encode() in file.read_bytes() for word in ("机密", "10.0.0", "orders", "capturedAt")))
+
+        node.stop()
+        second = start()
+        copy = second.call("get", key="color")
+        self.assertEqual((copy["content"], copy["copied"]), ("机密-blue", True))
+        self.assertEqual(second.call("get", key="gone")["status"], 0)
+        self.assertEqual(len(second.call("discover", service="orders")), 2)
+        self.assertEqual(second.call("discover", service="other")["status"], 0)
+        second.call("watch", "size", key="size")
+        second.call("follow", "orders", service="orders", grace=20)
+        self.assertEqual(second.until("size", lambda value: value, "没有使用快照")["content"], "机密-large")
+        second.until("orders", lambda items: len(items) == 2, "没有使用快照中的实例")
+        # 其他密码不能读取，损坏的文件按不存在处理。
+        self.assertEqual(start(password="x" * 40).call("get", key="color")["status"], 0)
+        damaged = Path(folder.name) / "damaged"
+        shutil.copytree(cache, damaged)
+        for file in damaged.iterdir():
+            file.write_bytes(file.read_bytes()[:-1] + b"?")
+        self.assertEqual(start(snapshotDir=str(damaged)).call("get", key="color")["status"], 0)
+
+        # 节点能连接却没有响应时，也不必等到订阅超时。
+        with socket.create_server(("127.0.0.1", int(url.rsplit(":", 1)[1]))):
+            stuck = start()
+            stuck.call("watch", "size", key="size")
+            stuck.call("follow", "orders", service="orders")
+            stuck.until("size", lambda value: value, "没有及时使用配置快照", 8)
+            stuck.until("orders", lambda items: len(items) == 2, "没有及时使用实例快照", 8)
+            stuck.stop(crash=True)
+
+        node.start(url=url)
+        node.call("PUT", CONFIGS, dict(self.scope, key="size", content="机密-medium"))
+        second.until("size", lambda value: value["content"] == "机密-medium", "恢复后没有收到变化", 25)
+        self.assertEqual(second.call("get", key="color")["copied"], False)
+        node.call("DELETE", INSTANCES, dict(host, ip="10.0.0.2"), token=ADMIN, status=204)
+        node.call("DELETE", CONFIGS, dict(self.scope, key="size"), token=ADMIN, status=204)
+        second.until("size", lambda value: value is None, "没有收到删除")
+        # 停用账号后，全部内容都不能再从快照读取。
+        node.call("PUT", f"{ACCOUNTS}/shop", dict(enabled=False, grants=created["account"]["grants"], version=created["account"]["version"]), token=ADMIN)
+        second.wait(lambda: any(row.get("event") == "error" and row["name"] == "orders" for row in second.events), "停用后订阅没有结束", 20)
+        self.assertEqual(second.call("get", key="color")["status"], 401)
+        self.assertEqual(second.call("discover", service="orders")["status"], 401)
+        self.assertEqual(list(cache.iterdir()), [])
 
     def test_copies(self):
         """只有部分节点连不上数据库时使用当前内容，全部连不上时使用最新的副本。"""

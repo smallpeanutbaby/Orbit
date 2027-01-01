@@ -67,7 +67,8 @@ internal sealed class ApplicationRepository(SqlSessionContext context) : IApplic
         var rows = await context.Query<VersionRow>(ConfigRepository.Headers +
             " AND live=1 AND record_key" + context.Dialect.AnyKey("@ids") + " ORDER BY revision DESC",
             ConfigFilter(ns, configs));
-        return rows.Select(ConfigRepository.Header).ToList();
+        var descriptions = await new DescriptionRepository(context).List(rows);
+        return rows.ConvertAll(row => ConfigRepository.Header(row, descriptions));
     }
 
     /// <inheritdoc />

@@ -6,12 +6,12 @@ using Orbit.Infrastructure.Persistence.Rows;
 
 namespace Orbit.Infrastructure.Schema;
 
-/// <summary>第 3 步升级添加发布审批表。每次启动仍核对当前集群是否需要加密存量或轮换密钥。</summary>
+/// <summary>第 3 步升级添加发布审批表。首次启动和活动密钥改变时，核对并重新加密当前集群的存量正文。</summary>
 internal static class ReleaseSchema
 {
-    /// <summary>复用迁移器的排他锁。MySQL 建表会隐式提交，数据部分单独开启事务。</summary>
+    /// <summary>复用迁移器的排他锁。MySQL 建表会隐式提交，数据部分单独开启事务。settled 为 true 时存量已核对过。</summary>
     internal static async Task Run(DbConnection db, DbTransaction? tx, SqlDialect sql,
-        ConfigProtection protection, string cluster, CancellationToken cancel)
+        ConfigProtection protection, string cluster, bool settled, CancellationToken cancel)
     {
         const string lookup = "ix_releases_lookup(cluster_id,ns,release_id)";
         const string active = "ix_releases_active(record_key,state)";
@@ -30,9 +30,12 @@ internal static class ReleaseSchema
             await sql.EnsureIndex(db, tx, "orbit_releases", "ix_releases_active", "record_key,state");
         }
         await sql.AddColumn(db, tx, "orbit_releases", "targets", "TEXT");
-        await using var local = tx is null ? await db.BeginTransactionAsync(cancel) : null;
-        var context = new SqlSessionContext(db, tx ?? local!, sql, cluster, true, cancel, protection);
-        await VerifyAndRotate(context);
+        // 0.0.5 之前的申请没有优先级，留空时按默认值处理。
+        await sql.AddColumn(db, tx, "orbit_releases", "priority", "INTEGER");
+        await using var local = tx is null ? new StoreTransaction(await db.BeginTransactionAsync(cancel)) : null;
+        var context = new SqlSessionContext(db, tx ?? local!.Current, sql, cluster, true, cancel, protection,
+            SqlSessionContext.MaintenanceSeconds);
+        if (!settled) await VerifyAndRotate(context);
         await context.Execute(sql.Step(3));
         if (local is not null) await local.CommitAsync(cancel);
     }
@@ -49,7 +52,7 @@ internal static class ReleaseSchema
     {
         var table = releases ? "orbit_releases" : "orbit_versions";
         var key = releases ? "release_id" : "revision";
-        var projection = releases ? "created_at AS Created,baseline,percentage,author,targets" : "modified AS Created";
+        var projection = releases ? "created_at AS Created,baseline,percentage,author,targets,priority" : "modified AS Created";
         var cluster = context.Cluster;
         var marker = context.Protection.Marker;
         if (marker.Length == 0)

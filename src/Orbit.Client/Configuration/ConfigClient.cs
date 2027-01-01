@@ -77,6 +77,52 @@ public sealed class ConfigClient
         return _transport.DeleteAsync(key.Query(ApiRoute.Configs, expectedRevision), ct);
     }
 
+    /// <summary>一次删除同一命名空间的多个配置，最多 100 个。任何一个已被修改或删除时返回 409，全部保留。</summary>
+    /// <param name="items">要删除的配置和读取到的修订号。</param>
+    /// <param name="ct">请求取消令牌，取消不撤销已经提交的删除。</param>
+    /// <returns>删除的数量。</returns>
+    public async Task<int> DeleteAllAsync(IEnumerable<ConfigCursor> items, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var targets = items.ToArray();
+        if (targets.Length is 0 or > 100) throw new ArgumentException("每批需包含 1 到 100 个配置。", nameof(items));
+        foreach (var (key, revision) in targets)
+        {
+            key.Validate();
+            if (revision < 1) throw new ArgumentException("每个配置都需要当前修订号。", nameof(items));
+            if (key.NamespaceId != targets[0].Address.NamespaceId)
+                throw new ArgumentException("一批配置须属于同一个命名空间。", nameof(items));
+        }
+        foreach (var item in targets) _transport.Invalidate(ReadPath(item.Address));
+        var body = new
+        {
+            targets[0].Address.NamespaceId,
+            items = targets.Select(item => new { item.Address.Group, item.Address.Key, expectedRevision = item.Revision }).ToArray()
+        };
+        return (await _transport.SendAsync<DeleteReply>(HttpMethod.Post, ApiRoute.Configs + "/delete", body, ct)
+            .ConfigureAwait(false)).Deleted;
+    }
+
+    /// <summary>按分组、键名或正文查找配置，只返回有权查看的结果。</summary>
+    public Task<ConfigPage> SearchAsync(ConfigQuery query, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return _transport.GetAsync<ConfigPage>(ApiRoute.Query(ApiRoute.Configs + "/list", ("namespaceId", query.NamespaceId),
+            ("group", query.Group), ("key", query.Key), ("content", query.Content),
+            ("page", query.Page), ("pageSize", query.PageSize)), ct);
+    }
+
+    /// <summary>修改配置的说明，传空字符串可移除。不产生新版本，也不会通知正在监听的应用。</summary>
+    /// <returns>保存后的说明，首尾空白已去除。</returns>
+    public async Task<string> DescribeAsync(ConfigKey key, string description, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(description);
+        key.Validate();
+        return (await _transport.SendAsync<DescriptionReply>(HttpMethod.Put, ApiRoute.Configs + "/description",
+            new { key.NamespaceId, key.Group, key.Key, description }, ct).ConfigureAwait(false)).Description;
+    }
+
     /// <summary>按服务端返回顺序列出指定键仍可读取的历史版本。</summary>
     public async Task<IReadOnlyList<ConfigSnapshot>> HistoryAsync(ConfigKey key, CancellationToken ct = default)
     {

@@ -65,7 +65,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `release_not_found` | 404 | 发布申请不存在 |
 | `config_changed` | 409 | 提交的修订号已过期，创建时表示配置已存在。重新读取并比较后再提交 |
 | `config_unchanged` | 409 | 候选内容与当前配置相同，无须提交申请 |
-| `config_canary_active` | 409 | 配置正在灰度。先转为正式或撤销灰度 |
+| `config_canary_active` | 409 | 配置正在灰度，不能直接修改。先转为正式或撤销灰度。批准灰度时表示与[其他灰度](releases.md#同时灰度多个版本)冲突或已达上限，按提示处理 |
 | `approval_required` | 409 | 集群强制审批。改为[提交发布申请](releases.md) |
 | `quota_exceeded` | 409 | 配置数量或总字节数超过[命名空间配额](capacity.md) |
 | `release_state_conflict` | 409 | 申请已结束，或当前状态不支持该操作。重新读取申请 |
@@ -92,7 +92,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `application_dependency_missing` | 409 | 依赖的应用不在同一命名空间。先创建它 |
 | `application_service_taken` | 409 | 服务已归属另一个应用。先解除原有关联 |
 
-## 账号
+## 账号与角色
 
 | 错误码 | 状态 | 原因与处理 |
 | --- | --- | --- |
@@ -100,6 +100,10 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `account_exists` | 409 | 账号名已被使用 |
 | `account_changed` | 409 | 提交的 `version` 已过期。重新读取账号 |
 | `account_disabled` | 409 | 账号已停用。先启用再更换密码 |
+| `role_not_found` | 404 | 自定义角色不存在。绑定前先创建角色 |
+| `role_exists` | 409 | 角色名已被使用 |
+| `role_changed` | 409 | 提交的 `version` 已过期。重新读取角色 |
+| `role_in_use` | 409 | 仍有账号绑定此角色。先解除绑定再删除 |
 
 ## 命名空间与集群
 

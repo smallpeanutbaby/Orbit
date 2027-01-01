@@ -24,16 +24,24 @@ const services = [
   ['CATALOG', 'product-api', '10.24.1', 2], ['CATALOG', 'search-api', '10.25.1', 2],
   ['INVENTORY', 'stock-service', '10.27.1', 3], ['MEMBER', 'user-center', '10.28.1', 2],
 ];
-// 配置依次为分组、键、发布次数和正文。正文随次数变化，历史中没有重复内容。
+// 配置依次为分组、键、发布次数、正文，以及中英文的说明。正文随次数变化，历史中没有重复内容。
 const configs = [
-  ['TRADE', 'checkout.yaml', 1, () => 'database:\n  maxPoolSize: 20\n  timeoutMs: 1500\n'],
-  ['PAYMENT', 'payment.json', 3, n => `{\n  "retries": ${n},\n  "timeoutMs": 3000\n}\n`],
-  ['CATALOG', 'search.yaml', 5, n => `timeoutMs: ${1000 + n * 100}\nretries: 2\n`],
-  ['MESSAGE', 'notification.yaml', 6, n => `batchSize: ${n * 10}\n`],
-  ['INVENTORY', 'warehouse.yaml', 7, n => `reserveMinutes: ${n * 5}\n`],
-  ['TRADE', 'features.json', 8, n => `{\n  "couponLimit": ${n}\n}\n`],
-  ['TRADE', 'gateway.yaml', 9, n => `rateLimit: ${n * 100}\n`],
-  ['MEMBER', 'member.yaml', 10, n => `levels: ${n}\n`],
+  ['TRADE', 'checkout.yaml', 1, () => 'database:\n  maxPoolSize: 20\n  timeoutMs: 1500\n',
+    ['下单流程的连接池与超时', 'Connection pool and timeouts for checkout']],
+  ['PAYMENT', 'payment.json', 3, n => `{\n  "retries": ${n},\n  "timeoutMs": 3000\n}\n`,
+    ['支付渠道的重试与超时', 'Retries and timeouts for payment providers']],
+  ['CATALOG', 'search.yaml', 5, n => `timeoutMs: ${1000 + n * 100}\nretries: 2\n`,
+    ['商品搜索的超时与重试', 'Timeouts and retries for product search']],
+  ['MESSAGE', 'notification.yaml', 6, n => `batchSize: ${n * 10}\n`,
+    ['每批发送的消息数量', 'Messages sent in each batch']],
+  ['INVENTORY', 'warehouse.yaml', 7, n => `reserveMinutes: ${n * 5}\n`,
+    ['库存预留时长', 'How long inventory stays reserved']],
+  ['TRADE', 'features.json', 8, n => `{\n  "couponLimit": ${n}\n}\n`,
+    ['优惠券等功能开关', 'Coupons and other feature switches']],
+  ['TRADE', 'gateway.yaml', 9, n => `rateLimit: ${n * 100}\n`,
+    ['网关限流阈值', 'Gateway rate limits']],
+  ['MEMBER', 'member.yaml', 10, n => `levels: ${n}\n`,
+    ['会员等级数量', 'Number of member levels']],
 ];
 // 应用依次为编码、版本、服务、配置、依赖，以及中英文的名称、团队、负责人和说明。被依赖的应用在前。
 const applications = [
@@ -156,8 +164,10 @@ async function seed(call, lang, subscribe) {
     const saved = await call('PUT', '/configs', { namespaceId, group, key, format, content, expectedRevision: revisions[key] ?? 0 }, tokens.kai);
     revisions[key] = saved.revision;
   };
-  for (const [group, key, times, content] of configs)
+  for (const [group, key, times, content, [zh, en]] of configs) {
     for (let n = 1; n <= times; n++) await publish(group, key, content(n));
+    await call('PUT', '/configs/description', { namespaceId, group, key, description: lang === 'zh' ? zh : en }, tokens.kai);
+  }
 
   for (const [code, version, owned, used, dependsOn, zh, en] of applications.slice(0, -1))
     await createApplication(call, lang, code, version, owned, used, dependsOn, zh, en);

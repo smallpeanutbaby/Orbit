@@ -134,9 +134,36 @@ scrape_configs:
 | Are node renewals, probes, or snapshots failing? | Check `orbit_renewal_failures_total`, `orbit_probe_failure_total`, `orbit_backup_failure_total`, and `orbit_alerts` |
 | Is someone repeatedly trying to sign in? | Apply `rate` to `orbit_login_failures_total`. The `登录失败` log entry records the source address. It omits the username, because a password may have been typed there by mistake |
 | Are configuration reads being served from the copy? | Check `orbit_outage_reads_total` and the `outage` alert. `orbit_outage_copy_age_seconds` is the time since the last check and is normally only a few seconds |
-| Are watchers seeing delays? | `orbit_watch_seconds` includes normal long-poll wait time. Measure publication-to-notification latency separately with the [load test](performance.en.md) |
+| Are pushes timely? | Compute quantiles from the `orbit_push_seconds` histogram. See [Push monitoring](#push-monitoring) |
+| Do pushes arrive? | Compare the `rate` of `orbit_push_failures_total` with `orbit_pushes_total` |
+| How many clients are connected? | `orbit_push_connections`. Check load balancing when nodes differ widely |
+| How long do long polls wait? | `orbit_watch_seconds` includes normal waiting without changes, so it does not show how fast pushes are |
 
-The sample rules cover scrape failures, renewal problems, persistent alerts, and database latency. Adjust thresholds to your environment and configure receivers and routes in Alertmanager. Alerts and counters live in process memory and reset on restart. Use the monitoring system to retain long-term trends.
+### Push monitoring
+
+These metrics carry a `kind` label, either `config` for configuration or `service` for service instances.
+
+| Metric | Meaning |
+| --- | --- |
+| `orbit_push_connections` | Open push connections and long polls that are waiting |
+| `orbit_pushes_total` | Pushes written, including the first content after connecting but not heartbeats |
+| `orbit_push_failures_total` | Pushes that timed out or were cut off before they were fully written. Clients receive the latest content after reconnecting |
+| `orbit_push_bytes_total` | Bytes written on push connections, excluding long polls and heartbeats |
+| `orbit_push_seconds` | Time from committing a change to writing the push |
+
+These queries return the P95 latency and the failure ratio for each kind.
+
+```promql
+histogram_quantile(0.95, sum by (kind, le) (rate(orbit_push_seconds_bucket[5m])))
+sum by (kind) (rate(orbit_push_failures_total[5m])) / sum by (kind) (rate(orbit_pushes_total[5m]) + rate(orbit_push_failures_total[5m]))
+```
+
+- **Timing starts at the commit.** Changes committed on other nodes count too. The time comes from the database clock, so clock differences between nodes do not matter. For lost instances, it starts when the lease runs out.
+- **Timing ends when the node writes the push.** It excludes the network and the time the client needs to process and apply the change.
+- **Expect less than half a second.** Other nodes check for changes every 0.4 seconds. Clients that subscribe to very large services without incremental updates receive changes merged over up to 5 seconds, which adds to the latency.
+- **The first content does not count towards latency.** A long poll returns changes made between two requests immediately, and those do not count either.
+
+The sample rules cover scrape failures, renewal problems, persistent alerts, database latency, push failures, and push latency. Adjust thresholds to your environment and configure receivers and routes in Alertmanager. Alerts and counters live in process memory and reset on restart. Use the monitoring system to retain long-term trends.
 
 Requests support W3C `traceparent`. Responses include `X-Trace-Id`. Set `Logging__LogLevel__Orbit.Http.RequestBoundary` to `Debug` to log trace IDs, route templates, status codes, and duration. For database child spans, subscribe your .NET tracing collector to the `Orbit` ActivitySource. Provide your own trace storage.
 
@@ -156,7 +183,7 @@ When all connections are in use, further requests wait inside the node, so a sma
 
 All Orbit nodes share one database. While it is down, running applications keep the configuration and instance addresses they already have, but nobody can release configuration or register new instances. More Orbit nodes do not prevent this. In production, the database needs automatic failover.
 
-The setup below was [tested](performance.en.md#power-loss-and-network-partitions) with PostgreSQL 16.
+Each database needs its own setup. The one below is for PostgreSQL and was [tested](performance.en.md#power-loss-and-network-partitions) with PostgreSQL 16. For the others, see [MySQL](#fail-over-mysql) and [SQL Server](#fail-over-sql-server).
 
 1. Run two PostgreSQL servers under [Patroni](https://patroni.readthedocs.io/) with `synchronous_mode` enabled, so a failover does not lose acknowledged writes.
 2. Run three etcd members in three locations. With only two datacenters, put the third member somewhere else. Otherwise, if the datacenter with two members is cut off, the other one cannot elect a primary.
@@ -191,7 +218,43 @@ By default, Patroni replaces a lost primary after about 30 seconds. The test use
 
 Do not rely on `Host=db1,db2;Target Session Attributes=primary` in the connection string alone. It does fail over, but if the old primary lost power and does not respond, the driver keeps trying to connect to it. Until that server is back, requests stall every few seconds to every half minute. Each stall lasts about 15 seconds by default, or about 3 seconds with `Timeout=3`.
 
-Automatic failover with MySQL and SQL Server has not been tested. Rehearse your own setup before going live.
+### Fail over MySQL
+
+The setup below was [tested](performance.en.md#mysql-and-sql-server-failover) with MySQL 8.4. Writes resumed about 22 seconds after the primary lost power.
+
+1. Run three MySQL servers as an [InnoDB Cluster](https://dev.mysql.com/doc/mysql-shell/8.4/en/mysql-innodb-cluster.html) in the default single-primary mode.
+2. Choose the XCOM communication stack when you create the cluster, and open port 33061 between the three servers. With the default stack, the cluster may fail to elect a new primary when the old one stops responding. In the test it had not recovered after 60 seconds.
+3. Run [MySQL Router](https://dev.mysql.com/doc/mysql-router/8.4/en/) next to each Orbit node. Its version must not be older than the database. Router 8.0 cannot find an 8.4 primary.
+
+```js
+// Create the cluster in MySQL Shell
+dba.createCluster('orbit', { communicationStack: 'XCOM' })
+```
+
+```bash
+mysqlrouter --bootstrap root@db1.example.internal:3306 --directory /opt/orbit-router --user mysqlrouter
+```
+
+Connect Orbit to the read-write port of the router and shorten the connection timeout.
+
+```text
+Server=127.0.0.1;Port=6446;Database=orbit;User ID=orbit;Password=...;Maximum Pool Size=30;Connection Timeout=3;Keepalive=5
+```
+
+Do not use HAProxy to ask each server whether it is the primary. A primary that stopped responding still believes it is the primary for about a second after it comes back, and applications read old configuration. The router checks the state of the whole cluster, and the same test never read old configuration through it.
+
+A planned change of primary takes less than a second at best. The old primary waits for running writes to finish, so everything pauses for about 15 seconds if some writes happen to wait for each other. Frequent releases make this more likely. A smaller `innodb_lock_wait_timeout` on the database shortens this. With 10, the pause was about 10 seconds.
+
+### Fail over SQL Server
+
+Orbit was [tested](performance.en.md#mysql-and-sql-server-failover) with Pacemaker failing over synchronous-commit Always On replicas of SQL Server 2022. Writes resumed about 12 seconds after the primary lost power and 2 to 3 seconds after a planned change of primary, and no confirmed write was lost. The test used its own resource script, not `mssql-server-ha` from Microsoft. Windows Server Failover Clustering was not tested. Rehearse your own setup before going live, and check these points:
+
+- **Turn on fencing.** When the primary stops responding, the cluster manager must force it off before promoting a replica. Otherwise two servers may act as the primary at the same time.
+- **Let at least three servers vote.** With only two database servers, add a configuration-only replica.
+- **Use synchronous commit.** Failing over to an asynchronous-commit replica loses the last few writes.
+- **Promote only a synchronized replica.** Promote it only when `is_failover_ready` is 1. Forcing a failover to a replica that is not synchronized loses data.
+- **Let the cluster manager decide which server is the primary.** The old primary still believes it is the primary when it comes back. Demote it and resume synchronization before Orbit may connect to it.
+- **Shorten the connection timeout.** Set `Connect Timeout=3` in the connection string.
 
 ### Distance between Orbit nodes and the database
 

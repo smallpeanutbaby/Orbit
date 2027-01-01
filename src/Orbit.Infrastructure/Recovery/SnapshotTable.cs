@@ -5,11 +5,11 @@ namespace Orbit.Infrastructure.Recovery;
 /// <param name="Fields">当前格式的列。</param>
 /// <param name="Identity">自增主键列。</param>
 /// <param name="Since">从哪一版格式开始包含此表。</param>
-/// <param name="Added">格式 3 追加在末尾的列，旧快照中没有。</param>
-internal sealed record SnapshotTable(string Name, string Fields, string? Identity = null, int Since = 1, string? Added = null)
+/// <param name="Added">后来追加在末尾的列和首次包含它的格式，旧快照中没有。</param>
+internal sealed record SnapshotTable(string Name, string Fields, string? Identity = null, int Since = 1, params (string Field, int Since)[] Added)
 {
     /// <summary>新快照使用的格式。读取时兼容此前的全部格式。</summary>
-    internal const int CurrentFormat = 3;
+    internal const int CurrentFormat = 4;
 
     // 身份、配置和持久实例属于业务数据。节点、临时心跳与互斥锁由新进程重建。
     internal static readonly SnapshotTable[] Durable =
@@ -21,9 +21,11 @@ internal sealed record SnapshotTable(string Name, string Fields, string? Identit
         new("orbit_hosts", "host_key,cluster_id,ns,grp,service_name,zone_name,ip,port,weight,enabled,healthy,ephemeral,metadata,last_beat"),
         new("orbit_services", "record_key,cluster_id,ns,grp,service_name,protect_threshold,description", Since: 3),
         new("orbit_versions", "revision,record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live", "revision"),
+        new("orbit_descriptions", "record_key,cluster_id,ns,grp,data_id,description", Since: 4),
         new("orbit_events", "event_id,cluster_id,ns,event_name,target,actor,created_at,node_id", "event_id"),
         new("orbit_accounts", "cluster_id,username,token_hash,stamp,profile"),
-        new("orbit_releases", "release_id,record_key,cluster_id,ns,grp,data_id,kind,content,digest,baseline,percentage,state,author,reviewer,created_at,updated_at,targets", "release_id", Added: "targets")
+        new("orbit_roles", "cluster_id,role_name,stamp,profile", Since: 4),
+        new("orbit_releases", "release_id,record_key,cluster_id,ns,grp,data_id,kind,content,digest,baseline,percentage,state,author,reviewer,created_at,updated_at,targets,priority", "release_id", 1, ("targets", 3), ("priority", 4))
     ];
 
     /// <summary>以双精度小数保存的列，其余数值列都是整数。</summary>
@@ -31,5 +33,5 @@ internal sealed record SnapshotTable(string Name, string Fields, string? Identit
 
     /// <summary>指定格式的快照中每行的列。</summary>
     internal string FieldsIn(int format) =>
-        format < 3 && Added is not null ? Fields[..^(Added.Length + 1)] : Fields;
+        string.Join(',', Fields.Split(',').Where(field => !Array.Exists(Added, added => added.Field == field && format < added.Since)));
 }

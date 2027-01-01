@@ -3,12 +3,14 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import random
+import socket
 from pathlib import Path
 import sqlite3
 import tempfile
 import time
 import unittest
-from urllib.parse import urlencode
+import zlib
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, ProxyHandler, build_opener
 
 from cluster import ADMIN, Node, RUN, READER, eventually
@@ -21,10 +23,10 @@ SCOPE = dict(namespaceId="stream-" + RUN, group="team")
 CLIENT = dict(appId="shop-web", clientId="用户-01")
 
 
-def connect(node, path, params, token=READER):
+def connect(node, path, params, token=READER, **headers):
     """直接读取响应流，不能使用会等到 EOF 才开始解析的普通 JSON 客户端。"""
     request = Request(node.base + path + "?" + urlencode(params), headers={
-        "Authorization": f"Bearer {token}", "Accept": "text/event-stream"
+        "Authorization": f"Bearer {token}", "Accept": "text/event-stream", **headers
     })
     response = build_opener(ProxyHandler({})).open(request, timeout=12)
     if response.headers.get_content_type() != "text/event-stream":
@@ -182,6 +184,46 @@ class Streams(unittest.TestCase):
         self.assertEqual(len(mirrors[0].items), len(alive) + 1)
         self.assertLess(len(mirrors[2].items), len(alive) + 1)
 
+    def test_compressed_stream(self):
+        """声明支持 gzip 的订阅者收到压缩内容，每个事件到达后立即可读。其他订阅者不受影响。"""
+        service = dict(SCOPE, service="packed")
+        for number in range(1, 61):
+            self.a.call("POST", INSTANCES, dict(service, ip=f"10.1.0.{number}", port=80, ephemeral=False,
+                                                metadata={"version": "1.4.2", "owner": "测试"}), status=201)
+        gzip = {"Accept-Encoding": "br, gzip"}
+        with connect(self.a, SERVICE, dict(service, incremental=True)) as plain, \
+                connect(self.a, SERVICE, dict(service, incremental=True), **gzip) as packed, \
+                connect(self.a, SERVICE, service, **{"Accept-Encoding": "gzip;q=0, identity"}) as refused, \
+                connect(self.a, CONFIG, dict(SCOPE, key="packed"), **gzip) as config:
+            self.assertEqual([stream.headers.get("Content-Encoding") for stream in (plain, packed, refused, config)],
+                             [None, "gzip", None, None])
+            self.assertEqual([stream.headers.get("Vary") for stream in (plain, packed)], ["Accept-Encoding"] * 2)
+            unpack, received, text = zlib.decompressobj(31), 0, b""
+
+            def event(kind):
+                """读到指定类型的完整事件为止，不等后面的数据。"""
+                nonlocal received, text
+                while True:
+                    while b"\n\n" not in text:
+                        chunk = packed.read1(65536)
+                        self.assertTrue(chunk, "连接意外结束")
+                        received += len(chunk)
+                        text += unpack.decompress(chunk)
+                    current, text = text.split(b"\n\n", 1)
+                    name, data = current.decode().split("\n")
+                    if name == "event: " + kind:
+                        return json.loads(data[6:])
+                    self.assertEqual(name, "event: ping")
+
+            full = receive(plain, "service")
+            self.assertEqual(event("service"), full)
+            self.assertEqual(receive(refused, "service"), full)
+            self.assertEqual(len(full["items"]), 60)
+            self.assertLess(received * 3, len(json.dumps(full)))
+            self.a.call("PATCH", INSTANCES, dict(service, ip="10.1.0.7", port=80, weight=9))
+            self.assertEqual(event("service-changes"), receive(plain, "service-changes"))
+            self.assertEqual(event("ping"), {})
+
     def test_concurrent_config_observers(self):
         """两个连接在同一节点观察同一个键，一个断开不影响另一个。推送不得泄漏正文。"""
         key = dict(SCOPE, key="结算.yaml")
@@ -199,6 +241,74 @@ class Streams(unittest.TestCase):
             self.b.call("DELETE", CONFIGS, key, status=204)
             self.assertEqual(receive(first, "config"), dict(key, revision=0, deleted=True))
         eventually(lambda: self.a.get(DIRECTORY, SCOPE)["total"] == 0, "监听者未移除")
+
+    def test_push_metrics(self):
+        """记录推送次数、失败和从提交到写出的时间。其他节点提交的变更同样计入，心跳和首次内容不计入延迟。"""
+        def metrics(node):
+            return {name: float(value) for name, value in (line.split() for line in scrape(node) if not line.startswith("#"))}
+
+        def change(name, before, after):
+            return after[name] - before.get(name, 0)
+
+        node = Node(self.work.name, "push-" + RUN, "push-a")
+        peer = Node(self.work.name, node.cluster, "push-b")
+        for item in (node, peer):
+            self.addCleanup(item.stop)
+            item.start()
+        start = metrics(node)
+        self.assertEqual({v for k, v in start.items() if k.startswith("orbit_push")}, {0})
+        key = dict(SCOPE, key="limits")
+        # 列表超过连接两端的缓冲区。这个客户端从不读取，10 秒后视为没有送达。
+        metadata = {f"note-{i}": "x" * 1000 for i in range(8)}
+        for batch in range(12):
+            hosts = [dict(SCOPE, service="large", ip="127.0.0.1", port=9000 + batch * 100 + i, ephemeral=False, metadata=metadata)
+                     for i in range(100)]
+            peer.call("POST", INSTANCES + "/batch", dict(action="register", items=hosts))
+        stuck = socket.socket()
+        self.addCleanup(stuck.close)
+        stuck.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        address = urlsplit(node.base)
+        stuck.connect((address.hostname, address.port))
+        stuck.sendall(f"GET {SERVICE}?{urlencode(dict(SCOPE, service='large'))} HTTP/1.1\r\nHost: {address.netloc}\r\n"
+                      f"Authorization: Bearer {READER}\r\n\r\n".encode())
+        with connect(node, CONFIG, key) as config, connect(node, SERVICE, dict(SCOPE, service="orders")) as service:
+            receive(config, "config")
+            receive(service, "service")
+            opened = metrics(node)
+            self.assertEqual(opened['orbit_push_connections{kind="config"}'], 1)
+            self.assertEqual(opened['orbit_push_connections{kind="service"}'], 2)
+            self.assertEqual(opened['orbit_pushes_total{kind="config"}'], 1)
+            self.assertEqual(opened['orbit_push_seconds_count{kind="config"}'], 0)
+            peer.call("PUT", CONFIGS, dict(key, content="v1"))
+            receive(config, "config")
+            peer.call("POST", INSTANCES, dict(SCOPE, service="orders", ip="127.0.0.1", port=9100, ephemeral=False), status=201)
+            receive(service, "service")
+            with ThreadPoolExecutor(1) as pool:
+                watch = pool.submit(node.call, "POST", WATCH, dict(timeoutMs=8000, items=[dict(key, revision=self.revision(node, key))]))
+                time.sleep(0.5)
+                peer.call("PUT", CONFIGS, dict(key, content="v2"))
+                self.assertEqual(len(watch.result()["changes"]), 1)
+            receive(config, "config")
+            pushed = metrics(node)
+            # 配置有两次流式推送和一次长轮询，服务有一次。
+            for kind, count in (("config", 3), ("service", 1)):
+                self.assertEqual(change(f'orbit_pushes_total{{kind="{kind}"}}', opened, pushed), count)
+                self.assertEqual(pushed[f'orbit_push_seconds_count{{kind="{kind}"}}'], count)
+                self.assertEqual(pushed[f'orbit_push_seconds_bucket{{kind="{kind}",le="+Inf"}}'], count)
+                self.assertTrue(0 < pushed[f'orbit_push_seconds_sum{{kind="{kind}"}}'] < 2 * count, pushed)
+            self.assertGreater(pushed['orbit_push_bytes_total{kind="service"}'], 0)
+            self.assertEqual(metrics(peer)['orbit_pushes_total{kind="config"}'], 0)
+            time.sleep(5.5)
+            self.assertEqual(metrics(node)['orbit_pushes_total{kind="config"}'], pushed['orbit_pushes_total{kind="config"}'])
+            eventually(lambda: metrics(node)['orbit_push_failures_total{kind="service"}'] == 1, "没有记录未送达的推送", 10)
+        # 正常断开不算失败。
+        eventually(lambda: metrics(node)['orbit_push_connections{kind="config"}'] == 0, "连接数没有减少")
+        eventually(lambda: metrics(node)['orbit_push_connections{kind="service"}'] == 0, "连接数没有减少")
+        self.assertEqual(metrics(node)['orbit_push_failures_total{kind="config"}'], 0)
+
+    @staticmethod
+    def revision(node, key):
+        return node.get(CONFIGS, key)["revision"]
 
     def test_idle_streams_share_database_reads(self):
         """空闲订阅共用一次变更检查，数据库事务数不随连接和目标数量增长。"""

@@ -3,7 +3,7 @@
 // 这里负责会话、数据和导航，editor.js 管理弹窗，views.js 负责展示。
 const byId = id => document.getElementById(id);
 const ns = byId('namespace'), group = byId('group'), search = byId('search');
-const configGroup = byId('config-group');
+const configGroup = byId('config-group'), searchScope = byId('search-scope');
 const modal = byId('modal'), editor = byId('editor'), fields = byId('fields');
 // data 是当前命名空间的快照，services 是按分组和服务名归并的实例，clusters 是可见服务端集群。
 let data, services = [], clusters = [], page, requestId = 0, toastTimer;
@@ -89,6 +89,7 @@ function resetData() {
   services = [];
   expanded.clear();
   selectedHosts.clear();
+  selectedConfigs.clear();
   resetFilters();
   resetRemotePage();
   byId('board').replaceChildren();
@@ -345,6 +346,7 @@ function resetFilters() {
   invalidateCatalog();
   pageIndex = 0;
   search.value = group.value = configGroup.value = zone.value = healthFilter.value = '';
+  searchScope.value = 'key';
 }
 // 服务及空间列表本地筛选，配置键与分组由服务端筛选并分页。
 function updateList() {
@@ -415,7 +417,7 @@ window.addEventListener('keydown', e => { if (e.key === 'Escape') toggleMenu(fal
 ns.onchange = () => switchNamespace(ns.value);
 cluster.onchange = () => switchCluster(cluster.value);
 group.onchange = zone.onchange = healthFilter.onchange = updateList;
-search.oninput = configGroup.oninput = () => page === 'configs' ? scheduleCatalog() : updateList();
+search.oninput = configGroup.oninput = searchScope.onchange = () => page === 'configs' ? scheduleCatalog() : updateList();
 byId('auto').onchange = () => { if (byId('auto').checked && !pending) refresh(); };
 window.addEventListener('hashchange', changePage);
 // 页面脚本均就绪后再启动。后台标签页、未关闭的弹窗和未结束的刷新会暂停自动轮询。

@@ -23,6 +23,18 @@ public interface IIdentityStore
 
     /// <summary>
     /// 原子写入账号与审计。期望版本为空时只允许新建，摘要为空时按账号状态保留或撤销凭据。
+    /// 返回已写入角色规则的账号，绑定的角色不存在时整个操作失败。
     /// </summary>
-    Task Save(UserScope scope, Account account, string? expectedVersion, string? digest, string action, CancellationToken ct);
+    Task<Account> Save(UserScope scope, Account account, string? expectedVersion, string? digest, string action, CancellationToken ct);
+
+    /// <summary>按名称排序列出集群中的自定义角色。</summary>
+    Task<IReadOnlyList<Role>> Roles(string cluster, CancellationToken ct);
+
+    /// <summary>
+    /// 原子写入角色与审计。期望版本为空时只允许新建。修改时同一事务内更新所有绑定账号的规则和版本。
+    /// </summary>
+    Task SaveRole(UserScope scope, Role role, string? expectedVersion, CancellationToken ct);
+
+    /// <summary>删除没有账号使用的角色。</summary>
+    Task DropRole(UserScope scope, string name, string expectedVersion, CancellationToken ct);
 }

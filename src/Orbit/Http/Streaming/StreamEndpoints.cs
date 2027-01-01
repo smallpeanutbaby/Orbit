@@ -64,7 +64,7 @@ internal static class StreamEndpoints
         }
 
         return EventWriter.Run(request, lifetime, StreamTarget.Service(key), client,
-            p => p.Allows(key), Select, paced: !incremental);
+            p => p.Allows(key), Select, paced: !incremental, compressible: true);
 
         static InstanceView View(ServiceItem item) => InstanceView.From(item.Host, item.StateTag);
     }

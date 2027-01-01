@@ -20,6 +20,22 @@ final class ServiceView {
         this.grace = grace;
     }
 
+    /** 已经有可以使用的列表。 */
+    boolean known() {
+        return shown != null;
+    }
+
+    /** 列表与注册中心一致，没有等待重新注册的实例。 */
+    boolean settled() {
+        return retained.isEmpty();
+    }
+
+    /** 启动时使用快照中的列表，效果与断线前收到过它相同。 */
+    void restore(List<Instance> items) {
+        shown = items;
+        deliver.accept(items);
+    }
+
     void lose() {
         lost = shown != null;
     }

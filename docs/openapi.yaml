@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Orbit 服务注册与配置中心
-  version: 0.0.4
+  version: 0.0.5
   description: 除标明的接口外，请求都要提供账号和密码。服务端设置 Orbit__AllowAnonymous=true 时除外。部署角色按 reader、writer、admin 区分。动态账号逐空间、分组、类型和资源名检查授权。配置直写受审批策略限制。响应头 X-Trace-Id 用于关联请求和服务日志。请求体上限 1 MiB。JSON 不接受未知字段，数字与布尔值使用原生类型。
 servers:
   - {url: 'http://127.0.0.1:8848', description: 本机默认节点}
@@ -812,12 +812,105 @@ paths:
         '415': {$ref: '#/components/responses/Unsupported'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/roles:
+    get:
+      operationId: listRoles
+      tags: [账号]
+      summary: 列出自定义角色
+      description: 仅认证管理员可用。同时返回使用每个角色的账号名。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+      responses:
+        '200':
+          description: 列出自定义角色成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Roles'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: createRole
+      tags: [账号]
+      summary: 新建角色
+      description: 仅认证管理员可用。名称创建后不能修改。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/CreateRole'}}
+      responses:
+        '201':
+          description: 新建角色成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Role'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/roles/{name}:
+    put:
+      operationId: editRole
+      tags: [账号]
+      summary: 完整替换角色的说明和授权
+      description: 仅认证管理员可用。使用此角色的账号立即按新权限执行，已登录的会话失效，密码不变。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/RoleName'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/EditRole'}}
+      responses:
+        '200':
+          description: 完整替换角色的说明和授权成功。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/Role'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: deleteRole
+      tags: [账号]
+      summary: 删除角色
+      description: 仅认证管理员可用。仍有账号使用时返回 409。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - {$ref: '#/components/parameters/RoleName'}
+        - {name: version, in: query, required: true, schema: {$ref: '#/components/schemas/Version'}}
+      responses:
+        '204':
+          description: 删除角色成功，无响应正文。
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/configs/list:
     get:
       operationId: listConfigs
       tags: [配置]
       summary: 分页列出配置元数据
-      description: 省略 group 时包含全部已授权分组。deleted 为 true 时列出仍处于删除状态的键。
+      description: 省略 group 时包含全部已授权分组。deleted 为 true 时列出仍处于删除状态的键。提供 content 时按正文查找，只包含有读取权限的配置，每项的 match 给出第一处匹配。
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Namespace'}
@@ -826,6 +919,7 @@ paths:
         - {$ref: '#/components/parameters/Page'}
         - {$ref: '#/components/parameters/ConfigPageSize'}
         - {$ref: '#/components/parameters/Deleted'}
+        - {$ref: '#/components/parameters/FilterContent'}
       responses:
         '200':
           description: 分页列出配置元数据成功。
@@ -887,6 +981,64 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/Missing'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/delete:
+    post:
+      operationId: deleteConfigs
+      tags: [配置]
+      summary: 一次删除多个配置
+      description: 需要每个键的写权限和当前修订号。任何一项已变化、正在灰度或无权修改时，全部保留。启用强制审批时返回 409。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ConfigDelete'}}
+      responses:
+        '200':
+          description: 全部删除成功。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted: {type: integer, minimum: 1, maximum: 100}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/configs/description:
+    put:
+      operationId: describeConfig
+      tags: [配置]
+      summary: 修改配置说明
+      description: 需要写权限。说明不产生新版本，不通知正在监听的应用，强制审批时也可以直接修改。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/ConfigDescription'}}
+      responses:
+        '200':
+          description: 保存成功，返回去除首尾空白后的说明。
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/ConfigDescription'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
         '413': {$ref: '#/components/responses/TooLarge'}
         '415': {$ref: '#/components/responses/Unsupported'}
         '500': {$ref: '#/components/responses/Internal'}
@@ -1183,7 +1335,7 @@ paths:
         - {name: clientId, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
       responses:
         '200':
-          description: service 事件包含 Instances 全量列表，service-changes 事件包含 InstanceChanges，仅在 incremental 为 true 时出现。ping 为心跳，denied 表示授权已失效。
+          description: service 事件包含 Instances 全量列表，service-changes 事件包含 InstanceChanges，仅在 incremental 为 true 时出现。ping 为心跳，denied 表示授权已失效。请求带有 Accept-Encoding gzip 时返回压缩内容。
           content:
             text/event-stream:
               schema: {type: string}
@@ -1383,6 +1535,11 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Username'}
+    RoleName:
+      name: name
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/RoleName'}
     NodeId:
       name: nodeId
       in: query
@@ -1433,6 +1590,11 @@ components:
       name: key
       in: query
       description: 按配置键的子串筛选。
+      schema: {type: string, minLength: 1, maxLength: 200}
+    FilterContent:
+      name: content
+      in: query
+      description: 按正文包含的文字筛选，区分大小写，不能换行，不能与 deleted 一起使用。这段文字会出现在请求地址中，不要用来查找密码。
       schema: {type: string, minLength: 1, maxLength: 200}
   responses:
     Invalid:
@@ -1653,6 +1815,7 @@ components:
         key: {type: string, minLength: 1, maxLength: 200}
         format: {type: string, enum: [text, json, properties, yaml, xml, html], default: text}
         content: {type: string, description: UTF-8 正文最多 256 KiB，可为空字符串，不能含空字符。}
+        description: {type: string, maxLength: 400, nullable: true, description: 用途说明，省略时保留原来的说明。}
         expectedRevision: {type: integer, format: int64, minimum: 0, description: 省略时不检查版本，0 表示期望该键当前不存在。}
     Config:
       type: object
@@ -1826,22 +1989,70 @@ components:
       type: string
       pattern: '^[a-f0-9]{32}$'
       description: 账号变更使用查询返回的当前版本，过期会返回 409。
+    RoleName:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9_.-]{0,63}$'
+      description: 创建后不能修改。保留 admin、reader 和 writer。
+    RoleNames:
+      type: array
+      items: {$ref: '#/components/schemas/RoleName'}
+      maxItems: 16
+      uniqueItems: true
+      description: 账号使用的角色。编辑时省略表示不改，传空数组表示解除全部角色。
+    DirectGrants:
+      type: array
+      items: {$ref: '#/components/schemas/ResourceGrant'}
+      maxItems: 64
+      description: 直接授予账号的规则。没有角色时至少一条，使用角色时可以为空或省略。
+    RoleDescription: {type: string, maxLength: 400, description: 用途说明，默认为空。}
+    CreateRole:
+      type: object
+      required: [name, grants]
+      additionalProperties: false
+      properties:
+        name: {$ref: '#/components/schemas/RoleName'}
+        description: {$ref: '#/components/schemas/RoleDescription'}
+        grants: {$ref: '#/components/schemas/Grants'}
+    EditRole:
+      type: object
+      required: [version, grants]
+      additionalProperties: false
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        description: {$ref: '#/components/schemas/RoleDescription'}
+        grants: {$ref: '#/components/schemas/Grants'}
+    Role:
+      type: object
+      required: [name, description, grants, version]
+      properties:
+        name: {$ref: '#/components/schemas/RoleName'}
+        description: {$ref: '#/components/schemas/RoleDescription'}
+        grants: {$ref: '#/components/schemas/Grants'}
+        version: {$ref: '#/components/schemas/Version'}
+        accounts: {type: array, items: {$ref: '#/components/schemas/Username'}, description: 使用此角色的账号名，仅列表接口返回。}
+    Roles:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Role'}}
     CreateAccount:
       type: object
-      required: [username, kind, grants]
+      required: [username, kind]
       additionalProperties: false
       properties:
         username: {$ref: '#/components/schemas/Username'}
         kind: {type: string, enum: [person, service]}
-        grants: {$ref: '#/components/schemas/Grants'}
+        grants: {$ref: '#/components/schemas/DirectGrants'}
+        roles: {$ref: '#/components/schemas/RoleNames'}
     EditAccount:
       type: object
-      required: [version, enabled, grants]
+      required: [version, enabled]
       additionalProperties: false
       properties:
         enabled: {type: boolean}
         version: {$ref: '#/components/schemas/Version'}
-        grants: {$ref: '#/components/schemas/Grants'}
+        grants: {$ref: '#/components/schemas/DirectGrants'}
+        roles: {$ref: '#/components/schemas/RoleNames'}
     AccountVersion:
       type: object
       required: [version]
@@ -1850,14 +2061,16 @@ components:
         version: {$ref: '#/components/schemas/Version'}
     Account:
       type: object
-      required: [username, kind, enabled, grants, version, hasCredential]
+      required: [username, kind, enabled, grants, version, hasCredential, roles, roleGrants]
       properties:
         username: {$ref: '#/components/schemas/Username'}
         kind: {type: string, enum: [person, service]}
         enabled: {type: boolean}
         hasCredential: {type: boolean}
         version: {$ref: '#/components/schemas/Version'}
-        grants: {$ref: '#/components/schemas/Grants'}
+        grants: {$ref: '#/components/schemas/DirectGrants'}
+        roles: {$ref: '#/components/schemas/RoleNames'}
+        roleGrants: {type: array, items: {$ref: '#/components/schemas/ResourceGrant'}, description: 角色带来的规则，只读。与 grants 取并集，合计最多 256 条。}
     Accounts:
       type: object
       required: [items]
@@ -1879,6 +2092,44 @@ components:
         format: {type: string, enum: [text, json, properties, yaml, xml, html]}
         revision: {type: integer, format: int64, minimum: 1}
         modifiedAt: {type: integer, format: int64}
+        description: {type: string, maxLength: 400, description: 用途说明，没有填写时为空字符串。}
+        match:
+          nullable: true
+          description: 按正文查找时第一处匹配的位置，其他查询为 null。
+          allOf: [{$ref: '#/components/schemas/ConfigMatch'}]
+    ConfigMatch:
+      type: object
+      required: [line, text]
+      properties:
+        line: {type: integer, minimum: 1}
+        text: {type: string, description: 该行内容，较长时只保留匹配位置附近的 160 个字符。}
+    ConfigDescription:
+      type: object
+      required: [key, description]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+        key: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 400, description: 传空字符串可移除说明。}
+    ConfigDelete:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200, default: public}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [key, expectedRevision]
+            additionalProperties: false
+            properties:
+              group: {type: string, minLength: 1, maxLength: 200, default: DEFAULT_GROUP}
+              key: {type: string, minLength: 1, maxLength: 200}
+              expectedRevision: {type: integer, format: int64, minimum: 1}
     ConfigPage:
       type: object
       required: [total, items]
@@ -1948,10 +2199,11 @@ components:
         delete: {type: boolean, default: false, description: 删除时请省略 content。}
         percentage: {type: integer, nullable: true, minimum: 0, maximum: 100, description: 省略时，指定了客户端按 0 处理，否则为 100。指定客户端时范围为 0 至 99。}
         targets: {$ref: '#/components/schemas/CanaryTargets'}
+        priority: {type: integer, nullable: true, minimum: 1, maximum: 100, description: 同一配置有多个灰度时，数值大的先判断，相同时后提交的先判断。默认 50，全量申请不能设置。}
         expectedRevision: {type: integer, format: int64, minimum: 0}
     ReleaseSummary:
       type: object
-      required: [id, namespaceId, group, key, format, delete, expectedRevision, percentage, status, author, reviewer, createdAt, updatedAt, targets]
+      required: [id, namespaceId, group, key, format, delete, expectedRevision, percentage, status, author, reviewer, createdAt, updatedAt, targets, priority]
       properties:
         id: {type: integer, format: int64, minimum: 1}
         namespaceId: {type: string}
@@ -1962,6 +2214,7 @@ components:
         expectedRevision: {type: integer, format: int64, minimum: 0}
         percentage: {type: integer, minimum: 0, maximum: 100}
         targets: {$ref: '#/components/schemas/CanaryTargets'}
+        priority: {type: integer, minimum: 1, maximum: 100, description: 灰度的判断顺序，数值大的在前。}
         status: {type: string, enum: [pending, canary, published, rejected, cancelled]}
         author: {type: string}
         reviewer: {type: string, nullable: true}

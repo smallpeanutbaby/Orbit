@@ -10,5 +10,9 @@ readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 
+[project.optional-dependencies]
+# 只有启用离线快照时需要，用于加密。
+snapshots = ["cryptography>=41"]
+
 [tool.setuptools]
 packages = ["orbit_client"]

@@ -21,7 +21,7 @@ class OrbitError(Exception):
 
 @dataclass(frozen=True)
 class Config:
-    """一条配置。captured_at 不为空时，内容来自服务端在数据库中断前保留的副本，值为 Unix 毫秒时间。"""
+    """一条配置。captured_at 不为空时，内容是服务端在数据库中断前保留的副本或本地快照，值为取得内容的 Unix 毫秒时间。"""
 
     namespace: str
     group: str

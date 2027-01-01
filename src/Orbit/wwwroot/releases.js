@@ -6,7 +6,7 @@ async function openConfig(item) {
   dialog(tr('配置详情'),[pending]);
   try {
     const config = await api.config(item);
-    if (modal.open && pending.isConnected) configDialog(config);
+    if (modal.open && pending.isConnected) configDialog({...config,description:item.description || ''});
   } catch (error) {
     if (modal.open && pending.isConnected) { pending.textContent = tr('读取配置失败。'); showError(error); }
   }
@@ -31,25 +31,28 @@ function releaseFields(canary, remove = false) {
   const percent = field(tr('灰度比例（%）'),'percentage','10',{attrs:{type:'number',min:0,max:99}});
   const ips = field(tr('指定 IP 或网段'),'targetIps','',{attrs:{required:false,placeholder:'10.0.1.8, 10.0.3.0/24'}});
   const labels = field(tr('指定标签'),'targetLabels','',{attrs:{required:false,placeholder:'region=hz|sh, env=test'}});
-  const scope = el('div','canary-scope',pair(ips,labels),
+  const priority = field(tr('优先级'),'priority','50',{attrs:{type:'number',min:1,max:100}});
+  const scope = el('div','canary-scope',pair(ips,labels),priority,
+    hint(tr('同一配置可以同时灰度多个版本，优先级数值大的先判断。只有一个灰度时保持默认即可。')),
     hint(tr('指定的客户端直接生效，比例再从其余客户端中选取。应用须设置 clientId 或标签才参与灰度。')));
   select.onchange = () => {
     explain();
     const off = select.value !== 'canary';
     percent.hidden = scope.hidden = off;
-    for (const input of [percent,ips,labels].map(item => item.querySelector('input'))) input.disabled = off;
+    for (const input of [percent,ips,labels,priority].map(item => item.querySelector('input'))) input.disabled = off;
   };
   select.onchange();
   return el('div','release-fields',pair(method,percent),scope,note);
 }
 
 // 列表只显示数量，详情列出全部指定的地址和标签。
-function canarySummary({percentage,targets}) {
+function canarySummary({percentage,targets,priority}) {
   const parts = [];
   if (targets?.ips.length) parts.push(tr('{0} 个地址',targets.ips.length));
   if (targets && Object.keys(targets.labels).length) parts.push(tr('{0} 个标签',Object.keys(targets.labels).length));
   if (percentage) parts.push(percentage + '%');
-  return tr('灰度 ') + parts.join(' + ');
+  // 只有一个灰度时通常使用默认优先级，不必显示。
+  return tr('灰度 ') + parts.join(' + ') + (priority === 50 ? '' : tr(' · 优先级 {0}',priority));
 }
 
 const statusNames = localized(() => ({pending:tr('待审批'),canary:tr('灰度中'),published:tr('已发布'),rejected:tr('已驳回'),cancelled:tr('已撤销')}));
@@ -85,6 +88,7 @@ async function reviewDialog(item) {
       lineDiff(current.content, detail.content || ''));
     const choices = releaseActions(data,detail).filter(action => !stale || !['approve','promote'].includes(action));
     if (stale && ['pending','canary'].includes(detail.status)) nodes.push(hint(tr('正式版已经变化，请撤销或驳回此申请。')));
+    if (choices.includes('promote')) nodes.push(hint(tr('全量发布后，此配置的其他灰度会自动结束。')));
     if (choices.length) nodes.push(optionField(tr('处理方式'),'decision',
       [[tr('选择处理方式'),''],...choices.map(a => [actionTitles()[a],a])],''));
     dialog(tr('发布申请 #') + detail.id,nodes,tr('确认处理'),choices.length ? async values => {

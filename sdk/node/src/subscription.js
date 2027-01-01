@@ -5,6 +5,9 @@ const pause = (ms, signal) => new Promise(resolve => {
   signal.addEventListener('abort',done,{once:true});
 });
 
+// 节点重启时所有订阅者同时断开，首次重连就要在较长的范围内错开，避免同时取回完整列表。
+const firstDelay = 2000, maxDelay = 10_000;
+
 /** 一个后台订阅。断线后自动重连，期间保持最后收到的内容不变。 */
 export class Subscription {
   error = null;
@@ -22,19 +25,21 @@ export class Subscription {
     try { await handler(value); } catch (error) { this.#onError(error); }
   }
 
-  /** receive 处理事件，disconnected 在每次断线后调用。 */
-  async run(transport, path, query, receive, disconnected) {
+  /** receive 处理事件，disconnected 在每次断线后调用。prepare 在首次连接前执行，ended 在订阅因错误结束时执行。 */
+  async run(transport, path, query, {receive,disconnected,prepare,ended}) {
     const {signal} = this.#stop;
-    for (let delay = 250; !signal.aborted; delay = Math.min(5000,delay * 2)) {
+    await prepare?.();
+    for (let delay = firstDelay; !signal.aborted; delay = Math.min(maxDelay,delay * 2)) {
       try {
         for await (const [name,data] of transport.events(path,query,signal)) {
           if (signal.aborted) return;
           await receive(name,data);
-          delay = 250;
+          delay = firstDelay;
         }
       } catch (error) {
         if (signal.aborted) return;
         if (!error.retryable) {
+          await ended?.(error);
           this.error = error;
           this.close();
           this.#onError(error);
@@ -43,7 +48,7 @@ export class Subscription {
         transport.preferNext();
         await disconnected();
       }
-      await pause(delay + Math.random() * delay / 3,signal);
+      await pause(100 + Math.random() * (delay - 100),signal);
     }
   }
 }
@@ -61,6 +66,18 @@ export class ServiceView {
   #deadline = 0;
 
   constructor(deliver, graceMs) { [this.#deliver,this.#graceMs] = [deliver,graceMs]; }
+
+  /** 已经有可以使用的列表。 */
+  get known() { return this.#shown !== null; }
+
+  /** 列表与注册中心一致，没有等待重新注册的实例。 */
+  get settled() { return !this.#retained.length; }
+
+  /** 启动时使用快照中的列表，效果与断线前收到过它相同。 */
+  async restore(items) {
+    this.#shown = items;
+    await this.#deliver([...items]);
+  }
 
   lose() { this.#lost = this.#shown !== null; }
 

@@ -26,7 +26,7 @@ The server selects the initial namespace. Dynamic accounts start in the namespac
 | Namespaces | Switch among visible namespaces and manage descriptions | Administrators can create and edit namespaces and delete empty ones |
 | Subscriptions | Find clients by application, resource, group, or connection type | Administrators |
 | Cluster nodes, Audit log | Check members, write consensus, entry node alerts, and changes | Administrators |
-| Accounts & access | Manage dynamic users, service credentials, and grants | Administrators |
+| Accounts & access | Manage dynamic users, service credentials, roles, and grants | Administrators |
 
 Orbit loads data when you open a page, switch scope, or complete a write. Select **Refresh now** in the upper right to reload the current page, role, and visible namespaces. After a connection error, wait for recovery and refresh manually before drawing conclusions.
 
@@ -96,12 +96,18 @@ Select **Settings** next to a service and enter a protection threshold and a des
 Use two browser sessions to practice approval. Sign in as `writer` or a user with configuration write access to submit the request. Use `admin` or [a user with approval access](identity.en.md#set-up-approvers) in the reviewer session. Nobody can approve their own request. Mandatory approval hides direct publication and bulk import controls.
 
 1. **Establish a baseline.** In **Configuration**, select **New configuration**. Enter key `orders.json`, group `DEFAULT_GROUP`, format `json`, and content `{"pageSize":20}`. Publish directly if allowed. Otherwise choose **Full release with approval** and ask an approver to approve it under **Release approvals**.
-2. **Submit a canary.** Open the live configuration, change it to `{"pageSize":50}`, choose **Canary with approval**, enter 10, and submit. Only updates to existing configurations support a rollout percentage from 1 through 99. You can also fill in **Target IPs or CIDR blocks** and **Target labels** to give those clients the new version first. The percentage can then be 0. Write labels as `region=hz|sh, env=test`, with a vertical bar between accepted values.
+2. **Submit a canary.** Open the live configuration, change it to `{"pageSize":50}`, choose **Canary with approval**, enter 10, and submit. Only updates to existing configurations support a rollout percentage from 1 through 99. You can also fill in **Target IPs or CIDR blocks** and **Target labels** to give those clients the new version first. The percentage can then be 0. Write labels as `region=hz|sh, env=test`, with a vertical bar between accepted values. If the configuration already has another canary, **Priority** decides which one is checked first. Higher values come first. See [Run several canaries at once](releases.en.md#run-several-canaries-at-once).
 3. **Review independently.** In the same cluster and namespace, the approver opens the request in **Release approvals**. Check the request ID, baseline revision, author, candidate content, and diff. Choose **Approve** or **Reject**, then select **Confirm decision**. Authors cannot review their own requests.
 4. **Observe the candidate.** Canary assignment uses a stable `clientId`, and [targeted IPs and labels](releases.en.md#target-ips-or-labels) match first. The console shows the live revision when you open a configuration. Verify actual responses with the [SDK](client.en.md) and a client ID. The percentage controls how IDs map to buckets. Small client populations can see a different proportion.
-5. **Promote or cancel.** An approver can choose **Promote to all**. The author or original reviewer can cancel an unfinished request. After cancellation, clients read the stable revision again. If the baseline changed, cancel or reject the old request and submit a new one based on the latest content.
+5. **Promote or cancel.** An approver can choose **Promote to all**, which also ends the other canaries of the same configuration. The author or original reviewer can cancel an unfinished request. After cancellation, clients read the stable revision again. If the baseline changed, cancel or reject the old request and submit a new one based on the latest content.
 
 The configuration list loads 15 metadata entries per page. Key names support substring search. Group names require exact matches. About 250 milliseconds after typing stops, the server filters before paginating. It reads content only for viewing, editing, comparing, reviewing, or exporting. Line numbers beside the content help you locate reported syntax errors. If you see **Metadata only**, grant read access to the relevant namespace, group, and key.
+
+### Search, delete in bulk, and describe
+
+- **Search by content**: change **By key** next to the search box to **By content** and enter the text. The search is case-sensitive. The list shows the line number and content of the first hit. Do not use it to search for passwords. [Search by content](api.en.md#search-by-content) explains why.
+- **Delete in bulk**: select configurations or **Select this page**, then click **Delete selected**. The selection survives paging, and one operation covers at most 100 entries. If anyone has changed one of them, nothing is deleted. The checkboxes are hidden when approvals are mandatory. Submit a deletion request for each configuration instead.
+- **Descriptions**: when creating or editing, you can record the purpose and owner, shown below the key. Editing only the description creates no revision and needs no approval.
 
 ### Compare revisions and recover deleted configuration
 
@@ -138,7 +144,9 @@ Each rule applies to one specific namespace. A single `*` matches every group or
 | dev | Config | shared | * | Metadata only | Browse shared keys without reading their content |
 | prod | Config | * | * | Read and approve | Approve other people's requests without changing configurations |
 
-Each account accepts 1 to 64 rules. Grants are cumulative, so broad read/write rules can extend the effective access of more specific rules. Approval does not include write access. Someone who both edits and approves needs one rule of each kind for the same configuration. A new account shows its username and password. Save the password in a secret manager immediately. It is shown once, when you create the account or select **Change password**. After closing the dialog, you cannot display it again.
+When several accounts need the same access, select **New role** at the bottom of the page, add its rules, then select the role in each account. Changing a role changes every account that uses it. See [Reuse permissions with roles](identity.en.md#reuse-permissions-with-roles).
+
+Each account accepts up to 64 direct rules, and needs at least one if no role is selected. Grants are cumulative, so broad read/write rules can extend the effective access of more specific rules. Approval does not include write access. Someone who both edits and approves needs one rule of each kind for the same configuration. A new account shows its username and password. Save the password in a secret manager immediately. It is shown once, when you create the account or select **Change password**. After closing the dialog, you cannot display it again.
 
 Use **Edit access** to change rules or disable an account. **Revoke password** invalidates the existing password and sessions. After re-enabling a disabled account, change its password and update the application. Manage the administrator password through server settings.
 

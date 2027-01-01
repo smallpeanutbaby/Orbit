@@ -171,7 +171,11 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
             }
             try
             {
-                if (stream) request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+                if (stream)
+                {
+                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+                    request.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("gzip"));
+                }
                 var completion = stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead;
                 var response = await _http.SendAsync(request, completion, ct).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)

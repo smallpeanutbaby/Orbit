@@ -147,9 +147,9 @@ test('应用排序不改变原目录，更新时间与服务数相同时按编�
 });
 
 test('灰度范围可以只指定客户端，也可以另加比例，写错的标签在提交前报错', () => {
-  assert.deepEqual(canaryScope({percentage:'10'}),{percentage:10,targets:undefined});
-  assert.deepEqual(canaryScope({percentage:'0',targetIps:'10.0.1.8，10.0.3.0/24\n10.0.4.1',targetLabels:'region = hz | sh, env=test, region=bj'}),
-    {percentage:0,targets:{ips:['10.0.1.8','10.0.3.0/24','10.0.4.1'],labels:{region:['hz','sh','bj'],env:['test']}}});
+  assert.deepEqual(canaryScope({percentage:'10'}),{percentage:10,targets:undefined,priority:undefined});
+  assert.deepEqual(canaryScope({percentage:'0',priority:'80',targetIps:'10.0.1.8，10.0.3.0/24\n10.0.4.1',targetLabels:'region = hz | sh, env=test, region=bj'}),
+    {percentage:0,targets:{ips:['10.0.1.8','10.0.3.0/24','10.0.4.1'],labels:{region:['hz','sh','bj'],env:['test']}},priority:80});
   for (const values of [{percentage:'0'},{percentage:''},{percentage:'5',targetLabels:'region'},{percentage:'5',targetLabels:'=hz'},{percentage:'5',targetLabels:'region=|'}])
     assert.throws(() => canaryScope(values));
   assert.equal(describeTargets({ips:['10.0.1.8'],labels:{region:['hz','sh']}}),'10.0.1.8  region=hz|sh');

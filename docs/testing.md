@@ -19,6 +19,7 @@ node --test tests/*.test.cjs
 | 请求或响应契约 | [openapi_contract.py](../tests/openapi_contract.py) · [integration.py](../tests/integration.py) | 路径、方法、组件引用、真实响应和版本冲突 |
 | 领域规则与客户端行为 | [Orbit.UnitTests](../tests/Orbit.UnitTests) | 过期边界、乐观锁、审批流、授权、缓存及故障切换 |
 | 应用中心、依赖、配置容量 | [applications.py](../tests/applications.py) · [quota.py](../tests/quota.py) | 关联冲突、权限裁剪、源与目标修订校验、批处理回滚、加密计量 |
+| 配置查找、批量删除和说明 | [catalog.py](../tests/catalog.py) | 明文和加密存储结果一致、无权读取的正文不泄露、整批删除或全部保留、说明随导出和克隆保留 |
 | SSE 订阅与监听 | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | 跨节点事件、撤销权限、断连清理、SDK 重连 |
 | 服务设置与批量管理 | [services.py](../tests/services.py) | 整批成功或全部回滚、保护阈值在查询和推送中一致、权限与删除空间 |
 | 数据库中断 | [outage.py](../tests/outage.py) | 需要外部数据库。断开和挂起时用副本读取，并发读取也不会超时，缺失的键返回 503，恢复后读到新值。所有节点都无法续约时租约暂停，仍有节点可用时照常计时 |
@@ -28,7 +29,7 @@ node --test tests/*.test.cjs
 | 迁移与恢复 | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | 残缺旧库、跨批删除、类型漂移、密钥不符、快照损坏回滚、提升后写入 |
 | 启动与数据库就绪 | [startup.py](../tests/startup.py) | 数据库晚于服务就绪时等待重试，密码错误立即退出。指定外部数据库时另测真实连接 |
 | 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、集群隔离、停机和重启 |
-| 越权与攻击输入 | [security.py](../tests/security.py) | 文档中的每个接口都要求令牌、受限账号无法读写其他资源、异常编码和恶意正文、登录失败记录、数据目录权限 |
+| 越权与攻击输入 | [security.py](../tests/security.py) | 文档中的每个接口都要求令牌、受限账号无法读写其他资源和其他空间的发布申请、异常编码、重复字段和恶意正文、静态文件不能越出目录、登录失败记录、数据目录权限 |
 | 反向代理与登录来源 | [proxy.py](../tests/proxy.py) | 同源校验、Secure Cookie、按客户端限流、伪造转发头和错误配置 |
 | 默认认证 | [authentication.py](../tests/authentication.py) | 自动生成管理员密码、账号和密码须匹配、多进程同时首次启动、外部数据库与匿名访问的启动限制 |
 | 身份与配置治理 | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | 票据撤销、授权分页、审批竞态、加密轮换、导入回滚 |
@@ -58,7 +59,7 @@ do
   else
     export ORBIT_TEST_CONNECTION_STRING="${MYSQL_TEST_DSN:?set a dedicated MySQL database}"
   fi
-  for suite in startup cluster identity releases services operations applications quota streams outage
+  for suite in startup cluster identity releases services operations applications quota catalog streams outage
   do
     python3 "tests/$suite.py"
   done
@@ -112,4 +113,4 @@ python3 tests/soak.py --minutes 60
 
 - `python3 tests/documentation.py` 检查仓库相对链接、代码块、各指南的版本号和截图。它不会向外部网站发送请求。
 - `python3 tests/migration_load.py` 在本机生成 2 万条旧格式配置修订。测试只使用临时目录，耗时取决于磁盘和并发负载。
-- `promtool check rules deploy/prometheus/orbit.rules.yml` 解析四条告警规则。规则通过语法检查后仍需在实际采集环境调试阈值和通知。
+- `promtool check rules deploy/prometheus/orbit.rules.yml` 解析六条告警规则，`promtool test rules deploy/prometheus/orbit.rules.test.yml` 用样本数据检查推送告警何时触发。阈值和通知仍需在实际采集环境调试。

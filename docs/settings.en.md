@@ -1,4 +1,4 @@
-# Orbit 0.0.4 server settings
+# Orbit 0.0.5 server settings
 
 [简体中文](settings.md) · **English**
 
@@ -207,7 +207,7 @@ Only registered, enabled instances with `ephemeral=false` receive probes. The no
 | --- | --- | --- |
 | `Orbit__Recovery__Action` | `serve` | Accepts the six actions below, case-insensitively |
 | `Orbit__Recovery__IntervalSeconds` | 0 | 0 to 86400. In serve mode 0 disables scheduled backups. In follow mode the value must be positive |
-| `Orbit__Recovery__MaxAgeSeconds` | 300 | At least 1. Orbit refuses promotion when the standby snapshot exceeds this age |
+| `Orbit__Recovery__MaxAgeSeconds` | 300 | At least 1. Orbit refuses promotion when the standby snapshot exceeds this age. Raise it to match the [import time](recovery.en.md#set-up-cross-region-file-transfer) when you have a lot of data |
 | `Orbit__Recovery__Path` | `backup/latest.orbit` | File outside the static asset directory with a lowercase `.orbit` extension |
 | `Orbit__Recovery__Key` | Unset | Separate 32-byte key encoded in Base64, required to read or write snapshots |
 

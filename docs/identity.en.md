@@ -72,7 +72,7 @@ The first 403 shows that the account has only read access to configuration. The 
 
 ## Define grants
 
-Every condition within a rule must match. Multiple rules grant the union of their permissions. An exact rule cannot narrow the scope of a broader wildcard rule. Assign 1–64 rules per account. Each target can appear once, plus one more `approve` rule. Names are case-sensitive.
+Every condition within a rule must match. Multiple rules grant the union of their permissions. An exact rule cannot narrow the scope of a broader wildcard rule. Grant up to 64 rules directly to an account. At least one is required unless the account uses [roles](#reuse-permissions-with-roles). Each target can appear once, plus one more `approve` rule. Names are case-sensitive.
 
 | Field | Accepted values | Example |
 | --- | --- | --- |
@@ -90,6 +90,36 @@ Every condition within a rule must match. Multiple rules grant the union of thei
 | `write` | Includes read access, publication, deletion, restoration, import, and request submission. Direct changes still follow the approval policy | Includes read access, registration, editing, renewal, and deregistration |
 
 `overview.role` reflects the highest permission granted. If any rule allows writes, the console displays `writer`. An account that can approve but not write is shown as `approver`. Orbit still checks each operation against the specific resource. Imports and batch watches check every key and reject the entire request if any key falls outside the caller's grants. The overview and lists filter by permission. The service catalog applies filters before counting. For dynamic accounts, omitting `namespaceId` on the overview selects the first granted namespace. Other business APIs still default to `public`. Grants refer to namespace names, so recreating a deleted namespace with the same name also restores a match for old rules. Remove associated grants when retiring a namespace.
+
+## Reuse permissions with roles
+
+When several people or applications need the same access, put the rules in a role and assign the role to each account. Later, change the role and every account that uses it follows. Available from 0.0.5.
+
+In the console, open **Accounts & access** and select **New role** at the bottom of the page. Enter a role name and its grants. When you create or edit an account, select the roles it needs. You can also call the API:
+
+```json
+POST /api/v1/roles
+{
+  "name": "order-editor",
+  "description": "Order team configuration changes",
+  "grants": [
+    {"namespaceId": "shop", "group": "*", "resource": "config", "name": "*", "access": "write"}
+  ]
+}
+```
+
+```json
+POST /api/v1/accounts
+{"username": "lin.chen", "kind": "person", "roles": ["order-editor"]}
+```
+
+- **Rules add up.** An account can use up to 16 roles and still have rules of its own. For the same resource, the higher access applies. Roles and direct grants can total 256 rules.
+- **Changes apply immediately.** Accounts with the role follow the new access on every node, for queries, writes, and open long-lived connections. A connection that still has enough access stays open.
+- **Passwords stay the same, but browsers must sign in again.** Applications keep their password. People who are signed in to the console are signed out, and see the new access after signing in.
+- **A role in use cannot be deleted.** The server returns 409 `role_in_use`. Remove the role from its accounts first.
+- **Roles cannot grant administrator access.** Only `admin` can manage accounts, roles, and clusters.
+
+Roles belong to a cluster and do not affect other clusters. Creating, changing, and deleting a role is recorded in the audit log of the target cluster's `public` namespace.
 
 ## Set up approvers
 
@@ -143,10 +173,14 @@ To manage accounts, sign in as `admin`. Account management is unavailable when [
 | Path (prefix `/api/v1`) | Input | Result |
 | --- | --- | --- |
 | GET `/accounts` | None | `items` lists accounts and their current `version` without passwords or digests |
-| POST `/accounts` | `username`, `kind`, `grants` | 201 with `account` and the password in `token` |
-| PUT `/accounts/{username}` | `version`, `enabled`, the complete `grants` list | Replaces grants and returns the updated account. Existing browser tickets expire immediately |
+| POST `/accounts` | `username`, `kind`, and `grants` or `roles` | 201 with `account` and the password in `token` |
+| PUT `/accounts/{username}` | `version`, `enabled`, the complete `grants` list, optional `roles` | Replaces grants, keeps the current roles if `roles` is omitted, and returns the updated account. Existing browser tickets expire immediately |
 | POST `/accounts/{username}/rotate` | `version` | Returns `account` and the new password in `token`. Invalidates the old password and tickets |
 | POST `/accounts/{username}/revoke` | `version` | Returns the account profile and invalidates the password and all tickets. Grants remain intact |
+| GET `/roles` | None | `items` lists roles, their current `version`, and the accounts that use them |
+| POST `/roles` | `name`, `grants`, optional `description` | 201 with the new role |
+| PUT `/roles/{name}` | `version`, the complete `grants` list, optional `description` | Replaces the description and grants, and updates every account with the role |
+| DELETE `/roles/{name}` | Query parameter `version` | 204, or 409 while an account still uses the role |
 
 Usernames must contain 1–64 lowercase ASCII letters, digits, periods, underscores, or hyphens, starting with a letter or digit. The deployment reserves `admin`, `writer`, and `reader`. Account names and types are immutable. Keeping disabled accounts prevents name reuse from making audit history ambiguous. Account changes check the version. On 409, read the account again and compare grants.
 
@@ -158,4 +192,4 @@ Usernames must contain 1–64 lowercase ASCII letters, digits, periods, undersco
 
 ## Implementation and regression tests
 
-[Resource matching](../src/Orbit.Domain/Identity/Permissions.cs) defines permission semantics. The [identity service](../src/Orbit.Application/Identity/IdentityService.cs) handles issuance and session versions. The [Dapper store](../src/Orbit.Infrastructure/Identity/IdentityStore.cs) updates accounts and records audit entries in one transaction. [Request middleware](../src/Orbit/Security/ScopeMiddleware.cs) resolves identity and cluster selection. After a Release build, run `python3 tests/identity.py`. Three test processes verify permission changes across nodes, cluster isolation, concurrent version conflicts, and pagination totals after authorization.
+[Resource matching](../src/Orbit.Domain/Identity/Permissions.cs) defines permission semantics. The [identity service](../src/Orbit.Application/Identity/IdentityService.cs) handles issuance and session versions. The [Dapper store](../src/Orbit.Infrastructure/Identity/IdentityStore.cs) updates accounts and roles and records audit entries in one transaction. [Request middleware](../src/Orbit/Security/ScopeMiddleware.cs) resolves identity and cluster selection. After a Release build, run `python3 tests/identity.py`. Three test processes verify permission changes across nodes, the effect of role changes on queries, writes, and long-lived connections, cluster isolation, concurrent version conflicts, and pagination totals after authorization.

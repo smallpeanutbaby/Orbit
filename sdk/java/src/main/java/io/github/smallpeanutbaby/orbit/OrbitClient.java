@@ -2,6 +2,9 @@ package io.github.smallpeanutbaby.orbit;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -10,7 +13,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 
@@ -18,17 +23,20 @@ import java.util.stream.StreamSupport;
 public final class OrbitClient {
     private static final String CONFIGS = Transport.API + "/configs";
     private static final String SERVICES = Transport.API + "/services";
+    private static final String IDENTITY = Transport.API + "/identity";
 
     private final Transport transport;
     private final Map<String, Object> scope;
     private final Map<String, Object> reader;
     private final String appId;
+    private final Snapshots snapshots;
 
-    private OrbitClient(Transport transport, Map<String, Object> scope, Map<String, Object> reader, String appId) {
+    private OrbitClient(Transport transport, Map<String, Object> scope, Map<String, Object> reader, String appId, Snapshots snapshots) {
         this.transport = transport;
         this.scope = scope;
         this.reader = reader;
         this.appId = appId;
+        this.snapshots = snapshots;
     }
 
     /** 开始建立客户端。nodes 为同一集群的一个或多个根地址。 */
@@ -38,25 +46,41 @@ public final class OrbitClient {
 
     /** 返回使用其他命名空间和分组的客户端，与当前客户端共用连接。 */
     public OrbitClient in(String namespace, String group) {
-        return new OrbitClient(transport, Map.of("namespaceId", namespace, "group", group), reader, appId);
+        return new OrbitClient(transport, Map.of("namespaceId", namespace, "group", group), reader, appId, snapshots);
     }
 
-    /** 读取配置，不存在时抛出 status 为 404 的异常。所有节点都连不上数据库时返回服务端保留的副本。 */
+    /**
+     * 读取配置，不存在时抛出 status 为 404 的异常。所有节点都连不上数据库时返回服务端保留的副本，
+     * 连不上任何节点时返回本地快照。
+     */
     public Config getConfig(String key) {
+        var query = configQuery(key);
+        return config(read("config", query, () -> fetchConfig(query)));
+    }
+
+    private Transport.Reply read(String kind, Map<String, Object> query, Supplier<Transport.Reply> fetch) {
+        return snapshots == null ? fetch.get() : snapshots.read(kind, query, fetch);
+    }
+
+    private Map<String, Object> configQuery(String key) {
         var query = query(Map.of("key", key));
         query.putAll(reader);
-        Config best = null;
+        return query;
+    }
+
+    private Transport.Reply fetchConfig(Map<String, Object> query) {
+        Transport.Reply best = null;
         for (var attempt = 0; attempt < transport.nodes.size(); attempt++) {
-            Config config;
+            Transport.Reply reply;
             try {
-                config = config(transport.request("GET", CONFIGS, query, null));
+                reply = transport.request("GET", CONFIGS, query, null);
             } catch (OrbitException failure) {
                 if (best != null && failure.retryable()) break;
                 throw failure;
             }
-            if (config.capturedAt() == null) return config;
+            if (reply.capturedAt() == null) return reply;
             // 可能只有这个节点连不上数据库，先问其他节点。
-            if (best == null || config.capturedAt() > best.capturedAt()) best = config;
+            if (best == null || reply.capturedAt() > best.capturedAt()) best = reply;
             transport.preferNext();
         }
         return best;
@@ -76,7 +100,9 @@ public final class OrbitClient {
     public Config putConfig(String key, String content, String format, Long expectedRevision) {
         var body = query(Map.of("key", key, "content", content, "format", format));
         body.put("expectedRevision", expectedRevision);
-        return config(transport.request("PUT", CONFIGS, null, body));
+        var config = config(transport.request("PUT", CONFIGS, null, body));
+        if (snapshots != null) snapshots.drop("config", configQuery(key));
+        return config;
     }
 
     /** 删除配置。expectedRevision 不为 null 时要求版本匹配。 */
@@ -84,6 +110,7 @@ public final class OrbitClient {
         var query = query(Map.of("key", key));
         query.put("expectedRevision", expectedRevision);
         transport.request("DELETE", CONFIGS, query, null);
+        if (snapshots != null) snapshots.drop("config", configQuery(key));
     }
 
     /** 监听配置，错误写入日志。 */
@@ -93,7 +120,7 @@ public final class OrbitClient {
 
     /**
      * 在后台线程中监听配置，先通知当前内容，之后每次变化通知一次，删除或不存在时传入空值。
-     * 启动时数据库不可用则先通知服务端保留的副本，恢复后再通知变化。
+     * 启动时数据库不可用则先通知服务端保留的副本或本地快照，恢复后再通知变化。
      *
      * @param onError 订阅因权限等原因结束，或回调抛出异常时调用
      */
@@ -104,25 +131,29 @@ public final class OrbitClient {
             var revision = config.map(Config::revision).orElse(0L);
             if (delivered.getAndSet(revision) != revision) subscription.deliver(handler, config);
         };
-        var query = query(Map.of("key", key));
-        query.putAll(reader);
+        var address = configQuery(key);
+        var query = new HashMap<>(address);
         query.put("appId", appId);
-        subscription.start(transport, CONFIGS + "/stream", query, (name, data) -> {
-            if (!name.equals("config")) return;
-            var revision = data.get("revision").getAsLong();
-            if (revision == delivered.get()) return;
-            var config = revision == 0 ? Optional.<Config>empty() : findConfig(key);
-            if (config.isPresent() && config.get().capturedAt() != null && config.get().revision() != revision)
-                throw new OrbitException(0, null, "只读到了旧副本，稍后重试。", null);
-            deliver.accept(config);
-        }, () -> {
+        Runnable disconnected = () -> {
             if (delivered.get() >= 0) return;
             try {
                 findConfig(key).ifPresent(config -> deliver.accept(Optional.of(config)));
             } catch (OrbitException ignored) {
                 // 订阅会继续重连。
             }
-        });
+        };
+        // 启用快照时先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
+        Runnable prepare = snapshots == null ? () -> { } : disconnected;
+        subscription.start(transport, CONFIGS + "/stream", query, (name, data) -> {
+            if (!name.equals("config")) return;
+            var revision = data.get("revision").getAsLong();
+            if (revision == delivered.get()) return;
+            if (revision == 0 && snapshots != null) snapshots.drop("config", address);
+            var config = revision == 0 ? Optional.<Config>empty() : findConfig(key);
+            if (config.isPresent() && config.get().capturedAt() != null && config.get().revision() != revision)
+                throw new OrbitException(0, null, "只读到了旧副本，稍后重试。", null);
+            deliver.accept(config);
+        }, disconnected, prepare, forget("config", address));
         return subscription;
     }
 
@@ -136,9 +167,10 @@ public final class OrbitClient {
         return discover(ServiceQuery.of(service));
     }
 
-    /** 按条件查询实例。 */
+    /** 按条件查询实例。启用快照后，Orbit 不可用时返回最后一次查询或监听到的列表。 */
     public List<Instance> discover(ServiceQuery service) {
-        return instances(transport.request("GET", SERVICES + "/instances", query(service), null).body());
+        var query = query(service);
+        return instances(read("service", query, () -> transport.request("GET", SERVICES + "/instances", query, null)).body());
     }
 
     /** 监听可以接收流量的实例，错误写入日志。 */
@@ -148,20 +180,50 @@ public final class OrbitClient {
 
     /**
      * 在后台线程中监听实例列表，每次变化都通知完整列表，断线期间保持原来的列表。
+     * 启用快照后，启动时 Orbit 不可用则先通知快照中的列表。
      *
      * @param onError 订阅因权限等原因结束，或回调抛出异常时调用
      */
     public Subscription watchService(ServiceQuery service, Consumer<List<Instance>> handler, Consumer<Exception> onError) {
         var subscription = new Subscription(onError);
         var view = new ServiceView(items -> subscription.deliver(handler, items), service.reconnectGrace());
-        var query = query(service);
+        var address = query(service);
+        var query = new HashMap<>(address);
         query.put("appId", appId);
         query.put("clientId", reader.get("clientId"));
+        var unsaved = new AtomicReference<JsonObject>();
+        Runnable disconnected = () -> {
+            var saved = snapshots == null || view.known() ? null : snapshots.load("service", address);
+            if (saved != null) view.restore(instances(saved.body()));
+            view.lose();
+        };
         subscription.start(transport, SERVICES + "/stream", query, (name, data) -> {
-            if (name.equals("service")) view.receive(instances(data));
-            else view.settle();
-        }, view::lose);
+            if (name.equals("service")) {
+                unsaved.set(data);
+                view.receive(instances(data));
+            } else {
+                view.settle();
+            }
+            // 注册中心刚恢复时列表可能不完整，等实例重新注册或宽限期结束后再保存。
+            if (snapshots != null && unsaved.get() != null && view.settled())
+                snapshots.save("service", address, unsaved.getAndSet(null), snapshots.ticket());
+        }, disconnected, () -> {
+            if (snapshots == null) return;
+            // 节点没有响应时尽快使用快照，不必等到订阅超时。
+            try {
+                transport.request("GET", IDENTITY, null, null);
+            } catch (OrbitException failure) {
+                if (failure.retryable()) disconnected.run();
+            }
+        }, forget("service", address));
         return subscription;
+    }
+
+    // 不再允许访问的内容不能继续从快照读取。
+    private Consumer<Exception> forget(String kind, Map<String, Object> query) {
+        return failure -> {
+            if (snapshots != null) snapshots.dropIfRevoked(kind, query, failure);
+        };
     }
 
     private Optional<Config> findConfig(String key) {
@@ -217,6 +279,7 @@ public final class OrbitClient {
         private String clientId;
         private String appId;
         private Duration timeout = Duration.ofSeconds(5);
+        private Path snapshots;
 
         private Builder(List<String> nodes) {
             this.nodes = new ArrayList<>(nodes);
@@ -263,13 +326,28 @@ public final class OrbitClient {
             return this;
         }
 
+        /**
+         * 本应用独占的目录。设置后保存加密的快照，Orbit 不可用时重启仍能读到最后的配置和实例列表。
+         * 快照用密码加密，因此必须提供账号和密码。
+         */
+        public Builder snapshots(Path folder) {
+            snapshots = folder;
+            return this;
+        }
+
         /** 校验选项并建立客户端，不会立即连接服务端。 */
         public OrbitClient build() {
             var reader = new HashMap<String, Object>();
             reader.put("clientId", clientId);
             if (!labels.isEmpty())
                 reader.put("labels", labels.entrySet().stream().map(pair -> pair.getKey() + "=" + pair.getValue()).collect(Collectors.joining(",")));
-            return new OrbitClient(new Transport(nodes, username, password, timeout), Map.of("namespaceId", namespace, "group", group), reader, appId);
+            var transport = new Transport(nodes, username, password, timeout);
+            try {
+                return new OrbitClient(transport, Map.of("namespaceId", namespace, "group", group), reader, appId,
+                    snapshots == null ? null : new Snapshots(snapshots, transport.nodes, username, password));
+            } catch (IOException failure) {
+                throw new UncheckedIOException("无法建立离线快照目录", failure);
+            }
         }
     }
 }

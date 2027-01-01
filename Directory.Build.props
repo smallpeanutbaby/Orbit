@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.0.4</Version>
+    <Version>0.0.5</Version>
     <!-- 服务端与 SDK 独立发布，默认只允许打包面向调用方的四个类库。 -->
     <OrbitPackageVersion>0.0.1</OrbitPackageVersion>
     <IsPackable>false</IsPackable>

@@ -1,5 +1,6 @@
 using Dapper;
 using Orbit.Application.Configuration;
+using Orbit.Domain.Common;
 using Orbit.Domain.Configuration;
 using Orbit.Infrastructure.Database;
 using Orbit.Infrastructure.Persistence.Rows;
@@ -20,6 +21,13 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         WHERE cluster_id=@cluster AND ns=@ns
         """;
 
+    private const string Count = "SELECT COUNT(*) FROM orbit_versions v WHERE cluster_id=@cluster AND ns=@ns";
+
+    // 加密正文逐条解密，限制一次查找的数量，避免一个请求长时间占用数据库连接。
+    private const int MaxScan = 5000;
+
+    private readonly DescriptionRepository _descriptions = new(context);
+
     // 按记录键查询、修改时使用的索引提示。
     private readonly string _seek = context.Dialect.SeekRecord("orbit_versions", "ix_versions_key");
     private readonly string _target = context.Dialect.SeekTarget("orbit_versions", "ix_versions_key");
@@ -33,36 +41,85 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         return version with { Content = context.Protection.Reveal(version.Content, row.Digest, binding) };
     }
 
-    internal static ConfigMetadata Header(VersionRow row) =>
-        new(row.NamespaceId, row.GroupName, row.DataId, row.Kind, row.Revision, row.Modified);
+    internal static ConfigMetadata Header(VersionRow row, Dictionary<ConfigKey, string> descriptions, ConfigMatch? match = null) =>
+        new(row.NamespaceId, row.GroupName, row.DataId, row.Kind, row.Revision, row.Modified,
+            descriptions.GetValueOrDefault(row.Identity(), ""), match);
 
-    /// <summary>只选择概览所需标识、类型及修订，无须访问正文。</summary>
-    public async Task<List<ConfigMetadata>> Metadata(string ns) =>
-        (await context.Query<VersionRow>(Headers + " AND live=1 ORDER BY revision DESC",
-            new { cluster = context.Cluster, ns })).Select(Header).ToList();
+    /// <summary>只选择概览所需标识、类型、修订和说明，无须访问正文。</summary>
+    public async Task<List<ConfigMetadata>> Metadata(string ns)
+    {
+        var descriptions = await _descriptions.List(ns);
+        return (await context.Query<VersionRow>(Headers + " AND live=1 ORDER BY revision DESC",
+            new { cluster = context.Cluster, ns })).ConvertAll(row => Header(row, descriptions));
+    }
 
     /// <summary>先按当前集群、空间、授权和筛选条件限定行，再计数和翻页。已恢复键不再出现在删除列表。</summary>
     public async Task<ConfigPage> Search(ConfigFilter filter)
     {
-        var (total, rows) = await Page(filter, metadataOnly: true);
-        return new(total, rows.Select(Header).ToList());
+        if (filter.Content is not { } text)
+        {
+            var (count, headers) = await Page(filter, metadataOnly: true);
+            var notes = await _descriptions.List(headers);
+            return new(count, headers.ConvertAll(row => Header(row, notes)));
+        }
+        // 匹配结果会显示正文片段，因此只在有读取权限的配置中查找。
+        var (total, rows) = context.Protection.Marker.Length == 0
+            ? await Page(filter, metadataOnly: false) : await Scan(filter, text);
+        var descriptions = await _descriptions.List(rows);
+        return new(total, rows.ConvertAll(row => Header(row, descriptions, ConfigMatch.Find(row.Content ?? "", text))));
     }
 
     /// <summary>一次查询取得整页已授权的稳定版正文，避免每个键单独查询。</summary>
     public async Task<ExportPage> Export(ConfigFilter filter)
     {
         var (total, rows) = await Page(filter with { Deleted = false }, metadataOnly: false);
-        return new(total, rows.Select(Read).ToList());
+        return new(total, rows.ConvertAll(Read), await _descriptions.List(rows));
     }
 
-    // 两种投影共用筛选、授权与计数。仅导出投影读取正文和密钥指纹。
+    // 加密的正文不能由数据库查找，须逐条解密后比较。每批 32 条，只保留当前页，内存占用与配置总数无关。
+    private async Task<(long Total, List<VersionRow> Rows)> Scan(ConfigFilter filter, string text)
+    {
+        var (args, where) = Criteria(filter with { Content = null }, metadataOnly: false);
+        var candidates = await context.Scalar<long>(Count + where, args);
+        if (candidates > MaxScan)
+            throw Fault.Invalid($"正文已加密，一次最多查找 {MaxScan} 条配置，请先指定分组或配置键缩小范围。");
+        var skip = ((long)filter.Page - 1) * filter.PageSize;
+        var (total, page, before) = (0L, new List<VersionRow>(), long.MaxValue);
+        while (true)
+        {
+            args.Add("before", before);
+            var rows = await context.Query<VersionRow>(Versions + " AND ns=@ns" + where +
+                " AND revision<@before ORDER BY revision DESC" + context.Dialect.Page("32"), args);
+            foreach (var row in rows)
+            {
+                before = row.Revision;
+                row.Content = Read(row).Content;
+                if (!row.Content.Contains(text, StringComparison.Ordinal)) continue;
+                if (total++ >= skip && page.Count < filter.PageSize) page.Add(row);
+            }
+            if (rows.Count < 32) return (total, page);
+        }
+    }
+
+    // 两种投影共用筛选、授权与计数。仅导出和正文搜索读取正文和密钥指纹。
     private async Task<(long Total, List<VersionRow> Rows)> Page(ConfigFilter filter, bool metadataOnly)
+    {
+        var (args, where) = Criteria(filter, metadataOnly);
+        args.Add("size", filter.PageSize);
+        args.Add("skip", ((long)filter.Page - 1) * filter.PageSize);
+        var total = await context.Scalar<long>(Count + where, args);
+        var projection = metadataOnly ? Headers : Versions + " AND ns=@ns";
+        var rows = await context.Query<VersionRow>(projection + where + " ORDER BY revision DESC" +
+            context.Dialect.Page("@size", "@skip"), args);
+        return (total, rows);
+    }
+
+    private (DynamicParameters Args, string Where) Criteria(ConfigFilter filter, bool metadataOnly)
     {
         var ns = filter.NamespaceId;
         var args = new DynamicParameters(new
         {
-            cluster = context.Cluster, ns, grp = filter.Group, term = filter.Key,
-            size = filter.PageSize, skip = ((long)filter.Page - 1) * filter.PageSize
+            cluster = context.Cluster, ns, grp = filter.Group, term = filter.Key, text = filter.Content
         });
         var where = ConfigVisibility.Filter(filter.Permissions, ns, args, metadataOnly);
         where += filter.Deleted ? """
@@ -70,20 +127,18 @@ internal sealed class ConfigRepository(SqlSessionContext context)
                  SELECT 1 FROM orbit_versions newer WHERE newer.record_key=v.record_key AND newer.revision>v.revision)
             """ : " AND live=1";
         if (filter.Group is not null) where += " AND grp=@grp";
-        if (filter.Key is not null)
-            where += context.Dialect.Engine switch
-            {
-                Engine.PostgreSQL => " AND strpos(data_id,@term)>0",
-                Engine.SqlServer => " AND CHARINDEX(@term,data_id)>0",
-                _ => " AND instr(data_id,@term)>0"
-            };
-        var total = await context.Scalar<long>(
-            "SELECT COUNT(*) FROM orbit_versions v WHERE cluster_id=@cluster AND ns=@ns" + where, args);
-        var projection = metadataOnly ? Headers : Versions + " AND ns=@ns";
-        var rows = await context.Query<VersionRow>(projection + where + " ORDER BY revision DESC" +
-            context.Dialect.Page("@size", "@skip"), args);
-        return (total, rows);
+        if (filter.Key is not null) where += Contains("data_id", "@term");
+        if (filter.Content is not null) where += Contains("content", "@text");
+        return (args, where);
     }
+
+    // 四种数据库的结果一致，都区分大小写。
+    private string Contains(string column, string parameter) => context.Dialect.Engine switch
+    {
+        Engine.PostgreSQL => $" AND strpos({column},{parameter})>0",
+        Engine.SqlServer => $" AND CHARINDEX({parameter},{column})>0",
+        _ => $" AND instr({column},{parameter})>0"
+    };
 
     /// <summary>读取唯一生效的版本。删除后没有生效行，写入时读取此行并加锁以核对期望修订号。</summary>
     public async Task<ConfigVersion?> Current(ConfigKey key) =>

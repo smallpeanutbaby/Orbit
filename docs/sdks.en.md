@@ -4,13 +4,13 @@
 
 [Home](../README.en.md) · [HTTP API](api.en.md) · [C# client](client.en.md) · [Source](../sdk)
 
-The four SDKs have the same features: read and watch configuration, register an instance and keep it alive, discover services, fail over between nodes, and send labels for canary releases. [One shared acceptance test](../tests/sdks.py) checks all of them against a real server.
+The four SDKs have the same features: read and watch configuration, register an instance and keep it alive, discover services, fail over between nodes, send labels for canary releases, and keep [offline snapshots](#offline-snapshots). [One shared acceptance test](../tests/sdks.py) checks all of them against a real server.
 
 | Language | Minimum version | Third-party dependencies |
 | --- | --- | --- |
 | [Java](../sdk/java) | Java 17 | Gson |
 | [Go](../sdk/go) | Go 1.21 | None |
-| [Python](../sdk/python) | Python 3.9 | None |
+| [Python](../sdk/python) | Python 3.9 | None. Offline snapshots need cryptography |
 | [Node.js](../sdk/node) | Node.js 18, TypeScript types included | None |
 
 ## Install
@@ -203,6 +203,7 @@ watch.close();
 | Labels | None | Used by [canaries that target labels](releases.en.md#target-ips-or-labels), for example `region=hz`. At most 16 |
 | Application ID | None | Shown under **Subscriptions** in the console |
 | Request timeout | 5 seconds | How long to wait for one node |
+| Snapshot directory | Off | Where to keep [offline snapshots](#offline-snapshots) |
 
 To use another namespace or group, call `client.in("orders", "shop")` in Java. In the other three languages, pass `namespace` and `group` with the call.
 
@@ -212,7 +213,8 @@ To use another namespace or group, call `client.in("orders", "shop")` in Java. I
 | --- | --- |
 | A node is unreachable or returns 502, 503 or 504 | Reads and heartbeats try the next node. Other writes change nodes only when the request certainly was not delivered, so nothing runs twice |
 | The configuration comes from a [copy kept during a database outage](operations.en.md#keep-reading-configuration-during-a-database-outage) | Asks the other nodes first. If none has the current content, returns the newest copy with its time in `capturedAt` |
-| A subscription drops | Reconnects, waiting about 6 seconds at most between attempts. The last configuration and instance list stay in place, and no empty list is reported |
+| Every node is unreachable or returns 502, 503 or 504 | With [offline snapshots](#offline-snapshots) on, returns the configuration and instances from the snapshot. Without a snapshot, reports the error |
+| A subscription drops | Reconnects after a random wait of up to 2 seconds, or up to 10 seconds after repeated failures. The last configuration and instance list stay in place, and no empty list is reported |
 | The registry comes back after downtime | Removes a known instance only if it has not reappeared within 10 seconds. The time is adjustable |
 | The lease has expired | Registers again |
 | An administrator changed the weight or metadata | Keeps the administrator's change and continues to renew |
@@ -225,11 +227,35 @@ Java, Python and Node.js watch in the background and call `onError` (`on_error` 
 
 Notifications run one at a time and in order, so do not wait for long in a callback. Each watch uses one connection. To watch many configuration keys, use the [batch long-polling API](api.en.md#configuration-and-revisions).
 
+## Offline snapshots
+
+By default, an application that starts while Orbit is unreachable cannot read its configuration or find instances. Set a snapshot directory and the SDK encrypts and saves what it reads and watches. If Orbit is unreachable at the next start, the SDK uses the snapshot first.
+
+| Language | How to turn it on |
+| --- | --- |
+| Java | `OrbitClient.builder(...).snapshots(Path.of("/var/lib/orders/orbit"))` |
+| Go | `orbit.Options{SnapshotDir: "/var/lib/orders/orbit"}` |
+| Python | `OrbitClient(..., snapshot_dir="/var/lib/orders/orbit")` |
+| Node.js | `new OrbitClient({..., snapshotDir: '/var/lib/orders/orbit'})` |
+
+Python also needs a dependency for the encryption.
+
+```bash
+pip install "orbit-client[snapshots] @ git+https://github.com/smallpeanutbaby/Orbit.git#subdirectory=sdk/python"
+```
+
+- **When it is used.** Only when every node is unreachable or returns 502, 503 or 504. The configuration then has a `capturedAt` value with the time it was read. Instance lists carry no such mark, so handle failed connections as usual.
+- **Watching.** At start, the watch delivers the content of the snapshot first, then any change once the connection is back. Instances from the snapshot are treated like instances received before a disconnection: they stay for 10 seconds after recovery so that they can register again.
+- **When it is discarded.** The SDK deletes a snapshot as soon as a read shows that the configuration was deleted, the password is no longer valid, or the account lacks permission. Publishing or deleting a configuration with the same client also deletes its old snapshot, and the next read saves a new one. Snapshots do not expire. Your application decides from `capturedAt` whether old content is acceptable.
+- **Encryption.** Content is encrypted with AES-256-GCM. The key is derived from the account password, so there is no extra key to manage. After you change the password, username or node addresses, old snapshots no longer work. One successful read from Orbit creates them again.
+- **Directory.** Give each application its own directory. New directories and files are accessible only to the current user. To keep snapshots when a container is recreated, put the directory on a persistent volume.
+
+A disk failure, such as a full disk, only writes a warning to the log and does not affect normal reads.
+
 ## Differences from the C# client
 
 Only the [C# client](client.en.md) has the features below. Other languages can call the [HTTP API](api.en.md).
 
-- An encrypted local snapshot that lets an application start while Orbit is completely unavailable
 - A cluster ID check before use
 - Batch instance management and changes to a service's protection threshold
 - Framework integration such as `IConfiguration` and `HttpClient`. For Spring, Gin and similar frameworks, connect the SDK yourself

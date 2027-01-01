@@ -25,3 +25,18 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "{{ $labels.instance }} 近五分钟数据库事务 P95 持续超过 500 毫秒"
+      - alert: OrbitPushFailure
+        expr: >-
+          sum by (instance) (increase(orbit_push_failures_total{job="orbit"}[5m])) >= 5
+          and sum by (instance) (increase(orbit_push_failures_total{job="orbit"}[5m]))
+          > 0.05 * sum by (instance) (increase(orbit_pushes_total{job="orbit"}[5m]) + increase(orbit_push_failures_total{job="orbit"}[5m]))
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }} 近五分钟超过 5% 的推送没有送达，检查网络和处理缓慢的客户端"
+      - alert: OrbitSlowPush
+        expr: histogram_quantile(0.95, sum by (instance, kind, le) (rate(orbit_push_seconds_bucket{job="orbit"}[5m]))) > 2.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }} 的 {{ $labels.kind }} 变更从提交到推送的 P95 持续超过 2.5 秒"

@@ -12,7 +12,14 @@ namespace Orbit.Infrastructure.Recovery;
 /// <summary>把已签封的单集群快照应用到独立备库。写入、校验与更新水位都在一个事务中完成。</summary>
 public sealed class StandbyDatabase(DatabaseOptions database, Deployment server, ConfigProtection protection, IWriteConsensus consensus)
 {
+    // 正文较大时提前写入，不超过 MySQL 默认的单包上限。
+    private const int BatchCharacters = 1 << 20;
+    // 一条语句写入多行，减少与数据库的往返。SQL Server 的参数超过几百个后反而变慢。
+    private readonly int _batchRows = database.Engine == Engine.SqlServer ? 25 : 50;
     private readonly SqlDialect _sql = new(database.Engine);
+    // 备库独占数据库，可以整表清空。逐行删除几十万行要几分钟，还会在 PostgreSQL 中留下同样多的死行。
+    // MySQL 的 TRUNCATE 会立即提交事务，SQLite 没有这条语句，它对不带条件的 DELETE 已有同样的优化。
+    private readonly string _clear = database.Engine is Engine.PostgreSQL or Engine.SqlServer ? "TRUNCATE TABLE " : "DELETE FROM ";
 
     /// <summary>初始化备库并拒绝已有主库。备库不加入节点列表，也不接受业务写入。</summary>
     public async Task Prepare(CancellationToken ct)
@@ -44,7 +51,8 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
             // 旧格式不含后来增加的表。导入旧快照时不能遗留上一份快照的数据。
             if (header.Format < table.Since)
             {
-                await db.ExecuteAsync($"DELETE FROM {table.Name}", transaction: tx);
+                await db.ExecuteAsync(_clear + table.Name, transaction: tx,
+                    commandTimeout: SqlSessionContext.MaintenanceSeconds);
                 continue;
             }
             var preserveIds = _sql.Engine == Engine.SqlServer && table.Identity is not null;
@@ -58,7 +66,8 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         if (input.Read<string>() != "complete" || file.Position != file.Length)
             throw new InvalidDataException("快照未正确结束。");
         // 恢复前先用目标密钥验证或轮换正文。不能把缺失旧密钥的问题留到切流以后才暴露。
-        var context = new SqlSessionContext(db, tx, _sql, server.ClusterId, true, ct, protection);
+        var context = new SqlSessionContext(db, tx, _sql, server.ClusterId, true, ct, protection,
+            SqlSessionContext.MaintenanceSeconds);
         await ReleaseSchema.VerifyAndRotate(context);
         await context.Execute("DELETE FROM orbit_clusters WHERE cluster_id=@Cluster", new { header.Cluster });
         await context.Execute("""
@@ -76,16 +85,29 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         if (input.Read<string>() != table.Name) throw new InvalidDataException("快照表顺序错误。");
         var fields = columns.Split(',');
         var index = Array.IndexOf(fields, "cluster_id");
-        var command = $"INSERT INTO {table.Name}({columns}) VALUES({string.Join(',', fields.Select((_, i) => "@v" + i))})";
-        await db.ExecuteAsync(new CommandDefinition($"DELETE FROM {table.Name}", transaction: tx, cancellationToken: ct));
+        await db.ExecuteAsync(new CommandDefinition(_clear + table.Name, transaction: tx,
+            commandTimeout: SqlSessionContext.MaintenanceSeconds, cancellationToken: ct));
+        // 直接添加参数。Dapper 每加一个参数都会查找重名，SQL Server 的驱动要逐个比较，处理器用时多出一倍以上。
+        await using var command = db.CreateCommand();
+        command.Transaction = tx;
+        command.CommandTimeout = SqlSessionContext.MaintenanceSeconds;
+        var (rows, characters) = (0, 0);
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             var row = input.Read<JsonElement[]>();
+            if (rows > 0 && (row.Length == 0 || rows == _batchRows || characters >= BatchCharacters))
+            {
+                var values = Enumerable.Range(0, rows).Select(line =>
+                    $"({string.Join(',', fields.Select((_, i) => $"@v{line * fields.Length + i}"))})");
+                command.CommandText = $"INSERT INTO {table.Name}({columns}) VALUES{string.Join(',', values)}";
+                await command.ExecuteNonQueryAsync(ct);
+                command.Parameters.Clear();
+                (rows, characters) = (0, 0);
+            }
             if (row.Length == 0) break;
             if (row.Length != fields.Length || row[index].GetString() != server.ClusterId)
                 throw new InvalidDataException("快照记录范围不匹配。");
-            var args = new DynamicParameters();
             for (var i = 0; i < row.Length; i++)
             {
                 object? value = row[i].ValueKind switch
@@ -96,9 +118,18 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
                     JsonValueKind.Null => null,
                     _ => throw new InvalidDataException("快照列类型异常。")
                 };
-                args.Add("v" + i, value);
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = "v" + (rows * fields.Length + i);
+                parameter.Value = value ?? DBNull.Value;
+                if (value is string text)
+                {
+                    // 固定长度档位，SQL Server 才能为同一条语句复用执行计划。
+                    parameter.Size = text.Length <= 4000 ? 4000 : -1;
+                    characters += text.Length;
+                }
+                command.Parameters.Add(parameter);
             }
-            await db.ExecuteAsync(new CommandDefinition(command, args, tx, cancellationToken: ct));
+            rows++;
         }
     }
 
@@ -118,7 +149,8 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         var now = await db.ExecuteScalarAsync<long>(_sql.Clock, transaction: tx);
         if (stamp == 0 || stamp > now || now - stamp > maxAgeSeconds * 1000L)
             throw new InvalidOperationException("没有可提升的快照，或快照超过允许的时间差。");
-        var context = new SqlSessionContext(db, tx, _sql, server.ClusterId, true, ct, protection);
+        var context = new SqlSessionContext(db, tx, _sql, server.ClusterId, true, ct, protection,
+            SqlSessionContext.MaintenanceSeconds);
         if (await new NodeRepository(context).ReadLease() != server.Lease ||
             await context.Scalar<int>("SELECT standalone FROM orbit_clusters WHERE cluster_id=@cluster",
                 new { cluster = server.ClusterId }) != (server.Standalone ? 1 : 0))

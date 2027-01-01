@@ -214,6 +214,24 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
 - GET 和心跳遇到连接、DNS、传输中断、超时或 502、503、504 时切换节点。每个不同地址单轮只尝试一次，后续优先上次成功的节点。节点[用内存副本响应](operations.md#数据库中断时继续读取配置)时，先询问其他节点，都只有副本时返回最新的一份，并在 `CapturedAt` 中给出副本的时间。写入和单次监听发送后不自动重放。遇到不确定的写入结果先查询实际状态。
 - 非成功响应抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)。按 `Code` 判断具体原因，例如 `OrbitErrorCodes.ConfigChanged`，取值见[错误码](errors.md)。旧版服务端和代理返回的错误没有 `Code`，此时按 `StatusCode` 处理。异常消息只含状态码和错误码，可以写入日志。避免记录密码、正文或 `Detail`。
 
+## 查找、批量删除配置和填写说明
+
+下面查找正文中含有旧数据库地址的配置，逐条打印位置，再把确认不用的一批删除。删除时带上查到的修订号，期间有人改过其中任何一条，就会返回 409，全部保留。
+
+```csharp
+var found = await client.Configs.SearchAsync(new("dev", Content: "db-old.internal"), ct);
+foreach (var item in found.Items)
+    Console.WriteLine($"{item.Group}/{item.Key} 第 {item.Match?.Line} 行");
+
+var unused = found.Items.Where(item => item.Key.StartsWith("legacy-"))
+    .Select(item => new ConfigCursor(new(item.Key, item.NamespaceId, item.Group), item.Revision)).ToArray();
+if (unused.Length > 0) await client.Configs.DeleteAllAsync(unused, ct);
+
+await client.Configs.DescribeAsync(new("orders.json", "dev", "shop"), "订单服务的超时和重试，负责人小李", ct);
+```
+
+一次最多删除 100 条，须属于同一个命名空间。查找规则见[按正文查找](api.md#按正文查找)。
+
 ## 克隆配置、管理容量与查询在线订阅
 
 以下示例使用管理员身份，假设 `dev` 空间中已有 `shop/orders.json`。克隆按稳定版修订号执行，读取来源时请使用未设置 `clientId` 的客户端，避免读到灰度版本。普通账号拥有来源读取和目标写入权限也能克隆。

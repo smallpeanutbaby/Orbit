@@ -65,7 +65,7 @@ public sealed class ConfigurationCenterTests
         var deleted = new Watch(Key with { Name = "old" }, 2);
         Watch[] watches = [new(Key, 7), stale, deleted, new(deleted.Key, 0)];
 
-        var changed = await _center.Listen(Scope, watches, timeoutMs: 0, default);
+        var changed = (await _center.Listen(Scope, watches, timeoutMs: 0, default)).Items;
 
         Assert.Equal(new[] { new Watch(Key, 7), new Watch(deleted.Key, 0) }, changed);
     }
@@ -79,5 +79,63 @@ public sealed class ConfigurationCenterTests
         var probes = Enumerable.Repeat(new Watch(Key, 0), count).ToArray();
         var error = await Assert.ThrowsAsync<Fault>(() => _center.Listen(Scope, probes, 0, default));
         Assert.Equal(Failure.Invalid, error.Kind);
+    }
+
+    /// <summary>说明不属于正文。单独修改时不产生新版本，与正文一起提交时分别记录，未变化时不重复审计。</summary>
+    [Fact]
+    public async Task DescriptionChangesNeverCreateARevision()
+    {
+        Assert.Equal("页面主题", await _center.Describe(Scope, Key, " 页面主题 ", default));
+        Assert.Equal("页面主题", await _center.Describe(Scope, Key, "页面主题", default));
+        Assert.Empty(_store.Changes);
+        Assert.Equal(["config.describe"], _store.AuditLog.Select(e => e.Action));
+
+        var same = new Change(Key, "text", "blue", 7, "新说明");
+        Assert.Equal(7, (await _center.Publish(Scope, same, default))!.Revision);
+        Assert.Equal("新说明", _store.Descriptions[Key]);
+        // 不提供说明的发布保留原来的说明。
+        await _center.Publish(Scope, same with { Content = "green", Description = null }, default);
+        Assert.Equal("新说明", _store.Descriptions[Key]);
+    }
+
+    [Fact]
+    public async Task DescriptionRequiresAnExistingConfigAndBoundedText()
+    {
+        var missing = await Assert.ThrowsAsync<Fault>(() => _center.Describe(Scope, Key with { Name = "none" }, "x", default));
+        Assert.Equal(ErrorCode.ConfigNotFound, missing.Code);
+        foreach (var invalid in new[] { new string('长', 401), "a\0b" })
+            Assert.Equal(ErrorCode.InvalidRequest,
+                (await Assert.ThrowsAsync<Fault>(() => _center.Describe(Scope, Key, invalid, default))).Code);
+        // 说明无效时正文也不能发布。
+        await Assert.ThrowsAsync<Fault>(() => _center.Publish(Scope,
+            new Change(Key, "text", "green", 7, new string('长', 401)), default));
+        Assert.Empty(_store.Changes);
+    }
+
+    /// <summary>批量删除必须写明修订号，并且不能混入发布内容或其他命名空间。</summary>
+    [Fact]
+    public async Task BatchDeleteRequiresRevisionsAndASingleNamespace()
+    {
+        var item = new Change(Key, "text", null, 7);
+        Change[][] invalid =
+        [
+            [], [item, item], [item with { ExpectedRevision = null }], [item with { ExpectedRevision = 0 }],
+            [item with { Content = "" }], [item with { Key = Key with { NamespaceId = "other" } }]
+        ];
+        foreach (var items in invalid)
+            Assert.Equal(ErrorCode.InvalidRequest,
+                (await Assert.ThrowsAsync<Fault>(() => _center.Delete(Scope, "team", items, default))).Code);
+        Assert.Equal(1, await _center.Delete(Scope, "team", [item], default));
+        Assert.Null(Assert.Single(_store.Changes).Content);
+    }
+
+    [Fact]
+    public async Task BatchDeleteCannotBypassApproval()
+    {
+        var center = new ConfigurationCenter(_store, new ChangeFeed(_store, new StreamSignal()), new ReleasePolicy(true));
+        var error = await Assert.ThrowsAsync<Fault>(() => center.Delete(Scope, "team", [new Change(Key, "text", null, 7)], default));
+        Assert.Equal(ErrorCode.ApprovalRequired, error.Code);
+        // 说明不影响应用读到的内容，可以直接修改。
+        Assert.Equal("说明", await center.Describe(Scope, Key, "说明", default));
     }
 }

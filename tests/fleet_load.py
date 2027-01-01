@@ -16,6 +16,7 @@ import resource
 import tempfile
 import time
 from urllib.parse import urlencode, urlsplit
+import zlib
 
 from cluster import DLL, Node, RUN
 from load import histogram, percentiles, require, scrape
@@ -24,6 +25,8 @@ from orbit_http import API, HEARTBEAT, INSTANCES, DISCOVERY
 
 NAMESPACE = "fleet-" + RUN
 TICKS = os.sysconf("SC_CLK_TCK")
+# 压缩后的每个事件单独结束，以这四个字节结尾。
+FLUSHED = b"\x00\x00\xff\xff"
 
 
 class Connection:
@@ -35,8 +38,10 @@ class Connection:
         self.reader = self.writer = None
         self.busy = asyncio.Lock()
 
-    def head(self, method, path, protocol, length=None):
+    def head(self, method, path, protocol, length=None, compressed=False):
         lines = [f"{method} {path} {protocol}", f"Host: {self.host}:{self.port}", f"Authorization: Bearer {self.token}"]
+        if compressed:
+            lines.append("Accept-Encoding: gzip")
         if length is not None:
             lines += ["Content-Type: application/json", f"Content-Length: {length}"]
         return ("\r\n".join(lines) + "\r\n\r\n").encode()
@@ -100,6 +105,8 @@ class Fleet:
         self.failures = Counter()
         self.changes = {}
         self.frames = self.received = self.false_alarms = self.disconnects = 0
+        # 正在接收的订阅连接。集中断开时记录每个订阅者取回完整列表的时间。
+        self.streams, self.dropped_at, self.rejoined = {}, None, []
         self.paused = set()
         # 已到计划时刻但尚未完成的心跳。
         self.pending = set()
@@ -157,29 +164,46 @@ class Fleet:
         query = urlencode(dict(namespaceId=NAMESPACE, group="load", service=service, appId="fleet",
                                clientId=str(number), incremental=not self.args.full))
         # HTTP/1.0 响应不分块，可以直接按空行切分 SSE 帧。
-        message = link.head("GET", f"{API}/services/stream?{query}", "HTTP/1.0")
+        message = link.head("GET", f"{API}/services/stream?{query}", "HTTP/1.0", compressed=not self.args.plain)
         started, first = time.perf_counter(), True
         while True:
-            status = 0
+            status, opening = 0, True
             try:
                 await link.open()
                 link.writer.write(message)
-                status = int((await link.reader.readuntil(b"\r\n\r\n")).split(b" ", 2)[1])
+                head = await link.reader.readuntil(b"\r\n\r\n")
+                status, packed = int(head.split(b" ", 2)[1]), b"content-encoding: gzip" in head.lower()
+                self.streams[number] = link
+                if packed:
+                    self.received += len(await link.reader.readexactly(10))
                 while status == 200:
-                    frame = await link.reader.readuntil(b"\n\n")
+                    frame = await link.reader.readuntil(FLUSHED if packed else b"\n\n")
                     now = time.perf_counter()
                     self.received += len(frame)
+                    if packed:
+                        # 订阅者与服务端共用处理器。大列表只抽查一部分能否解压，避免测到压测端自身的耗时。
+                        skip = opening and number % 50 and len(frame) > 4096 and not self.changes.get(service)
+                        frame = b"event: service\n" if skip else zlib.decompress(frame + b"\x03\x00", -15)
+                        require(skip or frame.endswith(b"\n\n"), "压缩后的事件不完整")
                     if not frame.startswith((b"event: service\n", b"event: service-changes\n")):
                         continue
                     if first:
                         first = False
                         self.first_frames.append((now - started) * 1000)
                         ready.release()
+                    elif opening and self.dropped_at:
+                        self.rejoined.append((now - self.dropped_at) * 1000)
+                    opening = False
                     self.accept(number, service, frame, now)
             except (ConnectionError, asyncio.IncompleteReadError):
                 pass
             finally:
+                self.streams.pop(number, None)
                 link.close()
+            if self.dropped_at and opening is False and len(self.rejoined) < self.args.subscribers:
+                # 与 SDK 首次重连的等待时间一致。
+                await asyncio.sleep(random.uniform(0.1, self.args.spread / 1000))
+                continue
             if status == 200:
                 self.disconnects += 1
                 status = 0
@@ -209,6 +233,16 @@ class Fleet:
         await self.register(index, generation)
         self.paused.discard(index)
         return change
+
+    async def reconnect(self):
+        """同时断开全部订阅，等待每个订阅者重新取得完整列表。"""
+        self.rejoined, self.dropped_at = [], time.perf_counter()
+        for link in list(self.streams.values()):
+            link.writer.close()
+        async with asyncio.timeout(120):
+            while len(self.rejoined) < self.args.subscribers:
+                await asyncio.sleep(0.02)
+        self.dropped_at = None
 
     async def watch_lag(self):
         """压测端自身过载会抬高所有耗时，记录事件循环的延迟以判断结果是否可信。"""
@@ -315,6 +349,10 @@ async def exercise(nodes, token, args):
 
     await phase("steady", asyncio.sleep(args.seconds))
 
+    if args.reconnect:
+        await phase("reconnect", fleet.reconnect())
+        result["reconnect"]["list"] = percentiles(fleet.rejoined)
+
     async def rolling():
         """在指定时间内均匀更换一部分实例，模拟滚动发布。"""
         count, changes = max(1, args.instances * args.replace // 100), []
@@ -361,12 +399,15 @@ async def exercise(nodes, token, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name, default in dict(instances=1000, services=100, subscribers=1000, nodes=1, seconds=15,
-                              concurrency=100, replace=10, crash=0).items():
+                              concurrency=100, replace=10, crash=0, spread=2000).items():
         parser.add_argument("--" + name, type=int, default=default)
     parser.add_argument("--full", action="store_true", help="每次变更都接收完整列表，与不支持增量的客户端一致")
+    parser.add_argument("--plain", action="store_true", help="不接受压缩后的事件流")
+    parser.add_argument("--reconnect", action="store_true", help="同时断开全部订阅，测量集中重连。--spread 为首次重连的最长等待毫秒数")
     args = parser.parse_args()
     if not (1 <= args.services <= args.instances <= 60000 and 0 <= args.replace <= 100 and 0 <= args.crash <= 100
-            and 1 <= args.subscribers <= 60000 and 1 <= args.nodes <= 5 and args.seconds >= 6 and args.concurrency >= 1):
+            and 1 <= args.subscribers <= 60000 and 1 <= args.nodes <= 5 and args.seconds >= 6 and args.concurrency >= 1
+            and args.spread >= 100):
         parser.error("请检查参数范围。服务数不能超过实例数，测量时间至少 6 秒。")
     require(DLL.is_file(), "请先执行 dotnet build Orbit.slnx -c Release")
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)

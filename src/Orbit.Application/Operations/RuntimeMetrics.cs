@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Orbit.Domain.Streaming;
 
 namespace Orbit.Application.Operations;
 
@@ -20,6 +21,15 @@ public sealed class RuntimeMetrics
 
     /// <summary>驱动打开连接的耗时。此值包含连接池等待和必要的建连耗时。</summary>
     public DurationHistogram Connect { get; } = new();
+
+    /// <summary>配置变更的推送情况，包含推送连接和长轮询。</summary>
+    public PushMetrics ConfigPush { get; } = new();
+
+    /// <summary>服务实例变化的推送情况。</summary>
+    public PushMetrics ServicePush { get; } = new();
+
+    /// <summary>按订阅目标的类型选择统计对象。</summary>
+    public PushMetrics Push(string kind) => kind == StreamTarget.ConfigKind ? ConfigPush : ServicePush;
 
     /// <summary>统计一次固定名称的事件。</summary>
     public void Count(string name) => _counts.AddOrUpdate(name, 1, (_, n) => n + 1);

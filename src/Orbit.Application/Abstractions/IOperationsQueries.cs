@@ -25,6 +25,9 @@ public interface IOperationsQueries
     /// </summary>
     Task<Dictionary<string, long>> ChangeCursors(string[] namespaces);
 
+    /// <summary>读取各命名空间中编号大于 after 的第一次提交时间，用来计算推送延迟。没有新提交的空间不出现在结果中。</summary>
+    Task<Dictionary<string, long>> FirstChanges(string[] namespaces, long after);
+
     /// <summary>检查应用、未过期实例、当前配置和活动申请，历史与审计不阻止删除空间。</summary>
     Task<bool> ContainsData(string ns);
 
