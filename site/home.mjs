@@ -59,11 +59,11 @@ const copy = {
     limitHead: ['模块', '可以做什么', '需要注意'],
     rows: [
       ['applications', '应用中心', '负责人、团队、版本、上下游、关联服务与配置', '拓扑只展示已声明的直接依赖'],
-      ['discovery', '服务发现', '临时租约、持久实例、主动探活、权重、保护阈值与批量管理', '每次订阅指定一个服务，不能按名称模式订阅'],
-      ['releases', '配置发布', '修订号并发控制、差异对比、审批、按比例或按 IP、标签灰度、回滚与恢复', '每个键同时只有一个灰度候选'],
+      ['discovery', '服务发现', '临时租约、持久实例、主动探活、权重、保护阈值与批量管理', '可以按模式订阅一批服务，分组不能使用模式'],
+      ['releases', '配置发布', '修订号并发控制、差异对比、审批、按比例或按 IP、标签灰度、回滚与恢复', '每个键最多同时灰度 10 个版本'],
       ['streams', '订阅与监听', '服务和配置 SSE、配置长轮询、活跃订阅目录', '重连后恢复当前状态，不保证逐条回放事件'],
       ['capacity', '配置迁移', '跨空间克隆、配额、批量导入与导出', '大文件可以拆分，每份独立提交'],
-      ['identity', '访问控制', '个人及服务账号、凭据轮换、按资源授权和审计', '授权直接关联账号，没有可复用的角色'],
+      ['identity', '访问控制', '个人及服务账号、可复用的角色、凭据轮换、按资源授权和审计', '没有对接 LDAP 或单点登录'],
     ],
   },
   en: {
@@ -124,11 +124,11 @@ const copy = {
     limitHead: ['Area', 'What you can do', 'Limits'],
     rows: [
       ['applications', 'Applications', 'Track owners, teams, versions, dependencies, services and configuration', 'The graph shows only the direct dependencies you declare'],
-      ['discovery', 'Service discovery', 'Register ephemeral or persistent instances, run health checks, set weights and protection thresholds, and change instances in bulk', 'A subscription names one service. You cannot subscribe by name pattern'],
-      ['releases', 'Configuration releases', 'Check revisions, review diffs, approve changes, run canaries by percentage, IP or label, roll back and restore', 'Each key has one active canary candidate'],
+      ['discovery', 'Service discovery', 'Register ephemeral or persistent instances, run health checks, set weights and protection thresholds, and change instances in bulk', 'You can subscribe to many services by pattern. The group cannot be a pattern'],
+      ['releases', 'Configuration releases', 'Check revisions, review diffs, approve changes, run canaries by percentage, IP or label, roll back and restore', 'Each key can have up to 10 canaries at the same time'],
       ['streams', 'Subscriptions', 'Stream services and configuration over SSE, long-poll configuration and list active subscriptions', 'Reconnecting restores the current state and may skip events in between'],
       ['capacity', 'Configuration transfers', 'Clone across namespaces, set quotas, and import or export in bulk', 'Large imports can be split into files, and each file commits on its own'],
-      ['identity', 'Access control', 'Manage user and service accounts, rotate credentials, grant access by resource and audit changes', 'Grants apply directly to accounts. There are no reusable roles'],
+      ['identity', 'Access control', 'Manage user and service accounts, share roles, rotate credentials, grant access by resource and audit changes', 'No LDAP or single sign-on integration'],
     ],
   },
 };

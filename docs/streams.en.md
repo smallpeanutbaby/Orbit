@@ -49,7 +49,7 @@ The first event on each connection is still `service` with the complete list. La
 
 ```text
 event: service-changes
-data: {"updated":[{"zone":"east","ip":"10.0.0.8","port":8080,"stateTag":"..."}],"removed":[{"zone":"east","ip":"10.0.0.3","port":8080}],"total":12}
+data: {"service":"orders","updated":[{"zone":"east","ip":"10.0.0.8","port":8080,"stateTag":"..."}],"removed":[{"zone":"east","ip":"10.0.0.3","port":8080}],"total":12}
 ```
 
 Follow these rules when you write your own client.
@@ -60,6 +60,33 @@ Follow these rules when you write your own client.
 4. Discard the local list after a disconnect. Do not apply changes from a new connection to the old list.
 
 Instances that no longer match `zones` or `availableOnly` also appear in `removed`. Routine heartbeats push nothing, so unchanged instances keep an older `lastBeat`.
+
+## Subscribe to many services or configurations by pattern
+
+When services or configurations come and go often, use `pattern` instead of a single name. Services registered later and configurations created later join automatically, without a new subscription. This needs server 0.0.6 or later.
+
+```bash
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/services/stream?pattern=order-*&availableOnly=true&incremental=true'
+```
+
+```bash
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/configs/stream?pattern=app-*.json'
+```
+
+`*` matches any number of characters. It can appear anywhere and more than once. All other characters are case-sensitive. A lone `*` covers the whole group. The namespace and group cannot contain `*`.
+
+| Event | When it arrives | Content |
+| --- | --- | --- |
+| `service`, `service-changes` | One for each matching service, then only for services that changed | Same as for a single service. The `service` field tells them apart |
+| `services` | After the first full set of instances, and whenever matching services appear or disappear | `names` lists every current service. Services missing from it have no instances left, so remove them locally |
+| `configs` | Once after the connection opens | `items` lists the key and revision of every match. After reconnecting, compare it with your local state to find what was created, changed or deleted in the meantime |
+| `config` | On each later creation, change, canary or deletion | Same as for a single key. The `key` field tells them apart |
+
+- **Permissions.** An account receives only the services and configurations it can read. Other matching names never appear. Without any read access in the group, the request returns 403. After a permission change, newly allowed names join automatically and revoked names are treated as deleted.
+- **Directory.** One pattern subscription takes one row, with `pattern` set to true. Filtering by name also lists the pattern subscriptions that cover it.
+- **Volume.** One connection receives everything that matches. A broad pattern such as `*` receives every change in the group. Use a more specific one if you need only a few services.
 
 ## Compression and reconnecting
 
@@ -114,16 +141,17 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 - `Services.StreamAsync` defaults to `availableOnly=true`. It delivers only healthy, enabled instances with positive weights. While the [protection threshold](api.en.md#protection-threshold) of a service is in effect, it also delivers unhealthy instances, and `protected` is true in the event. On disconnection, it emits one empty list with `IsStale=true`. After reconnecting, it emits the current routing table. If your application allows stale data during an outage, explicitly call `ReadAsync` with caching enabled and check the timestamp.
 - `Configs.StreamAsync` delivers revision notifications. A disconnect does not generate a deletion event. After reconnecting, the client compares the incoming revision to the last observed revision. Rolling back a canary can decrease the number. Notifications carry no content. Reading with `ReadAsync` updates the [offline snapshot](client.en.md), while `GetAsync` does not. The application handles content validation, switching versions, retries, and fallback.
 - The SDK uses `ResponseHeadersRead` for long-lived responses and applies `HttpClient.Timeout` while establishing the connection. It selects an entry node again and [reconnects after a random wait](#compression-and-reconnecting) if a frame takes more than 18 seconds to arrive, it reaches EOF, the network fails temporarily, or it receives 408, 429, 499, or any 5xx. Every new connection checks `expectedClusterId` when supplied. Access denial, any other 4xx, or a malformed response ends enumeration.
+- Both `Services` and `Configs` offer `StreamPatternAsync` to subscribe to many services or configurations by pattern. See the [C# client](client.en.md#subscribe-by-pattern).
 - The server keeps only the latest pending view for each connection. It can coalesce changes and does not replay individual historical events on reconnect. Use the audit log and configuration history when you need records of each change.
 
 ## Endpoints and permissions
 
 | Operation | Query parameters and response |
 | --- | --- |
-| `GET /api/v1/services/stream` | Requires `service`. Accepts `zones`, `availableOnly`, and `incremental`. Supports [gzip](#compression-and-reconnecting). HTTP defaults to all unexpired instances. The `service` event uses the standard discovery response structure. For `service-changes`, see [Receive only the instances that changed](#receive-only-the-instances-that-changed) |
-| `GET /api/v1/configs/stream` | Requires `key` and configuration read access. The `config` event has the same shape as one item in a batch watch |
+| `GET /api/v1/services/stream` | Requires `service` or [`pattern`](#subscribe-to-many-services-or-configurations-by-pattern). Accepts `zones`, `availableOnly`, and `incremental`. Supports [gzip](#compression-and-reconnecting). HTTP defaults to all unexpired instances. The `service` event uses the standard discovery response structure plus a `service` field. For `service-changes`, see [Receive only the instances that changed](#receive-only-the-instances-that-changed) |
+| `GET /api/v1/configs/stream` | Requires `key` or [`pattern`](#subscribe-to-many-services-or-configurations-by-pattern), and configuration read access. The `config` event has the same shape as one item in a batch watch |
 | `POST /api/v1/configs/watch` | The batch watch body also accepts `appId`. Repeated keys in one request share a single directory entry. An immediate comparison with `timeoutMs=0` creates no entry |
-| `GET /api/v1/subscriptions` | Administrators inspect current connections by `namespaceId`. Exact filters include `kind=service` or `kind=config`, `group`, `name`, and `appId`. Defaults to page 1 with 50 rows per page, maximum 500 |
+| `GET /api/v1/subscriptions` | Administrators inspect current connections by `namespaceId`. Exact filters include `kind=service` or `kind=config`, `group`, `name`, and `appId`. `name` also finds pattern subscriptions that cover it. Defaults to page 1 with 50 rows per page, maximum 500 |
 
 Both SSE endpoints accept `namespaceId`, `group`, `appId`, and `clientId`. Configuration subscriptions also accept [canary labels](releases.en.md#target-ips-or-labels) in `labels`. Clients declare the application code and canary identifier. The authenticated username determines the actual access identity. The directory separates connections by target cluster and namespace. Both `connectedAt` and `lastSeen` use the database clock in Unix milliseconds. One-off reads and legacy `SubscribeAsync` service polling create no long-lived session.
 

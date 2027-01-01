@@ -1,4 +1,4 @@
-# Orbit 0.0.5 架构与代码导航
+# Orbit 0.0.6 架构与代码导航
 
 **简体中文** · [English](architecture.en.md)
 
@@ -14,7 +14,7 @@ Orbit 将服务注册、配置发布、账号管理和集群运维放在同一�
 | --- | --- | --- |
 | 应用建档、拓扑与详情 | [ApplicationEndpoints](../src/Orbit/Http/Applications/ApplicationEndpoints.cs) · [ApplicationCatalog](../src/Orbit.Application/Applications/ApplicationCatalog.cs) | [ApplicationRepository](../src/Orbit.Infrastructure/Applications/ApplicationRepository.cs) 按声明批量查原表，应用资料不复制配置正文 |
 | 克隆与配额 | [CatalogEndpoints](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) · [ConfigManagement](../src/Orbit.Application/Configuration/ConfigManagement.cs) | [QuotaRepository](../src/Orbit.Infrastructure/Persistence/QuotaRepository.cs) 与稳定版在同一事务内更新。克隆的源版本来自独立只读快照 |
-| SSE 与在线目录 | [StreamEndpoints](../src/Orbit/Http/Streaming/StreamEndpoints.cs) · [ChangeFeed](../src/Orbit.Application/Streaming/ChangeFeed.cs) · [Subscriptions](../src/Orbit.Application/Streaming/Subscriptions.cs) | 每个节点对每个集群运行一个变更读取循环，SSE 和长轮询共用。[StreamStore](../src/Orbit.Infrastructure/Streaming/StreamStore.cs) 持有短期连接记录并成批续约。慢消费者只保留最新状态 |
+| SSE 与在线目录 | [StreamEndpoints](../src/Orbit/Http/Streaming/StreamEndpoints.cs) · [ChangeFeed](../src/Orbit.Application/Streaming/ChangeFeed.cs) · [Subscriptions](../src/Orbit.Application/Streaming/Subscriptions.cs) | 每个节点对每个集群运行一个变更读取循环，SSE 和长轮询共用。[StreamStore](../src/Orbit.Infrastructure/Streaming/StreamStore.cs) 持有短期连接记录并成批续约。[FeedReader](../src/Orbit.Application/Streaming/FeedReader.cs) 读取按名称和按[模式](streams.md#按模式订阅一批服务或配置)订阅的内容。慢消费者只保留最新状态 |
 | 写入权确认 | [IWriteConsensus](../src/Orbit.Application/Clusters/IWriteConsensus.cs) · [EtcdConsensus](../src/Orbit.Infrastructure/Consensus/EtcdConsensus.cs) | [ConsensusRepository](../src/Orbit.Infrastructure/Consensus/ConsensusRepository.cs) 核对目标集群绑定，提交前检查主库身份并记录递增确认号 |
 
 ## 集群与数据边界
@@ -153,14 +153,15 @@ sequenceDiagram
 | --- | --- | --- |
 | 创建或删除空间，变更配置、发布申请、注册与注销实例 | 按集群和空间取得 `orbit_guards` 互斥行 | 目标还不存在也能串行创建，检查空空间与写入数据不会交错 |
 | 节点加入、续约、退役和账号变更 | 以空字符串作为集群管理锁的作用域 | 不同节点对同一集群管理记录的变更依次执行 |
-| 实例心跳 | 直接锁定已有实例行 | 避免频繁续约与整个空间的业务写入争用同一把锁 |
+| 实例心跳 | 只锁定实例行，跳过正被其他事务锁住的行 | 避免频繁续约与整个空间的业务写入争用同一把锁。跳过的实例随后单独等待，不拖慢同一批 |
 | 清理过期实例和过期订阅 | 先不加锁查出候选，再按主键锁定或删除 | 与续约的加锁顺序一致。直接按时间条件删除会先锁索引，还会锁住相邻的正常记录，在 MySQL 上与心跳死锁 |
-| SQL Server 上的写入 | 按主键或记录键的索引定位，只锁命中的行 | 表较小时 SQL Server 会改为扫描全表，范围锁还会锁住相邻的键。两者都会让不同命名空间的写入互相等待并死锁 |
+| MySQL 和 SQL Server 上的写入 | 指定按主键或记录键的索引定位，只锁命中的行 | 表较小时这两种数据库会改为扫描全表，SQL Server 的范围锁还会锁住相邻的键。两者都会让不同命名空间的写入互相等待并死锁 |
 | 写入审计 | 先取得审计所属空间的互斥行，再分配编号。账号变更和节点退役写入 `public`，按先集群、后空间的顺序加锁 | 同一空间的编号按提交顺序递增，订阅可以用最大编号判断有无新提交 |
 | 普通读取、总数和当前页 | PostgreSQL 和 MySQL 采用可重复读，SQL Server 使用快照隔离，数据库没有开启时改用可串行化，SQLite 使用延迟读事务 | 同一次操作内的多条查询看到一致快照 |
 
 PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式行锁在事务结束时释放。SQLite 写事务在开始时取得写权限，同一进程的写入按到达顺序排队。热点空间内不同键的写入仍会排队。概览虽然不加载配置正文，仍会读取空间中的实例和配置元数据。大规模查询优先选择分页接口，实测范围见[性能记录](performance.md)。
 
+- **合并写入。** 心跳、注册、更新和注销在写入前先经过 [MergedCalls](../src/Orbit.Application/Merging/MergedCalls.cs)。前一批还在执行时，新到达的请求放进下一批，用一个事务完成。空闲时立即执行，不会为了凑批而等待。心跳每批最多 500 个，注册、更新和注销按命名空间合并，每批最多 100 个。每个请求仍得到自己的结果，一个请求不符合条件不影响其他请求。只有数据库出错时整批一起失败。效果见[合并写入](performance.md#合并写入)。
 - **节点租约**按节点键读取启动会话。集群内已有同名节点在续约时拒绝加入。旧记录没有续约，说明上次异常退出，等它到期后接管。进程发现会话已被替换时会停止服务。正常退出尝试释放租约，异常退出后按数据库时间超时。离线记录可由管理员显式退役。
 - **临时实例**的健康和过期状态在读取时计算，不必等清理任务。续约、编辑和注销可使用 `expectedState` 校验原设置。标记忽略时间戳及临时健康波动，同样设置的删除重建可能得到相同标记。
 - **持久实例**可由部署者指定固定 HTTP(S) 探活目标。网络请求期间不持有数据库事务。连续成功或失败达到阈值后，写回时重新检查实例状态，避免覆盖更新的设置。

@@ -113,6 +113,10 @@ Another test alternated four rounds of each version with 3000 instances, 300 ser
 - **SQLite writes.** SQLite allows only one writer at a time, so registrations, heartbeats, configuration changes, and new subscriptions wait in line. When 5000 subscribers connected at the same time, the heartbeat p99 was about 0.8 seconds and returned to normal once the backlog was cleared. Use an external database if you need several machines or failover.
 - **Connections.** Each node's connection pool allows up to 100 connections by default, while PostgreSQL allows only 100 in total. When connections run out, requests return 503, and instances expire if that lasts too long. [Limit the pool](operations.en.md#set-the-database-connection-pool) when you run several nodes.
 
+### Merged writes
+
+Previously, every heartbeat, registration, and removal committed its own transaction. Registrations in one namespace also queued for the write lock, so a large batch of starting instances was written one by one. Version 0.0.6 merges requests that arrive together into one transaction. Each request still gets its own result, and an idle node writes at once instead of waiting to fill a batch. The [architecture guide](architecture.en.md#transactions-locks-and-health) describes the rules.
+
 ### Incremental updates for large services
 
 This section and the following ones, up to [Index use for fixed-length keys](#index-use-for-fixed-length-keys), compare results before and after each optimization. They were measured when the change was made, not in the same run as the table above, so the numbers differ slightly.

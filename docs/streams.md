@@ -49,7 +49,7 @@ curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/services/stream?service=orde
 
 ```text
 event: service-changes
-data: {"updated":[{"zone":"east","ip":"10.0.0.8","port":8080,"stateTag":"..."}],"removed":[{"zone":"east","ip":"10.0.0.3","port":8080}],"total":12}
+data: {"service":"orders","updated":[{"zone":"east","ip":"10.0.0.8","port":8080,"stateTag":"..."}],"removed":[{"zone":"east","ip":"10.0.0.3","port":8080}],"total":12}
 ```
 
 自行实现客户端时按以下规则处理。
@@ -60,6 +60,33 @@ data: {"updated":[{"zone":"east","ip":"10.0.0.8","port":8080,"stateTag":"..."}],
 4. 断线后丢弃本地列表，不要把新连接的增量应用到旧列表。
 
 不再满足 `zones` 或 `availableOnly` 的实例也会出现在 `removed` 中。普通心跳不推送，所以没有变化的实例会保留较早的 `lastBeat`。
+
+## 按模式订阅一批服务或配置
+
+服务和配置的数量经常变化时，用 `pattern` 代替单个名称。之后新注册的服务、新创建的配置会自动加入，不必重新订阅。需要服务端 0.0.6 或更高版本。
+
+```bash
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/services/stream?pattern=order-*&availableOnly=true&incremental=true'
+```
+
+```bash
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/configs/stream?pattern=app-*.json'
+```
+
+`*` 匹配任意长度的字符，可以出现在任何位置和多次使用，其余字符区分大小写。只写 `*` 表示分组内的全部。命名空间和分组不能使用 `*`。
+
+| 事件 | 何时出现 | 内容 |
+| --- | --- | --- |
+| `service`、`service-changes` | 每个匹配的服务各一个，之后只发送有变化的服务 | 与订阅单个服务相同，用 `service` 字段区分 |
+| `services` | 首次发送全部实例之后，以及匹配的服务增加或减少时 | `names` 列出当前全部服务名。不在其中的服务已经没有实例，应从本地移除 |
+| `configs` | 连接建立后一次 | `items` 列出全部匹配的键和修订号。重连后与本地对比，就能找出断线期间新建、修改和删除的配置 |
+| `config` | 之后每次新建、修改、灰度或删除 | 与监听单个键相同，用 `key` 字段区分 |
+
+- **权限。** 账号只会收到自己能读取的服务和配置，其他匹配的名称不会出现。在这个分组内没有任何读取权限时返回 403。授权改变后，新获准的名称会自动加入，被收回的名称按删除处理。
+- **订阅目录。** 一条模式订阅占一行，`pattern` 为 true。按名称查找时，也会列出匹配该名称的模式订阅。
+- **数量。** 一条连接接收全部匹配的内容。`*` 这类很宽的模式会收到整个分组的变化，只需要几个服务时请写得更具体。
 
 ## 压缩和重连
 
@@ -114,16 +141,17 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 - `Services.StreamAsync` 默认使用 `availableOnly=true`，仅推送启用、健康且权重大于零的实例。服务的[保护阈值](api.md#保护阈值)生效时也包含不健康的实例，此时事件中的 `protected` 为 true。断线时交付一次 `IsStale=true` 的空列表，恢复后重新交付当前路由表。若允许断网时使用旧数据，请显式调用已启用缓存的 `ReadAsync` 并检查时间。
 - `Configs.StreamAsync` 交付修订通知，断线期间不会编造删除事件。重连后与最后一次修订号比较，灰度回退时修订号可能减小。通知不含正文，用 `ReadAsync` 读取才会更新[离线快照](client.md)，`GetAsync` 不会。配置内容的校验、切换、失败重试及降级由应用负责。
 - SDK 用 `ResponseHeadersRead` 读取无限响应，连接建立阶段沿用 `HttpClient.Timeout`。读取帧等待超过 18 秒、收到 EOF、遇到暂时网络错误，或收到 408、429、499 和 5xx 时，会重新选择入口，并[随机等待后重连](#压缩和重连)。每次连接仍会校验指定的 `expectedClusterId`。授权拒绝、其他 4xx 或响应格式错误会终止枚举。
+- `Services` 和 `Configs` 都提供 `StreamPatternAsync`，按模式订阅一批服务或配置，用法见[C# 客户端](client.md#按模式订阅)。
 - 服务端只保留每条连接最新的待发视图。变更可能合并，不保证逐条送达，重连时也不会按历史编号补发。需要逐次变更记录时请使用审计与配置历史。
 
 ## 接口与权限
 
 | 操作 | 查询参数与返回 |
 | --- | --- |
-| `GET /api/v1/services/stream` | 必填 `service`，可传 `zones`、`availableOnly`、`incremental`，支持 [gzip](#压缩和重连)。HTTP 默认显示全部未过期实例。`service` 事件的结构与普通服务发现一致，`service-changes` 事件见[只接收变化的实例](#只接收变化的实例) |
-| `GET /api/v1/configs/stream` | 必填 `key`。事件名为 `config`，结构与批量监听中的一项一致。需要配置读取权限 |
+| `GET /api/v1/services/stream` | 填写 `service` 或 [`pattern`](#按模式订阅一批服务或配置)，可传 `zones`、`availableOnly`、`incremental`，支持 [gzip](#压缩和重连)。HTTP 默认显示全部未过期实例。`service` 事件的结构与普通服务发现一致，另有 `service` 字段，`service-changes` 事件见[只接收变化的实例](#只接收变化的实例) |
+| `GET /api/v1/configs/stream` | 填写 `key` 或 [`pattern`](#按模式订阅一批服务或配置)。事件名为 `config`，结构与批量监听中的一项一致。需要配置读取权限 |
 | `POST /api/v1/configs/watch` | 批量监听请求体另可传 `appId`。同一请求内对重复键去重登记，`timeoutMs=0` 的立即比较不登记 |
-| `GET /api/v1/subscriptions` | 管理员按 `namespaceId` 查看当前连接。可按 `kind=service` 或 `kind=config`、`group`、`name`、`appId` 精确筛选。默认第 1 页，每页 50 行，最多 500 行 |
+| `GET /api/v1/subscriptions` | 管理员按 `namespaceId` 查看当前连接。可按 `kind=service` 或 `kind=config`、`group`、`name`、`appId` 精确筛选，`name` 还会找出匹配它的模式订阅。默认第 1 页，每页 50 行，最多 500 行 |
 
 两个 SSE 地址均可传 `namespaceId`、`group`、`appId` 和 `clientId`，配置订阅另可传[灰度标签](releases.md#指定-ip-或标签) `labels`。应用编码和灰度标识由客户端声明，真实访问身份由认证结果中的用户名决定。目录按目标集群与空间隔离，`connectedAt` 和 `lastSeen` 使用数据库 Unix 毫秒时间。一次性读取以及旧版 `SubscribeAsync` 服务轮询不建立长期会话。
 

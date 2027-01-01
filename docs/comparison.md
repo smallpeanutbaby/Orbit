@@ -4,7 +4,7 @@
 
 [项目首页](../README.md) · [工程复查与上线条件](review.md) · [测试矩阵](testing.md) · [接口清单](openapi.yaml)
 
-本文对比 Orbit 0.0.5 和 [Nacos 3.3.1 开源发行版](https://github.com/alibaba/nacos/releases/tag/3.3.1)。Nacos 的能力以 3.3 系列官方手册为准，其中的 `latest` 链接会随版本变化。
+本文对比 Orbit 0.0.6 和 [Nacos 3.3.1 开源发行版](https://github.com/alibaba/nacos/releases/tag/3.3.1)。Nacos 的能力以 3.3 系列官方手册为准，其中的 `latest` 链接会随版本变化。
 
 按用户能完成的操作比对，保留 Orbit 的独立 API、客户端和数据库架构。排除 AI、MCP、插件体系和商业版。生态工具与实验功能单列。依据包括公开契约、服务端实现、客户端、控制台、自动化测试和针对性复现。未运行 Nacos 对照集群，未覆盖所有参数组合或生产负载。
 
@@ -19,12 +19,12 @@
 
 | 范围 | 已实现 | 部分 | 未实现 | 设计差异 |
 | --- | ---: | ---: | ---: | ---: |
-| [服务发现与客户端](#服务发现与客户端) | 4 | 8 | 2 | 0 |
-| [配置发布、应用与访问控制](#配置发布应用与访问控制) | 6 | 8 | 1 | 1 |
+| [服务发现与客户端](#服务发现与客户端) | 5 | 8 | 1 | 0 |
+| [配置发布、应用与访问控制](#配置发布应用与访问控制) | 7 | 8 | 0 | 1 |
 | [集群、运维和部署](#集群运维和部署) | 1 | 5 | 2 | 1 |
-| 合计 | 11 | 21 | 5 | 2 |
+| 合计 | 13 | 21 | 3 | 2 |
 
-**尚无直接实现的五项**包括服务模糊订阅、内置 DNS、配置模式订阅、运行时运维调整、独立控制台与按模块启动。只有部分能力的项目，缺口写在各行的说明中。
+**尚无直接实现的三项**包括内置 DNS、运行时运维调整、独立控制台与按模块启动。只有部分能力的项目，缺口写在各行的说明中。
 
 ## 选型前先确认
 
@@ -47,7 +47,7 @@
 | 服务保护阈值 | 已实现 | [服务设置](../src/Orbit.Domain/Naming/ServiceSettings.cs)可按服务指定健康比例，低于阈值时查询和订阅会同时返回不健康的实例，并标明保护已生效。停用和零权重的实例始终不返回。 |
 | 选址与订阅过滤 | 部分 | [客户端](../src/Orbit.Client/Services/ServiceSelector.cs)按可用区和可用性筛选，按权重选择一个实例，并暂时避开连接失败的地址。YARP、Ocelot 和 `HttpClient` 也可按权重分流，连接失败时自动换实例。缺少按 IP 模式、元数据条件筛选回调的能力。 |
 | 精确订阅与重连 | 已实现 | [服务流](../src/Orbit/Http/Streaming/StreamEndpoints.cs)发送首次快照与后续变更，[SDK](../src/Orbit.Client/Http/EventStream.cs)断线后[错开重连](streams.md#压缩和重连)，完整列表压缩后发送。慢连接只保留最新快照，不能据此回放全部历史。 |
-| 模糊订阅 | 未实现 | [订阅目标](../src/Orbit.Domain/Streaming/StreamTarget.cs)按单个资源确定。缺少按服务名、组名模式接收服务新增或删除事件的接口。此处比较的是服务目录变化。 |
+| 模糊订阅 | 已实现 | [按模式订阅](streams.md#按模式订阅一批服务或配置)同时接收一批服务的实例，服务新增或消失时自动通知，五种语言的客户端都支持。只匹配服务名，分组和命名空间需要写明。Nacos 还可以用模式匹配分组。 |
 | 订阅与发布诊断 | 部分 | [连接目录](../src/Orbit.Application/Streaming/SubscriptionFilter.cs)支持按应用、资源、分组与类型查询活动连接。缺少全体注册客户端清单、按客户端查询发布内容、由服务反查发布端及负责节点的完整视图。 |
 | 容灾与推空保护 | 部分 | [快照](../src/Orbit.Client/Snapshots/SnapshotStore.cs)可在网络异常时提供限时旧值。缺少人工切入本地应急路由、启动时预载缓存、忽略空推送和独立后台对账开关。SSE 断线会显式返回标记为过期的空列表，`ServiceSelector`、`HttpClient` 和两个网关适配包则沿用最后的地址。 |
 | 节点寻址与客户端指标 | 部分 | [传输层](../src/Orbit.Client/Http/OrbitTransport.cs)对固定地址列表进行集群校验与切换。缺动态地址服务器刷新、客户端订阅数及发现请求失败数等专用指标。 |
@@ -82,7 +82,7 @@
 | 批量删除 | 已实现 | 一次删除同一空间的 1 至 100 个配置，每个都核对修订号，整批成功或全部保留。控制台可以跨页勾选，删除后可以找回 | [目录接口](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) · [测试](../tests/catalog.py) |
 | 容量管理 | 部分 | 有命名空间的正式版键数、UTF-8 正文总字节数上限。单条固定 256 KiB。缺集群总数、分组配额和按范围配置单条大小上限 | [配额规则](../src/Orbit.Domain/Configuration/ConfigQuota.cs) · [配额与并发测试](../tests/quota.py) |
 | 指定键监听 | 已实现 | 单键 SSE、批量长轮询、客户端断线重连。通知包含修订号与删除状态，调用方按需读取正文 | [C# 配置客户端](../src/Orbit.Client/Configuration/ConfigClient.cs) · [进程测试](../tests/streams.py) |
-| 模式订阅 | 未实现 | 可以监听尚不存在的明确键，不能用模式跟踪一组未来新增或删除的键 | [监听参数](../src/Orbit/Http/Configuration/WatchRequest.cs) |
+| 模式订阅 | 已实现 | [按模式监听](streams.md#按模式订阅一批服务或配置)一批键，包括以后新建和删除的键，重连后能找出断线期间的变化。模式只匹配键名，不匹配分组 | [匹配规则](../src/Orbit.Domain/Common/NamePattern.cs) · [进程测试](../tests/streams.py) |
 | 监听诊断 | 部分 | 可按资源和应用查活跃连接、身份和所在节点。缺按订阅端 IP 反查及其持有版本的对比。看到连接不代表业务进程已应用新配置 | [目录字段](../src/Orbit.Application/Streaming/Subscription.cs) · [查询条件](../src/Orbit.Application/Streaming/SubscriptionFilter.cs) |
 | 离线读取 | 部分 | 五种语言的客户端都能在远端故障时使用[加密快照](sdks.md#离线快照)，.NET 客户端还可以限制时效。缺独立的人工应急覆盖文件及本地优先读取策略 | [快照实现](../src/Orbit.Client/Snapshots/SnapshotStore.cs) · [读取逻辑](../src/Orbit.Client/Configuration/ConfigClient.cs) |
 | 配置读缓存 | 设计差异 | Orbit 从事务快照读取正式配置，数据库中断时使用节点内存中的[副本](operations.md#数据库中断时继续读取配置)，默认最长 30 分钟，节点重启后丢失。没有服务端逐项落盘的查询缓存或强制刷新该缓存的操作。数据库灾备快照与客户端离线快照用途不同 | [读取流程](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [数据访问](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |

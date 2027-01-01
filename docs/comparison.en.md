@@ -4,7 +4,7 @@
 
 [Project home](../README.en.md) · [Engineering review and production readiness](review.en.md) · [Test matrix](testing.en.md) · [API reference](openapi.en.yaml)
 
-This page compares Orbit 0.0.5 with the [Nacos 3.3.1 open-source release](https://github.com/alibaba/nacos/releases/tag/3.3.1). Nacos features are taken from the official 3.3 manuals. Links marked `latest` may change with future releases.
+This page compares Orbit 0.0.6 with the [Nacos 3.3.1 open-source release](https://github.com/alibaba/nacos/releases/tag/3.3.1). Nacos features are taken from the official 3.3 manuals. Links marked `latest` may change with future releases.
 
 The comparison focuses on user operations and preserves Orbit's own API, client, and database architecture. It excludes AI, MCP, plugins, and commercial editions. Ecosystem tools and experimental features are listed separately. Evidence includes public contracts, server code, clients, the console, automated tests, and targeted reproductions. The review did not run a Nacos comparison cluster or cover every parameter combination or production workload.
 
@@ -19,12 +19,12 @@ The table counts 39 selected scenarios. Each requires different effort and has a
 
 | Area | Implemented | Partial | Missing | Design difference |
 | --- | ---: | ---: | ---: | ---: |
-| [Service discovery and clients](#service-discovery-and-clients) | 4 | 8 | 2 | 0 |
-| [Configuration releases, applications, and access control](#configuration-releases-applications-and-access-control) | 6 | 8 | 1 | 1 |
+| [Service discovery and clients](#service-discovery-and-clients) | 5 | 8 | 1 | 0 |
+| [Configuration releases, applications, and access control](#configuration-releases-applications-and-access-control) | 7 | 8 | 0 | 1 |
 | [Clusters, operations, and deployment](#clusters-operations-and-deployment) | 1 | 5 | 2 | 1 |
-| Total | 11 | 21 | 5 | 2 |
+| Total | 13 | 21 | 3 | 2 |
 
-**Five scenarios have no direct implementation.** They cover service pattern subscriptions, built-in DNS, configuration pattern subscriptions, runtime operational adjustments, and running the console or individual server modules separately. For partial items, each row describes what is missing.
+**Three scenarios have no direct implementation.** They cover built-in DNS, runtime operational adjustments, and running the console or individual server modules separately. For partial items, each row describes what is missing.
 
 ## Before choosing a platform
 
@@ -47,7 +47,7 @@ The table counts 39 selected scenarios. Each requires different effort and has a
 | Service protection threshold | Implemented | [Service settings](../src/Orbit.Domain/Naming/ServiceSettings.cs) define a healthy share per service. Below it, queries and subscriptions also return unhealthy instances and indicate that protection is in effect. Disabled and zero-weight instances are never returned. |
 | Endpoint selection and subscription filters | Partial | The [client](../src/Orbit.Client/Services/ServiceSelector.cs) filters by zone and availability, selects one instance by weight, and temporarily avoids addresses that fail to connect. YARP, Ocelot, and `HttpClient` can also split traffic by weight and move to another instance if a connection fails. Callback filters based on IP patterns or metadata conditions are missing. |
 | Exact subscriptions and reconnection | Implemented | The [service stream](../src/Orbit/Http/Streaming/StreamEndpoints.cs) sends an initial snapshot and subsequent changes. The [SDK](../src/Orbit.Client/Http/EventStream.cs) [spreads out its reconnects](streams.en.md#compression-and-reconnecting), and complete lists are sent compressed. Slow connections retain only the latest snapshot and cannot replay full history. |
-| Pattern subscriptions | Missing | Each [subscription target](../src/Orbit.Domain/Streaming/StreamTarget.cs) identifies a single resource. No interface reports service additions or removals matching service or group name patterns. This comparison concerns changes in the service catalog. |
+| Pattern subscriptions | Implemented | A [pattern subscription](streams.en.md#subscribe-to-many-services-or-configurations-by-pattern) receives the instances of many services and reports services as they appear and disappear. Clients in all five languages support it. Only the service name can be a pattern. The group and namespace must be explicit, while Nacos can also match groups. |
 | Subscription and publisher diagnostics | Partial | The [connection directory](../src/Orbit.Application/Streaming/SubscriptionFilter.cs) filters active connections by application, resource, group, and type. Missing views include all registered clients, publications by client, and the publishers and responsible nodes for a service. |
 | Disaster recovery and empty update protection | Partial | [Snapshots](../src/Orbit.Client/Snapshots/SnapshotStore.cs) provide time-limited stale values during network failures. Orbit lacks manual local emergency routing, startup cache preloading, empty update suppression, and a separate background reconciliation switch. An SSE disconnection explicitly returns an empty list marked stale, while `ServiceSelector`, `HttpClient`, and both gateway adapters keep the last addresses. |
 | Node addressing and client metrics | Partial | The [transport](../src/Orbit.Client/Http/OrbitTransport.cs) verifies cluster membership and switches between fixed addresses. It lacks dynamic refresh from an address server and dedicated client metrics such as subscription counts and failed discovery requests. |
@@ -82,7 +82,7 @@ The [two-node tests](../tests/sdk.py) verify this behavior.
 | Bulk deletion | Implemented | Deletes 1–100 configurations of one namespace, checking every revision. The whole batch succeeds or everything is kept. The console keeps selections across pages, and deleted entries can be restored | [Catalog endpoints](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) · [Tests](../tests/catalog.py) |
 | Capacity management | Partial | Supports namespace limits on stable keys and total UTF-8 content bytes. Each item has a fixed 256 KiB limit. Missing cluster-wide count limits, group quotas, and per-scope item size limits | [Quota rules](../src/Orbit.Domain/Configuration/ConfigQuota.cs) · [Quota and concurrency tests](../tests/quota.py) |
 | Watch specific keys | Implemented | Single-key SSE, batch long polling, and client reconnection. Notifications include revision and deletion status. Callers retrieve the content as needed | [C# configuration client](../src/Orbit.Client/Configuration/ConfigClient.cs) · [Process tests](../tests/streams.py) |
-| Pattern subscriptions | Missing | Watches can target a named key that does not yet exist. Patterns cannot track future additions or deletions across a set of keys | [Watch parameters](../src/Orbit/Http/Configuration/WatchRequest.cs) |
+| Pattern subscriptions | Implemented | [Watch many keys by pattern](streams.en.md#subscribe-to-many-services-or-configurations-by-pattern), including keys created or deleted later. After reconnecting, clients can find what changed in the meantime. Patterns match the key, not the group | [Matching rules](../src/Orbit.Domain/Common/NamePattern.cs) · [Process tests](../tests/streams.py) |
 | Watch diagnostics | Partial | Look up active connections, identities, and hosting nodes by resource or application. No reverse lookup by subscriber IP or comparison of versions held by subscribers. A connection does not prove the application applied a change | [Directory fields](../src/Orbit.Application/Streaming/Subscription.cs) · [Query filters](../src/Orbit.Application/Streaming/SubscriptionFilter.cs) |
 | Offline reads | Partial | Clients in all five languages can use [encrypted snapshots](sdks.en.md#offline-snapshots) during remote failures, and the .NET client can also limit their age. They lack a separate manual emergency override file and a local-first read policy | [Snapshot implementation](../src/Orbit.Client/Snapshots/SnapshotStore.cs) · [Read logic](../src/Orbit.Client/Configuration/ConfigClient.cs) |
 | Configuration read cache | Design difference | Orbit reads stable configurations from transaction snapshots. During a database outage it uses a [copy in node memory](operations.en.md#keep-reading-configuration-during-a-database-outage) for up to 30 minutes by default, which is lost when the node restarts. It lacks a per-item server-side disk cache for queries and an operation to force a refresh. Database recovery snapshots and client offline snapshots serve separate purposes | [Read flow](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [Data access](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |

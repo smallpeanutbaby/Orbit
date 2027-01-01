@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: "Orbit service registry and configuration center"
-  version: 0.0.5
+  version: 0.0.6
   description: "Requests need a username and password unless an operation says otherwise. The exception is a server started with Orbit__AllowAnonymous=true. Deployment roles are reader, writer, and admin. For dynamic accounts, Orbit checks grants by namespace, group, resource type, and resource name. The approval policy governs direct configuration writes. Use the X-Trace-Id response header to correlate requests with server logs. Request bodies are limited to 1 MiB. JSON rejects unknown fields and requires native numbers and booleans."
 servers:
   - {url: 'http://127.0.0.1:8848', description: "Default local node"}
@@ -1322,12 +1322,13 @@ paths:
     get:
       operationId: streamInstances
       tags: ["Service discovery"]
-      summary: "Subscribe to a service's current instance list and subsequent changes"
+      summary: "Subscribe to the instances of one or many services and subsequent changes"
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Namespace'}
         - {$ref: '#/components/parameters/Group'}
-        - {$ref: '#/components/parameters/Service'}
+        - {name: service, in: query, description: "Service to subscribe to. Supply either this or pattern.", schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: pattern, in: query, description: "Name with *, such as order-*. Subscribes to every matching service, including services registered later.", schema: {type: string, minLength: 1, maxLength: 200}}
         - {name: zones, in: query, description: "Comma-separated zones.", schema: {type: string}}
         - {name: availableOnly, in: query, schema: {type: boolean, default: false}}
         - {name: incremental, in: query, description: "When true, events after the first one contain only the instances that changed.", schema: {type: boolean, default: false}}
@@ -1335,11 +1336,11 @@ paths:
         - {name: clientId, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
       responses:
         '200':
-          description: "Each service event contains the full Instances list. A service-changes event contains InstanceChanges and appears only when incremental is true. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid. The content is compressed if the request sends Accept-Encoding gzip."
+          description: "Each service event contains the service name in service and the full Instances list. A service-changes event contains InstanceChanges and appears only when incremental is true. With pattern, a services event follows whenever matching services appear or disappear. Its names field lists every current service, and services missing from it have no instances left. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid. The content is compressed if the request sends Accept-Encoding gzip."
           content:
             text/event-stream:
               schema: {type: string}
-              example: "event: service\ndata: {\"items\":[],\"protected\":false}\n\n"
+              example: "event: service\ndata: {\"service\":\"orders\",\"items\":[],\"protected\":false}\n\n"
         '400': {$ref: '#/components/responses/Invalid'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -1348,18 +1349,19 @@ paths:
     get:
       operationId: streamConfig
       tags: ["Configuration"]
-      summary: "Watch the initial revision of one configuration key and subsequent changes"
+      summary: "Watch the initial revisions of one or many configurations and subsequent changes"
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Namespace'}
         - {$ref: '#/components/parameters/Group'}
-        - {$ref: '#/components/parameters/Key'}
+        - {name: key, in: query, description: "Configuration key to watch. Supply either this or pattern.", schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: pattern, in: query, description: "Name with *, such as app-*.json. Watches every matching configuration, including configurations created later.", schema: {type: string, minLength: 1, maxLength: 200}}
         - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
         - {name: clientId, in: query, description: "Use the same canary identifier as for configuration reads.", schema: {type: string, minLength: 1, maxLength: 200}}
         - {$ref: '#/components/parameters/Labels'}
       responses:
         '200':
-          description: "Each config event contains a Change object without the configuration content. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid."
+          description: "Each config event contains a Change object without the configuration content. With pattern, the first event is configs. Its items list the key and revision of every matching configuration, and each later change arrives as a config event. A ping event is a heartbeat. A denied event indicates that authorization is no longer valid."
           content:
             text/event-stream:
               schema: {type: string}
@@ -1378,7 +1380,7 @@ paths:
         - {$ref: '#/components/parameters/Namespace'}
         - {name: kind, in: query, schema: {type: string, enum: [service, config]}}
         - {name: group, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
-        - {name: name, in: query, description: "Service name or configuration key.", schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: name, in: query, description: "Service name or configuration key. Pattern subscriptions that cover the name are also returned.", schema: {type: string, minLength: 1, maxLength: 200}}
         - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
         - {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}}
         - {name: pageSize, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 50}}
@@ -1790,8 +1792,9 @@ components:
         protected: {type: boolean, description: "The protection threshold is in effect, so availableOnly results also contain unhealthy instances."}
     InstanceChanges:
       type: object
-      required: [updated, removed, total, protected]
+      required: [service, updated, removed, total, protected]
       properties:
+        service: {type: string}
         updated: {type: array, description: "Instances that were added, or whose settings or health changed.", items: {$ref: '#/components/schemas/Instance'}}
         removed:
           type: array
@@ -2327,13 +2330,14 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/Subscription'}}
     Subscription:
       type: object
-      required: [id, namespaceId, kind, group, name, actor, nodeId, protocol, connectedAt, lastSeen]
+      required: [id, namespaceId, kind, group, name, pattern, actor, nodeId, protocol, connectedAt, lastSeen]
       properties:
         id: {type: string}
         namespaceId: {type: string}
         kind: {type: string, enum: [service, config]}
         group: {type: string}
-        name: {type: string}
+        name: {type: string, description: "Service name, configuration key, or a name with *."}
+        pattern: {type: boolean, description: "Whether this is a pattern subscription."}
         appId: {type: string, nullable: true}
         clientId: {type: string, nullable: true}
         actor: {type: string}

@@ -26,6 +26,17 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 
 ## Version notes
 
+### 0.0.6
+
+**The database structure is unchanged. You can restart the nodes one at a time, and you can go back to the 0.0.5 program directly.**
+
+- **Registration and renewal are faster.** Heartbeats that arrive together are written together. Registrations, updates and removals that arrive together in one namespace are too. Nothing needs to be set. For measurements, see [performance](performance.en.md#merged-writes).
+- **You can subscribe by pattern.** Use `order-*` to follow [many services or configurations](streams.en.md#subscribe-to-many-services-or-configurations-by-pattern), including ones added later. Use it after every node is upgraded, because older nodes return 400.
+- **An unresponsive database fails sooner.** Registration, renewal and removal wait up to 20 seconds, then return 503.
+- **Responses have new fields.** Service subscription events gain `service`, and the subscription directory gains `pattern`. If your own client rejects unknown fields, relax that check first.
+
+While old and new nodes run together, the directory on old nodes shows pattern subscriptions with the kind `service-pattern` or `config-pattern`. This ends once every node is upgraded.
+
 ### 0.0.5
 
 **This upgrade requires downtime, and you cannot go back by restoring only the 0.0.4 program.** The database gains tables for roles and configuration descriptions, and a column for canary priority, all added automatically at startup. Version 0.0.4 cannot start with the upgraded database, so follow the steps above: stop all nodes and back up first. Existing configuration, history, accounts, and canaries stay as they are. A canary in progress gets priority 50.

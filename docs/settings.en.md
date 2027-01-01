@@ -1,4 +1,4 @@
-# Orbit 0.0.5 server settings
+# Orbit 0.0.6 server settings
 
 [简体中文](settings.md) · **English**
 

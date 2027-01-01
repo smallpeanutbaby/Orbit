@@ -159,6 +159,31 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 
 By default, the SDK returns only healthy, enabled instances with positive weights. While the [protection threshold](api.en.md#protection-threshold) of a service is in effect, it also returns unhealthy ones. Set `availableOnly: false` to see all unexpired instances. On stream disconnection, it delivers an empty list with `IsStale=true` and a capture time of `DateTimeOffset.MinValue`. Reconnecting restores the live list. Use `DiscoverAsync` for a strict one-off read or `ReadAsync` if you allow fallback.
 
+### Subscribe by pattern
+
+To follow many services and discover new ones automatically, use `StreamPatternAsync`. `*` matches any number of characters.
+
+```csharp
+await foreach (var result in orbit.Services.StreamPatternAsync("order-*", ct: ct))
+{
+    if (result.IsStale) continue;
+    foreach (var (service, instances) in result.Value)
+        Console.WriteLine($"{service}: {instances.Count} available");
+}
+```
+
+Each result contains every matching service, keyed by service name. Services without changes keep the same list object, so a reference comparison finds the ones that changed. A disconnect delivers one empty dictionary with `IsStale=true`.
+
+For configuration, use `orbit.Configs.StreamPatternAsync`. Each result is a batch of changes. The first batch lists every existing configuration. Each later creation, change or deletion is reported once.
+
+```csharp
+await foreach (var changes in orbit.Configs.StreamPatternAsync("app-*.json", ct: ct))
+    foreach (var change in changes)
+        Console.WriteLine(change.Deleted ? $"{change.Key} deleted" : $"{change.Key} is at revision {change.Revision}");
+```
+
+Both return only what the account can read, do not use offline snapshots, and need server 0.0.6 or later. For event formats and permissions, see [Subscribe to many services or configurations by pattern](streams.en.md#subscribe-to-many-services-or-configurations-by-pattern).
+
 ### Manage instances in bulk and change service settings
 
 Administration tools can handle up to 100 instances in one namespace at a time. If one fails, none of the changes take effect. Applications that must stay registered should still use the managed lease described above.
