@@ -283,7 +283,7 @@ curl -fsS -u "$ORBIT_USERNAME:$ORBIT_PASSWORD" \
 | [配置迁移](docs/capacity.md) | 跨空间克隆、配额、批量导入与导出 | 大文件可拆分，每份独立提交 |
 | [访问控制](docs/identity.md) | 个人及服务账号、可复用的角色、凭据轮换、按资源授权和审计 | 没有对接 LDAP 或单点登录 |
 
-Orbit 使用独立的 [HTTP API](docs/api.md) 、[C# SDK](docs/client.md) 和[其他语言的 SDK](docs/sdks.md)，不兼容 Nacos 等产品的客户端。评估迁移前请先看[选型前先确认](docs/comparison.md#选型前先确认)和[与 Nacos 开源版的逐项对照](docs/comparison.md)。单节点压测覆盖到 5000 个实例，数据和已知限制见[性能记录](docs/performance.md#千级实例压测)。
+Orbit 使用独立的 [HTTP API](docs/api.md) 、[C# SDK](docs/client.md) 和[其他语言的 SDK](docs/sdks.md)，不兼容 Nacos 等产品的客户端。评估迁移前请先看[选型前先确认](docs/comparison.md#选型前先确认)和[与 Nacos 开源版的逐项对照](docs/comparison.md)。单节点压测覆盖到 10000 个实例，数据和已知限制见[性能记录](docs/performance.md#千级实例压测)。
 
 ## 部署架构
 

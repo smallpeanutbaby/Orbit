@@ -283,7 +283,7 @@ To undo a full release, publish an earlier version from its history. Deleted con
 | [Configuration transfers](docs/capacity.en.md) | Clone across namespaces, set quotas, and import or export in bulk | Large imports can be split into files. Each file commits independently |
 | [Access control](docs/identity.en.md) | Manage user and service accounts, share roles, rotate credentials, grant resource access, and audit changes | No LDAP or single sign-on integration |
 
-Orbit has its own [HTTP API](docs/api.en.md), [C# SDK](docs/client.en.md), and [SDKs for other languages](docs/sdks.en.md). It isn’t compatible with clients for Nacos or similar products. Before you plan a migration, read [before choosing a platform](docs/comparison.en.md#before-choosing-a-platform) and the [feature comparison with open-source Nacos](docs/comparison.en.md). Load tests cover up to 5,000 instances on one node. See the [performance measurements](docs/performance.en.md#benchmark-with-thousands-of-instances) for the data and known limits.
+Orbit has its own [HTTP API](docs/api.en.md), [C# SDK](docs/client.en.md), and [SDKs for other languages](docs/sdks.en.md). It isn’t compatible with clients for Nacos or similar products. Before you plan a migration, read [before choosing a platform](docs/comparison.en.md#before-choosing-a-platform) and the [feature comparison with open-source Nacos](docs/comparison.en.md). Load tests cover up to 10,000 instances on one node. See the [performance measurements](docs/performance.en.md#benchmark-with-thousands-of-instances) for the data and known limits.
 
 ## Deployment architecture
 
