@@ -6,7 +6,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Un
 from .models import Config, Instance, OrbitError
 from .registration import Registration
 from .snapshots import Snapshots
-from .subscription import ServiceView, Subscription
+from .subscription import ServiceFamily, ServiceView, Subscription
 from .transport import API, Transport
 
 CONFIGS = API + "/configs"
@@ -104,28 +104,14 @@ class OrbitClient:
                 delivered = revision
                 subscription.notify(handler, config)
 
-        def read() -> Optional[Config]:
-            try:
-                return self.get_config(key, group=group, namespace=namespace)
-            except OrbitError as error:
-                if error.status == 404:
-                    return None
-                raise
-
         def receive(name: str, data: dict) -> None:
-            if name != "config" or data["revision"] == delivered:
-                return
-            if not data["revision"]:
-                self._forget("config", address)
-            config = read() if data["revision"] else None
-            if config and config.captured_at and config.revision != data["revision"]:
-                raise OrbitError(0, None, "只读到了旧副本，稍后重试。")
-            deliver(config)
+            if name == "config" and data["revision"] != delivered:
+                deliver(self._announced(key, data["revision"], group, namespace))
 
         def disconnected() -> None:
             if delivered is None:
                 try:
-                    config = read()
+                    config = self._find(key, group, namespace)
                     if config:
                         deliver(config)
                 except OrbitError:
@@ -135,6 +121,76 @@ class OrbitClient:
         subscription = Subscription(self._transport, CONFIGS + "/stream", dict(address, appId=self._app_id), receive, disconnected, on_error,
                                     prepare=disconnected if self._snapshots else lambda: None,
                                     ended=lambda error: self._forget("config", address, error))
+        return subscription.start()
+
+    def _find(self, key: str, group: Optional[str], namespace: Optional[str]) -> Optional[Config]:
+        try:
+            return self.get_config(key, group=group, namespace=namespace)
+        except OrbitError as error:
+            if error.status == 404:
+                return None
+            raise
+
+    def _announced(self, key: str, revision: int, group: Optional[str], namespace: Optional[str]) -> Optional[Config]:
+        """读取刚收到通知的版本，修订号为零表示已经删除。"""
+        if not revision:
+            self._forget("config", self._config_query(key, group, namespace))
+            return None
+        config = self._find(key, group, namespace)
+        if config and config.captured_at and config.revision != revision:
+            raise OrbitError(0, None, "只读到了旧副本，稍后重试。")
+        return config
+
+    def watch_configs(self, pattern: str, handler: Callable[[str, Optional[Config]], None], *, group: Optional[str] = None,
+                      namespace: Optional[str] = None, on_error: Optional[Callable[[Exception], None]] = None) -> Subscription:
+        """
+        监听键名符合模式的全部配置，例如 app-*.json。先逐个通知已有的配置，之后新建、修改和删除时各通知一次。
+        handler 的参数是键名和内容，删除时内容为 None。断线重连后补发期间的变化。需要服务端 0.0.6 或更高版本。
+        """
+        delivered: Dict[str, int] = {}
+
+        def update(key: str, revision: int) -> None:
+            if revision == delivered.get(key, 0):
+                return
+            try:
+                config = self._announced(key, revision, group, namespace)
+            except OrbitError as error:
+                # 只是这个配置不再允许读取，按删除通知，其余配置继续监听。
+                if error.status != 403:
+                    raise
+                config = None
+            known = delivered.pop(key, None)
+            if config:
+                delivered[key] = config.revision
+            if config or known:
+                subscription.notify(handler, key, config)
+
+        def receive(name: str, data: dict) -> None:
+            if name == "config":
+                update(data["key"], data["revision"])
+            elif name == "configs":
+                current = {item["key"]: item["revision"] for item in data["items"]}
+                # 断线期间删除的配置不在列表中。
+                for key in [key for key in delivered if key not in current]:
+                    update(key, 0)
+                failure = None
+                for key, revision in current.items():
+                    try:
+                        update(key, revision)
+                    except OrbitError as error:
+                        # 一个配置损坏时先通知其余配置，再重新连接。服务端不可用时不必逐个尝试。
+                        if error.status != 500:
+                            raise
+                        failure = error
+                if failure:
+                    raise failure
+
+        def ended(error: Exception) -> None:
+            for key in delivered:
+                self._forget("config", self._config_query(key, group, namespace), error)
+
+        query = dict(self._scope(group, namespace), pattern=pattern, appId=self._app_id, **self._reader)
+        subscription = Subscription(self._transport, CONFIGS + "/stream", query, receive, lambda: None, on_error, ended=ended)
         return subscription.start()
 
     # 服务
@@ -203,8 +259,34 @@ class OrbitClient:
                                     ended=lambda error: self._forget("service", address, error))
         return subscription.start()
 
+    def watch_services(self, pattern: str, handler: Callable[[str, List[Instance]], None], *, zones: Optional[Iterable[str]] = None,
+                       available_only: bool = True, group: Optional[str] = None, namespace: Optional[str] = None,
+                       reconnect_grace: float = 10.0, on_error: Optional[Callable[[Exception], None]] = None) -> Subscription:
+        """
+        监听名称符合模式的全部服务，例如 order-*，之后新出现的服务也会通知。
+        handler 的参数是服务名和它的完整实例列表，服务消失时列表为空。断线期间的处理与 watch_service 相同，
+        但不使用本地快照。需要服务端 0.0.6 或更高版本。
+        """
+        family = ServiceFamily(lambda name, items: subscription.notify(handler, name, items), reconnect_grace)
+
+        def receive(name: str, data: dict) -> None:
+            if name == "service":
+                family.receive(data["service"], _instances(data))
+            elif name == "services":
+                family.keep(data["names"])
+            elif name == "ping":
+                family.settle()
+
+        query = dict(self._selection(zones, available_only, group, namespace), pattern=pattern,
+                     appId=self._app_id, clientId=self._reader["clientId"])
+        subscription = Subscription(self._transport, SERVICES + "/stream", query, receive, family.lose, on_error)
+        return subscription.start()
+
     def _service(self, service, zones, available_only, group, namespace) -> dict:
-        return dict(self._scope(group, namespace), service=service, zones=",".join(zones) if zones else None,
+        return dict(self._selection(zones, available_only, group, namespace), service=service)
+
+    def _selection(self, zones, available_only, group, namespace) -> dict:
+        return dict(self._scope(group, namespace), zones=",".join(zones) if zones else None,
                     availableOnly="true" if available_only else "false")
 
     @staticmethod

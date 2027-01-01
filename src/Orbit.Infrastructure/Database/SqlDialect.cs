@@ -42,10 +42,22 @@ internal sealed record SqlDialect(Engine Engine)
     };
 
     /// <summary>
-    /// SQL Server 用表提示锁住读取的行，条件须包含主键。只锁已有的行，不锁键范围。主键是摘要，范围锁会挡住其他命名空间
-    /// 的写入并造成死锁，而同一个键的并发新增已经由作用域锁串行。其余驱动使用查询尾部的 FOR UPDATE 或写事务。
+    /// 锁定读取的行时写在表名之后，条件须包含主键。MySQL 和 SQL Server 须指定按主键定位，原因见 <see cref="Update"/>。
+    /// SQL Server 还用它取得行锁，只锁已有的行，不锁键范围。主键是摘要，范围锁会挡住其他命名空间的写入并造成死锁，
+    /// 而同一个键的并发新增已经由作用域锁串行。其余驱动使用查询尾部的 FOR UPDATE 或写事务。
     /// </summary>
-    public string UpdateHint => Engine == Engine.SqlServer ? " WITH (UPDLOCK, FORCESEEK)" : "";
+    public string UpdateHint => Engine switch
+    {
+        Engine.MySQL => " FORCE INDEX (PRIMARY)",
+        Engine.SqlServer => " WITH (UPDLOCK, FORCESEEK)",
+        _ => ""
+    };
+
+    /// <summary>只锁定没有被其他事务占用的行，跳过其余的行。SQL Server 使用 <see cref="FreeHint"/>。</summary>
+    public string ForUpdateFree => Engine is Engine.SQLite or Engine.SqlServer ? "" : " FOR UPDATE SKIP LOCKED";
+
+    /// <summary>与 <see cref="UpdateHint"/> 相同，但跳过被其他事务锁住的行。</summary>
+    public string FreeHint => Engine == Engine.SqlServer ? " WITH (UPDLOCK, READPAST, ROWLOCK, FORCESEEK)" : UpdateHint;
 
     /// <summary>
     /// 与定长键列比较的参数。PostgreSQL 会把 CHAR 列转换为文本再与文本参数比较，索引因此失效，每次都扫描全表，
@@ -58,6 +70,15 @@ internal sealed record SqlDialect(Engine Engine)
     public string AnyKey(string parameter, int length = 64) =>
         Engine == Engine.PostgreSQL ? $"=ANY(CAST({parameter} AS CHAR({length})[]))" : $" IN {parameter}";
 
+    /// <summary>变长文本列的集合条件。</summary>
+    public string AnyText(string parameter) => Engine == Engine.PostgreSQL ? $"=ANY({parameter})" : $" IN {parameter}";
+
+    /// <summary>列以指定内容开头的条件，参数须经过 <see cref="Prefix"/> 处理。SQLite 不区分大小写，调用方还要核对结果。</summary>
+    public static string StartsWith(string column, string parameter) => $"{column} LIKE {parameter} ESCAPE '!'";
+
+    /// <summary>转义 LIKE 的特殊字符，其中方括号只在 SQL Server 中有特殊含义。</summary>
+    public static string Prefix(string text) => Regex.Replace(text, @"[!%_\[]", "!$0") + "%";
+
     /// <summary>
     /// 附加在查询末尾，指定 SQL Server 按记录键的索引定位。表较小时优化器会改为扫描全表，发布配置因此要等待
     /// 其他命名空间尚未提交的行，几个发布互相等待就会死锁。其余数据库本来就使用索引，返回空串。
@@ -65,9 +86,29 @@ internal sealed record SqlDialect(Engine Engine)
     public string SeekRecord(string table, string index) => Engine == Engine.SqlServer
         ? $" OPTION (TABLE HINT({table}, INDEX({index})))" : "";
 
-    /// <summary>与 <see cref="SeekRecord"/> 作用相同，用于更新和删除，写在 WHERE 之前。</summary>
-    public string SeekTarget(string table, string index) => Engine == Engine.SqlServer
-        ? $" FROM {table} WITH (INDEX({index}))" : "";
+    /// <summary>
+    /// 按主键或指定的索引更新已经锁定的行时，写在 WHERE 之前的语句。表较小时 MySQL 和 SQL Server 会扫描其他范围来查找，
+    /// 途中要等待其他事务锁住的行，两个各自锁住几行的事务就会互相等待。指定索引后只访问符合条件的行。
+    /// </summary>
+    public string Update(string table, string set, string index = Primary) => Engine switch
+    {
+        Engine.MySQL => $"UPDATE {table} FORCE INDEX ({index}) SET {set}",
+        Engine.SqlServer => $"UPDATE {table} SET {set}{Seek(table, index)}",
+        _ => $"UPDATE {table} SET {set}"
+    };
+
+    /// <summary>与 <see cref="Update"/> 作用相同，用于删除。MySQL 执行删除时不理会 FORCE INDEX，只能使用优化器提示。</summary>
+    public string Delete(string table, string index = Primary) => Engine switch
+    {
+        Engine.MySQL => $"DELETE /*+ INDEX({table} {index}) */ FROM {table}",
+        Engine.SqlServer => $"DELETE FROM {table}{Seek(table, index)}",
+        _ => $"DELETE FROM {table}"
+    };
+
+    private const string Primary = "PRIMARY";
+
+    private static string Seek(string table, string index) =>
+        $" FROM {table} WITH ({(index == Primary ? "FORCESEEK, ROWLOCK" : $"INDEX({index})")})";
 
     /// <summary>所有分页调用都须先指定确定的 ORDER BY，页长和偏移量使用参数或固定常量。</summary>
     public string Page(string size, string? offset = null) => Engine == Engine.SqlServer

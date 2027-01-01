@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Orbit 服务注册与配置中心
-  version: 0.0.5
+  version: 0.0.6
   description: 除标明的接口外，请求都要提供账号和密码。服务端设置 Orbit__AllowAnonymous=true 时除外。部署角色按 reader、writer、admin 区分。动态账号逐空间、分组、类型和资源名检查授权。配置直写受审批策略限制。响应头 X-Trace-Id 用于关联请求和服务日志。请求体上限 1 MiB。JSON 不接受未知字段，数字与布尔值使用原生类型。
 servers:
   - {url: 'http://127.0.0.1:8848', description: 本机默认节点}
@@ -1322,12 +1322,13 @@ paths:
     get:
       operationId: streamInstances
       tags: [发现]
-      summary: 按服务订阅当前实例视图及后续变化
+      summary: 订阅一个服务或一批服务的实例及后续变化
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Namespace'}
         - {$ref: '#/components/parameters/Group'}
-        - {$ref: '#/components/parameters/Service'}
+        - {name: service, in: query, description: "要订阅的服务名。与 pattern 填写其中一个。", schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: pattern, in: query, description: "带 * 的名称，例如 order-*，订阅所有匹配的服务，包括以后才注册的服务。", schema: {type: string, minLength: 1, maxLength: 200}}
         - {name: zones, in: query, description: 逗号分隔的可用区, schema: {type: string}}
         - {name: availableOnly, in: query, schema: {type: boolean, default: false}}
         - {name: incremental, in: query, description: 为 true 时，首个事件之后只推送有变化的实例, schema: {type: boolean, default: false}}
@@ -1335,11 +1336,11 @@ paths:
         - {name: clientId, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
       responses:
         '200':
-          description: service 事件包含 Instances 全量列表，service-changes 事件包含 InstanceChanges，仅在 incremental 为 true 时出现。ping 为心跳，denied 表示授权已失效。请求带有 Accept-Encoding gzip 时返回压缩内容。
+          description: service 事件包含服务名 service 和 Instances 全量列表，service-changes 事件包含 InstanceChanges，仅在 incremental 为 true 时出现。按模式订阅时，匹配的服务增加或减少后还有 services 事件，其中 names 是当前全部服务名，不在其中的服务已经没有实例。ping 为心跳，denied 表示授权已失效。请求带有 Accept-Encoding gzip 时返回压缩内容。
           content:
             text/event-stream:
               schema: {type: string}
-              example: "event: service\ndata: {\"items\":[],\"protected\":false}\n\n"
+              example: "event: service\ndata: {\"service\":\"orders\",\"items\":[],\"protected\":false}\n\n"
         '400': {$ref: '#/components/responses/Invalid'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -1348,18 +1349,19 @@ paths:
     get:
       operationId: streamConfig
       tags: [配置]
-      summary: 监听单键的初始修订号与后续变化
+      summary: 监听一个配置或一批配置的初始修订号与后续变化
       parameters:
         - {$ref: '#/components/parameters/Cluster'}
         - {$ref: '#/components/parameters/Namespace'}
         - {$ref: '#/components/parameters/Group'}
-        - {$ref: '#/components/parameters/Key'}
+        - {name: key, in: query, description: "要监听的配置键。与 pattern 填写其中一个。", schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: pattern, in: query, description: "带 * 的名称，例如 app-*.json，监听所有匹配的配置，包括以后才创建的配置。", schema: {type: string, minLength: 1, maxLength: 200}}
         - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
         - {name: clientId, in: query, description: 与读取配置使用相同的灰度标识, schema: {type: string, minLength: 1, maxLength: 200}}
         - {$ref: '#/components/parameters/Labels'}
       responses:
         '200':
-          description: config 事件包含 Change 对象，不含配置正文。ping 为心跳，denied 表示授权已失效。
+          description: config 事件包含 Change 对象，不含配置正文。按模式监听时，第一个事件是 configs，其中 items 列出全部匹配的配置键 key 和修订号 revision，之后的变化用 config 事件逐个通知。ping 为心跳，denied 表示授权已失效。
           content:
             text/event-stream:
               schema: {type: string}
@@ -1378,7 +1380,7 @@ paths:
         - {$ref: '#/components/parameters/Namespace'}
         - {name: kind, in: query, schema: {type: string, enum: [service, config]}}
         - {name: group, in: query, schema: {type: string, minLength: 1, maxLength: 200}}
-        - {name: name, in: query, description: 服务名称或配置键, schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: name, in: query, description: 服务名称或配置键，也会返回匹配该名称的模式订阅, schema: {type: string, minLength: 1, maxLength: 200}}
         - {name: appId, in: query, schema: {$ref: '#/components/schemas/StreamAppId'}}
         - {name: page, in: query, schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}}
         - {name: pageSize, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 50}}
@@ -1790,8 +1792,9 @@ components:
         protected: {type: boolean, description: 保护阈值已生效，此时 availableOnly 的结果也包含不健康的实例。}
     InstanceChanges:
       type: object
-      required: [updated, removed, total, protected]
+      required: [service, updated, removed, total, protected]
       properties:
+        service: {type: string}
         updated: {type: array, description: 新增的实例，以及设置或健康状态有变化的实例。, items: {$ref: '#/components/schemas/Instance'}}
         removed:
           type: array
@@ -2327,13 +2330,14 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/Subscription'}}
     Subscription:
       type: object
-      required: [id, namespaceId, kind, group, name, actor, nodeId, protocol, connectedAt, lastSeen]
+      required: [id, namespaceId, kind, group, name, pattern, actor, nodeId, protocol, connectedAt, lastSeen]
       properties:
         id: {type: string}
         namespaceId: {type: string}
         kind: {type: string, enum: [service, config]}
         group: {type: string}
-        name: {type: string}
+        name: {type: string, description: "服务名、配置键，或带 * 的名称。"}
+        pattern: {type: boolean, description: "是否按模式订阅。"}
         appId: {type: string, nullable: true}
         clientId: {type: string, nullable: true}
         actor: {type: string}

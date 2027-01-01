@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 from cluster import ADMIN, READER, RUN, WRITER, Node, eventually
 from load import scrape
@@ -128,6 +129,64 @@ class Stub:
         self.server.server_close()
 
 
+class Script:
+    """按给定步骤推送事件的节点。configs 中的正文为整数时，读取它返回这个状态码。"""
+
+    def __init__(self, configs, *connections):
+        self.configs, self.connections, self.opened, self.done = configs, connections, 0, threading.Event()
+        script = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                path = urlsplit(self.path)
+                if path.path.endswith("/stream"):
+                    self.stream()
+                    return
+                key = parse_qs(path.query).get("key", [""])[0]
+                content = script.configs.get(key, 404)
+                if isinstance(content, int):
+                    self.reply(content, dict(detail="失败", code="test"))
+                else:
+                    self.reply(200, dict(namespaceId="n", group="g", key=key, format="text", content=content, revision=3, modifiedAt=1))
+
+            def reply(self, status, value):
+                body = json.dumps(value).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def stream(self):
+                number, script.opened = script.opened, script.opened + 1
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                for event in script.connections[min(number, len(script.connections) - 1)]:
+                    if isinstance(event, (int, float)):
+                        script.done.wait(event)
+                        continue
+                    name, data = event
+                    try:
+                        self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+                        self.wfile.flush()
+                    except OSError:
+                        return
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.done.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
 def unused_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -233,6 +292,103 @@ class SdkTests(unittest.TestCase):
         sdk.call("close", "main")
         restarted.call("close", "ipv6")
         watcher.until("orders", lambda items: items == [], "注销后仍在列表中")
+        self.assertEqual([row for row in sdk.events if row.get("event") == "error"], [])
+
+    def test_patterns(self):
+        """按模式订阅能发现新建的配置和服务。断线期间发生的删除在重连后补发，实例列表先保留一段时间。"""
+        first, second = self.nodes
+        url = first.base
+
+        def put(key, content):
+            second.call("PUT", CONFIGS, dict(self.scope, key=key, content=content))
+
+        def host(service, number=1):
+            return dict(self.scope, service=service, ip=f"10.6.0.{number}", port=80, ephemeral=False)
+
+        def latest(name):
+            """每个名称最近一次收到的内容。"""
+            return {key: value for key, value in sdk.seen(name)}
+
+        for key in ("app-a.json", "app-b.json", "app.yaml"):
+            put(key, key)
+        for service in ("order-a", "order-b", "billing"):
+            second.call("POST", INSTANCES, host(service), status=201)
+        sdk = self.driver(nodes=[url])
+        sdk.call("watchAll", "configs", key="app-*.json")
+        sdk.call("followAll", "services", service="order-*", grace=4)
+        sdk.wait(lambda: {key: value["content"] for key, value in latest("configs").items()} == {"app-a.json": "app-a.json", "app-b.json": "app-b.json"},
+                 "没有收到已有的配置")
+        sdk.wait(lambda: {name: len(items) for name, items in latest("services").items()} == {"order-a": 1, "order-b": 1}, "没有收到已有的服务")
+
+        put("app-c.json", "new")
+        put("app-a.json", "changed")
+        second.call("DELETE", CONFIGS, dict(self.scope, key="app-c.json"), status=204)
+        sdk.wait(lambda: latest("configs")["app-a.json"]["content"] == "changed", "没有收到修改")
+        put("app-c.json", "again")
+        sdk.wait(lambda: (latest("configs").get("app-c.json") or {}).get("content") == "again", "没有发现新建的配置")
+        for number in (1, 2):
+            second.call("POST", INSTANCES, host("order-c", number), status=201)
+        second.call("DELETE", INSTANCES, host("order-b"), status=204)
+        sdk.wait(lambda: {name: len(items) for name, items in latest("services").items()} == {"order-a": 1, "order-b": 0, "order-c": 2},
+                 "没有收到服务的变化")
+
+        first.stop()
+        count = len(sdk.seen("services"))
+        second.call("DELETE", CONFIGS, dict(self.scope, key="app-b.json"), status=204)
+        put("app-d.json", "offline")
+        second.call("DELETE", INSTANCES, host("order-a"), status=204)
+        second.call("DELETE", INSTANCES, host("order-c", 2), status=204)
+        time.sleep(1)
+        # 断线期间不能把列表清空。
+        self.assertEqual(len(sdk.seen("services")), count)
+        first.start(url=url)
+        sdk.wait(lambda: latest("configs")["app-b.json"] is None and latest("configs").get("app-d.json"), "没有补发断线期间的变化", 25)
+        sdk.wait(lambda: {name: len(items) for name, items in latest("services").items()} == {"order-a": 0, "order-b": 0, "order-c": 1},
+                 "没有移除已经下线的实例", 25)
+        keys = [key for key, _ in sdk.seen("configs")]
+        self.assertEqual({keys.count(key) for key in ("app-b.json", "app-d.json")}, {1, 2})
+        self.assertNotIn("app.yaml", keys)
+        self.assertNotIn("billing", latest("services"))
+
+        sdk.call("watchAll", "invalid", key="app-a.json")
+        self.assertEqual(sdk.until("invalid", lambda row: row, "没有报告错误的模式")["status"], 400)
+        self.assertEqual([row for row in sdk.events if row.get("event") == "error" and row["name"] != "invalid"], [])
+
+    def test_partial_patterns(self):
+        """个别配置不能读取时，其余配置照常通知。服务列表只收到一半就断线，已经消失的服务仍会通知。"""
+        def script(configs, *connections):
+            node = Script(configs, *connections)
+            self.addCleanup(node.stop)
+            return node
+
+        def listed(*keys):
+            return "configs", dict(items=[dict(key=key, revision=3) for key in keys])
+
+        revoked = script(dict(a="1", b=403, c="3", d="4"), [listed("a", "b", "c"), ("config", dict(key="d", revision=3)), 60])
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        sdk = self.driver(nodes=[revoked.url], snapshotDir=data.name)
+        sdk.call("watchAll", "revoked", key="*")
+        sdk.wait(lambda: len(sdk.seen("revoked")) == 3, "失去一个配置的权限后，没有收到其余配置")
+        self.assertEqual([(key, value["content"]) for key, value in sdk.seen("revoked")], [("a", "1"), ("c", "3"), ("d", "4")])
+        self.assertEqual(len(list(Path(data.name).glob("*.orbit"))), 3)
+
+        damaged = script(dict(a="1", b=500, c="3"), [listed("a", "b", "c"), 60])
+        sdk.call("close", "revoked")
+        sdk = self.driver(nodes=[damaged.url])
+        sdk.call("watchAll", "damaged", key="*")
+        sdk.wait(lambda: [key for key, _ in sdk.seen("damaged")] == ["a", "c"], "一个配置损坏后，没有收到其余配置")
+        damaged.configs["b"] = "2"
+        sdk.wait(lambda: [key for key, _ in sdk.seen("damaged")] == ["a", "c", "b"], "配置恢复后没有通知")
+
+        instance = dict(namespaceId="n", group="g", service="x", zone="DEFAULT", ip="10.7.0.1", port=80, weight=1, enabled=True,
+                        healthy=True, ephemeral=True, metadata={}, lastBeat=1, stateTag="1")
+        empty = ("services", dict(names=[]))
+        broken = script({}, [("service", dict(service="x", items=[instance]))],
+                        [("ping", {}), empty, 1.5, ("ping", {}), 60])
+        sdk = self.driver(nodes=[broken.url])
+        sdk.call("followAll", "broken", service="*", grace=1)
+        sdk.wait(lambda: [len(items) for _, items in sdk.seen("broken")] == [1, 0], "没有通知已经消失的服务")
         self.assertEqual([row for row in sdk.events if row.get("event") == "error"], [])
 
     def test_large_service(self):

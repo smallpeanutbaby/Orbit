@@ -23,14 +23,14 @@ For container deployments, use the ready-made image or build one from source. It
 Pull it from [Docker Hub](https://hub.docker.com/r/hzt07240038/orbit) without signing in. Only linux/amd64 is available for now:
 
 ```bash
-docker pull hzt07240038/orbit:0.0.5
-docker tag hzt07240038/orbit:0.0.5 orbit
+docker pull hzt07240038/orbit:0.0.6
+docker tag hzt07240038/orbit:0.0.6 orbit
 ```
 
 If you cannot reach Docker Hub, download the same image from [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) and import it:
 
 ```bash
-version=0.0.5
+version=0.0.6
 file="orbit-server-$version-linux-amd64.tar.gz"
 url="https://github.com/smallpeanutbaby/Orbit/releases/download/v$version/$file"
 curl -fL -O "$url" -O "$url.sha256"
@@ -47,7 +47,7 @@ cd Orbit
 docker build -t orbit .
 ```
 
-To use it on several machines or in Kubernetes, change the image name in the examples below to `hzt07240038/orbit:0.0.5`, or push it to your own registry and use that address.
+To use it on several machines or in Kubernetes, change the image name in the examples below to `hzt07240038/orbit:0.0.6`, or push it to your own registry and use that address.
 
 ## Single Docker container
 

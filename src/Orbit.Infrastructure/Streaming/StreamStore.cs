@@ -3,6 +3,7 @@ using System.Data.Common;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using Orbit.Application.Streaming;
+using Orbit.Domain.Common;
 using Orbit.Infrastructure.Database;
 
 namespace Orbit.Infrastructure.Streaming;
@@ -25,6 +26,10 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
     private const int LifetimeMs = 45_000;
     // SQL Server 一条语句最多 2100 个参数，每行使用 12 个。
     private const int RowsPerInsert = 100;
+    // 按模式订阅在类型后附加此后缀，避免与名称本身含有星号的订阅混淆。
+    private const string Suffix = "-pattern";
+    // 同时符合一个名称的不同模式通常只有几个，限制数量以免参数过多。
+    private const int MaxPatterns = 500;
     private readonly SqlDialect _dialect = new(options.Engine);
     private long _nextSweep;
 
@@ -46,7 +51,7 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
             {
                 var (lease, target) = row;
                 object?[] fields = [lease.Id, Guid.NewGuid().ToString("N"), lease.Scope.ClusterId, target.NamespaceId, target.Group,
-                    target.Kind, target.Name, lease.Client.AppId, lease.Client.ClientId, lease.Scope.Actor, lease.NodeId, lease.Protocol];
+                    target.IsPattern ? target.Kind + Suffix : target.Kind, target.Name, lease.Client.AppId, lease.Client.ClientId, lease.Scope.Actor, lease.NodeId, lease.Protocol];
                 for (var n = 0; n < fields.Length; n++) values.Add($"p{i}_{n}", fields[n], DbType.String);
                 string Name(int n) => $"@p{i}_{n}";
                 return $"({string.Join(',', Enumerable.Range(0, 11).Select(Name))},@now,@now,{Name(11)})";
@@ -100,12 +105,21 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
             ? sqlite.BeginTransaction(deferred: true)
             : await db.BeginTransactionAsync(options.ReadIsolation, ct));
         var where = " FROM orbit_streams WHERE cluster_id=@cluster AND ns=@NamespaceId AND last_seen>@cutoff";
-        if (filter.Kind is not null) where += " AND kind=@Kind";
+        if (filter.Kind is not null) where += " AND kind IN (@Kind,@patternKind)";
         if (filter.Group is not null) where += " AND grp=@Group";
-        if (filter.Name is not null) where += " AND resource_name=@Name";
         if (filter.AppId is not null) where += " AND app_id=@AppId";
-        var args = new { cluster, filter.NamespaceId, cutoff, filter.Kind, filter.Group, filter.Name, filter.AppId,
-            filter.PageSize, skip = (filter.Page - 1L) * filter.PageSize };
+        var args = new DynamicParameters(new { cluster, filter.NamespaceId, cutoff, filter.Kind, patternKind = filter.Kind + Suffix,
+            filter.Group, filter.Name, filter.AppId, filter.PageSize, skip = (filter.Page - 1L) * filter.PageSize });
+        if (filter.Name is not null)
+        {
+            // 变更一个配置或服务也会通知按模式订阅它的客户端，查找订阅者时要一起列出。
+            const string pattern = "kind IN ('service-pattern','config-pattern')";
+            var patterns = await db.QueryAsync<string>(new CommandDefinition($"SELECT DISTINCT resource_name{where} AND {pattern}", args,
+                tx.Current, cancellationToken: ct));
+            args.Add("patterns", patterns.Where(text => text == filter.Name || NamePattern.Parse(text).Matches(filter.Name))
+                .Take(MaxPatterns).DefaultIfEmpty("").ToArray());
+            where += $" AND ((resource_name=@Name AND NOT {pattern}) OR (resource_name{_dialect.AnyText("@patterns")} AND {pattern}))";
+        }
         var total = await db.ExecuteScalarAsync<long>(new CommandDefinition("SELECT COUNT(*)" + where, args, tx.Current,
             cancellationToken: ct));
         var rows = await db.QueryAsync<Row>(new CommandDefinition("""
@@ -115,9 +129,12 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
             """ + where + " ORDER BY connected_at DESC,item_id" +
             _dialect.Page("@PageSize", "@skip"), args, tx.Current, cancellationToken: ct));
         await tx.CommitAsync(ct);
-        return new(total, filter.Page, filter.PageSize, rows.Select(row => new Subscription(row.Id, row.NamespaceId,
-            row.Kind, row.GroupName, row.Name, row.AppId, row.ClientId, row.Actor, row.NodeId,
-            row.ConnectedAt, row.LastSeen, row.Protocol)).ToArray());
+        return new(total, filter.Page, filter.PageSize, rows.Select(row =>
+        {
+            var pattern = row.Kind.EndsWith(Suffix, StringComparison.Ordinal);
+            return new Subscription(row.Id, row.NamespaceId, pattern ? row.Kind[..^Suffix.Length] : row.Kind, row.GroupName, row.Name,
+                row.AppId, row.ClientId, row.Actor, row.NodeId, row.ConnectedAt, row.LastSeen, row.Protocol, pattern);
+        }).ToArray());
     }
 
     // Group 是 SQL 保留字，在存储映射中使用 GroupName。

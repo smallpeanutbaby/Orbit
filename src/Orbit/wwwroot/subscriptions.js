@@ -12,7 +12,7 @@ function subscriptionRow(entry) {
   const client = el('div','resource-title',app,hint(tr('客户端 · ') + (entry.clientId || tr('未声明'))),
     hint(tr('访问身份 · ') + entry.actor));
   const identity = el('div','resource-info',el('strong','',entry.name),hint(tr('分组 · ') + entry.group),
-    hint(entry.kind === 'service' ? tr('服务订阅') : tr('配置监听')));
+    hint((entry.kind === 'service' ? tr('服务订阅') : tr('配置监听')) + (entry.pattern ? ' · ' + tr('按模式') : '')));
   const timing = el('div','resource-info',el('span','tag',entry.protocol.toUpperCase()),
     hint(tr('入口 · ') + entry.nodeId),hint(tr('连接于 ') + time(entry.connectedAt)),hint(tr('最近活动 · ') + time(entry.lastSeen)));
   return el('article','resource-row subscription-row',identity,client,timing);
@@ -49,7 +49,7 @@ function subscriptionFilters(current) {
 }
 
 function subscriptionNote() {
-  return tr('筛选项均精确匹配。应用编码与客户端标识由客户端声明，访问身份取自接入账号。');
+  return tr('筛选项均精确匹配，按名称查找时也会列出匹配该名称的模式订阅。应用编码与客户端标识由客户端声明，访问身份取自接入账号。');
 }
 
 async function renderSubscriptions(board) {

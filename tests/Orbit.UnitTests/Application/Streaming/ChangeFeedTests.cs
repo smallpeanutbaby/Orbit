@@ -63,6 +63,80 @@ public sealed class ChangeFeedTests : IDisposable
         Assert.False(await other.WaitAsync(TimeSpan.FromMilliseconds(600), _limit.Token));
     }
 
+    /// <summary>新出现的服务符合模式就推送，没有变化的服务沿用原来的对象。不符合的服务不触发通知。</summary>
+    [Fact]
+    public async Task PatternFollowsServicesAsTheyAppearAndDisappear()
+    {
+        var target = Target with { Name = "order*", IsPattern = true };
+        Commit(db => Save(db, Host(db.Now)));
+        using var view = _feed.Observe(Cluster, target);
+        await Next(view);
+        var orders = Assert.Single(view[target].Members!);
+        Assert.Equal("orders", orders.Key);
+
+        Commit(db => Save(db, Host(db.Now) with { ServiceName = "billing" }));
+        Assert.False(await view.WaitAsync(TimeSpan.FromMilliseconds(600), _limit.Token));
+
+        Commit(db => Save(db, Host(db.Now) with { ServiceName = "order-api" }));
+        await Next(view);
+        Assert.Equal(["order-api", "orders"], view[target].Members!.Keys.ToArray());
+        Assert.Same(orders.Value, view[target].Members!["orders"]);
+
+        Commit(db => db.Instances.Remove((Host(0) with { ServiceName = "order-api" }).Identity()));
+        await Next(view);
+        Assert.Equal("orders", Assert.Single(view[target].Members!).Key);
+    }
+
+    /// <summary>到达租约边界时只有相关的服务发生变化，过期的服务从匹配结果中消失。</summary>
+    [Fact]
+    public async Task PatternFollowsLeaseBoundariesOfEachService()
+    {
+        var target = Target with { Name = "*", IsPattern = true };
+        Commit(db =>
+        {
+            Save(db, Host(db.Now));
+            Save(db, Host(db.Now + 5000) with { ServiceName = "billing" });
+        });
+        using var view = _feed.Observe(Cluster, target);
+        await Next(view);
+        var before = view[target].Members!;
+        Assert.True(Assert.Single(before["orders"].Hosts).Healthy);
+
+        _store.Change(db => db.Now += db.Lease.UnhealthyAfterMs);
+        await Next(view);
+        Assert.False(Assert.Single(view[target].Members!["orders"].Hosts).Healthy);
+        Assert.Same(before["billing"], view[target].Members!["billing"]);
+
+        _store.Change(db => db.Now += db.Lease.ExpireAfterMs - db.Lease.UnhealthyAfterMs - 4000);
+        await Next(view);
+        Assert.Equal(["billing", "orders"], view[target].Members!.Keys.ToArray());
+        _store.Change(db => db.Now += 4000);
+        await Next(view);
+        Assert.Equal("billing", Assert.Single(view[target].Members!).Key);
+    }
+
+    /// <summary>新建和删除的配置都能通过模式发现，不符合模式的配置不触发通知。</summary>
+    [Fact]
+    public async Task PatternFollowsNewAndDeletedConfigs()
+    {
+        var target = new StreamTarget("dev", "shop", StreamTarget.ConfigKind, "app-*.json", true);
+        using var view = _feed.Observe(Cluster, target);
+        await Next(view);
+        Assert.Empty(view[target].Members!);
+
+        var key = Flag with { Name = "app-db.json" };
+        Commit(db => Publish(db, key, 1));
+        await Next(view);
+        Assert.Equal(1, view[target].Members!["app-db.json"].Revision);
+
+        Commit(db => Publish(db, Flag with { Name = "app-db.yaml" }, 2));
+        Assert.False(await view.WaitAsync(TimeSpan.FromMilliseconds(600), _limit.Token));
+
+        Commit(db => db.Versions.Remove(key));
+        await Next(view);
+        Assert.Empty(view[target].Members!);
+    }
+
     /// <summary>接连到达的订阅者共用同一份列表，不必重复编码和压缩。内容一有变化就换成新的。</summary>
     [Fact]
     public async Task SharesTheListBetweenSubscribersArrivingTogether()
@@ -219,6 +293,8 @@ public sealed class ChangeFeedTests : IDisposable
     private static Instance Host(long beat) => new(Orders.NamespaceId, Orders.GroupName, Orders.ServiceName, "east",
         "10.0.0.1", 8080, 1, true, true, true, [], beat);
 
-    private static void Publish(TestStore db, long revision) =>
-        db.Versions[Flag] = new(Flag.NamespaceId, Flag.Group, Flag.Name, "text", "body", revision, db.Now);
+    private static void Publish(TestStore db, long revision) => Publish(db, Flag, revision);
+
+    private static void Publish(TestStore db, ConfigKey key, long revision) =>
+        db.Versions[key] = new(key.NamespaceId, key.Group, key.Name, "text", "body", revision, db.Now);
 }

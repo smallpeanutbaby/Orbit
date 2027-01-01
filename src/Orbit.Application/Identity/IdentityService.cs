@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Orbit.Application.Abstractions;
+using Orbit.Application.Merging;
 using Orbit.Application.Outage;
 using Orbit.Domain.Common;
 using Orbit.Domain.Identity;
@@ -15,6 +16,14 @@ public sealed class IdentityService(IIdentityStore store, OutageMirror? mirror =
 {
     // 令牌由系统生成 256 位随机数，摘要仅用于索引查找，不接受用户自选口令。
     private const string Prefix = "orb_";
+    // 大量实例共用账号续约时，同时到达的请求共用一次查询。查询都在请求到达之后开始，撤销和改权限仍然立即生效。
+    private const int BatchLimit = 500;
+    private readonly MergedCalls<string, string, Account> _lookups = new(async (cluster, digests, ct) =>
+    {
+        var found = await store.Resolve(cluster, [.. digests.Distinct()], ct);
+        return [.. digests.Select(digest => new Outcome<Account>(found.GetValueOrDefault(digest), null))];
+    }, BatchLimit);
+
     private static string Digest(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     /// <summary>按入口集群和令牌查找已启用账号，浏览器登录还需验证账号类型。</summary>
@@ -28,8 +37,8 @@ public sealed class IdentityService(IIdentityStore store, OutageMirror? mirror =
         if (token.Length != Prefix.Length + 64 || !token.StartsWith(Prefix, StringComparison.Ordinal)) return null;
         var digest = Digest(token);
         var account = duringOutage && mirror is not null
-            ? await mirror.Account(digest, limit => store.Resolve(cluster, digest, limit), ct)
-            : await store.Resolve(cluster, digest, ct);
+            ? await mirror.Account(digest, limit => _lookups.Run(cluster, digest, limit), ct)
+            : await _lookups.Run(cluster, digest, ct);
         return account?.CanAuthenticate(browser) == true ? account : null;
     }
 

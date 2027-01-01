@@ -192,6 +192,22 @@ await self.close();
 watch.close();
 ```
 
+## 按模式订阅
+
+要同时跟踪一批配置或服务，并自动发现以后新增的，用带 `*` 的名称订阅。`*` 匹配任意长度的字符，其余字符区分大小写。需要服务端 0.0.6 或更高版本。
+
+| 语言 | 监听一批配置 | 监听一批服务 |
+| --- | --- | --- |
+| Java | `client.watchConfigs("app-*.json", (key, config) -> ...)` | `client.watchServices("order-*", (service, instances) -> ...)` |
+| Go | `client.WatchConfigs(ctx, orbit.ConfigKey{Key: "app-*.json"}, func(key string, config *orbit.Config) {...})` | `client.WatchServices(ctx, orbit.ServiceQuery{Service: "order-*"}, func(service string, instances []orbit.Instance) {...})` |
+| Python | `client.watch_configs("app-*.json", lambda key, config: ...)` | `client.watch_services("order-*", lambda service, instances: ...)` |
+| Node.js | `client.watchConfigs('app-*.json', (key, config) => ...)` | `client.watchServices('order-*', (service, instances) => ...)` |
+
+- **配置。** 先逐个通知已有的配置，之后新建、修改和删除各通知一次。删除时内容为空值。断线期间的变化在重连后补发。
+- **服务。** 每次通知一个服务和它的完整实例列表。服务没有实例时列表为空。断线期间保留原来的列表，恢复后的处理与订阅单个服务相同。
+- **权限。** 只会收到账号能读取的配置和服务。失去某个配置的读取权限时按删除通知，其余配置不受影响。
+- **离线快照。** 按模式订阅不使用快照。启动时必须读到的配置，请按名称读取或监听。
+
 ## 连接选项
 
 | 选项 | 默认值 | 用途 |
@@ -223,9 +239,9 @@ watch.close();
 
 错误带有 HTTP 状态码和[错误码](errors.md)，状态码 0 表示没有收到响应。请按错误码判断原因，不要解析错误消息。读取不存在的配置会得到状态码 404，监听时则收到空值。
 
-Java、Python 和 Node.js 在后台监听，出错时调用传入的 `onError`（Python 为 `on_error`），没有传入则写入日志。Go 的 `WatchConfig` 和 `WatchService` 会一直阻塞，直到取消上下文或出错返回，请放在单独的 goroutine 中。
+Java、Python 和 Node.js 在后台监听，出错时调用传入的 `onError`（Python 为 `on_error`），没有传入则写入日志。Go 的各个 `Watch` 方法会一直阻塞，直到取消上下文或出错返回，请放在单独的 goroutine 中。
 
-通知按顺序逐个执行，回调中请不要长时间等待。每次监听占用一个连接，监听大量配置键时，请改用[批量长轮询接口](api.md#配置与修订)。
+通知按顺序逐个执行，回调中请不要长时间等待。每次监听占用一个连接，监听大量配置键时，可以[按模式订阅](#按模式订阅)，只占用一个连接。
 
 ## 离线快照
 

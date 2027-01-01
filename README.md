@@ -19,7 +19,7 @@ Orbit 帮 .NET 团队管理两件事：服务现在有哪些可用的实例，�
 
 它还把应用的负责人、上下游、服务实例、配置和发布记录关联在一起。订单服务出问题时，可以先从应用拓扑找到受影响的上游，再按可用区定位异常实例，最后对照最近一次配置变更。
 
-**服务端 0.0.5**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+**服务端 0.0.6**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
 **NuGet 0.0.1**　OrbitHub.Extensions · OrbitHub.Client · OrbitHub.Yarp · OrbitHub.Ocelot，均采用 MIT 许可证
 
@@ -272,13 +272,13 @@ curl -fsS -u "$ORBIT_USERNAME:$ORBIT_PASSWORD" \
 | 模块 | 可用能力 | 需要注意 |
 | --- | --- | --- |
 | [应用中心](docs/applications.md) | 负责人、团队、版本、上下游、关联服务与配置 | 拓扑只展示已声明的直接依赖，不统计实际调用 |
-| [服务发现](docs/api.md) | 临时租约、持久实例、主动探活、权重与可用区筛选、[保护阈值](docs/api.md#保护阈值)、批量管理 | 每次订阅指定一个服务，不能按名称模式订阅 |
+| [服务发现](docs/api.md) | 临时租约、持久实例、主动探活、权重与可用区筛选、[保护阈值](docs/api.md#保护阈值)、批量管理 | 可以[按模式订阅](docs/streams.md#按模式订阅一批服务或配置)一批服务，分组不能使用模式 |
 | [配置发布](docs/releases.md) | 修订号并发控制、差异对比、审批、按比例或按 IP、标签灰度、回滚与恢复 | 每个键最多同时灰度 10 个版本 |
 | [订阅与监听](docs/streams.md) | 服务和配置 SSE、配置长轮询、重连、活跃订阅目录 | 重连恢复当前状态，事件流不保证逐条回放 |
 | [配置迁移](docs/capacity.md) | 跨空间克隆、配额、批量导入与导出 | 大文件可拆分，每份独立提交 |
 | [访问控制](docs/identity.md) | 个人及服务账号、可复用的角色、凭据轮换、按资源授权和审计 | 没有对接 LDAP 或单点登录 |
 
-Orbit 使用独立的 [HTTP API](docs/api.md) 、[C# SDK](docs/client.md) 和[其他语言的 SDK](docs/sdks.md)，不兼容 Nacos 等产品的客户端。评估迁移前请先看[选型前先确认](docs/comparison.md#选型前先确认)和[与 Nacos 开源版的逐项对照](docs/comparison.md)。单节点压测覆盖到 5000 个实例，数据和已知限制见[性能记录](docs/performance.md#千级实例压测)。
+Orbit 使用独立的 [HTTP API](docs/api.md) 、[C# SDK](docs/client.md) 和[其他语言的 SDK](docs/sdks.md)，不兼容 Nacos 等产品的客户端。评估迁移前请先看[选型前先确认](docs/comparison.md#选型前先确认)和[与 Nacos 开源版的逐项对照](docs/comparison.md)。单节点压测覆盖到 10000 个实例，数据和已知限制见[性能记录](docs/performance.md#千级实例压测)。
 
 ## 部署架构
 

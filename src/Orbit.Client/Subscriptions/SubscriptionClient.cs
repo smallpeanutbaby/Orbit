@@ -10,7 +10,7 @@ public sealed class SubscriptionClient
 
     internal SubscriptionClient(OrbitTransport transport) => _transport = transport;
 
-    /// <summary>按空间查询目录。kind 可选 service 或 config，省略筛选条件表示不限，名称按原值精确匹配。</summary>
+    /// <summary>按空间查询目录。kind 可选 service 或 config，省略筛选条件表示不限，按名称查询时也包含匹配该名称的模式订阅。</summary>
     public Task<SubscriptionPage> ListAsync(string namespaceId = "public", string? kind = null, string? group = null,
         string? name = null, string? appId = null, int page = 1, int pageSize = 50, CancellationToken ct = default)
     {

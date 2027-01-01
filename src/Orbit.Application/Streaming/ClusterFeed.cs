@@ -1,8 +1,5 @@
 using System.Diagnostics;
 using Orbit.Application.Abstractions;
-using Orbit.Application.Naming;
-using Orbit.Domain.Configuration;
-using Orbit.Domain.Naming;
 using Orbit.Domain.Streaming;
 
 namespace Orbit.Application.Streaming;
@@ -19,8 +16,6 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
     private static readonly TimeSpan Spacing = TimeSpan.FromMilliseconds(50);
     // 短暂故障不断开所有订阅者，持续失败时再让它们重连到其他节点。
     private static readonly TimeSpan Tolerance = TimeSpan.FromSeconds(2);
-    // 各数据库对参数数量的限制不同，SQL Server 最多 2100 个。
-    private const int BatchSize = 500;
 
     private readonly Lock _gate = new();
     private readonly Dictionary<StreamTarget, FeedTopic> _topics = [];
@@ -142,22 +137,30 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
             due = [.. topics.Where(topic => topic.IsDue(cursors.GetValueOrDefault(topic.Target.NamespaceId), now))];
         if (due.Length == 0) return;
 
-        var states = new Dictionary<StreamTarget, (StreamSnapshot Snapshot, long DueAt)>();
-        var services = due.Where(topic => topic.Target.Kind == StreamTarget.ServiceKind).Select(topic => topic.Target).ToArray();
-        var configs = due.Where(topic => topic.Target.Kind == StreamTarget.ConfigKind).Select(topic => topic.Target).ToArray();
-        if (services.Length > 0) await store.Read(cluster, db => ReadServicesAsync(db, services, states), ct);
-        if (configs.Length > 0) await store.Read(cluster, db => ReadConfigsAsync(db, configs, states), ct);
+        var states = new Dictionary<StreamTarget, StreamSnapshot>();
+        foreach (var kind in due.GroupBy(topic => (topic.Target.Kind, topic.Target.IsPattern)))
+            await store.Read(cluster, async db =>
+            {
+                var read = kind.Key switch
+                {
+                    (StreamTarget.ServiceKind, false) => FeedReader.Services(db, kind),
+                    (StreamTarget.ServiceKind, true) => FeedReader.ServicePatterns(db, kind, cursors, now),
+                    (_, false) => FeedReader.Configs(db, kind),
+                    _ => FeedReader.ConfigPatterns(db, kind)
+                };
+                foreach (var (target, snapshot) in await read) states[target] = snapshot;
+                return true;
+            }, ct);
 
         lock (_gate)
         {
             var updated = new Dictionary<StreamView, long?>();
             foreach (var topic in due)
             {
-                var (snapshot, dueAt) = states[topic.Target];
                 var since = commits.TryGetValue(topic.Target.NamespaceId, out var commit) ? commit : topic.DueSince(now);
-                var changed = topic.Update(snapshot, cursors.GetValueOrDefault(topic.Target.NamespaceId), now,
+                var changed = topic.Update(states[topic.Target], cursors.GetValueOrDefault(topic.Target.NamespaceId), now,
                     // 定期完整核对，覆盖直接修改数据库等不留审计的变更。时间错开，避免集中读取。
-                    Math.Min(dueAt, now + Random.Shared.Next(20_000, 40_000)), round);
+                    now + Random.Shared.Next(20_000, 40_000), round);
                 long? changedAt = changed ? clock - (long)(Math.Max(0, now - since) / 1000d * Stopwatch.Frequency) : null;
                 foreach (var view in topic.Views)
                     updated[view] = updated.GetValueOrDefault(view) is { } earlier && !(changedAt < earlier) ? earlier : changedAt;
@@ -165,41 +168,5 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
             // 全部目标更新后再通知，批量监听一次就能看到同一轮的全部变化。
             foreach (var (view, changedAt) in updated) view.Accept(round, changedAt);
         }
-    }
-
-    private static async Task<bool> ReadServicesAsync(IReadSession db, StreamTarget[] targets,
-        Dictionary<StreamTarget, (StreamSnapshot, long)> states)
-    {
-        foreach (var scope in targets.GroupBy(target => (target.NamespaceId, target.Group)))
-            foreach (var batch in scope.Chunk(BatchSize))
-            {
-                var hosts = await db.Hosts(scope.Key.NamespaceId, scope.Key.Group, [.. batch.Select(target => target.Name)]);
-                var services = Registry.Active(hosts, db).ToLookup(host => host.ServiceName, StringComparer.Ordinal);
-                var settings = await Registry.Settings(db, scope.Key.NamespaceId, scope.Key.Group,
-                    [.. services.Where(Registry.NeedsSettings).Select(service => service.Key)]);
-                foreach (var target in batch)
-                {
-                    // SDK 应用增量后按同样的规则排序，所有订阅者看到的顺序一致。
-                    Instance[] active = [.. services[target.Name]
-                        .OrderBy(host => host.Ip, StringComparer.Ordinal).ThenBy(host => host.Port)
-                        .ThenBy(host => host.ClusterName, StringComparer.Ordinal)];
-                    states[target] = (new(active, Settings: settings.GetValueOrDefault(target.Name)), FeedTopic.NextCheck(active, db.Lease, db.Now));
-                }
-            }
-        return true;
-    }
-
-    private static async Task<bool> ReadConfigsAsync(IReadSession db, StreamTarget[] targets,
-        Dictionary<StreamTarget, (StreamSnapshot, long)> states)
-    {
-        foreach (var batch in targets.Chunk(BatchSize))
-        {
-            ConfigKey[] keys = [.. batch.Select(target => new ConfigKey(target.NamespaceId, target.Group, target.Name))];
-            var revisions = await db.Revisions(keys);
-            var canaries = (await db.Releases.Canaries(keys)).ToLookup(canary => canary.Key);
-            foreach (var (target, key) in batch.Zip(keys))
-                states[target] = (new([], revisions.GetValueOrDefault(key), CanarySet.Of(canaries[key])), long.MaxValue);
-        }
-        return true;
     }
 }

@@ -14,7 +14,7 @@ internal static class EventStream
 
     // decode 把一种业务事件转换为结果，不认识的事件类型返回 null。每次断线都交付一个 null，之后的首个事件来自新连接。
     internal static async IAsyncEnumerable<T?> Read<T>(OrbitTransport transport, string path,
-        Func<string, byte[], T?> decode, string cacheKey, [EnumeratorCancellation] CancellationToken ct) where T : class
+        Func<string, byte[], T?> decode, string? cacheKey, [EnumeratorCancellation] CancellationToken ct) where T : class
     {
         var delay = FirstDelay;
         while (true)
@@ -31,7 +31,7 @@ internal static class EventStream
                     catch (OrbitException ex) when (ex.StatusCode is HttpStatusCode.Forbidden
                         or HttpStatusCode.Unauthorized or HttpStatusCode.NotFound)
                     {
-                        transport.Invalidate(cacheKey);
+                        if (cacheKey is not null) transport.Invalidate(cacheKey);
                         throw;
                     }
                     catch (Exception ex) when (!ct.IsCancellationRequested &&

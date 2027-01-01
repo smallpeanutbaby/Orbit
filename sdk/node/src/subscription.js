@@ -20,9 +20,9 @@ export class Subscription {
   close() { this.#stop.abort(); }
 
   /** 回调中的异常只影响这一次通知，订阅继续。 */
-  async notify(handler, value) {
+  async notify(handler, ...values) {
     if (this.#stop.signal.aborted) return;
-    try { await handler(value); } catch (error) { this.#onError(error); }
+    try { await handler(...values); } catch (error) { this.#onError(error); }
   }
 
   /** receive 处理事件，disconnected 在每次断线后调用。prepare 在首次连接前执行，ended 在订阅因错误结束时执行。 */
@@ -70,8 +70,8 @@ export class ServiceView {
   /** 已经有可以使用的列表。 */
   get known() { return this.#shown !== null; }
 
-  /** 列表与注册中心一致，没有等待重新注册的实例。 */
-  get settled() { return !this.#retained.length; }
+  /** 列表与注册中心一致，连接没有断开，也没有等待重新注册的实例。 */
+  get settled() { return !this.#lost && !this.#retained.length; }
 
   /** 启动时使用快照中的列表，效果与断线前收到过它相同。 */
   async restore(items) {
@@ -105,4 +105,36 @@ export class ServiceView {
     this.#shown = current;
     await this.#deliver([...current]);
   }
+}
+
+/** 按模式订阅的全部服务，每个服务各有一份列表。 */
+export class ServiceFamily {
+  #deliver;
+  #graceMs;
+  #views = new Map();
+  #names = new Set();
+
+  constructor(deliver, graceMs) { [this.#deliver,this.#graceMs] = [deliver,graceMs]; }
+
+  receive(service, live) {
+    let view = this.#views.get(service);
+    if (!view) this.#views.set(service,view = new ServiceView(items => this.#deliver(service,items),this.#graceMs));
+    return view.receive(live);
+  }
+
+  /** 名称列表之外的服务已经没有实例。刚重新连接时，它们可能只是尚未重新注册。 */
+  async keep(names) {
+    this.#names = new Set(names);
+    for (const [service,view] of this.#views) if (!this.#names.has(service)) await view.receive([]);
+    await this.settle();
+  }
+
+  async settle() {
+    for (const [service,view] of [...this.#views]) {
+      await view.settle();
+      if (view.settled && !this.#names.has(service)) this.#views.delete(service);
+    }
+  }
+
+  lose() { for (const view of this.#views.values()) view.lose(); }
 }

@@ -12,8 +12,8 @@ public interface IIdentityStore
     /// <summary>按账号名读取当前授权与会话版本。</summary>
     Task<Account?> Find(string cluster, string username, CancellationToken ct);
 
-    /// <summary>在当前入口集群内查找凭据对应的账号。</summary>
-    Task<Account?> Resolve(string cluster, string digest, CancellationToken ct);
+    /// <summary>在当前入口集群内成批查找凭据对应的账号，以摘要为键，找不到的摘要不出现在结果中。</summary>
+    Task<IReadOnlyDictionary<string, Account>> Resolve(string cluster, IReadOnlyCollection<string> digests, CancellationToken ct);
 
     /// <summary>按令牌摘要列出指定集群中持有凭据的账号，供数据库中断时核对身份。</summary>
     Task<IReadOnlyDictionary<string, Account>> Credentials(string cluster, CancellationToken ct);

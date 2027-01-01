@@ -33,6 +33,9 @@ internal sealed class TestReleaseStore : IReleaseStore
         Task.FromResult(_rows.Values.Where(r => r.Status == "canary" && keys.Contains(r.Change.Key))
             .Select(r => r.ToCanary()).ToList());
 
+    public Task<List<Canary>> Canaries(string ns) => Task.FromResult(_rows.Values
+        .Where(r => r.Status == "canary" && r.Change.Key.NamespaceId == ns).Select(r => r.ToCanary()).ToList());
+
     public Task<List<ConfigRelease>> Active(string ns) =>
         Task.FromResult(_rows.Values.Where(r => r.Status == "canary" && r.Change.Key.NamespaceId == ns).ToList());
 }

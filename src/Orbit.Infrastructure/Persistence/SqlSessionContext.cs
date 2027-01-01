@@ -46,6 +46,24 @@ internal sealed class SqlSessionContext(DbConnection db, DbTransaction tx, SqlDi
     /// <summary>执行变更并返回驱动报告的影响行数。</summary>
     public Task<int> Execute(string sql, object? args = null) => db.ExecuteAsync(Command(sql, args));
 
+    // SQL Server 一条语句最多 2100 个参数。
+    private const int MaxParameters = 2000;
+
+    /// <summary>用尽量少的语句按顺序插入多行。target 为表名和列名，由内部代码指定，每行的值与列一一对应。</summary>
+    public async Task Insert(string target, IEnumerable<object[]> rows)
+    {
+        foreach (var chunk in rows.Chunk(MaxParameters / target.Split(',').Length))
+        {
+            var values = new DynamicParameters();
+            var lines = chunk.Select((row, i) => "(" + string.Join(',', row.Select((value, n) =>
+            {
+                values.Add($"p{i}_{n}", value);
+                return $"@p{i}_{n}";
+            })) + ")");
+            await Execute($"INSERT INTO {target} VALUES {string.Join(',', lines)}", values);
+        }
+    }
+
     /// <summary>读取首行首列，适用于查询数据库时间、存在性和历史裁剪边界。</summary>
     public Task<T?> Scalar<T>(string sql, object? args = null) => db.ExecuteScalarAsync<T>(Command(sql, args));
 

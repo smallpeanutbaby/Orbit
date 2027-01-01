@@ -9,6 +9,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -88,6 +89,15 @@ final class Driver {
             case "follow":
                 var query = ServiceQuery.of(c.service).withReconnectGrace(Duration.ofMillis((long) (c.grace * 1000)));
                 HANDLES.put(c.name, client.watchService(query, items -> event("service", c.name, instances(items)), report(c.name)));
+                return null;
+            case "watchAll":
+                HANDLES.put(c.name, client.watchConfigs(c.key, (key, value) ->
+                    event("config", c.name, Arrays.asList(key, value.map(Driver::config).orElse(null))), report(c.name)));
+                return null;
+            case "followAll":
+                var services = ServiceQuery.of(c.service).withReconnectGrace(Duration.ofMillis((long) (c.grace * 1000)));
+                HANDLES.put(c.name, client.watchServices(services, (service, items) ->
+                    event("service", c.name, List.of(service, instances(items))), report(c.name)));
                 return null;
             case "register":
                 var options = InstanceOptions.of(c.service, c.ip, c.port).withOnError(report(c.name))

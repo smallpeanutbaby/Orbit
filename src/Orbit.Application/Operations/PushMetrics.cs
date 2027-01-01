@@ -32,7 +32,7 @@ public sealed class PushMetrics
     /// <summary>记录一次成功的推送。</summary>
     /// <param name="bytes">写出的字节数。</param>
     /// <param name="changedAt">变更提交时刻，使用单调时钟。连接后的第一份内容没有对应的变更，传空值。</param>
-    public void Record(int bytes, long? changedAt)
+    public void Record(long bytes, long? changedAt)
     {
         Interlocked.Increment(ref _sent);
         Interlocked.Add(ref _bytes, bytes);

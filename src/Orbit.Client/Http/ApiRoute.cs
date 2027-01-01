@@ -20,6 +20,13 @@ internal static class ApiRoute
         return path + "?" + string.Join("&", parts);
     }
 
+    /// <summary>没有星号时多半是误用，提前指出应改为订阅单个名称。</summary>
+    internal static void RequirePattern(string pattern)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
+        if (!pattern.Contains('*')) throw new ArgumentException("模式须包含星号，例如 order-*。订阅单个名称请使用 StreamAsync。", nameof(pattern));
+    }
+
     private static string Format(object value) => value switch
     {
         bool flag => flag ? "true" : "false",

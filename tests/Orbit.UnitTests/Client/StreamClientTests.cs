@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Net;
 using System.Text;
 using Orbit.Client;
+using Orbit.Client.Services;
 using Orbit.UnitTests.Support;
 
 namespace Orbit.UnitTests.Client;
@@ -209,6 +210,88 @@ public sealed class StreamClientTests
             Assert.Equal(stale, routes.Current.IsStale);
         }
         Assert.Equal(new[] { "one.local", "two.local" }, services.Calls.Select(c => c.Uri.Host));
+    }
+
+    private static string Of(string service, string frame) => frame.Replace("data: {", "data: {\"service\":\"" + service + "\",")
+        .Replace("\"service\":\"orders\"", "\"service\":\"" + service + "\"");
+
+    private static string Names(params string[] names) =>
+        "event: services\ndata: {\"names\":[" + string.Join(',', names.Select(name => "\"" + name + "\"")) + "]}\n\n";
+
+    /// <summary>名称列表到达后才交付首份结果。之后每个服务分别更新，没有变化的服务沿用原来的列表，新增的服务只通知一次。</summary>
+    [Fact]
+    public async Task FollowsServicesThatMatchAPattern()
+    {
+        var frames = new Frames(i => i == 1
+            ? Of("order-a", Full(Item("10.0.0.1"))) + Of("order-b", Full()) + Names("order-a", "order-b") +
+              Of("order-b", Delta([Item("10.0.0.2")], [], 1)) + Of("order-c", Full(Item("10.0.0.3"))) +
+              Names("order-a", "order-b", "order-c") + Names("order-b", "order-c")
+            : Names());
+        using var http = new HttpClient(frames);
+        var services = new OrbitClient(http, Nodes, appId: "shop").Services;
+        await using var iter = services.StreamPatternAsync("order-*", zones: ["a", "b"]).GetAsyncEnumerator();
+        IReadOnlyList<ServiceInstance>? kept = null;
+        foreach (var expected in new[]
+        {
+            "order-a=10.0.0.1 order-b=", "order-a=10.0.0.1 order-b=10.0.0.2", "order-a=10.0.0.1 order-b=10.0.0.2 order-c=10.0.0.3",
+            "order-b=10.0.0.2 order-c=10.0.0.3"
+        })
+        {
+            Assert.True(await iter.MoveNextAsync());
+            Assert.False(iter.Current.IsStale);
+            Assert.Equal(expected, string.Join(' ', iter.Current.Value.Select(item => item.Key + "=" + item.Value.SingleOrDefault()?.Ip)));
+            if (!iter.Current.Value.TryGetValue("order-a", out var list)) continue;
+            Assert.Same(kept ??= list, list);
+        }
+        foreach (var stale in new[] { true, false })
+        {
+            Assert.True(await iter.MoveNextAsync());
+            Assert.Equal(stale, iter.Current.IsStale);
+            Assert.Empty(iter.Current.Value);
+        }
+        Assert.Contains("pattern=order-%2A&zones=a%2Cb&availableOnly=true&incremental=true&appId=shop", frames.Calls[0].Uri.Query);
+        Assert.Equal("two.local", frames.Calls[1].Uri.Host);
+        await Assert.ThrowsAsync<ArgumentException>(() => services.StreamPatternAsync("orders").GetAsyncEnumerator().MoveNextAsync().AsTask());
+    }
+
+    /// <summary>名称列表提到没有推送过的服务，或者实例属于其他服务时，不能继续使用这条连接。</summary>
+    [Fact]
+    public async Task RejectsInconsistentPatternFrames()
+    {
+        foreach (var text in new[] { Names("order-a"), Of("order-a", Delta([], [], 0)), Full(), Of("order-a", Full(Item("10.0.0.1").Replace("DEFAULT_GROUP", "other"))) })
+        {
+            using var http = new HttpClient(new Frames(_ => text));
+            await using var iter = new OrbitClient(http, Nodes).Services.StreamPatternAsync("order-*").GetAsyncEnumerator();
+            await Assert.ThrowsAsync<InvalidDataException>(() => iter.MoveNextAsync().AsTask());
+        }
+    }
+
+    private static string Keys(params (string Key, long Revision)[] items) =>
+        "event: configs\ndata: {\"namespaceId\":\"public\",\"group\":\"DEFAULT_GROUP\",\"items\":[" +
+        string.Join(',', items.Select(item => "{\"key\":\"" + item.Key + "\",\"revision\":" + item.Revision + "}")) + "]}\n\n";
+
+    /// <summary>首批列出全部配置，重连后只返回期间发生的变化，包括断线时被删除的配置。</summary>
+    [Fact]
+    public async Task FollowsConfigsThatMatchAPattern()
+    {
+        var frames = new Frames(i => i switch
+        {
+            1 => Keys() + Change(3, "app-a") + Change(4, "app-b") + Change(4, "app-b"),
+            2 => Keys(("app-b", 4), ("app-c", 5)) + Change(0, "app-b"),
+            _ => Keys(("app-c", 5)) + Change(6, "app-c")
+        });
+        using var http = new HttpClient(frames);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var configs = new OrbitClient(http, Nodes, clientId: "web-1").Configs;
+        await using var iter = configs.StreamPatternAsync("app-*", ct: stop.Token).GetAsyncEnumerator();
+        foreach (var expected in new[] { "", "app-a=3", "app-b=4", "app-a=0 app-c=5", "app-b=0", "app-c=6" })
+        {
+            Assert.True(await iter.MoveNextAsync());
+            Assert.Equal(expected, string.Join(' ', iter.Current.Select(item => item.Key + "=" + item.Revision)));
+            Assert.All(iter.Current, item => Assert.Equal(item.Revision == 0, item.Deleted));
+        }
+        Assert.All(frames.Calls, call => Assert.Contains("pattern=app-%2A&clientId=web-1", call.Uri.Query));
+        await Assert.ThrowsAsync<ArgumentException>(() => configs.StreamPatternAsync("app").GetAsyncEnumerator().MoveNextAsync().AsTask());
     }
 
     /// <summary>请求无效、未认证、无权限或不存在时重试没有意义，立即交给调用方处理。</summary>

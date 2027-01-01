@@ -13,12 +13,13 @@ import zlib
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, ProxyHandler, build_opener
 
-from cluster import ADMIN, Node, RUN, READER, eventually
+from cluster import ADMIN, Node, RUN, READER, WRITER, eventually
 from orbit_http import API, SERVICES, CONFIGS, INSTANCES, WATCH, HEARTBEAT
 
 DIRECTORY = API + "/subscriptions"
 SERVICE = SERVICES + "/stream"
 CONFIG = CONFIGS + "/stream"
+RELEASES = CONFIGS + "/releases"
 SCOPE = dict(namespaceId="stream-" + RUN, group="team")
 CLIENT = dict(appId="shop-web", clientId="用户-01")
 
@@ -81,6 +82,46 @@ class Mirror:
         return item["zone"], item["ip"], item["port"]
 
 
+class Family:
+    """按公开协议维护一个模式匹配的全部服务或配置。"""
+
+    def __init__(self, stream):
+        self.stream, self.services, self.configs, self.ready = stream, {}, {}, False
+
+    def step(self):
+        """应用一个事件并返回其类型。"""
+        kind, data = frame(self.stream)
+        if kind == "service":
+            self.services[data["service"]] = {Mirror.address(item): item for item in data["items"]}
+        elif kind == "service-changes":
+            items = self.services[data["service"]]
+            for item in data["removed"]:
+                del items[Mirror.address(item)]
+            items.update({Mirror.address(item): item for item in data["updated"]})
+            if len(items) != data["total"]:
+                raise AssertionError("增量与总数不符")
+        elif kind == "services":
+            # 名称列表中的每个服务都须已经收到实例。
+            self.services = {name: self.services[name] for name in data["names"]}
+            self.ready = True
+        elif kind == "configs":
+            self.configs, self.ready = {item["key"]: item["revision"] for item in data["items"]}, True
+        elif kind == "config":
+            if data["deleted"]:
+                del self.configs[data["key"]]
+            else:
+                self.configs[data["key"]] = data["revision"]
+        return kind
+
+    def follow(self, done, seconds=15):
+        deadline = time.monotonic() + seconds
+        while not (self.ready and done(self)):
+            if time.monotonic() > deadline:
+                raise AssertionError(f"没有收敛 {self.services or self.configs}")
+            self.step()
+        return self
+
+
 def receive(stream, event):
     """强制检查第一帧和后续帧的类型及空行分隔，遇到心跳继续读取。"""
     for _ in range(4):
@@ -116,7 +157,7 @@ class Streams(unittest.TestCase):
         self.b.get(DIRECTORY, dict(filters, kind="unknown"), status=400)
         self.b.get(SERVICE, dict(service, appId="Bad/App"), status=400)
         with connect(self.a, SERVICE, dict(service, **CLIENT, zones="east", availableOnly=True)) as stream:
-            self.assertEqual(receive(stream, "service"), {"items": [], "protected": False})
+            self.assertEqual(receive(stream, "service"), {"service": "orders", "items": [], "protected": False})
             page = self.b.get(DIRECTORY, filters)
             self.assertEqual(page["total"], 1)
             row = page["items"][0]
@@ -183,6 +224,136 @@ class Streams(unittest.TestCase):
             self.assertEqual(set(full.kinds), {"service"})
         self.assertEqual(len(mirrors[0].items), len(alive) + 1)
         self.assertLess(len(mirrors[2].items), len(alive) + 1)
+
+    def test_service_pattern(self):
+        """按模式订阅能发现之后才出现的服务，服务消失时一并通知，且与逐个订阅得到相同的列表。"""
+        def host(name, number=1, **values):
+            return dict(SCOPE, service=name, ip=f"10.3.0.{number}", port=80, ephemeral=False, **values)
+
+        def drop(name, number=1):
+            self.b.call("DELETE", INSTANCES + "?" + urlencode(host(name, number)), status=204)
+
+        for params in (dict(pattern="pay_*", service="pay_a"), dict(pattern="pay_a"), dict(pattern=""), {}):
+            self.a.get(SERVICE, dict(SCOPE, **params), status=400)
+        # 下划线不是通配符，名称区分大小写。
+        for name in ("pay_api", "pay-api", "PAY_API", "pay_web"):
+            self.b.call("POST", INSTANCES, host(name), status=201)
+        params = dict(SCOPE, pattern="pay_*", incremental=True, **CLIENT)
+        with connect(self.a, SERVICE, params) as stream, connect(self.b, SERVICE, dict(SCOPE, pattern="*_*b")) as other:
+            family = Family(stream)
+            self.assertEqual([family.step() for _ in range(3)], ["service", "service", "services"])
+            self.assertEqual(sorted(family.services), ["pay_api", "pay_web"])
+            self.assertEqual(sorted(Family(other).follow(lambda _: True).services), ["pay_web"])
+
+            page = self.b.get(DIRECTORY, dict(SCOPE, kind="service", name="pay_new"))
+            self.assertEqual([(row["kind"], row["name"], row["pattern"]) for row in page["items"]], [("service", "pay_*", True)])
+            self.assertEqual(self.b.get(DIRECTORY, dict(SCOPE, kind="service"))["total"], 2)
+            self.assertEqual(self.b.get(DIRECTORY, dict(SCOPE, kind="config"))["total"], 0)
+            self.assertEqual(self.b.get(DIRECTORY, dict(SCOPE, name="pay-api"))["total"], 0)
+
+            self.b.call("POST", INSTANCES, host("other"), status=201)
+            self.b.call("POST", INSTANCES, host("pay_new", weight=3), status=201)
+            family.follow(lambda f: "pay_new" in f.services)
+            self.assertEqual(sorted(family.services), ["pay_api", "pay_new", "pay_web"])
+            self.a.call("PATCH", INSTANCES, host("pay_new", weight=7))
+            family.follow(lambda f: [item["weight"] for item in f.services["pay_new"].values()] == [7])
+            drop("pay_new")
+            family.follow(lambda f: "pay_new" not in f.services)
+
+            picks = random.Random(11)
+            alive = {("pay_api", 1), ("pay_web", 1)}
+            for number in range(2, 40):
+                name = f"pay_{picks.randrange(6)}"
+                if picks.random() < 0.3:
+                    gone = picks.choice(sorted(alive))
+                    alive.discard(gone)
+                    drop(*gone)
+                self.b.call("POST", INSTANCES, host(name, number, enabled=picks.random() < 0.7), status=201)
+                alive.add((name, number))
+            expected = {name: {number for current, number in alive if current == name} for name, _ in alive}
+            family.follow(lambda f: {name: {int(key[1].rsplit(".", 1)[1]) for key in items}
+                                     for name, items in f.services.items()} == expected)
+            for name, items in family.services.items():
+                with connect(self.b, SERVICE, dict(SCOPE, service=name)) as exact:
+                    single = Mirror(exact)
+                    single.follow(lambda _: True)
+                    self.assertEqual(items, single.items)
+        eventually(lambda: self.a.get(DIRECTORY, dict(SCOPE, appId=CLIENT["appId"]))["total"] == 0, "断开后订阅者未释放")
+
+    def test_service_pattern_follows_lease_expiry(self):
+        """没有注销的服务随租约到期消失，仍在续约的服务不受影响。"""
+        kept, lost = (dict(SCOPE, service="lease." + name, ip="10.4.0.1", port=80) for name in ("kept", "lost"))
+        for item in (kept, lost):
+            self.a.call("POST", INSTANCES, item, status=201)
+        with connect(self.b, SERVICE, dict(SCOPE, pattern="lease.*", incremental=True)) as stream, ThreadPoolExecutor(1) as pool:
+            family = Family(stream)
+            work = pool.submit(family.follow, lambda f: "lease.lost" not in f.services, 60)
+            while not work.done():
+                self.a.call("POST", HEARTBEAT, kept)
+                time.sleep(0.3)
+            work.result()
+            self.assertEqual([list(items.values())[0]["healthy"] for items in family.services.values()], [True])
+
+    def test_config_pattern(self):
+        """按模式监听能收到新建的配置，之后的修改、灰度和删除逐个通知，不含正文。"""
+        scope = dict(SCOPE, group="pattern")
+
+        def put(name, **values):
+            return self.b.call("PUT", CONFIGS, dict(scope, key=name, content="secret-body", **values))["revision"]
+
+        self.a.get(CONFIG, dict(scope, pattern="app-*", key="app-a"), status=400)
+        self.a.get(CONFIG, dict(scope, pattern="app"), status=400)
+        first = put("app-db.json")
+        put("App-db.json")
+        put("app-db.yaml")
+        with connect(self.a, CONFIG, dict(scope, pattern="app-*.json", labels="region=hz")) as stream, \
+                connect(self.a, CONFIG, dict(scope, pattern="app-*.json", labels="region=bj")) as stable:
+            self.assertEqual(receive(stream, "configs"), dict(scope, items=[dict(key="app-db.json", revision=first)]))
+            receive(stable, "configs")
+            self.assertEqual(self.b.get(DIRECTORY, dict(scope, kind="config", name="app-new.json"))["total"], 2)
+            put("app-other.yaml")
+            created = put("app-new.json")
+            for item in (stream, stable):
+                self.assertEqual(receive(item, "config"), dict(scope, key="app-new.json", revision=created, deleted=False))
+            draft = self.b.call("POST", RELEASES, dict(scope, key="app-db.json", content="canary", expectedRevision=first,
+                                                       targets=dict(labels=dict(region=["hz"]))), token=WRITER)
+            self.b.call("POST", f"{RELEASES}/{draft['id']}/approve?" + urlencode(dict(namespaceId=scope["namespaceId"])))
+            canary = receive(stream, "config")
+            self.assertEqual(canary["key"], "app-db.json")
+            self.assertNotEqual(canary["revision"], first)
+            self.b.call("DELETE", CONFIGS, dict(scope, key="app-new.json"), status=204)
+            for item in (stream, stable):
+                self.assertEqual(receive(item, "config"), dict(scope, key="app-new.json", revision=0, deleted=True))
+
+    def test_pattern_respects_permissions(self):
+        """按模式订阅只看到获准的名称。权限增加或减少后，已有连接随之更新，全部撤销时关闭。"""
+        def grant(resource, name, access="read"):
+            return dict(SCOPE, resource=resource, name=name, access=access)
+
+        for name in ("acl.a", "acl.b", "acl.c"):
+            self.a.call("POST", INSTANCES, dict(SCOPE, service=name, ip="10.5.0.1", port=80, ephemeral=False), status=201)
+            self.a.call("PUT", CONFIGS, dict(SCOPE, key=name, content=name))
+        issued = self.a.call("POST", API + "/accounts", dict(username="pattern-reader", kind="service", grants=[
+            grant("service", "acl.a"), grant("config", "acl.a"), grant("config", "acl.b", "metadata")]), status=201)
+        token = issued["token"]
+        for path in (SERVICE, CONFIG):
+            self.b.get(path, dict(SCOPE, group="elsewhere", pattern="*"), token=token, status=403)
+        with connect(self.b, SERVICE, dict(SCOPE, pattern="acl.*"), token) as hosts, \
+                connect(self.b, CONFIG, dict(SCOPE, pattern="*"), token) as keys:
+            services, configs = Family(hosts), Family(keys)
+            self.assertEqual(list(services.follow(lambda _: True).services), ["acl.a"])
+            # 元数据权限不包含正文，因此不能得知版本变化。
+            self.assertEqual(list(configs.follow(lambda _: True).configs), ["acl.a"])
+            account = self.a.call("PUT", API + "/accounts/pattern-reader", dict(version=issued["account"]["version"], enabled=True,
+                grants=[grant("service", "acl.b"), grant("service", "acl.c"), grant("config", "acl.c")]))
+            self.assertEqual(sorted(services.follow(lambda f: "acl.a" not in f.services).services), ["acl.b", "acl.c"])
+            self.assertEqual(sorted(configs.follow(lambda f: "acl.a" not in f.configs and f.configs).configs), ["acl.c"])
+            self.a.call("PUT", API + "/accounts/pattern-reader", dict(version=account["version"], enabled=True,
+                grants=[grant("service", "acl.b"), grant("config", "acl.c", "metadata")]))
+            self.assertEqual(list(services.follow(lambda f: "acl.c" not in f.services).services), ["acl.b"])
+            # 只剩元数据权限时不能继续监听。
+            self.assertEqual(receive(keys, "denied"), {})
+            self.assertEqual(keys.readline(), b"")
 
     def test_compressed_stream(self):
         """声明支持 gzip 的订阅者收到压缩内容，每个事件到达后立即可读。其他订阅者不受影响。"""

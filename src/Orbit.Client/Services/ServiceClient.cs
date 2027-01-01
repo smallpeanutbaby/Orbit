@@ -283,6 +283,47 @@ public sealed class ServiceClient
         }
     }
 
+    /// <summary>
+    /// 通过 SSE 订阅名称符合模式的全部服务，之后新出现的服务也会自动加入。每次返回全部服务的实例，键为服务名。
+    /// </summary>
+    /// <remarks>
+    /// 断开时返回带过期标记的空字典，重新连接成功后恢复。没有变化的服务沿用同一个列表对象，可以用引用比较找出变化的服务。
+    /// 账号只能看到获准的服务，授权变化后自动更新。不使用本地快照，需要服务端 0.0.6 或更高版本。
+    /// </remarks>
+    /// <param name="pattern">包含星号的服务名，例如 order-*。星号匹配任意长度的字符，其余字符区分大小写。</param>
+    /// <param name="namespaceId">命名空间。</param>
+    /// <param name="group">服务分组，不支持星号。</param>
+    /// <param name="zones">允许的可用区，省略时不限。</param>
+    /// <param name="availableOnly">设为 false 时也返回暂停、零权重和不健康的未过期实例。</param>
+    /// <param name="ct">取消订阅的令牌。</param>
+    public async IAsyncEnumerable<ReadResult<IReadOnlyDictionary<string, IReadOnlyList<ServiceInstance>>>> StreamPatternAsync(
+        string pattern, string namespaceId = "public", string group = "DEFAULT_GROUP",
+        IEnumerable<string>? zones = null, bool availableOnly = true,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ApiRoute.RequirePattern(pattern);
+        var path = ApiRoute.Query(ApiRoute.Services + "/stream", ("namespaceId", namespaceId), ("group", group),
+            ("pattern", pattern), ("zones", zones is null ? null : string.Join(",", zones)),
+            ("availableOnly", availableOnly), ("incremental", true), ("appId", _appId), ("clientId", _clientId));
+        var disconnected = false;
+        var family = new ServiceFamily(namespaceId, group);
+        await foreach (var state in EventStream.Read(_transport, path, family.Apply, null, ct).ConfigureAwait(false))
+        {
+            if (state is null)
+            {
+                family.Reset();
+                if (!disconnected)
+                    yield return new(new Dictionary<string, IReadOnlyList<ServiceInstance>>(), DateTimeOffset.MinValue, true);
+                disconnected = true;
+            }
+            else if (state.Services is { } services)
+            {
+                disconnected = false;
+                yield return new(services, DateTimeOffset.UtcNow, false);
+            }
+        }
+    }
+
     private static string DiscoveryPath(string service, string namespaceId, string group,
         IEnumerable<string>? zones, bool availableOnly)
     {

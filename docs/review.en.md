@@ -4,7 +4,7 @@
 
 [Feature comparison](comparison.en.md) · [Build and test](testing.en.md) · [CI results for this repository](https://github.com/smallpeanutbaby/Orbit/actions)
 
-This page applies to Orbit 0.0.5. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
+This page applies to Orbit 0.0.6. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
 
 | Feature and review criteria | How to verify |
 | --- | --- |
@@ -15,6 +15,16 @@ This page applies to Orbit 0.0.5. It explains how to verify the main features, w
 | SQL Server has dedicated handling for table creation, locking, updates, pagination, and identity column restoration. Changes to other database providers also require verifying that applications and quotas migrate with the snapshot | [SQL Server](sqlserver.en.md) · [Local Windows tests](../tests/sqlserver.ps1) · [Cross-database round trip](../tests/portable.py) |
 
 Page results and counts stay consistent while rows are being added. SQL Server uses snapshot isolation for this, or serializable transactions if snapshot isolation is off. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
+
+## Improved in 0.0.6
+
+These issues exist in 0.0.5.
+
+| Scenario | Change and verification |
+| --- | --- |
+| Registrations, updates and removals in one namespace queued and were written one at a time, so a large batch of starting instances waited for a long time. Each heartbeat also committed its own transaction | Writes that arrive together share one transaction, and each request still gets its own result. [Merging tests](../tests/Orbit.UnitTests/Application/Merging/MergedCallsTests.cs) · [Measurements](performance.en.md#merged-writes) |
+| A subscription had to name each service or configuration, and later additions were not reported | You can [subscribe by pattern](streams.en.md#subscribe-to-many-services-or-configurations-by-pattern). Only content that the account can read is pushed, and permission changes take effect at once. [Process tests](../tests/streams.py) · [Tests for the four SDKs](../tests/sdks.py) |
+| With MySQL, several namespaces imported configurations repeatedly at the same time. The statements that trim old versions occasionally waited for each other, and one of the requests returned 503. With little data, MySQL scans the versions of other configurations | The statement names the index of the configuration and locks only the versions it removes |
 
 ## Fixed in 0.0.5
 

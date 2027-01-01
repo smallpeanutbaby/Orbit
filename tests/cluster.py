@@ -380,6 +380,42 @@ class ClusterTests(unittest.TestCase):
                 for node in nodes:
                     node.stop()
 
+    # 续约、注册和注销都会一次锁定多行。表较小时如果扫描全表来查找这些行，几批写入就会互相等待。
+    def test_batches_do_not_conflict_with_each_other(self):
+        spaces = [f"batch-{number}-{RUN}" for number in range(6)]
+
+        def hosts(ns, first, count):
+            return [dict(namespaceId=ns, service=f"batch-{port % 5}", ip="127.0.0.1", port=port) for port in range(first, first + count)]
+
+        with tempfile.TemporaryDirectory() as data:
+            nodes = [Node(data, "batch-" + RUN, f"batch-{number}") for number in range(2)]
+            try:
+                for node in nodes:
+                    # 租期与写入冲突无关，使用默认值，避免较慢的机器来不及续约。
+                    node.start(Orbit__UnhealthyAfterMs="15000", Orbit__ExpireAfterMs="30000")
+                steady = [host for ns in spaces for host in hosts(ns, 20000, 5)]
+                for ns in spaces:
+                    nodes[0].call("POST", INSTANCES + "/batch", dict(action="register", items=hosts(ns, 20000, 5)))
+                deadline, turns = time.monotonic() + 5, itertools.count()
+
+                def beat(_):
+                    while time.monotonic() < deadline:
+                        number = next(turns)
+                        nodes[number % 2].call("POST", HEARTBEAT, steady[number * 7 % len(steady)])
+
+                def replace(worker):
+                    items = hosts(spaces[worker], 21000, 40)
+                    while time.monotonic() < deadline:
+                        for action in ("register", "remove"):
+                            nodes[worker % 2].call("POST", INSTANCES + "/batch", dict(action=action, items=items))
+
+                with ThreadPoolExecutor(18) as pool:
+                    for done in [pool.submit(beat, worker) for worker in range(12)] + [pool.submit(replace, worker) for worker in range(6)]:
+                        done.result()
+            finally:
+                for node in nodes:
+                    node.stop()
+
     # 验证节点失联与重新加入，并检查重启后持久数据仍可读。
     def test_node_liveness_and_persistence(self):
         def seen(node, online):

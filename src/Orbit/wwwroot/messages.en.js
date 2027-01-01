@@ -549,7 +549,8 @@ const englishMessages = Object.freeze({
   "暂无匹配的连接": "No matching connections",
   "请确认客户端仍在订阅，或清空筛选条件。": "Check that the clients are still subscribed or clear the filters.",
   " 页 · 共 ": " · Total ",
-  "筛选项均精确匹配。应用编码与客户端标识由客户端声明，访问身份取自接入账号。": "Filters use exact matches. Clients supply the application and client IDs. The identity comes from the account they sign in with.",
+  "按模式": "by pattern",
+  "筛选项均精确匹配，按名称查找时也会列出匹配该名称的模式订阅。应用编码与客户端标识由客户端声明，访问身份取自接入账号。": "Filters use exact matches. Filtering by name also lists pattern subscriptions that cover that name. Clients supply the application and client IDs. The identity comes from the account they sign in with.",
   "读取连接失败 · ": "Could not load connections · ",
   "已启用强制审批。新建、编辑、恢复和删除都要提交申请，由其他有审批权限的账号批准。": "Approval is required. Submit a request to create, edit, restore or delete, and another account with approval access approves it.",
   // 列表和审计

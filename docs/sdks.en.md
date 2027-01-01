@@ -192,6 +192,22 @@ await self.close();
 watch.close();
 ```
 
+## Subscribe by pattern
+
+To follow many configurations or services and discover new ones automatically, subscribe with a name that contains `*`. It matches any number of characters. All other characters are case-sensitive. This needs server 0.0.6 or later.
+
+| Language | Watch many configurations | Watch many services |
+| --- | --- | --- |
+| Java | `client.watchConfigs("app-*.json", (key, config) -> ...)` | `client.watchServices("order-*", (service, instances) -> ...)` |
+| Go | `client.WatchConfigs(ctx, orbit.ConfigKey{Key: "app-*.json"}, func(key string, config *orbit.Config) {...})` | `client.WatchServices(ctx, orbit.ServiceQuery{Service: "order-*"}, func(service string, instances []orbit.Instance) {...})` |
+| Python | `client.watch_configs("app-*.json", lambda key, config: ...)` | `client.watch_services("order-*", lambda service, instances: ...)` |
+| Node.js | `client.watchConfigs('app-*.json', (key, config) => ...)` | `client.watchServices('order-*', (service, instances) => ...)` |
+
+- **Configuration.** Each existing configuration is reported first, then each creation, change and deletion once. A deletion delivers an empty value. Changes made while disconnected are reported after reconnecting.
+- **Services.** Each notification covers one service and its complete instance list. The list is empty when the service has no instances. While disconnected, the previous lists stay in place, and recovery works as it does for a single service.
+- **Permissions.** You receive only the configurations and services that the account can read. Losing read access to one configuration is reported as a deletion, and the others are not affected.
+- **Offline snapshots.** Pattern subscriptions do not use snapshots. Read or watch by name any configuration that the application must have at startup.
+
 ## Connection options
 
 | Option | Default | Purpose |
@@ -223,9 +239,9 @@ To use another namespace or group, call `client.in("orders", "shop")` in Java. I
 
 Errors carry the HTTP status and an [error code](errors.en.md). Status 0 means that no response arrived. Decide by the code and do not parse the message. Reading a missing configuration gives status 404, while a watch delivers an empty value.
 
-Java, Python and Node.js watch in the background and call `onError` (`on_error` in Python) when something fails, or write to the log if you did not pass it. In Go, `WatchConfig` and `WatchService` block until you cancel the context or an error ends them, so run them in their own goroutine.
+Java, Python and Node.js watch in the background and call `onError` (`on_error` in Python) when something fails, or write to the log if you did not pass it. In Go, every `Watch` method blocks until you cancel the context or an error ends them, so run each in its own goroutine.
 
-Notifications run one at a time and in order, so do not wait for long in a callback. Each watch uses one connection. To watch many configuration keys, use the [batch long-polling API](api.en.md#configuration-and-revisions).
+Notifications run one at a time and in order, so do not wait for long in a callback. Each watch uses one connection. To watch many configuration keys, [subscribe by pattern](#subscribe-by-pattern), which needs only one connection.
 
 ## Offline snapshots
 

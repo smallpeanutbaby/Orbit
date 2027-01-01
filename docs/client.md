@@ -159,6 +159,31 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
 
 默认只返回健康、启用且权重大于零的实例。服务的[保护阈值](api.md#保护阈值)生效时，也会返回不健康的实例。`availableOnly: false` 可查看所有未过期实例。推送断线时会返回 `IsStale=true` 的空列表，采集时间为 `DateTimeOffset.MinValue`。恢复连接后回到实时列表。单次严格读取用 `DiscoverAsync`，允许降级时用 `ReadAsync`。
 
+### 按模式订阅
+
+要同时跟踪一批服务，并自动发现以后新增的服务，使用 `StreamPatternAsync`。`*` 匹配任意长度的字符。
+
+```csharp
+await foreach (var result in orbit.Services.StreamPatternAsync("order-*", ct: ct))
+{
+    if (result.IsStale) continue;
+    foreach (var (service, instances) in result.Value)
+        Console.WriteLine($"{service} 有 {instances.Count} 个可用实例");
+}
+```
+
+每次返回全部匹配的服务，键为服务名。没有变化的服务沿用原来的列表对象，可以用引用比较找出变化的服务。断线时返回一次 `IsStale=true` 的空字典。
+
+配置用 `orbit.Configs.StreamPatternAsync`，每次返回一批变化。第一批列出全部已有的配置，之后新建、修改和删除各通知一次。
+
+```csharp
+await foreach (var changes in orbit.Configs.StreamPatternAsync("app-*.json", ct: ct))
+    foreach (var change in changes)
+        Console.WriteLine(change.Deleted ? $"{change.Key} 已删除" : $"{change.Key} 的修订号为 {change.Revision}");
+```
+
+两者都只返回账号能读取的内容，不使用离线快照，需要服务端 0.0.6 或更高版本。事件格式和权限见[按模式订阅一批服务或配置](streams.md#按模式订阅一批服务或配置)。
+
 ### 批量管理实例和服务设置
 
 管理工具可以一次处理同一空间的最多 100 个实例，任何一个失败时全部不生效。需要持续在线的应用仍应使用上面的托管租约。

@@ -8,7 +8,7 @@ The gateway owns routes, authentication, protocols and load balancing. Orbit sup
 
 ## Choose one package
 
-These packages were tested with .NET 10 and Orbit server 0.0.5. All packages use client version 0.0.1. The server has its own release cycle.
+These packages were tested with .NET 10 and Orbit server 0.0.6. All packages use client version 0.0.1. The server has its own release cycle.
 
 | Application | Direct reference | Dependencies installed by NuGet | Example |
 | --- | --- | --- | --- |

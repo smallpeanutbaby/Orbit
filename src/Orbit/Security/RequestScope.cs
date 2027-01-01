@@ -39,6 +39,10 @@ public static class RequestScope
     public static void DemandServices(this HttpRequest request, string ns, string group) =>
         Require(request.Permissions().AllowsServices(ns, group));
 
+    /// <summary>校验按模式监听配置的分组。推送内容仍须逐键过滤。</summary>
+    public static void DemandConfigs(this HttpRequest request, string ns, string group) =>
+        Require(request.Permissions().AllowsConfigs(ns, group));
+
     private static void Require(bool granted)
     {
         if (!granted) throw new ApiError(ApiErrorCode.PermissionDenied, "没有该资源的访问权限。");

@@ -227,6 +227,69 @@ public sealed class ConfigClient
         }
     }
 
+    /// <summary>
+    /// 通过 SSE 监听键名符合模式的全部配置，之后新建的配置也会通知。每次返回一批变化，第一批列出全部已有的配置，可能为空。
+    /// </summary>
+    /// <remarks>
+    /// 断线自动重连，重连后只返回期间发生的变化，包括已经删除的配置。通知不含正文，用 GetAsync 或 ReadAsync 读取。
+    /// 账号只能看到获准读取的配置，授权收回后按删除通知。需要服务端 0.0.6 或更高版本。
+    /// </remarks>
+    /// <param name="pattern">包含星号的键名，例如 app-*.json。星号匹配任意长度的字符，其余字符区分大小写。</param>
+    /// <param name="namespaceId">命名空间。</param>
+    /// <param name="group">配置分组，不支持星号。</param>
+    /// <param name="ct">取消监听的令牌。</param>
+    public async IAsyncEnumerable<IReadOnlyList<ConfigChange>> StreamPatternAsync(string pattern,
+        string namespaceId = "public", string group = "DEFAULT_GROUP", [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ApiRoute.RequirePattern(pattern);
+        var path = ApiRoute.Query(ApiRoute.Configs + "/stream", ("namespaceId", namespaceId), ("group", group),
+            ("pattern", pattern), ("clientId", _clientId), ("labels", _labels.Text), ("appId", _appId));
+        Dictionary<string, long>? known = null;
+        await foreach (var change in EventStream.Read(_transport, path, Decode, null, ct).ConfigureAwait(false))
+        {
+            if (change is null) continue;
+            var changes = new List<ConfigChange>();
+            if (change.IsComplete && known is not null)
+                changes.AddRange(known.Keys.Except(change.Items.Select(item => item.Key)).Select(key => Change(key, 0)));
+            changes.AddRange(change.Items.Where(item => known?.GetValueOrDefault(item.Key) != item.Revision)
+                .Select(item => Change(item.Key, item.Revision)));
+            if (known is not null && changes.Count == 0) continue;
+            known ??= [];
+            foreach (var item in changes)
+            {
+                if (item.Deleted) known.Remove(item.Key);
+                else known[item.Key] = item.Revision;
+                await DiscardOutdatedAsync(new(item.Key, namespaceId, group), item.Revision).ConfigureAwait(false);
+            }
+            yield return changes;
+        }
+
+        ConfigChange Change(string key, long revision) => new(namespaceId, group, key, revision, revision == 0);
+
+        Revisions? Decode(string kind, byte[] data)
+        {
+            var (source, items, complete) = kind switch
+            {
+                "configs" when JsonProtocol.Decode<RevisionList>(data) is var list =>
+                    ((list.NamespaceId, list.Group), list.Items, true),
+                "config" when JsonProtocol.Decode<ConfigChange>(data) is var one =>
+                    ((one.NamespaceId, one.Group), [new ConfigRevision(one.Key, one.Revision)], false),
+                _ => default
+            };
+            if (items is null) return null;
+            if (source != (namespaceId, group) || items.Any(item => item.Revision < 0 || complete && item.Revision == 0))
+                throw new InvalidDataException("配置推送中的目标或版本无效。");
+            return new(items, complete);
+        }
+    }
+
+    private sealed record ConfigRevision(string Key, long Revision);
+
+    private sealed record RevisionList(string NamespaceId, string Group, ConfigRevision[] Items);
+
+    // 完整列表之外的已知配置已经删除。单个变化不影响其他配置。
+    private sealed record Revisions(ConfigRevision[] Items, bool IsComplete);
+
     // 首次通知只是报告当前版本。本地副本已是该版本时继续用于断网降级，删除时修订号为零，必然作废。
     private Task DiscardOutdatedAsync(ConfigKey key, long revision) =>
         _transport.InvalidateUnlessAsync<ConfigSnapshot>(ReadPath(key), snapshot => snapshot.Revision == revision);
