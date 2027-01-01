@@ -21,7 +21,7 @@ Orbit also links each application’s owner, dependencies, instances, configurat
 
 **Server 0.0.5** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.0.1** · Orbit.Extensions · Orbit.Client · Orbit.Yarp · Orbit.Ocelot, all under the MIT license
+**NuGet 0.0.1** · OrbitHub.Extensions · OrbitHub.Client · OrbitHub.Yarp · OrbitHub.Ocelot, all under the MIT license
 
 ![Orbit dashboard with available instances by service and zone, server nodes, and recent activity](docs/images/overview.en.png)
 
@@ -92,18 +92,18 @@ To try registration, discovery, publishing, and watching from the command line, 
 
 ## Choose a NuGet package
 
-All packages target .NET 10. If you’re not sure which one you need, choose `Orbit.Extensions`.
+All packages target .NET 10. If you’re not sure which one you need, choose `OrbitHub.Extensions`.
 
 | Your project | Install | What you get | Included dependencies |
 | --- | --- | --- | --- |
-| ASP.NET Core or worker app | [Orbit.Extensions](docs/hosting.en.md) | Configuration in `IConfiguration`, automatic registration, and `HttpClient` calls by service name | Orbit.Client, Microsoft.Extensions 10, YamlDotNet |
-| Console or desktop app, or one that controls registration and subscriptions itself | [Orbit.Client](docs/client.en.md) | The full SDK: registration, renewal, discovery, configuration, subscriptions, and offline snapshots | No third-party dependencies |
-| YARP gateway | [Orbit.Yarp](docs/gateways.en.md), ideally with Orbit.Extensions | Orbit instances as cluster destinations, with optional weighting | Orbit.Client, YARP 2.3 |
-| Ocelot gateway | [Orbit.Ocelot](docs/gateways.en.md), ideally with Orbit.Extensions | Orbit instances as downstream addresses, with optional weighting | Orbit.Client, Ocelot 25 |
+| ASP.NET Core or worker app | [OrbitHub.Extensions](docs/hosting.en.md) | Configuration in `IConfiguration`, automatic registration, and `HttpClient` calls by service name | OrbitHub.Client, Microsoft.Extensions 10, YamlDotNet |
+| Console or desktop app, or one that controls registration and subscriptions itself | [OrbitHub.Client](docs/client.en.md) | The full SDK: registration, renewal, discovery, configuration, subscriptions, and offline snapshots | No third-party dependencies |
+| YARP gateway | [OrbitHub.Yarp](docs/gateways.en.md), ideally with OrbitHub.Extensions | Orbit instances as cluster destinations, with optional weighting | OrbitHub.Client, YARP 2.3 |
+| Ocelot gateway | [OrbitHub.Ocelot](docs/gateways.en.md), ideally with OrbitHub.Extensions | Orbit instances as downstream addresses, with optional weighting | OrbitHub.Client, Ocelot 25 |
 
-The other three packages build on `Orbit.Client` and include it, so you don’t need to install it separately. With `Orbit.Extensions` in a gateway project, one call to `builder.AddOrbit()` sets up the connection, and you can publish routes through Orbit too. Java, Go, Python, and Node.js applications have [their own SDKs](docs/sdks.en.md).
+The other three packages build on `OrbitHub.Client` and include it, so you don’t need to install it separately. With `OrbitHub.Extensions` in a gateway project, one call to `builder.AddOrbit()` sets up the connection, and you can publish routes through Orbit too. Java, Go, Python, and Node.js applications have [their own SDKs](docs/sdks.en.md).
 
-The four packages are on nuget.org. They share one version number and are upgraded independently of the server.
+The four packages are on nuget.org. They share one version number and are upgraded independently of the server. Package names start with `OrbitHub`, while code still uses `Orbit`, for example `using Orbit.Extensions;`.
 
 ## Connect a .NET application
 
@@ -126,7 +126,7 @@ Run these commands outside the Orbit repository, so the new project doesn’t in
 ```bash
 dotnet new web -n OrdersApi
 cd OrdersApi
-dotnet add package Orbit.Extensions --version 0.0.1
+dotnet add package OrbitHub.Extensions --version 0.0.1
 ```
 
 ### 3. Add the connection settings
@@ -225,7 +225,7 @@ For formats, precedence, multiple registrations, and typed clients, see the [hos
 
 ### Connect a YARP gateway
 
-Install `Orbit.Yarp` and `Orbit.Extensions` in the gateway project, and add the same `OrbitClient` section to `appsettings.json`. The gateway still defines its routes. Orbit supplies the destinations.
+Install `OrbitHub.Yarp` and `OrbitHub.Extensions` in the gateway project, and add the same `OrbitClient` section to `appsettings.json`. The gateway still defines its routes. Orbit supplies the destinations.
 
 ```csharp
 using Orbit.Client.Services;
@@ -319,7 +319,7 @@ See [server settings](docs/settings.en.md) for every parameter and its default.
 ## Common questions
 
 <details>
-<summary>The Orbit.Extensions package can’t be found</summary>
+<summary>The OrbitHub.Extensions package can’t be found</summary>
 
 The packages come from nuget.org. Run `dotnet nuget list source` and check that `https://api.nuget.org/v3/index.json` is enabled. If you use a company feed or a mirror, check that it has the package.
 
@@ -387,9 +387,9 @@ For more problems, see [Troubleshooting](docs/troubleshooting.en.md). For codes 
 | [Quickstart](docs/quickstart.en.md) | Register, discover, publish, and watch from the command line |
 | [Core concepts](docs/concepts.en.md) | Clusters, namespaces, instances, leases, revisions, and canaries |
 | [Service discovery](docs/discovery.en.md) | An instance from registration to removal, and traffic control during releases and failures |
-| [Hosting](docs/hosting.en.md) | Orbit.Extensions: configuration sources, automatic registration, and calls by service name |
-| [C# client](docs/client.en.md) | Orbit.Client: leases, subscriptions, configuration, and offline snapshots |
-| [Gateways](docs/gateways.en.md) | Orbit.Yarp and Orbit.Ocelot: routes, weights, and local verification |
+| [Hosting](docs/hosting.en.md) | OrbitHub.Extensions: configuration sources, automatic registration, and calls by service name |
+| [C# client](docs/client.en.md) | OrbitHub.Client: leases, subscriptions, configuration, and offline snapshots |
+| [Gateways](docs/gateways.en.md) | OrbitHub.Yarp and OrbitHub.Ocelot: routes, weights, and local verification |
 | [SDKs for other languages](docs/sdks.en.md) | Installation, examples, and behavior for Java, Go, Python, and Node.js |
 | [HTTP API](docs/api.en.md) · [OpenAPI](docs/openapi.en.yaml) · [Error codes](docs/errors.en.md) | API definitions, sample requests, and error handling |
 | [Live subscriptions](docs/streams.en.md) | SSE events, incremental updates, long polling, and the subscription directory |

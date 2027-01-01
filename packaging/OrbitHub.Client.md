@@ -1,4 +1,4 @@
-# Orbit.Client
+# OrbitHub.Client
 
 面向 .NET 10 的 Orbit SDK，支持实例注册、租约续期、服务发现、配置读写和推送订阅，没有第三方依赖。
 
@@ -10,14 +10,16 @@
 
 ## 是否需要这个包
 
-- **ASP.NET Core 或 Worker 应用**，推荐安装 `Orbit.Extensions`。它会自动带入本包，并接管连接、注册和配置更新。
+- **ASP.NET Core 或 Worker 应用**，推荐安装 `OrbitHub.Extensions`。它会自动带入本包，并接管连接、注册和配置更新。
 - **控制台、桌面程序，或需要自己控制注册和订阅的时机**，直接使用本包。
 
 使用前需要一个可访问的 Orbit 服务端。
 
 ```bash
-dotnet add package Orbit.Client
+dotnet add package OrbitHub.Client
 ```
+
+包名以 `OrbitHub` 开头，代码中仍引用 `Orbit`，例如 `using Orbit.Client;`。
 
 ## 建立连接
 
@@ -170,8 +172,8 @@ Console.WriteLine($"Stale: {latest.IsStale}, captured at {latest.CapturedAt:O}")
 
 ## 相关的包
 
-- `Orbit.Extensions`：接入 `IConfiguration`、依赖注入和 `HttpClient`，推荐 ASP.NET Core 和 Worker 应用使用。
-- `Orbit.Yarp`、`Orbit.Ocelot`：网关的服务发现。
+- `OrbitHub.Extensions`：接入 `IConfiguration`、依赖注入和 `HttpClient`，推荐 ASP.NET Core 和 Worker 应用使用。
+- `OrbitHub.Yarp`、`OrbitHub.Ocelot`：网关的服务发现。
 
 ---
 
@@ -179,14 +181,16 @@ Console.WriteLine($"Stale: {latest.IsStale}, captured at {latest.CapturedAt:O}")
 
 ## Do you need this package?
 
-- **For ASP.NET Core and worker apps**, install `Orbit.Extensions`. It includes this package and takes care of the connection, registration and configuration updates.
+- **For ASP.NET Core and worker apps**, install `OrbitHub.Extensions`. It includes this package and takes care of the connection, registration and configuration updates.
 - **For console and desktop apps, or to control when to register and subscribe**, use this package directly.
 
 You need a running Orbit server.
 
 ```bash
-dotnet add package Orbit.Client
+dotnet add package OrbitHub.Client
 ```
+
+The package name starts with `OrbitHub`, while code still uses `Orbit`, for example `using Orbit.Client;`.
 
 ## Connect
 
@@ -339,5 +343,5 @@ The key is 32 random bytes. Generate one with `openssl rand -base64 32` and keep
 
 ## Related packages
 
-- `Orbit.Extensions`: `IConfiguration`, dependency injection and `HttpClient` integration for ASP.NET Core and worker apps.
-- `Orbit.Yarp`, `Orbit.Ocelot`: service discovery for gateways.
+- `OrbitHub.Extensions`: `IConfiguration`, dependency injection and `HttpClient` integration for ASP.NET Core and worker apps.
+- `OrbitHub.Yarp`, `OrbitHub.Ocelot`: service discovery for gateways.

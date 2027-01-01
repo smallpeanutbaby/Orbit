@@ -362,11 +362,8 @@
       "orbit.application": {
         "type": "Project",
         "dependencies": {
-          "Orbit.Domain": "[0.0.3, )"
+          "Orbit.Domain": "[0.0.5, )"
         }
-      },
-      "orbit.client": {
-        "type": "Project"
       },
       "orbit.domain": {
         "type": "Project",
@@ -374,7 +371,10 @@
           "YamlDotNet": "[18.1.2, )"
         }
       },
-      "orbit.extensions": {
+      "OrbitHub.Client": {
+        "type": "Project"
+      },
+      "OrbitHub.Extensions": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Configuration.Binder": "[10.0.16, )",
@@ -382,7 +382,7 @@
           "Microsoft.Extensions.Configuration.Xml": "[10.0.16, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Http": "[10.0.16, )",
-          "Orbit.Client": "[0.0.1, )",
+          "OrbitHub.Client": "[0.0.1, )",
           "YamlDotNet": "[18.1.2, )"
         }
       },

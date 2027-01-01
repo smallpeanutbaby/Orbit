@@ -1,4 +1,4 @@
-# Orbit.Ocelot
+# OrbitHub.Ocelot
 
 用 Orbit 为 Ocelot 25 提供服务发现，适用于 .NET 10。路由由网关定义，下游地址随 Orbit 中的实例自动更新。
 
@@ -10,12 +10,14 @@ Orbit service discovery for Ocelot 25 on .NET 10. The gateway owns the routes, a
 
 ## 安装
 
-使用前需要一个可访问的 Orbit 服务端。推荐同时安装 `Orbit.Extensions`，由它建立连接。
+使用前需要一个可访问的 Orbit 服务端。推荐同时安装 `OrbitHub.Extensions`，由它建立连接。
 
 ```bash
-dotnet add package Orbit.Ocelot
-dotnet add package Orbit.Extensions
+dotnet add package OrbitHub.Ocelot
+dotnet add package OrbitHub.Extensions
 ```
+
+包名以 `OrbitHub` 开头，代码中仍引用 `Orbit`，例如 `using Orbit.Ocelot;`。
 
 ## 完整示例
 
@@ -115,7 +117,7 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 - 沿用最后收到的地址，业务流量不中断，重连后自动更新。重连后的 30 秒内保留尚未重新注册的原有实例。
 - 账号的读取权限被撤销后，下游地址会清空。
 
-## 不使用 Orbit.Extensions
+## 不使用 OrbitHub.Extensions
 
 自己注册一个单例 `OrbitClient`，代替 `builder.AddOrbit()`，其余代码不变：
 
@@ -143,12 +145,14 @@ builder.Services.AddSingleton(services => new Orbit.Client.OrbitClient(services.
 
 ## Install
 
-You need a running Orbit server. Install `Orbit.Extensions` as well and let it set up the connection.
+You need a running Orbit server. Install `OrbitHub.Extensions` as well and let it set up the connection.
 
 ```bash
-dotnet add package Orbit.Ocelot
-dotnet add package Orbit.Extensions
+dotnet add package OrbitHub.Ocelot
+dotnet add package OrbitHub.Extensions
 ```
+
+The package name starts with `OrbitHub`, while code still uses `Orbit`, for example `using Orbit.Ocelot;`.
 
 ## Complete example
 
@@ -248,7 +252,7 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 - The gateway keeps the last addresses, so traffic continues. It updates again after reconnecting, and keeps instances that have not registered again for 30 seconds.
 - Downstream addresses are cleared when the account loses read access.
 
-## Without Orbit.Extensions
+## Without OrbitHub.Extensions
 
 Register a singleton `OrbitClient` yourself instead of calling `builder.AddOrbit()`. Everything else stays the same:
 

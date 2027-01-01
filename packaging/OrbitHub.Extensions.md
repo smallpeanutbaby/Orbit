@@ -1,4 +1,4 @@
-# Orbit.Extensions
+# OrbitHub.Extensions
 
 把 Orbit 接入 .NET 10 通用宿主，适合 ASP.NET Core 和 Worker 应用。配置合并到 `IConfiguration` 并自动更新，实例随应用启动和退出完成注册与注销，`HttpClient` 直接用服务名调用其他服务。
 
@@ -14,8 +14,10 @@ Orbit for the .NET 10 generic host, for ASP.NET Core and worker apps. It merges 
 - 一个 .NET 10 的 ASP.NET Core 或 Worker 项目。
 
 ```bash
-dotnet add package Orbit.Extensions
+dotnet add package OrbitHub.Extensions
 ```
+
+包名以 `OrbitHub` 开头，代码中仍引用 `Orbit`，例如 `using Orbit.Extensions;`。
 
 ## 快速接入
 
@@ -172,8 +174,8 @@ builder.AddOrbit(options => options.Snapshots = new Orbit.Client.Snapshots.Snaps
 
 ## 相关的包
 
-- `Orbit.Client`：完整的 SDK，没有第三方依赖。本包会自动带入。
-- `Orbit.Yarp`、`Orbit.Ocelot`：网关的服务发现，可以和本包一起使用。
+- `OrbitHub.Client`：完整的 SDK，没有第三方依赖。本包会自动带入。
+- `OrbitHub.Yarp`、`OrbitHub.Ocelot`：网关的服务发现，可以和本包一起使用。
 
 ---
 
@@ -185,8 +187,10 @@ builder.AddOrbit(options => options.Snapshots = new Orbit.Client.Snapshots.Snaps
 - A .NET 10 ASP.NET Core or worker project.
 
 ```bash
-dotnet add package Orbit.Extensions
+dotnet add package OrbitHub.Extensions
 ```
+
+The package name starts with `OrbitHub`, while code still uses `Orbit`, for example `using Orbit.Extensions;`.
 
 ## Quick start
 
@@ -343,5 +347,5 @@ Generate a key with `openssl rand -base64 32` and keep it out of the snapshot di
 
 ## Related packages
 
-- `Orbit.Client`: the full SDK with no third-party dependencies. This package includes it.
-- `Orbit.Yarp`, `Orbit.Ocelot`: service discovery for gateways. They work together with this package.
+- `OrbitHub.Client`: the full SDK with no third-party dependencies. This package includes it.
+- `OrbitHub.Yarp`, `OrbitHub.Ocelot`: service discovery for gateways. They work together with this package.

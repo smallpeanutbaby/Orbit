@@ -4,14 +4,14 @@
 
 [Home](../README.en.md) · [C# client](client.en.md) · [Configuration releases](releases.en.md) · [Example source](../examples/OrdersApi/Program.cs)
 
-Use `Orbit.Extensions` in ASP.NET Core and Worker applications. It merges Orbit configuration into `IConfiguration`, so `IOptionsMonitor` picks up new releases automatically. It also registers and deregisters the application instance with the host, and lets `HttpClient` call other services by name. If you need only the SDK, keep using [Orbit.Client](client.en.md), which has no dependencies.
+Use `OrbitHub.Extensions` in ASP.NET Core and Worker applications. It merges Orbit configuration into `IConfiguration`, so `IOptionsMonitor` picks up new releases automatically. It also registers and deregisters the application instance with the host, and lets `HttpClient` call other services by name. If you need only the SDK, keep using [OrbitHub.Client](client.en.md), which has no dependencies.
 
 ## Install
 
 Install the package in your .NET 10 project.
 
 ```bash
-dotnet add package Orbit.Extensions --version 0.0.1
+dotnet add package OrbitHub.Extensions --version 0.0.1
 ```
 
 ## Minimal setup
@@ -39,7 +39,7 @@ builder.AddOrbit()
 builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orders"));
 ```
 
-`AddOrbit` also registers a singleton `OrbitClient`. Inject it into your own code or use it with [Orbit.Yarp and Orbit.Ocelot](gateways.en.md). Call `AddOrbit` once per host.
+`AddOrbit` also registers a singleton `OrbitClient`. Inject it into your own code or use it with [OrbitHub.Yarp and OrbitHub.Ocelot](gateways.en.md). Call `AddOrbit` once per host.
 
 ## Connection settings
 

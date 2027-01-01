@@ -4,19 +4,19 @@
 
 [返回首页](../README.md) · [HTTP 契约](api.md) · [部署示例](../deploy/README.md) · [客户端源码](../src/Orbit.Client)
 
-[Orbit.Client](../src/Orbit.Client/OrbitClient.cs) 仅依赖 .NET 10 自带的 HTTP、JSON 和文件接口。它负责续约和订阅，应用负责选择流量目标、处理断网策略和管理凭据。
+[OrbitHub.Client](../src/Orbit.Client/OrbitClient.cs) 仅依赖 .NET 10 自带的 HTTP、JSON 和文件接口。它负责续约和订阅，应用负责选择流量目标、处理断网策略和管理凭据。
 
-ASP.NET Core 和 Worker 应用推荐从 [Orbit.Extensions](hosting.md) 开始，它把配置接入 `IConfiguration`，并随宿主管理注册。网关项目可直接选用 [Orbit.Yarp 或 Orbit.Ocelot](gateways.md)。两个适配包都会引入 Orbit.Client，在后台订阅可用实例。
+ASP.NET Core 和 Worker 应用推荐从 [OrbitHub.Extensions](hosting.md) 开始，它把配置接入 `IConfiguration`，并随宿主管理注册。网关项目可直接选用 [OrbitHub.Yarp 或 OrbitHub.Ocelot](gateways.md)。两个适配包都会引入 OrbitHub.Client，在后台订阅可用实例。
 
 ## 安装
 
-业务应用只需引用 `Orbit.Client`，服务端单独部署。在自己的 .NET 10 应用目录中执行以下命令。
+业务应用只需引用 `OrbitHub.Client`，服务端单独部署。在自己的 .NET 10 应用目录中执行以下命令。
 
 ```bash
-dotnet add package Orbit.Client --version 0.0.1
+dotnet add package OrbitHub.Client --version 0.0.1
 ```
 
-同一解决方案内也可直接添加项目引用，见 [DemoClient](../examples/DemoClient/DemoClient.csproj)。两种引用方式选一种即可。
+包名以 `OrbitHub` 开头，代码中仍引用 `Orbit`，例如 `using Orbit.Client;`。同一解决方案内也可直接添加项目引用，见 [DemoClient](../examples/DemoClient/DemoClient.csproj)。两种引用方式选一种即可。
 
 ### 使用本地包
 

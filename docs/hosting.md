@@ -4,14 +4,14 @@
 
 [首页](../README.md) · [C# 客户端](client.md) · [配置发布](releases.md) · [示例源码](../examples/OrdersApi/Program.cs)
 
-`Orbit.Extensions` 适合 ASP.NET Core 和 Worker 应用。引用后，Orbit 中的配置会合并到 `IConfiguration`，发布新版本后 `IOptionsMonitor` 自动取得新值，应用实例随宿主启动和退出完成注册与注销，`HttpClient` 可以直接用服务名调用其他服务。只需要 SDK 时继续使用零依赖的 [Orbit.Client](client.md)。
+`OrbitHub.Extensions` 适合 ASP.NET Core 和 Worker 应用。引用后，Orbit 中的配置会合并到 `IConfiguration`，发布新版本后 `IOptionsMonitor` 自动取得新值，应用实例随宿主启动和退出完成注册与注销，`HttpClient` 可以直接用服务名调用其他服务。只需要 SDK 时继续使用零依赖的 [OrbitHub.Client](client.md)。
 
 ## 安装
 
 在自己的 .NET 10 项目中安装。
 
 ```bash
-dotnet add package Orbit.Extensions --version 0.0.1
+dotnet add package OrbitHub.Extensions --version 0.0.1
 ```
 
 ## 最小接入
@@ -39,7 +39,7 @@ builder.AddOrbit()
 builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orders"));
 ```
 
-`AddOrbit` 还会注册单例 `OrbitClient`，可在业务代码中注入，也可直接供 [Orbit.Yarp 和 Orbit.Ocelot](gateways.md) 使用。每个宿主调用一次。
+`AddOrbit` 还会注册单例 `OrbitClient`，可在业务代码中注入，也可直接供 [OrbitHub.Yarp 和 OrbitHub.Ocelot](gateways.md) 使用。每个宿主调用一次。
 
 ## 连接设置
 

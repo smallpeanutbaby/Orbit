@@ -21,7 +21,7 @@ Orbit 帮 .NET 团队管理两件事：服务现在有哪些可用的实例，�
 
 **服务端 0.0.5**　C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.0.1**　Orbit.Extensions · Orbit.Client · Orbit.Yarp · Orbit.Ocelot，均采用 MIT 许可证
+**NuGet 0.0.1**　OrbitHub.Extensions · OrbitHub.Client · OrbitHub.Yarp · OrbitHub.Ocelot，均采用 MIT 许可证
 
 ![Orbit 控制台，按服务和可用区显示实例可用数、服务端节点和近期操作](docs/images/overview.png)
 
@@ -92,18 +92,18 @@ dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 
 ## 选择 NuGet 包
 
-所有包都面向 .NET 10。拿不准时选 `Orbit.Extensions`。
+所有包都面向 .NET 10。拿不准时选 `OrbitHub.Extensions`。
 
 | 你的项目 | 安装 | 得到什么 | 随包带入的依赖 |
 | --- | --- | --- | --- |
-| ASP.NET Core 或 Worker 应用 | [Orbit.Extensions](docs/hosting.md) | 配置接入 `IConfiguration`，自动注册和注销，`HttpClient` 按服务名调用 | Orbit.Client、Microsoft.Extensions 10、YamlDotNet |
-| 控制台或桌面程序，或需要自己控制注册和订阅 | [Orbit.Client](docs/client.md) | 注册、续约、发现、读写配置、订阅和离线快照的完整 SDK | 无第三方依赖 |
-| YARP 网关 | [Orbit.Yarp](docs/gateways.md)，建议同时安装 Orbit.Extensions | 用 Orbit 中的实例作为集群的目标地址，支持按权重分流 | Orbit.Client、YARP 2.3 |
-| Ocelot 网关 | [Orbit.Ocelot](docs/gateways.md)，建议同时安装 Orbit.Extensions | 用 Orbit 中的实例作为路由的下游地址，支持按权重分流 | Orbit.Client、Ocelot 25 |
+| ASP.NET Core 或 Worker 应用 | [OrbitHub.Extensions](docs/hosting.md) | 配置接入 `IConfiguration`，自动注册和注销，`HttpClient` 按服务名调用 | OrbitHub.Client、Microsoft.Extensions 10、YamlDotNet |
+| 控制台或桌面程序，或需要自己控制注册和订阅 | [OrbitHub.Client](docs/client.md) | 注册、续约、发现、读写配置、订阅和离线快照的完整 SDK | 无第三方依赖 |
+| YARP 网关 | [OrbitHub.Yarp](docs/gateways.md)，建议同时安装 OrbitHub.Extensions | 用 Orbit 中的实例作为集群的目标地址，支持按权重分流 | OrbitHub.Client、YARP 2.3 |
+| Ocelot 网关 | [OrbitHub.Ocelot](docs/gateways.md)，建议同时安装 OrbitHub.Extensions | 用 Orbit 中的实例作为路由的下游地址，支持按权重分流 | OrbitHub.Client、Ocelot 25 |
 
-另外三个包都以 `Orbit.Client` 为基础并自动带入它，不用重复安装。网关项目同时安装 `Orbit.Extensions`，一行 `builder.AddOrbit()` 就能完成连接，路由也可以放进 Orbit 发布。Java、Go、Python 和 Node.js 应用使用[对应的 SDK](docs/sdks.md)。
+另外三个包都以 `OrbitHub.Client` 为基础并自动带入它，不用重复安装。网关项目同时安装 `OrbitHub.Extensions`，一行 `builder.AddOrbit()` 就能完成连接，路由也可以放进 Orbit 发布。Java、Go、Python 和 Node.js 应用使用[对应的 SDK](docs/sdks.md)。
 
-四个包都发布在 nuget.org，使用同一个版本号，与服务端分开升级。
+四个包都发布在 nuget.org，使用同一个版本号，与服务端分开升级。包名以 `OrbitHub` 开头，代码中仍引用 `Orbit`，例如 `using Orbit.Extensions;`。
 
 ## 接入 .NET 应用
 
@@ -126,7 +126,7 @@ dotnet run --project examples/DemoClient -c Release --no-restore -- --managed
 ```bash
 dotnet new web -n OrdersApi
 cd OrdersApi
-dotnet add package Orbit.Extensions --version 0.0.1
+dotnet add package OrbitHub.Extensions --version 0.0.1
 ```
 
 ### 3. 填写连接信息
@@ -225,7 +225,7 @@ app.MapGet("/stock", (IHttpClientFactory clients, CancellationToken ct) =>
 
 ### 接入 YARP 网关
 
-在网关项目中安装 `Orbit.Yarp` 和 `Orbit.Extensions`，同样在 `appsettings.json` 中填写 `OrbitClient`。路由仍由网关定义，目标地址交给 Orbit。
+在网关项目中安装 `OrbitHub.Yarp` 和 `OrbitHub.Extensions`，同样在 `appsettings.json` 中填写 `OrbitClient`。路由仍由网关定义，目标地址交给 Orbit。
 
 ```csharp
 using Orbit.Client.Services;
@@ -319,7 +319,7 @@ Docker、systemd 和 Kubernetes 的安装步骤见[部署](docs/deployment.md)�
 ## 常见问题
 
 <details>
-<summary>找不到 Orbit.Extensions 这个包</summary>
+<summary>找不到 OrbitHub.Extensions 这个包</summary>
 
 包从 nuget.org 下载。运行 `dotnet nuget list source`，确认 `https://api.nuget.org/v3/index.json` 已经启用。使用公司内部源或镜像时，确认它已经同步这个包。
 
@@ -387,9 +387,9 @@ Orbit 需要知道哪个反向代理可信。设置 `Orbit__TrustedProxies` 为�
 | [快速入门](docs/quickstart.md) | 用命令行完成注册、发现、发布和监听 |
 | [核心概念](docs/concepts.md) | 集群、命名空间、实例、租约、修订号和灰度 |
 | [服务发现](docs/discovery.md) | 实例从注册到移除的过程，发布和故障时怎样控制流量 |
-| [宿主接入](docs/hosting.md) | Orbit.Extensions：配置源、自动注册、按服务名调用 |
-| [C# 客户端](docs/client.md) | Orbit.Client：租约、订阅、配置读写、离线快照 |
-| [网关接入](docs/gateways.md) | Orbit.Yarp 和 Orbit.Ocelot：路由、权重、本地验证 |
+| [宿主接入](docs/hosting.md) | OrbitHub.Extensions：配置源、自动注册、按服务名调用 |
+| [C# 客户端](docs/client.md) | OrbitHub.Client：租约、订阅、配置读写、离线快照 |
+| [网关接入](docs/gateways.md) | OrbitHub.Yarp 和 OrbitHub.Ocelot：路由、权重、本地验证 |
 | [其他语言的 SDK](docs/sdks.md) | Java、Go、Python 和 Node.js 的安装、示例和行为说明 |
 | [HTTP API](docs/api.md) · [OpenAPI](docs/openapi.yaml) · [错误码](docs/errors.md) | 接口定义、请求示例和错误处理 |
 | [实时订阅](docs/streams.md) | SSE 事件、增量推送、长轮询和订阅目录 |

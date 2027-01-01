@@ -4,19 +4,19 @@
 
 [Home](../README.en.md) · [HTTP API](api.en.md) · [Deployment example](../deploy/README.en.md) · [Client source](../src/Orbit.Client)
 
-[Orbit.Client](../src/Orbit.Client/OrbitClient.cs) uses only the HTTP, JSON, and file APIs built into .NET 10. It manages lease renewals and subscriptions. Your application selects traffic destinations, decides how to handle network outages, and manages credentials.
+[OrbitHub.Client](../src/Orbit.Client/OrbitClient.cs) uses only the HTTP, JSON, and file APIs built into .NET 10. It manages lease renewals and subscriptions. Your application selects traffic destinations, decides how to handle network outages, and manages credentials.
 
-For ASP.NET Core and Worker applications, start with [Orbit.Extensions](hosting.en.md). It connects configuration to `IConfiguration` and manages registration with the host. For gateways, choose [Orbit.Yarp or Orbit.Ocelot](gateways.en.md). Each adapter brings in Orbit.Client and subscribes to available endpoints in the background.
+For ASP.NET Core and Worker applications, start with [OrbitHub.Extensions](hosting.en.md). It connects configuration to `IConfiguration` and manages registration with the host. For gateways, choose [OrbitHub.Yarp or OrbitHub.Ocelot](gateways.en.md). Each adapter brings in OrbitHub.Client and subscribes to available endpoints in the background.
 
 ## Install
 
-Your application references only `Orbit.Client`. Deploy the server separately. Run this command in your .NET 10 application directory.
+Your application references only `OrbitHub.Client`. Deploy the server separately. Run this command in your .NET 10 application directory.
 
 ```bash
-dotnet add package Orbit.Client --version 0.0.1
+dotnet add package OrbitHub.Client --version 0.0.1
 ```
 
-Within the same solution, you can use a project reference instead, as shown in [DemoClient](../examples/DemoClient/DemoClient.csproj). Choose one reference method per application.
+The package name starts with `OrbitHub`, while code still uses `Orbit`, for example `using Orbit.Client;`. Within the same solution, you can use a project reference instead, as shown in [DemoClient](../examples/DemoClient/DemoClient.csproj). Choose one reference method per application.
 
 ### Use local packages
 

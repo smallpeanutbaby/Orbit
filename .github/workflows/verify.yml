@@ -47,7 +47,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: orbit-nuget
-          path: artifacts/packages/Orbit.*.nupkg
+          path: artifacts/packages/OrbitHub.*.nupkg
           if-no-files-found: error
   databases:
     runs-on: ubuntu-latest

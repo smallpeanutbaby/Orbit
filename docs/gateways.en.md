@@ -12,15 +12,15 @@ These packages were tested with .NET 10 and Orbit server 0.0.5. All packages use
 
 | Application | Direct reference | Dependencies installed by NuGet | Example |
 | --- | --- | --- | --- |
-| Service or client | `Orbit.Client` | No third-party dependencies | [DemoClient](../examples/DemoClient) |
-| [Generic host application](hosting.en.md) | `Orbit.Extensions` | Orbit.Client, Microsoft.Extensions 10.0.16, YamlDotNet 18.1.2 | [OrdersApi](../examples/OrdersApi/Program.cs) |
-| YARP gateway | `Orbit.Yarp` | Orbit.Client, Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
-| Ocelot gateway | `Orbit.Ocelot` | Orbit.Client, Ocelot 25.0.3, MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
+| Service or client | `OrbitHub.Client` | No third-party dependencies | [DemoClient](../examples/DemoClient) |
+| [Generic host application](hosting.en.md) | `OrbitHub.Extensions` | OrbitHub.Client, Microsoft.Extensions 10.0.16, YamlDotNet 18.1.2 | [OrdersApi](../examples/OrdersApi/Program.cs) |
+| YARP gateway | `OrbitHub.Yarp` | OrbitHub.Client, Yarp.ReverseProxy 2.3.0 | [YarpGateway](../examples/YarpGateway/Program.cs) |
+| Ocelot gateway | `OrbitHub.Ocelot` | OrbitHub.Client, Ocelot 25.0.3, MVC NewtonsoftJson 10.0.16 | [OcelotGateway](../examples/OcelotGateway/Program.cs) |
 
-Install the package in your ASP.NET Core project. The following example installs YARP. For Ocelot, replace the package name with `Orbit.Ocelot`.
+Install the package in your ASP.NET Core project. The following example installs YARP. For Ocelot, replace the package name with `OrbitHub.Ocelot`.
 
 ```bash
-dotnet add package Orbit.Yarp --version 0.0.1
+dotnet add package OrbitHub.Yarp --version 0.0.1
 ```
 
 ## Connect to the registry
@@ -108,7 +108,7 @@ For Ocelot, set it on the route in `ocelot.json`:
 
 ## Keep routes in Orbit too
 
-Add [Orbit.Extensions](hosting.en.md) to release, review, and roll back gateway routes like any other configuration, without restarting the gateway. It also registers `OrbitClient`, so you can drop the manual client setup above.
+Add [OrbitHub.Extensions](hosting.en.md) to release, review, and roll back gateway routes like any other configuration, without restarting the gateway. It also registers `OrbitClient`, so you can drop the manual client setup above.
 
 ```csharp
 builder.AddOrbit().AddConfig("gateway.json");

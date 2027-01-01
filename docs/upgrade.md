@@ -79,7 +79,7 @@
 
 已经设置 `Orbit__AdminToken` 的部署不受影响，已有的账号和密码（以前称为令牌）继续有效。升级客户端时注意：
 
-- **参数名称变了。** 五种语言的客户端都用用户名和密码代替原来的令牌参数，两项须同时填写。`Orbit.Extensions` 的 `OrbitClient__Token` 改为 `OrbitClient__Username` 和 `OrbitClient__Password`。
+- **参数名称变了。** 五种语言的客户端都用用户名和密码代替原来的令牌参数，两项须同时填写。`OrbitHub.Extensions` 的 `OrbitClient__Token` 改为 `OrbitClient__Username` 和 `OrbitClient__Password`。
 - **先升级服务端，再升级客户端。** 0.0.2 的服务端不接受用户名和密码的写法。
 - **旧客户端仍可使用。** 服务端继续接受 `Authorization: Bearer <密码>`。
 
