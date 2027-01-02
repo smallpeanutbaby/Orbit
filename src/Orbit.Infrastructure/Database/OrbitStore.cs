@@ -110,6 +110,12 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         {
             return await Execute(cluster, write, guard, work, targets, cancel);
         }
+        // 停止执行中的命令时，SqlClient 报告的是数据库错误。统一成取消，调用方才不会当作故障记录。
+        catch (DbException error) when (cancel.IsCancellationRequested)
+        {
+            span?.SetStatus(ActivityStatusCode.Error);
+            throw new OperationCanceledException("数据库访问已取消。", error, cancel);
+        }
         catch (Exception)
         {
             span?.SetStatus(ActivityStatusCode.Error);

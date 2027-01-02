@@ -158,6 +158,8 @@ public sealed class RegistryOutageTests
         Assert.Equal([1, 2, 3], await cluster.Ports("b"));
         await Assert.ThrowsAsync<StorageUnavailableException>(() => cluster.Ports("c"));
         Assert.Equal("联系不上多数节点", cluster.Nodes["c"].Outage.Status().Obstacle);
+        Assert.Empty(cluster.Nodes["a"].Outage.Status().Unreachable);
+        cluster.Advance(5000);
         Assert.Equal(["c"], cluster.Nodes["a"].Outage.Status().Unreachable.Select(peer => peer.NodeId));
 
         cluster.Isolate("c", false);

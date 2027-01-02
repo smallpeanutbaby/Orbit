@@ -18,6 +18,9 @@ internal sealed class Peer
     /// <summary>已经尝试过联系。</summary>
     internal bool Checked { get; set; }
 
+    /// <summary>从何时起一直发送失败，使用单调时钟。没有失败时为空。</summary>
+    internal long? FailingSince { get; set; }
+
     /// <summary>最近一次发送成功。</summary>
     internal bool Connected { get; set; }
 

@@ -61,8 +61,9 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
             var node = await db.Node(deployment.NodeId);
             // 即便节点名相同，旧进程也不能接管已经由新进程持有的记录。
             if (node?.SessionId != SessionId) return null;
-            await db.SaveNode(Self(db.Now) with { Streams = streams, DrainSession = node.DrainSession });
+            // 实例心跳先锁实例，再读取节点的续约时间。这里也要先处理实例，顺序相反时 SQL Server 会死锁。
             if (sweep) await db.Sweep(false);
+            await db.SaveNode(Self(db.Now) with { Streams = streams, DrainSession = node.DrainSession });
             // 其他节点都离线或也在迁出时，连接没有去处，先恢复接收。
             var draining = node.Draining &&
                 (await db.Nodes()).Any(other => other.NodeId != node.NodeId && CanReceive(other, db.Now));

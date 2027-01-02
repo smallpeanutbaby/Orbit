@@ -21,6 +21,8 @@ public sealed class RegistryOutage
     // 写入最多等其他节点确认多久。超过后继续在后台发送，不让应用的注册超时。
     private static readonly TimeSpan PushTime = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan HelloInterval = TimeSpan.FromSeconds(30);
+    // 双方先后启动时，较早的一方还不认识对方。持续这么久仍然联系不上才报告。
+    private static readonly TimeSpan StartupAllowance = TimeSpan.FromSeconds(5);
     private const long MaxChanges = 2000;
     private const int ImportSize = 100;
     private const int ImportAttempts = 3;
@@ -88,7 +90,7 @@ public sealed class RegistryOutage
     {
         lock (_gate)
             return new(_phase.Down, Obstacle(), _copy.Count, _unsaved.Count, _rejected,
-                [.. _peers.All.Where(peer => peer is { Checked: true, Connected: false }).OrderBy(peer => peer.Node.NodeId, StringComparer.Ordinal)
+                [.. _peers.All.Where(peer => peer.FailingSince is { } since && _clock.GetElapsedTime(since) >= StartupAllowance).OrderBy(peer => peer.Node.NodeId, StringComparer.Ordinal)
                     .Select(peer => new UnreachablePeer(peer.Node.NodeId, peer.Node.PeerAddress!, peer.Problem))]);
     }
 
@@ -310,15 +312,15 @@ public sealed class RegistryOutage
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
     }
 
-    // 平时定期确认节点之间能够连通，不必等到数据库中断才发现网络没有放行。
+    // 平时定期确认节点之间能够连通，不必等到数据库中断才发现网络没有放行。联系不上的节点每轮重试。
     private void Greet()
     {
-        if (_helloAt != 0 && _clock.GetElapsedTime(_helloAt) < HelloInterval) return;
+        var due = _helloAt == 0 || _clock.GetElapsedTime(_helloAt) >= HelloInterval;
         lock (_gate)
-            foreach (var peer in _peers.All.Where(Supports))
+            foreach (var peer in _peers.All.Where(peer => Supports(peer) && (due || peer.FailingSince is not null)))
             {
                 _ = peer.Sending.Run(true);
-                _helloAt = _clock.GetTimestamp();
+                if (due) _helloAt = _clock.GetTimestamp();
             }
     }
 
@@ -531,6 +533,7 @@ public sealed class RegistryOutage
             lock (_gate)
             {
                 (peer.Connected, peer.Checked, peer.Problem) = (reply is not null, true, problem);
+                peer.FailingSince = reply is null ? peer.FailingSince ?? _clock.GetTimestamp() : null;
                 if (reply is null) return false;
                 (peer.Up, peer.Age, peer.Contacts) = (reply.Up && !recovered, TimeSpan.FromMilliseconds(reply.AgeMs), reply.Contacts);
                 if (!message.Down) return true;
