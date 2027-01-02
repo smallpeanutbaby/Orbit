@@ -63,7 +63,7 @@ The second command should print `PostgreSQL shop ['shop-1']`. To start another n
 | Topic | Notes |
 | --- | --- |
 | Table creation and upgrades | When several nodes start together, a transaction-level advisory lock lets only one of them create tables. A failure rolls everything back |
-| Concurrent writes | Uses read committed isolation and row locks. Configuration writes in one namespace run one after another. Different namespaces do not affect each other |
+| Concurrent writes | Uses read committed isolation and row locks. Configuration writes in one namespace run one after another, and writes that arrive together [share one transaction](architecture.en.md#rules-for-merged-requests). Different namespaces do not affect each other |
 | Reads | Uses repeatable read, so all queries in one request see the same data |
 | Kerberos encryption | Off by default, because it delays every new connection by more than ten seconds when DNS is unavailable. Set `GSS Encryption Mode` in the connection string if you need it |
 | Case | Service names and configuration keys are case-sensitive |
@@ -76,7 +76,7 @@ Orbit must connect to the writable primary. It does not use read replicas. We re
 
 - **Use synchronous replication.** With asynchronous replication, a failover can lose the last few writes, including configuration that was just published.
 - **Do not rely on several hosts in the connection string.** When the old primary does not respond, the driver keeps trying to reach it and causes pauses.
-- **Keep nodes in the same region as the primary.** One heartbeat takes about 6 round trips to the database, so [distance slows nodes down](operations.en.md#distance-between-orbit-nodes-and-the-database).
+- **Keep nodes in the same region as the primary.** One heartbeat takes 4 round trips to the database, so [distance slows nodes down](operations.en.md#distance-between-orbit-nodes-and-the-database).
 
 If you use the failover of a managed cloud database, practice it before you go live, and check that nodes become ready and can read and write. Transaction pooling in PgBouncer has not been tested. Each node has its own pool, so you usually do not need another layer.
 

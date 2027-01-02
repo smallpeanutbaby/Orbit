@@ -26,6 +26,17 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 
 ## Version notes
 
+### After 0.0.6
+
+**The database structure is unchanged. You can restart the nodes one at a time, and you can go back to the 0.0.6 program directly.** Old and new nodes can run together. The API is unchanged, so clients need no upgrade.
+
+- **Publishing configurations is faster.** Releases and deletions that arrive together in one namespace are written together. Nothing needs to be set. Each release still affects only its own result.
+- **Reading configurations and querying services is faster.** Requests that arrive together share one query. Nothing is cached, so a read right after a release returns the new content.
+- **Nodes far from the database are faster.** Each release, registration, and renewal needs fewer round trips to the database.
+- **Releases fail sooner when the database does not respond.** They wait up to 20 seconds, then return 503. The commit may still have taken effect, so read the current version before you retry.
+
+For measurements, see [performance](performance.en.md#merged-reads-and-releases). For the rules, see the [architecture guide](architecture.en.md#rules-for-merged-requests).
+
 ### 0.0.6
 
 **The database structure is unchanged. You can restart the nodes one at a time, and you can go back to the 0.0.5 program directly.**

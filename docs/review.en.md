@@ -16,6 +16,16 @@ This page applies to Orbit 0.0.6. It explains how to verify the main features, w
 
 Page results and counts stay consistent while rows are being added. SQL Server uses snapshot isolation for this, or serializable transactions if snapshot isolation is off. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
 
+## Improved after 0.0.6
+
+These issues exist in 0.0.6.
+
+| Scenario | Change and verification |
+| --- | --- |
+| Releases in one namespace queued and were written one at a time. With 32 concurrent publishers, only about 180 releases per second finished, and most of the time went to waiting | Releases and deletions that arrive together are written in one transaction. Each release still has its own result, revision, history entry, and audit event. [Process test](../tests/cluster.py) · [Measurements](performance.en.md#merged-reads-and-releases) |
+| Every configuration read and service query opened its own transaction. Under high concurrency, an external database completed only about half as many per second as now | Reads that arrive together share one transaction. Nothing is cached, and accounts and canary identities stay separate for each request. [Access test](../tests/security.py) |
+| One release took about 15 round trips to the database and one registration about 10, which was slow when the node was far from the database | The lock, the release policy, and the database time come from one round trip, and writes that return nothing travel with the next query. A release now takes 5 round trips and a registration 4 |
+
 ## Improved in 0.0.6
 
 These issues exist in 0.0.5.

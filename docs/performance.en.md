@@ -4,7 +4,7 @@
 
 [Small benchmark](../tests/load.py) · [Fleet benchmark](../tests/fleet_load.py) · [Testing guide](testing.en.md) · [Monitoring and operations](operations.en.md)
 
-The results of the [small benchmark](#small-benchmark-results) and the [benchmark with thousands of instances](#results-for-006) come from Orbit 0.0.6. The 3-hour [long run](#long-run) used 0.0.5. The power loss and network partition tests and the earlier long runs were completed before 0.0.2 was released. Before-and-after comparisons were measured when each change was made.
+The results of the [small benchmark](#small-benchmark-results) and the [benchmark with thousands of instances](#results-for-006) come from Orbit 0.0.6. [Merged reads and releases](#merged-reads-and-releases) comes from the version after it. The 3-hour [long run](#long-run) used 0.0.5. The power loss and network partition tests and the earlier long runs were completed before 0.0.2 was released. Before-and-after comparisons were measured when each change was made.
 
 ## Repeat the benchmark
 
@@ -121,6 +121,53 @@ The difference grows with size. On the same day, 10000 instances and 9000 subscr
 Previously, every heartbeat, registration, and removal committed its own transaction. Registrations in one namespace also queued for the write lock, so a large batch of starting instances was written one by one. Version 0.0.6 merges requests that arrive together into one transaction. Each request still gets its own result, and an idle node writes at once instead of waiting to fill a batch. The [architecture guide](architecture.en.md#transactions-locks-and-health) describes the rules, and [0.0.6 compared with 0.0.5](#006-compared-with-005) shows the effect.
 
 A merged transaction locks several instances. With few instances, MySQL and SQL Server scan the whole table to find them, so several batches would wait for each other and deadlock. These statements therefore name the index. The [concurrency test](../tests/cluster.py) ran repeatedly on both databases without another deadlock.
+
+### Merged reads and releases
+
+Version 0.0.6 merges only heartbeats and registrations. Releases were still committed one at a time, and releases in one namespace waited in line. Every configuration read and service query opened its own transaction. Versions after 0.0.6 merge these requests too, and each write needs fewer round trips to the database. See the [rules](architecture.en.md#rules-for-merged-requests) in the architecture guide.
+
+The comparison ran on 2027-01-02 on a 4-core Linux cloud machine. The load generator, the Orbit nodes, and the database shared the machine, and each node's connection pool was limited to 40. Every run started with a new empty database, and the two versions alternated. Unless noted, one node was running. In the tables, 0.0.6 is on the left and the changed version on the right.
+
+**Peak throughput.** 32 threads sent the same kind of request without pause, measured after a warm-up, in requests per second. PostgreSQL shows the median of three rounds. The others show the mean of two.
+
+| Database | Read configuration | Query service | Publish configuration | Register, then remove |
+| --- | ---: | ---: | ---: | ---: |
+| PostgreSQL | 3546 → 6995 | 3775 → 7030 | 176 → 1321 | 1208 → 1692 |
+| MySQL | 2061 → 4581 | 2310 → 4911 | 145 → 1583 | 1085 → 1239 |
+| SQL Server | 1104 → 2852 | 1210 → 3393 | 94 → 685 | 645 → 643 |
+| SQLite | 9526 → 10066 | 7720 → 8801 | 1269 → 3593 | 2443 → 2413 |
+
+On PostgreSQL, the p50 of a release fell from 182 to 24 milliseconds and the p50 of a configuration read from 8.6 to 4.4. Node memory did not change noticeably.
+
+**Mixed load.** 3000 instances sent a heartbeat every 5 seconds, and 3000 subscribers received pushes. Every second there were 400 configuration reads, 400 service queries, and 20 releases. Another 300 applications subscribed to a configuration and read it as soon as they were notified. Once this was steady, a pipeline published 3000 configurations in one namespace with 64 concurrent requests. The table shows that period. Latencies are in milliseconds and start at the time each request was due. PostgreSQL with one node shows the median of three rounds. The others ran once.
+
+| Database | Publish 3000 configurations, seconds | Read configuration, p95 | Heartbeat p95 | Release until the application reads it, p95 |
+| --- | ---: | ---: | ---: | ---: |
+| PostgreSQL | 17.7 → 1.5 | 257 → 41 | 344 → 47 | 1110 → 152 |
+| PostgreSQL, two nodes | 30.3 → 2.6 | 62 → 56 | 73 → 58 | 872 → 178 |
+| MySQL | 36.4 → 2.8 | 555 → 63 | 759 → 68 | 2477 → 243 |
+| SQL Server | 61.9 → 8.3 | 19340 → 84 | 1565 → 90 | 18923 → 651 |
+| SQLite | 3.8 → 1.1 | 7.6 → 23 | 178 → 55 | 174 → 97 |
+
+No round had a failed request, marked a running instance as unhealthy, or read an old configuration.
+
+- **A bulk release no longer slows down other requests.** In 0.0.6, every waiting release held a database connection. The 64 concurrent releases exceeded the pool limit, so reads and heartbeats had to wait as well. Merged releases use one connection. Two nodes received 32 concurrent releases each and did not fill their pools, so reads were not affected there even before.
+- **Reads on SQLite are slightly slower.** The bulk release finishes in less time and keeps the processor busier, so the p95 of a read rose from 7.6 to 23 milliseconds until it was done.
+- **Steady operation did not change.** When requests are spread out, a batch usually holds only one or two, and latency and processor time are close to 0.0.6.
+- **Registrations on SQL Server are not faster.** The writes of a batch form one command, and SQL Server compiles it again when the batch size changes. The p95 of a registration rose from 58 to 84 milliseconds. Fewer round trips matter more when the database runs on another machine. With a 1-millisecond round trip, registrations were 22% faster and releases 30% faster.
+
+**Many instances.** The changed version was measured again with `fleet_load.py` under the same conditions as the [results for 0.0.6](#results-for-006), with one run each. No request failed, and no subscription was dropped, no change missed, and no instance misjudged.
+
+| Database | Instances / services / subscribers | Registrations per second | Steady heartbeat | Rolling deployment notification | Maximum heartbeats per second | Peak memory |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| PostgreSQL | 5000 / 500 / 5000 | 1950 | 4 / 7 / 48 | 54 / 99 / 213 | 5885 | 625 MiB |
+| PostgreSQL, two nodes | 5000 / 500 / 5000 | 1927 | 4 / 7 / 62 | 52 / 132 / 201 | 7085 | 438 MiB |
+| PostgreSQL | 10000 / 1000 / 9000 | 2092 | 5 / 30 / 101 | 149 / 315 / 448 | 3963 | 1212 MiB |
+| MySQL | 10000 / 1000 / 9000 | 1728 | 9 / 43 / 129 | 253 / 535 / 825 | 2976 | 1530 MiB |
+| SQLite | 10000 / 1000 / 9000 | 1496 | 2 / 62 / 123 | 168 / 336 / 393 | 5298 | 1313 MiB |
+| SQL Server | 10000 / 1000 / 9000 | 811 | 13 / 78 / 137 | 359 / 724 / 996 | 2136 | 1172 MiB |
+
+The cloud machine was slower this time, so do not compare these numbers with the 0.0.6 table. Both versions also ran three alternating rounds with 3000 instances. The maximum heartbeats per second were 14137 and 13453 on SQLite, and 6157 and 5985 on PostgreSQL. This is normal variation, so heartbeats are neither faster nor slower.
 
 ### Pattern subscriptions
 
@@ -313,13 +360,18 @@ In total, 6,927 releases were acknowledged. None were lost, the versions of ever
 
 One Orbit node connected to PostgreSQL through a proxy with a fixed delay. The 100 instances belonged to 10 services. Latencies are in milliseconds and list p50, p95, and p99.
 
-| Measured round trip | Registrations per second | Steady heartbeat | Rolling deployment notification | Maximum heartbeats per second |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 105 | 9 / 12 / 17 | 59 / 64 / 64 | 1576 |
-| 7 | 17 | 48 / 50 / 52 | 138 / 146 / 146 | 590 |
-| 32 | 4 | 199 / 204 / 208 | 589 / 754 / 754 | 153 |
+The test on 2027-01-02 compared 0.0.6 with the version that needs [fewer round trips](architecture.en.md#transactions-locks-and-health). No request failed.
 
-With a 32-millisecond round trip, 4 of the simultaneous registrations waited too long and returned 503. All succeeded when retried.
+| Measured round trip | Version | Registrations per second | Steady heartbeat | Rolling deployment notification | Maximum heartbeats per second |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 3 | 0.0.6 | 332 | 24 / 37 / 42 | 82 / 85 / 85 | 1831 |
+| 3 | Changed | 393 | 20 / 29 / 31 | 81 / 95 / 95 | 2245 |
+| 7 | 0.0.6 | 259 | 58 / 85 / 89 | 151 / 212 / 212 | 794 |
+| 7 | Changed | 303 | 44 / 68 / 72 | 129 / 133 / 133 | 960 |
+| 31 | 0.0.6 | 113 | 294 / 364 / 373 | 624 / 643 / 643 | 205 |
+| 31 | Changed | 179 | 232 / 299 / 315 | 523 / 532 / 532 | 256 |
+
+Requests were also sent one at a time over a connection with a 50-millisecond round trip. Publishing a configuration fell from 742 to 267 milliseconds, a registration from 474 to 212, and a heartbeat from 264 to 211. Reading a configuration and querying a service still take 3 round trips, about 160 milliseconds.
 
 ## Long runs with injected faults
 
@@ -337,6 +389,17 @@ On 2026-12-30, [soak.py](../tests/soak.py) ran for 20 minutes against each of th
 | SQL Server | 88 | 112,238 | 48,278 | 11,567 | 401 ms | 12.0 s | 249, 220 MB |
 
 The longest notification delay is roughly the 10-second outage plus recovery time. Writes fail during the outage, clients retry them after recovery, and watchers are then notified. Memory is from the node that was never restarted.
+
+On 2027-01-02, the version with [merged reads and releases](#merged-reads-and-releases) repeated this test under the same conditions. All four databases passed.
+
+| Database | Faults | Reads | From the in-memory copy | Writes | Median notification delay | Longest notification delay | Peak memory, first and last 10 minutes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SQLite | 154 | 178,308 | 0 | 83,514 | 42 ms | 0.7 seconds | 159, 150 MB |
+| PostgreSQL | 96 | 137,102 | 69,520 | 35,847 | 69 ms | 10.4 seconds | 179, 182 MB |
+| MySQL | 97 | 117,067 | 69,213 | 14,077 | 337 ms | 11.2 seconds | 190, 195 MB |
+| SQL Server | 96 | 131,209 | 66,873 | 33,360 | 103 ms | 10.8 seconds | 231, 239 MB |
+
+On the same day, a complete call chain checked the application traffic during failures: one YARP gateway, two processes each of an order, an inventory, and a payment service, and two Orbit nodes. While orders kept arriving, one node was killed first and then the database. All 1902 orders on PostgreSQL 17, MySQL 8.4, and SQL Server 2022 succeeded. After the database restarted, the nodes were ready again within 5 seconds.
 
 On 2026-12-31, version 0.0.5 ran for 3 hours against MySQL 8.4 and for 3 hours against SQL Server 2022. Both runs passed. They ran on one 4-core cloud machine at the same time as the [business simulation](#three-hour-business-simulation) below.
 
