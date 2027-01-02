@@ -241,6 +241,8 @@ Errors carry the HTTP status and an [error code](errors.en.md). Status 0 means t
 
 Java, Python and Node.js watch in the background and call `onError` (`on_error` in Python) when something fails, or write to the log if you did not pass it. In Go, every `Watch` method blocks until you cancel the context or an error ends them, so run each in its own goroutine.
 
+Configuration reads and service queries can be served from [node memory](architecture.en.md#reads-from-node-memory), with content at most 1 second old. A client that has just written or been notified always reads the new content. Content that another application has just published can take up to 1 second to appear if no notification has arrived.
+
 Notifications run one at a time and in order, so do not wait for long in a callback. Each watch uses one connection. To watch many configuration keys, [subscribe by pattern](#subscribe-by-pattern), which needs only one connection.
 
 ## Offline snapshots

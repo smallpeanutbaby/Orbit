@@ -98,6 +98,14 @@ If the database is unreachable at startup, the server retries for about one minu
 
 This applies to PostgreSQL, MySQL, and SQL Server. SQLite keeps no copy. The [operations guide](operations.en.md#keep-reading-configuration-during-a-database-outage) lists what each type of request returns during an outage.
 
+### Reads from node memory
+
+| Environment variable | Default | Rules |
+| --- | --- | --- |
+| `Orbit__ReadCacheMb` | 64 | 0 to 4096. Memory limit for recently read configurations and instance lists. 0 turns this off, so every read uses the database |
+
+This works with all four databases. It serves only requests that accept content up to 1 second old. SDKs declare this automatically, and the [architecture guide](architecture.en.md#reads-from-node-memory) gives the rules. Raise the limit if the configurations and instance lists in regular use exceed it.
+
 **Changing the provider, connection string, or cluster ID selects a different target and leaves existing data in place.** To move data across databases, follow the [snapshot restore procedure](recovery.en.md).
 
 Choose one of the three Bash examples to start a node. Each listens only on loopback. The external database examples assume the platform has supplied a provider-specific connection string and administrator password. For a first trial, use a dedicated empty database.

@@ -134,6 +134,7 @@ scrape_configs:
 | 节点续约、探活或快照异常 | 查看 `orbit_renewal_failures_total`、`orbit_probe_failure_total`、`orbit_backup_failure_total` 和 `orbit_alerts` |
 | 是否有人反复尝试登录 | 对 `orbit_login_failures_total` 使用 `rate`，日志中的“登录失败”记录来源地址。密码可能被误填为用户名，因此不记录用户名 |
 | 是否正在用副本响应配置读取 | 查看 `orbit_outage_reads_total` 和告警 `outage`。`orbit_outage_copy_age_seconds` 是距上次核对的秒数，正常时只有几秒 |
+| 有多少读取由节点内存响应 | 比较 `orbit_read_cache_hits_total` 与 `orbit_read_cache_misses_total` 的 `rate`。`orbit_read_cache_items` 和 `orbit_read_cache_bytes` 是当前保留的项数和估算的占用 |
 | 推送是否及时 | 用 `orbit_push_seconds` 直方图计算分位数，见[推送监控](#推送监控) |
 | 推送是否送达 | 比较 `orbit_push_failures_total` 与 `orbit_pushes_total` 的 `rate` |
 | 有多少客户端在线 | `orbit_push_connections`，节点之间差距很大时检查负载均衡 |

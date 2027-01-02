@@ -178,9 +178,29 @@ PostgreSQL, MySQL, and SQL Server use read committed for resource writes and rel
 | Query a service | Same group in the same namespace | 200 | 2 |
 
 - **The order does not change.** Writes are processed in the order they arrive. When one batch publishes the same configuration twice, the second release sees the result of the first, and each has its own revision, history entry, and audit event. A version conflict, an exceeded quota, or an active canary affects only the request concerned.
-- **Reads are never stale.** Reads do not use a cache. A batch starts its query only after all of its requests have arrived, so a read that follows a successful release always returns the new version.
+- **Merging never makes a read stale.** A batch starts its query only after all of its requests have arrived. Unless a request says it [accepts content from node memory](#reads-from-node-memory), a read that follows a successful release always returns the new version.
 - **Permissions are checked before merging.** Every item in a batch keeps its own account and canary identity, and audit events are recorded under the right account.
 - **Damaged data does not affect other requests.** When a configuration cannot be decrypted, the server repeats the batch one request at a time, and only the requests for that configuration fail. It does not repeat a batch after a lost connection, because the commit may already have taken effect.
+
+### Reads from node memory
+
+When reading a configuration or querying a service, the request header `Cache-Control: max-age=1` says that content up to 1 second old is acceptable. A node keeps recently read configurations and instance lists in [ReadCache](../src/Orbit.Application/Caching/ReadCache.cs) and answers such requests directly. Requests without the header still read the database.
+
+| Situation | Handling |
+| --- | --- |
+| This node commits a change | The old content is dropped before the write returns, so later reads on the same node always get the new content |
+| Another node commits a change | The node checks the highest audit ID every 0.4 seconds and drops only the configurations and services that changed |
+| No check has succeeded for more than 1 second, for example during a database outage or after the process was paused or the machine suspended | Memory is not used and the request reads the database. A failed check drops everything |
+| The database fails over to a replica that lacks the latest commits | The change seen by the last check no longer exists, so everything in the namespace is dropped. Results read from the old primary are not kept |
+| A change arrives while the database is being read | The result is returned as usual but not kept |
+| Instance leases | A list is used only until the first instance could miss its lease. Services with an unhealthy instance are not kept and read the database every time |
+| Configurations with an active canary | Not kept. Every read is evaluated for the client concerned. A canary that has just started on another node can also take up to 1 second to be noticed |
+| Accounts and permissions | Never served from memory. Every request queries the database, so revocation takes effect at once |
+| Missing configurations and services without instances | Not kept, so new ones can be read at once |
+
+- **SDKs avoid recent changes.** For 2 seconds after a write or a notification, an SDK does not send the header. Behind a load balancer, a client that is notified by one node and then reads from another still gets the announced version.
+- **Time and size are limited.** An item stays for at most 10 seconds and is removed after one minute without reads. When memory exceeds [`Orbit__ReadCacheMb`](settings.en.md#reads-from-node-memory), the least recently read items go first. A node that nobody reads from in this way does not check the database.
+- **Direct database edits are not noticed at once.** They leave no audit event, so the new content can take up to 10 seconds to appear. Renewals leave no audit event either, so `lastBeat` of an instance can be up to 10 seconds old, which does not affect its health.
 
 ## Tables and recovery scope
 

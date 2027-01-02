@@ -23,7 +23,8 @@ These issues exist in 0.0.6.
 | Scenario | Change and verification |
 | --- | --- |
 | Releases in one namespace queued and were written one at a time. With 32 concurrent publishers, only about 180 releases per second finished, and most of the time went to waiting | Releases and deletions that arrive together are written in one transaction. Each release still has its own result, revision, history entry, and audit event. [Process test](../tests/cluster.py) · [Measurements](performance.en.md#merged-reads-and-releases) |
-| Every configuration read and service query opened its own transaction. Under high concurrency, an external database completed only about half as many per second as now | Reads that arrive together share one transaction. Nothing is cached, and accounts and canary identities stay separate for each request. [Access test](../tests/security.py) |
+| Every configuration read and service query opened its own transaction. Under high concurrency, an external database completed only about half as many per second as now | Reads that arrive together share one transaction, and accounts and canary identities stay separate for each request. [Access test](../tests/security.py) |
+| Every read used the database, which limited throughput when the same content was read often | Requests that accept content up to 1 second old are served from [node memory](architecture.en.md#reads-from-node-memory). Permissions are still checked every time. [Consistency test](../tests/caching.py) |
 | One release took about 15 round trips to the database and one registration about 10, which was slow when the node was far from the database | The lock, the release policy, and the database time come from one round trip, and writes that return nothing travel with the next query. A release now takes 5 round trips and a registration 4 |
 
 ## Improved in 0.0.6

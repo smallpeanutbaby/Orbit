@@ -290,6 +290,7 @@ paths:
       tags: [发现]
       summary: 发现服务实例
       parameters:
+        - {$ref: '#/components/parameters/Freshness'}
         - {$ref: '#/components/parameters/Namespace'}
         - {$ref: '#/components/parameters/Group'}
         - {$ref: '#/components/parameters/Service'}
@@ -384,6 +385,7 @@ paths:
       tags: [配置]
       summary: 读取当前配置
       parameters:
+        - {$ref: '#/components/parameters/Freshness'}
         - {$ref: '#/components/parameters/Namespace'}
         - {$ref: '#/components/parameters/Group'}
         - {$ref: '#/components/parameters/Key'}
@@ -1485,6 +1487,12 @@ components:
       name: orbit.default
       description: 默认集群的票据名为 orbit.default。其他集群使用 orbit. 加入口节点的 ClusterId。
   parameters:
+    Freshness:
+      name: Cache-Control
+      in: header
+      required: false
+      description: 写 max-age=1 表示可以接受 1 秒内的内容，由节点内存直接响应。实例的 lastBeat 可能是 10 秒内的。写入后或收到变更通知后的 2 秒内请省略，此时始终返回当前内容。
+      schema: {type: string, example: max-age=1}
     Cluster:
       name: X-Orbit-Cluster
       in: header

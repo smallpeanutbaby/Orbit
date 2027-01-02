@@ -4,7 +4,7 @@
 
 [Small benchmark](../tests/load.py) · [Fleet benchmark](../tests/fleet_load.py) · [Testing guide](testing.en.md) · [Monitoring and operations](operations.en.md)
 
-The results of the [small benchmark](#small-benchmark-results) and the [benchmark with thousands of instances](#results-for-006) come from Orbit 0.0.6. [Merged reads and releases](#merged-reads-and-releases) comes from the version after it. The 3-hour [long run](#long-run) used 0.0.5. The power loss and network partition tests and the earlier long runs were completed before 0.0.2 was released. Before-and-after comparisons were measured when each change was made.
+The results of the [small benchmark](#small-benchmark-results) and the [benchmark with thousands of instances](#results-for-006) come from Orbit 0.0.6. [Merged reads and releases](#merged-reads-and-releases) and [reads served from node memory](#reads-served-from-node-memory) come from the version after it. The 3-hour [long run](#long-run) used 0.0.5. The power loss and network partition tests and the earlier long runs were completed before 0.0.2 was released. Before-and-after comparisons were measured when each change was made.
 
 ## Repeat the benchmark
 
@@ -170,6 +170,27 @@ No round had a failed request, marked a running instance as unhealthy, or read a
 | SQL Server | 10000 / 1000 / 9000 | 811 | 13 / 78 / 137 | 359 / 724 / 996 | 2136 | 1172 MiB |
 
 The cloud machine was slower this time, so do not compare these numbers with the 0.0.6 table. Both versions also ran three alternating rounds with 3000 instances. The maximum heartbeats per second were 14137 and 13453 on SQLite, and 6157 and 5985 on PostgreSQL. This is normal variation, so heartbeats are neither faster nor slower.
+
+### Reads served from node memory
+
+Versions after 0.0.6 can serve configuration reads and service queries from [node memory](architecture.en.md#reads-from-node-memory). On 2027-01-02, on the cloud machine described above, this version ran against the version just before the feature and against Nacos 3.3.2 in three alternating rounds. The table shows the median. All three used the same PostgreSQL server with a pool limit of 40. Each was loaded through its own Java SDK by 32 threads that sent the same kind of request without pause, measured after a warm-up. Orbit used a service account. Nacos had authentication enabled, used its administrator account, and had a 2 GB heap.
+
+| Requests per second | Before | After | Nacos 3.3.2 |
+| --- | ---: | ---: | ---: |
+| Read configuration, 1 KB | 5631 | 10009 | 11968 |
+| Query service, 10 instances | 5726 | 9931 | 18080 |
+| Publish configuration, different keys | 2050 | 2325 | 2663 |
+| Register, then remove | 1723 | 1738 | 7237 |
+
+The p50 of a configuration read fell from 5.5 to 2.9 milliseconds, and that of a service query from 5.3 to 3.0. During reads, the database used about 0.3 processor cores instead of 0.7 to 0.8. After the run, the Orbit process used about 160 MiB and Nacos about 2 GiB.
+
+- **The remaining gap in reads comes mainly from account checks.** Orbit checks a service account in the database on every request, so a revoked account stops working at once. Nacos caches authorization data, and changes can take 15 seconds to apply. With the administrator token, which Orbit checks without the database, one extra round reached 17521 configuration reads and 14816 service queries per second.
+- **Registration did not get faster and remains much slower.** Nacos keeps ephemeral instances in memory only, while Orbit writes registrations to the database.
+- **The difference in releases is normal variation.** The feature does not change releases. An extra round reached 2459 per second before and 2277 after.
+- **Only requests that accept content up to 1 second old get faster.** New SDKs say so automatically. Older SDKs and programs that call the API directly perform about as before. In one extra round with an older SDK, configuration reads went from 6511 to 6138 and service queries from 6398 to 6328.
+- **Changes from another node can take up to 1 second to appear.** On the four databases, the longest delay before another node returned the new content was 145 to 428 milliseconds.
+
+To check correctness, three nodes handled random reads and writes for 45 to 50 seconds on each of the four databases while nodes repeatedly crashed and paused. About 130,000 requests that accept recent content and 32,000 that require current content were checked. None of the former returned content more than 1 second out of date, and none of the latter returned an old version.
 
 ### Pattern subscriptions
 

@@ -29,6 +29,7 @@ Each request selects a server cluster first, then identifies resources by namesp
 | Field | Default | Purpose |
 | --- | --- | --- |
 | `X-Orbit-Cluster` header | Entry node's cluster | Authenticated administrators can target another cluster in the same database |
+| `Cache-Control` header | Always the current content | Send `max-age=1` when reading a configuration or querying a service to accept content up to 1 second old, served from [node memory](architecture.en.md#reads-from-node-memory). Use it for frequent reads, and leave it out when you need to see the result of a write at once or have just been notified of a change. `lastBeat` of an instance can be up to 10 seconds old, which does not affect its health |
 | `namespaceId` | `public` | Namespaces can be created explicitly or appear when resources are written. The overview defaults to the first authorized namespace for restricted accounts |
 | `group` | `DEFAULT_GROUP` | Omitting this parameter when listing or exporting configurations selects all authorized groups |
 | `zone` | `DEFAULT` | Instance availability zone. Names cannot contain commas |
