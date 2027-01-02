@@ -4,7 +4,7 @@
 
 [Small benchmark](../tests/load.py) · [Fleet benchmark](../tests/fleet_load.py) · [Testing guide](testing.en.md) · [Monitoring and operations](operations.en.md)
 
-The results of the [small benchmark](#small-benchmark-results) and the [benchmark with thousands of instances](#results-for-006) come from Orbit 0.0.6. [Merged reads and releases](#merged-reads-and-releases) and [reads served from node memory](#reads-served-from-node-memory) come from the version after it. The 3-hour [long run](#long-run) used 0.0.5. The power loss and network partition tests and the earlier long runs were completed before 0.0.2 was released. Before-and-after comparisons were measured when each change was made.
+The results of the [small benchmark](#small-benchmark-results) and the [benchmark with thousands of instances](#results-for-006) come from Orbit 0.0.6. [Merged reads and releases](#merged-reads-and-releases), [reads served from node memory](#reads-served-from-node-memory), and [fewer write round trips](#fewer-write-round-trips) come from the version after it. The 3-hour [long run](#long-run) used 0.0.5. The power loss and network partition tests and the earlier long runs were completed before 0.0.2 was released. Before-and-after comparisons were measured when each change was made.
 
 ## Repeat the benchmark
 
@@ -184,13 +184,45 @@ Versions after 0.0.6 can serve configuration reads and service queries from [nod
 
 The p50 of a configuration read fell from 5.5 to 2.9 milliseconds, and that of a service query from 5.3 to 3.0. During reads, the database used about 0.3 processor cores instead of 0.7 to 0.8. After the run, the Orbit process used about 160 MiB and Nacos about 2 GiB.
 
-- **The remaining gap in reads comes mainly from account checks.** Orbit checks a service account in the database on every request, so a revoked account stops working at once. Nacos caches authorization data, and changes can take 15 seconds to apply. With the administrator token, which Orbit checks without the database, one extra round reached 17521 configuration reads and 14816 service queries per second.
+- **Account checks add cost.** Orbit checks a service account in the database on every request, so a revoked account stops working at once. Nacos caches authorization data, and changes can take 15 seconds to apply. With the administrator token, which Orbit checks without the database, one extra round reached 17521 configuration reads and 14816 service queries per second.
+- **The Java SDK also limited the read results.** It used twice as much processor time as the Orbit node. For results after it was improved, see [fewer write round trips](#fewer-write-round-trips).
 - **Registration did not get faster and remains much slower.** Nacos keeps ephemeral instances in memory only, while Orbit writes registrations to the database.
 - **The difference in releases is normal variation.** The feature does not change releases. An extra round reached 2459 per second before and 2277 after.
 - **Only requests that accept content up to 1 second old get faster.** New SDKs say so automatically. Older SDKs and programs that call the API directly perform about as before. In one extra round with an older SDK, configuration reads went from 6511 to 6138 and service queries from 6398 to 6328.
 - **Changes from another node can take up to 1 second to appear.** On the four databases, the longest delay before another node returned the new content was 145 to 428 milliseconds.
 
 To check correctness, three nodes handled random reads and writes for 45 to 50 seconds on each of the four databases while nodes repeatedly crashed and paused. About 130,000 requests that accept recent content and 32,000 that require current content were checked. None of the former returned content more than 1 second out of date, and none of the latter returned an old version.
+
+### Fewer write round trips
+
+Three more changes were made on top of reads served from node memory. For the rules, see the [architecture guide](architecture.en.md#transactions-locks-and-health).
+
+- The instances or configurations to change are read together with taking the write lock, except on SQLite. On PostgreSQL, the last writes and the commit are also sent together.
+- PostgreSQL reads the newest version of each key on its own. After repeated releases, it no longer scans old rows that are dead but not yet cleaned up.
+- The Java SDK sends and receives on the network thread instead of switching threads several times per request. Nodes that use HTTPS are not affected.
+
+On 2027-01-02, the versions before and after these changes and Nacos 3.3.2 ran in three alternating rounds under the same conditions as the [previous section](#reads-served-from-node-memory). The table shows the median in requests per second. Each Orbit version used its own Java SDK.
+
+| Operation | Threads | Before | After | Nacos 3.3.2 |
+| --- | ---: | ---: | ---: | ---: |
+| Read configuration, 1 KB | 32 | 10675 | 15419 | 11131 |
+| Query service, 10 instances | 32 | 9677 | 13474 | 18111 |
+| Publish configuration, different keys | 32 | 2097 | 3196 | 2674 |
+| Register, then remove | 32 | 1583 | 2256 | 8238 |
+| Read configuration, 1 KB | 128 | 15761 | 23602 | 14092 |
+| Query service, 10 instances | 128 | 13549 | 18865 | 23331 |
+| Publish configuration, different keys | 128 | 3897 | 5133 | 2969 |
+| Register, then remove | 128 | 2309 | 2897 | 10973 |
+
+With 32 threads, the p50 of a configuration read fell from 2.7 to 1.9 milliseconds, that of a release from 14.7 to 9.8, and that of a registration from 19.3 to 13.9. After the run, the Orbit process used 164 to 216 MiB and Nacos about 2 GiB. Every request succeeded.
+
+- **Reads are faster because of the Java SDK.** Reads on the server did not change. Other SDKs and programs that call the API directly read at the same speed as before.
+- **Service queries remain below Nacos, and registration remains much slower.** Nacos keeps ephemeral instances in memory only, while Orbit writes registrations to the database.
+- **The maximum heartbeat rate rose by about 12%.** With 3000 instances on PostgreSQL, the average of two alternating rounds went from 7877 to 8823 per second.
+- **Writes improved mainly on PostgreSQL.** Two to four alternating rounds with the administrator token showed SQL Server releases going from an average of 602 to 671 per second and registrations from 573 to 719. The differences on MySQL and SQLite are within normal variation.
+- **The gain is larger when the database is far from the node.** See [distance between nodes and the database](#distance-between-nodes-and-the-database).
+
+Correctness was checked again with the method from the [previous section](#reads-served-from-node-memory). On the four databases, about 247,000 requests served from memory and 55,000 that require current content were checked. None returned old content.
 
 ### Pattern subscriptions
 
@@ -383,18 +415,21 @@ In total, 6,927 releases were acknowledged. None were lost, the versions of ever
 
 One Orbit node connected to PostgreSQL through a proxy with a fixed delay. The 100 instances belonged to 10 services. Latencies are in milliseconds and list p50, p95, and p99.
 
-The test on 2027-01-02 compared 0.0.6 with the version that needs [fewer round trips](architecture.en.md#transactions-locks-and-health). No request failed.
+The test on 2027-01-02 compared 0.0.6 with two later versions that need [fewer round trips](architecture.en.md#transactions-locks-and-health). No request failed. For the second change, see [fewer write round trips](#fewer-write-round-trips).
 
 | Measured round trip | Version | Registrations per second | Steady heartbeat | Rolling deployment notification | Maximum heartbeats per second |
 | ---: | --- | ---: | ---: | ---: | ---: |
 | 3 | 0.0.6 | 332 | 24 / 37 / 42 | 82 / 85 / 85 | 1831 |
-| 3 | Changed | 393 | 20 / 29 / 31 | 81 / 95 / 95 | 2245 |
+| 3 | First change | 393 | 20 / 29 / 31 | 81 / 95 / 95 | 2245 |
+| 3 | Second change | 364 | 13 / 17 / 19 | 31 / 58 / 58 | 3184 |
 | 7 | 0.0.6 | 259 | 58 / 85 / 89 | 151 / 212 / 212 | 794 |
-| 7 | Changed | 303 | 44 / 68 / 72 | 129 / 133 / 133 | 960 |
+| 7 | First change | 303 | 44 / 68 / 72 | 129 / 133 / 133 | 960 |
+| 7 | Second change | 360 | 25 / 39 / 41 | 72 / 76 / 76 | 1330 |
 | 31 | 0.0.6 | 113 | 294 / 364 / 373 | 624 / 643 / 643 | 205 |
-| 31 | Changed | 179 | 232 / 299 / 315 | 523 / 532 / 532 | 256 |
+| 31 | First change | 179 | 232 / 299 / 315 | 523 / 532 / 532 | 256 |
+| 31 | Second change | 222 | 131 / 171 / 192 | 293 / 302 / 303 | 377 |
 
-Requests were also sent one at a time over a connection with a 50-millisecond round trip. Publishing a configuration fell from 742 to 267 milliseconds, a registration from 474 to 212, and a heartbeat from 264 to 211. Reading a configuration and querying a service still take 3 round trips, about 160 milliseconds.
+Requests were also sent one at a time over a connection with a 50-millisecond round trip. From 0.0.6 through the first and second changes, publishing a configuration took 742, 267, and 164 milliseconds, a registration 474, 212, and 108, and a heartbeat 264, 211, and 106. Reading a configuration and querying a service still take 3 round trips, about 160 milliseconds.
 
 ## Long runs with injected faults
 

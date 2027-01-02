@@ -142,13 +142,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         // 续约时刻须早于本次读取的快照，否则会漏掉快照中还没有顺延的租约。
         var renewed = Interlocked.Read(ref _renewed);
         // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
-        var (policy, now) = await context.Enter(guard, targets switch
-        {
-            { Instances: { Length: > 0 } instances } => InstanceRepository.Early(context, instances),
-            { FreeInstances: { Length: > 0 } instances } => InstanceRepository.Early(context, instances, free: true),
-            { Configs: { Length: > 0 } configs } => ConfigRepository.Early(context, guard!, configs),
-            _ => null
-        });
+        var (policy, now) = await context.Enter(guard, Early(context, guard, targets));
         if (guard is not null) ClusterProfile.VerifyWrite(policy, server, protection);
         var session = await SqlSession.Open(context, server, now, () => own &&
             (renewed == 0 || Stopwatch.GetElapsedTime(renewed).TotalMilliseconds >= server.OutageAfterMs));
@@ -173,6 +167,16 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         if (write) Streams.Notify(cluster, guard, session.Changes);
         return result;
     }
+
+    // SQLite 在进程内执行，没有往返可省，合在一起反而要为每条语句重复绑定全部参数。
+    private static EarlyQuery? Early(SqlSessionContext context, string? guard, WriteTargets? targets) =>
+        context.Dialect.Engine == Engine.SQLite ? null : targets switch
+        {
+            { Instances: { Length: > 0 } instances } => InstanceRepository.Early(context, instances),
+            { FreeInstances: { Length: > 0 } instances } => InstanceRepository.Early(context, instances, free: true),
+            { Configs: { Length: > 0 } configs } => ConfigRepository.Early(context, guard!, configs),
+            _ => null
+        };
 
     /// <summary>释放单机 SQLite 的独占句柄。每次请求的连接由对应的事务方法释放。</summary>
     public void Dispose() => _exclusive?.Dispose();

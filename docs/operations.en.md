@@ -259,7 +259,7 @@ Orbit was [tested](performance.en.md#mysql-and-sql-server-failover) with Pacemak
 
 ### Distance between Orbit nodes and the database
 
-A heartbeat or registration takes 4 round trips between Orbit and the database, and a release takes 5, so keep the nodes in the same region as the primary. With a 31-millisecond round trip, a heartbeat takes 0.2 to 0.3 seconds, and registering 100 instances at once takes about 0.6 seconds. The [measurements](performance.en.md#distance-between-nodes-and-the-database) list the results for different distances. If your cities are far apart, a separate cluster in each city works better.
+On PostgreSQL, a heartbeat or registration takes 2 round trips between Orbit and the database, and a release takes 3. Other databases need more. Keep the nodes in the same region as the primary. With a 31-millisecond round trip, a heartbeat takes 0.1 to 0.2 seconds, and registering 100 instances at once takes about 0.5 seconds. The [measurements](performance.en.md#distance-between-nodes-and-the-database) list the results for different distances. If your cities are far apart, a separate cluster in each city works better.
 
 ## Retire nodes and adjust leases
 
