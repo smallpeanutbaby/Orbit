@@ -73,6 +73,26 @@ The workflow uploads the exact packages verified for that commit. It does not re
 
 A 409 from nuget.org does not always mean a duplicate version. It can also mean that the name prefix is reserved for someone else, which is why names that start with `Orbit.` cannot be used.
 
+## Publishing the Python and Node.js SDKs
+
+Both SDKs are published as `orbithub-client`. Their versions are in [pyproject.toml](sdk/python/pyproject.toml) and [package.json](sdk/node/package.json). A published version cannot be replaced, so raise the version whenever the contents change. Both readmes ship inside the packages and follow the same rules as the NuGet package readmes.
+
+GitHub Actions publishes the Python package, and the repository stores no key.
+
+1. Before the first release, sign in to PyPI and add a GitHub publisher in your [account's publishing settings](https://pypi.org/manage/account/publishing/). Use `orbithub-client` as the project name, `smallpeanutbaby` as the owner, `Orbit` as the repository, and `publish-pypi.yml` as the workflow. Leave the environment empty.
+2. Wait for verification to pass on the latest commit to `main`.
+3. Run [Publish Python package](.github/workflows/publish-pypi.yml) from `main` with the version.
+
+npm can set up automated publishing only for a package that already exists, so publish the first version by hand with an npm account. That has not happened yet, and `sdk/node/README.md` and the [guide](docs/sdks.en.md) describe installation from source. Before publishing, change the install command in both to `npm install orbithub-client`. Check out the latest verified commit on `main`, run these commands, then sign in and complete two-factor authentication in the browser when prompted.
+
+```bash
+npm login
+```
+
+```bash
+npm publish ./sdk/node
+```
+
 ## Publishing the server image
 
 The server image is published to `ghcr.io/smallpeanutbaby/orbit`. Its version comes from `Version` in [Directory.Build.props](Directory.Build.props) and is independent of the NuGet package version. The workflow never overwrites a published version, so raise the version whenever the contents change.

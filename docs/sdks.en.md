@@ -15,24 +15,28 @@ The four SDKs have the same features: read and watch configuration, register an 
 
 ## Install
 
-The SDKs are not published to Maven Central, PyPI or npm yet, so install them from source. Go and Python can fetch them straight from the repository.
+For Python, install `orbithub-client` from PyPI. In your code, import it as `orbithub_client`.
+
+```bash
+pip install orbithub-client
+```
+
+> The `orbit-client` packages on PyPI and npm belong to other projects and are not clients for Orbit. If you installed an earlier build with that name from source, uninstall it first, then change the import in your code to the new name.
+
+Go fetches the SDK straight from the repository.
 
 ```bash
 go get github.com/smallpeanutbaby/Orbit/sdk/go@main
 ```
 
-```bash
-pip install "git+https://github.com/smallpeanutbaby/Orbit.git#subdirectory=sdk/python"
-```
-
-For Node.js and Java, clone the repository first, then pack the SDK into your project or your local Maven repository.
+The Node.js and Java SDKs are not on npm and Maven Central yet. Clone the repository, then pack the SDK into your project or your local Maven repository.
 
 ```bash
 git clone https://github.com/smallpeanutbaby/Orbit.git
 ```
 
 ```bash
-npm pack ./Orbit/sdk/node && npm install ./orbit-client-0.0.1.tgz
+npm pack ./Orbit/sdk/node && npm install ./orbithub-client-0.0.1.tgz
 ```
 
 ```bash
@@ -151,7 +155,7 @@ func main() {
 import os
 import time
 
-from orbit_client import OrbitClient
+from orbithub_client import OrbitClient
 
 client = OrbitClient(["http://127.0.0.1:8848"], os.environ.get("ORBIT_USERNAME"),
                      os.environ.get("ORBIT_PASSWORD"), client_id="orders-1", labels={"region": "hz"})
@@ -170,7 +174,7 @@ with client.watch_config("orders.json", lambda config: print("config:", config.c
 
 ```js
 import {setTimeout as sleep} from 'node:timers/promises';
-import {OrbitClient} from 'orbit-client';
+import {OrbitClient} from 'orbithub-client';
 
 const client = new OrbitClient({
   nodes: ['http://127.0.0.1:8848'],
@@ -259,7 +263,7 @@ By default, an application that starts while Orbit is unreachable cannot read it
 Python also needs a dependency for the encryption.
 
 ```bash
-pip install "orbit-client[snapshots] @ git+https://github.com/smallpeanutbaby/Orbit.git#subdirectory=sdk/python"
+pip install "orbithub-client[snapshots]"
 ```
 
 - **When it is used.** Only when every node is unreachable or returns 502, 503 or 504. The configuration then has a `capturedAt` value with the time it was read. Instance lists carry no such mark, so handle failed connections as usual.

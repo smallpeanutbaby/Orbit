@@ -1,18 +1,25 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "orbit-client"
+# 名称与导入名 orbithub_client 保持一致。PyPI 上的 orbit-client 属于其他项目。
+name = "orbithub-client"
 version = "0.0.1"
 description = "Python client for the Orbit service registry and configuration center"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["orbit", "service-discovery", "service-registry", "configuration"]
 
 [project.optional-dependencies]
 # 只有启用离线快照时需要，用于加密。
 snapshots = ["cryptography>=41"]
 
+[project.urls]
+Documentation = "https://smallpeanutbaby.github.io/Orbit/docs/sdks.html"
+Source = "https://github.com/smallpeanutbaby/Orbit"
+
 [tool.setuptools]
-packages = ["orbit_client"]
+packages = ["orbithub_client"]

@@ -19,7 +19,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk" / "python"))
 from cluster import ADMIN, Node, RUN, eventually
-from orbit_client import OrbitClient, OrbitError
+from orbithub_client import OrbitClient, OrbitError
 from outage import Forwarder, through
 
 KEYS, WATCHERS, CLIENTS, INSTANCES = 8, 2, 3, 30
