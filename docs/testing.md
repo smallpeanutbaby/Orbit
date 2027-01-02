@@ -90,7 +90,7 @@ python3 tests/sdks.py python node
 
 ## 长时间运行
 
-[soak.py](../tests/soak.py) 让两个节点持续承受读写、监听和心跳，同时轮流强制结束节点、断开数据库。默认运行 1 分钟，用 `--minutes` 延长。没有指定外部数据库时使用 SQLite，只测试节点故障。
+[soak.py](../tests/soak.py) 让两个节点持续承受读写、监听和心跳，同时轮流强制结束节点、断开数据库。读取轮流经过两个节点，落后其他节点的写入超过 1 秒就算失败。默认运行 1 分钟，用 `--minutes` 延长。没有指定外部数据库时使用 SQLite，只测试节点故障。
 
 ```bash
 python3 tests/soak.py --minutes 60

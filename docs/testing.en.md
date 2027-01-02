@@ -90,7 +90,7 @@ python3 tests/sdks.py python node
 
 ## Long runs
 
-[soak.py](../tests/soak.py) keeps two nodes busy with reads, writes, watches, and heartbeats while it kills nodes and disconnects the database in turn. It runs for 1 minute by default. Use `--minutes` for longer runs. Without an external database it uses SQLite and tests only node failures.
+[soak.py](../tests/soak.py) keeps two nodes busy with reads, writes, watches, and heartbeats while it kills nodes and disconnects the database in turn. Reads alternate between the two nodes, and a read that is more than 1 second behind a write on the other node counts as a failure. It runs for 1 minute by default. Use `--minutes` for longer runs. Without an external database it uses SQLite and tests only node failures.
 
 ```bash
 python3 tests/soak.py --minutes 60
