@@ -164,11 +164,15 @@ class Scenario(unittest.TestCase):
         return dict(namespaceId=self.ns, service=service, ip="127.0.0.1", port=port)
 
     def ports(self, node, healthy=True):
-        """返回健康的或全部实例端口。数据库尚未恢复时返回空值。"""
-        query = dict(namespaceId=self.ns, service="orders", availableOnly=str(healthy).lower())
-        if node.call("GET", DISCOVERY, query, status=None) != 200:
+        """返回健康的或全部实例端口，节点不能回答时返回空值。"""
+        query = urlencode(dict(namespaceId=self.ns, service="orders", availableOnly=str(healthy).lower()))
+        request = Request(f"{node.base}{DISCOVERY}?{query}", headers={"Authorization": "Bearer " + ADMIN})
+        try:
+            with OPEN.open(request, timeout=10) as response:
+                return [item["port"] for item in json.load(response)["items"]]
+        except HTTPError as error:
+            self.assertEqual(error.code, 503)
             return None
-        return [item["port"] for item in node.get(DISCOVERY, query)["items"]]
 
 
 class Reads(Scenario):
