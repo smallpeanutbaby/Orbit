@@ -139,6 +139,8 @@ The comparison ran on 2027-01-02 on a 4-core Linux cloud machine. The load gener
 
 On PostgreSQL, the p50 of a release fell from 182 to 24 milliseconds and the p50 of a configuration read from 8.6 to 4.4. Node memory did not change noticeably.
 
+The table uses the administrator token, which is checked without the database. Applications use service accounts, which are checked in the database on every request so that a revoked account stops working at once. With a service account, the peak throughput of configuration reads and service queries is about 30% lower. The mixed load below uses a service account.
+
 **Mixed load.** 3000 instances sent a heartbeat every 5 seconds, and 3000 subscribers received pushes. Every second there were 400 configuration reads, 400 service queries, and 20 releases. Another 300 applications subscribed to a configuration and read it as soon as they were notified. Once this was steady, a pipeline published 3000 configurations in one namespace with 64 concurrent requests. The table shows that period. Latencies are in milliseconds and start at the time each request was due. PostgreSQL with one node shows the median of three rounds. The others ran once.
 
 | Database | Publish 3000 configurations, seconds | Read configuration, p95 | Heartbeat p95 | Release until the application reads it, p95 |
