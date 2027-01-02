@@ -83,7 +83,7 @@ GitHub Actions publishes the Python package, and the repository stores no key.
 2. Wait for verification to pass on the latest commit to `main`.
 3. Run [Publish Python package](.github/workflows/publish-pypi.yml) from `main` with the version.
 
-npm can set up automated publishing only for a package that already exists, so publish the first version by hand with an npm account. That has not happened yet, and the [readme](sdk/node/README.md) and the [guide](docs/sdks.en.md) describe installation from source. Before publishing, change the install command in both to `npm install orbithub-client`. Check out the latest verified commit on `main`, run these commands, then sign in and complete two-factor authentication in the browser when prompted.
+npm can set up automated publishing only for a package that already exists, so publish the first version by hand with an npm account. That has not happened yet, and `sdk/node/README.md` and the [guide](docs/sdks.en.md) describe installation from source. Before publishing, change the install command in both to `npm install orbithub-client`. Check out the latest verified commit on `main`, run these commands, then sign in and complete two-factor authentication in the browser when prompted.
 
 ```bash
 npm login
