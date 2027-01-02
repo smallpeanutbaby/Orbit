@@ -37,7 +37,7 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 - **Reads through the Java SDK are faster.** This takes effect after you upgrade the SDK, without code changes. The request timeout now covers the whole reply. Waiting for the headers and receiving the body used to be timed separately.
 - **Releases fail sooner when the database does not respond.** They wait up to 20 seconds, then return 503. The commit may still have taken effect, so read the current version before you retry.
 
-For measurements, see [merged reads and releases](performance.en.md#merged-reads-and-releases), [reads served from node memory](performance.en.md#reads-served-from-node-memory), and [fewer write round trips](performance.en.md#fewer-write-round-trips) in the performance guide. For the rules, see the [architecture guide](architecture.en.md#rules-for-merged-requests).
+For measurements, see [0.0.7 compared with 0.0.6](performance.en.md#007-compared-with-006) in the performance guide. For the rules, see the [architecture guide](architecture.en.md#rules-for-merged-requests).
 
 #### SDKs for 0.0.7
 

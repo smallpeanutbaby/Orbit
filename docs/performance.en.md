@@ -94,6 +94,19 @@ No run had a failed request, dropped a subscription, missed a change, or marked 
 - **Two nodes.** The 5000 instances and 5000 subscriptions on PostgreSQL were split across two nodes for two runs. The p95 of rolling deployment notifications was 138 and 143 milliseconds, and the peak rate was 6955 and 7403 heartbeats per second. No request failed and no instance was misjudged. Both nodes shared one machine with the database, so this shows only that several nodes work together, not how performance scales.
 - **SQL Server.** With up to 5000 instances, it handled about 5000 to 5800 heartbeats per second, about two thirds of PostgreSQL. With 10000 instances, the p95 of rolling deployment notifications was about 0.8 seconds.
 
+### 0.0.7 compared with 0.0.6
+
+On 2027-01-02, both versions ran three alternating rounds each on one 4-core Linux cloud machine. The table shows the median in requests per second. The load generator, the node, and PostgreSQL 16 shared the machine, with a pool limit of 40. Each version used a service account and its own Java SDK. 32 threads sent the same kind of request without pause, measured after a warm-up.
+
+| Operation | 0.0.6 | 0.0.7 | Ratio |
+| --- | ---: | ---: | ---: |
+| Read configuration, 1 KB | 3040 | 12324 | 4.1 |
+| Query service, 10 instances | 3469 | 10504 | 3.0 |
+| Publish configuration, different keys | 176 | 2397 | 13.6 |
+| Register, then remove | 1222 | 1677 | 1.4 |
+
+Every request succeeded. Configuration reads and service queries reach these results only when both the server and the SDK are upgraded. For the effect of each change, see [merged reads and releases](#merged-reads-and-releases), [reads served from node memory](#reads-served-from-node-memory), and [fewer write round trips](#fewer-write-round-trips).
+
 ### 0.0.6 compared with 0.0.5
 
 The speed of the cloud machine was unstable, so numbers measured at different times cannot be compared. Both versions therefore ran the same load in turn on one machine for three rounds. The order alternated, and every run started with a new empty database. The load was 3000 instances, 300 services, and 3000 subscribers on one node, with a 10-second warm-up. The table shows the median of the three rounds, with 0.0.5 on the left and 0.0.6 on the right.
