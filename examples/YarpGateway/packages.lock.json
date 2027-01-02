@@ -13,7 +13,7 @@
       "OrbitHub.Yarp": {
         "type": "Project",
         "dependencies": {
-          "OrbitHub.Client": "[0.0.1, )",
+          "OrbitHub.Client": "[0.0.2, )",
           "Yarp.ReverseProxy": "[2.3.0, )"
         }
       },
