@@ -21,6 +21,7 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
     {
         await manager.Join(timeout => log.LogWarning(
             "节点 {NodeId} 的记录尚未到期，可能是上次运行没有正常退出，最多等待 {Seconds} 秒后接管。", server.NodeId, timeout.TotalSeconds), cancellationToken);
+        outage.Join(manager.SessionId);
         Interlocked.Exchange(ref _lastRenewal, Stopwatch.GetTimestamp());
         await base.StartAsync(cancellationToken);
     }

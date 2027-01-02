@@ -43,6 +43,20 @@ public sealed class RegistryOutageTests
         Assert.Equal([1, 3], await cluster.Ports("a"));
     }
 
+    /// <summary>崩溃后重新启动的节点不能延长旧记录，否则等不到它到期，也不能用旧记录与其他节点通信。</summary>
+    [Fact]
+    public async Task RestartedNodeLeavesTheOldRecordAlone()
+    {
+        var cluster = new OutageCluster("a", "b");
+        await cluster.Settle();
+        Assert.NotNull(cluster.Nodes["a"].Outage.Pair("b"));
+        cluster.Restart("a");
+        cluster.Advance(9000);
+        await cluster.Settle();
+        Assert.Null(cluster.Nodes["a"].Outage.Pair("b"));
+        cluster.Store.Change(data => Assert.Equal(9000, data.Members["b"].LastSeen - data.Members["a"].LastSeen));
+    }
+
     /// <summary>持久实例以数据库为准，中断期间可以查询，不能新增、修改或注销。</summary>
     [Fact]
     public async Task PersistentInstancesStayReadOnly()

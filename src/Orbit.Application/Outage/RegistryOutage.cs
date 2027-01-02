@@ -96,6 +96,14 @@ public sealed class RegistryOutage
 
     private bool IsOutage(Exception error) => error is TimeoutException or Fault { Kind: Failure.Unavailable } || _store.IsUnavailable(error);
 
+    /// <summary>本节点已经加入集群，此后可以与其他节点通信，并开始检查数据库能否写入。</summary>
+    /// <param name="sessionId">本次启动的标识。</param>
+    public void Join(string sessionId)
+    {
+        lock (_gate) _peers.SessionId = sessionId;
+        Written();
+    }
+
     /// <summary>本节点刚刚成功写入过数据库。</summary>
     public void Written()
     {
@@ -105,7 +113,9 @@ public sealed class RegistryOutage
 
     private void Responded() => Interlocked.Exchange(ref _aliveAt, _clock.GetTimestamp());
 
-    private bool Overdue => _clock.GetElapsedTime(Interlocked.Read(ref _writtenAt)).TotalMilliseconds >= _server.OutageAfterMs;
+    // 等待接管上次启动的记录时还没有续约，不能据此判断数据库无法写入。
+    private bool Overdue => _peers.SessionId is not null &&
+        _clock.GetElapsedTime(Interlocked.Read(ref _writtenAt)).TotalMilliseconds >= _server.OutageAfterMs;
 
     /// <summary>访问数据库，确认不可用后改用内存中的登记。</summary>
     /// <param name="database">访问数据库，可以安全重复。</param>
@@ -342,7 +352,8 @@ public sealed class RegistryOutage
         {
             await DatabaseCall.Run(token => _store.Write(_server.ClusterId, "", async db =>
             {
-                if (await db.Node(_server.NodeId) is { } node) await db.SaveNode(node with { LastSeen = db.Now });
+                // 只更新本次启动的记录，不能让已经崩溃的进程看起来仍在运行。
+                if (await db.Node(_server.NodeId) is { } node && node.SessionId == _peers.SessionId) await db.SaveNode(node with { LastSeen = db.Now });
                 return true;
             }, token), Patience, _clock, default, default);
             Written();

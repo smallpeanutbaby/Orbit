@@ -14,6 +14,9 @@ internal sealed class PeerGroup(string nodeId, Func<Peer, Task<bool>> exchange, 
     private static readonly TimeSpan MaxSilence = TimeSpan.FromSeconds(6);
     private readonly Dictionary<string, Peer> _peers = new(StringComparer.Ordinal);
 
+    /// <summary>本次启动的标识，加入集群后才有。</summary>
+    internal string? SessionId { get; set; }
+
     /// <summary>本节点的成员记录，还没有加入集群时为空。</summary>
     internal Member? Self { get; private set; }
 
@@ -49,7 +52,8 @@ internal sealed class PeerGroup(string nodeId, Func<Peer, Task<bool>> exchange, 
     internal void Update(IReadOnlyCollection<Member> nodes, long now, bool settled)
     {
         var known = nodes.ToDictionary(node => node.NodeId, StringComparer.Ordinal);
-        Self = known.GetValueOrDefault(nodeId);
+        // 崩溃后重新启动时，数据库中还保留着上次启动的记录，不能当作本节点。
+        Self = known.GetValueOrDefault(nodeId) is { } self && self.SessionId == SessionId ? self : null;
         foreach (var peer in _peers.Values.ToArray())
             if (known.GetValueOrDefault(peer.Node.NodeId) is not { LastSeen: > 0 } node || node.SessionId != peer.Node.SessionId ||
                 settled && !node.Alive(now)) _peers.Remove(peer.Node.NodeId);

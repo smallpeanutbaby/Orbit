@@ -20,7 +20,7 @@ internal sealed class OutageCluster : IPeerLink
         Store.Change(data =>
         {
             foreach (var name in names)
-                data.Members[name] = new("alpha", name, "http://" + name, "1", data.Now, 10_000, "session-" + name, PeerAddress: "http://" + name);
+                data.Members[name] = new("alpha", name, "http://" + name, "1", data.Now, 10_000, OutageNode.Session(name), PeerAddress: "http://" + name);
         });
     }
 
@@ -36,6 +36,9 @@ internal sealed class OutageCluster : IPeerLink
     /// <summary>把此后注册的实例租约改为指定时长。</summary>
     internal LeasePolicy Lease { init => Nodes = Nodes.Keys.ToDictionary(name => name, name => new OutageNode(Store, name, this, _clock, value)); }
 
+    /// <summary>节点崩溃后立即重新启动，等待上次启动的记录到期。</summary>
+    internal void Restart(string name) => Nodes[name] = new(Store, name, this, _clock, joined: false);
+
     /// <summary>推进时间。数据库可用时，能访问它的节点照常续约。</summary>
     internal void Advance(int ms)
     {
@@ -46,7 +49,7 @@ internal sealed class OutageCluster : IPeerLink
             if (Store.Down) return;
             foreach (var (name, node) in Nodes)
             {
-                if (node.Cut) continue;
+                if (node.Cut || !node.Joined) continue;
                 data.Members[name] = data.Members[name] with { LastSeen = data.Now };
                 node.Outage.Written();
             }

@@ -9,8 +9,9 @@ namespace Orbit.Application.Clusters;
 /// <summary>维护服务端节点在共享库中的租约。每个启动进程使用独立会话。</summary>
 public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
 {
-    // 节点之间的消息用它签名，必须无法猜测。
-    private readonly string _sessionId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+    /// <summary>本次启动的标识。节点之间的消息用它签名，必须无法猜测。</summary>
+    public string SessionId { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+
     // 空串是集群管理操作专用的锁键，业务命名空间不能为空。
     private const string ClusterGuard = "";
     private static readonly TimeSpan TakeoverPoll = TimeSpan.FromMilliseconds(500);
@@ -59,7 +60,7 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
         {
             var node = await db.Node(deployment.NodeId);
             // 即便节点名相同，旧进程也不能接管已经由新进程持有的记录。
-            if (node?.SessionId != _sessionId) return null;
+            if (node?.SessionId != SessionId) return null;
             await db.SaveNode(Self(db.Now) with { Streams = streams, DrainSession = node.DrainSession });
             if (sweep) await db.Sweep(false);
             // 其他节点都离线或也在迁出时，连接没有去处，先恢复接收。
@@ -74,7 +75,7 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
     public Task<bool> Leave(CancellationToken cancel) =>
         store.Write(deployment.ClusterId, ClusterGuard, async db =>
         {
-            await db.ReleaseNode(deployment.NodeId, _sessionId);
+            await db.ReleaseNode(deployment.NodeId, SessionId);
             return true;
         }, cancel);
 
@@ -91,7 +92,7 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
 
     /// <summary>以数据库时间生成本节点记录，进程内多次续约使用相同的会话标识。</summary>
     private Member Self(long now) => new(deployment.ClusterId, deployment.NodeId, deployment.Address,
-        deployment.Version, now, deployment.NodeTimeoutMs, _sessionId, Streams: 0,
+        deployment.Version, now, deployment.NodeTimeoutMs, SessionId, Streams: 0,
         PeerAddress: deployment.PeerAddress);
 
     /// <summary>在同一把集群锁下判断和移除离线节点，禁止删除仍持有租约的成员。</summary>
@@ -148,6 +149,6 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
     public Task<bool> OwnsLease(CancellationToken cancel) => store.Read(deployment.ClusterId, async db =>
     {
         var node = await db.Node(deployment.NodeId);
-        return node is not null && node.SessionId == _sessionId && node.Alive(db.Now);
+        return node is not null && node.SessionId == SessionId && node.Alive(db.Now);
     }, cancel);
 }
