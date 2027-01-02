@@ -59,7 +59,7 @@ public sealed class ApplicationCatalogTests
         ((TestApplicationStore)_store.ApplicationCommands).ServiceAccounts["mobile"] = new("mobile", true, true);
         await _catalog.Save(Scope, profile, null, default);
         var key = App.Configs[0].Address("dev");
-        await _store.Append(new(key, "text", "blue", 0), 10);
+        await _store.Append([new(key, "text", "blue", 0)], 10);
         await _store.ReleaseCommands.Add(ConfigRelease.Submit(new(key, "text", "red", 1),
             await _store.Config(key), 100, "alice", _store.Now));
         var endpoint = new Instance("dev", "orders", "submit", "default", "127.0.0.1", 8000,

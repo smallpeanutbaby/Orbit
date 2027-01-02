@@ -145,12 +145,23 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         (await context.One<VersionRow>(Versions + $" AND record_key={context.Dialect.Key("@id")} AND live=1" + context.RowLock + _seek,
             new { cluster = context.Cluster, id = RecordKey.Config(context.Cluster, key) })) is { } row ? Read(row) : null;
 
-    /// <summary>批量读取生效的版本。只用于只读事务，不加行锁。</summary>
-    public async Task<List<ConfigVersion>> Current(ConfigKey[] keys)
+    /// <summary>批量读取生效的版本，不加行锁。写事务已经持有命名空间的写锁，其他事务不会修改这些行。</summary>
+    public async Task<List<ConfigVersion>> Current(ConfigKey[] keys) =>
+        (await context.Query<VersionRow>(CurrentSql, new { cluster = context.Cluster, ids = Ids(keys) })).ConvertAll(Read);
+
+    private string CurrentSql => Versions + " AND live=1 AND record_key" + context.Dialect.AnyKey("@ids") + _seek;
+
+    private string[] Ids(ConfigKey[] keys) => [.. keys.Select(key => RecordKey.Config(context.Cluster, key))];
+
+    /// <summary>用一次往返取得写入之前需要核对的生效版本、灰度和配额。</summary>
+    public async Task<ConfigState> State(string ns, ConfigKey[] keys)
     {
-        var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
-        return (await context.Query<VersionRow>(Versions + " AND live=1 AND record_key" + context.Dialect.AnyKey("@ids") + _seek,
-            new { cluster = context.Cluster, ids })).Select(Read).ToList();
+        await using var results = await context.QueryMany(
+            $"{CurrentSql}; {ReleaseRepository.CanariesByKey(context.Dialect)}; {QuotaRepository.Select}",
+            new { cluster = context.Cluster, ids = Ids(keys), ns });
+        var versions = (await results.ReadAsync<VersionRow>()).Select(Read).ToList();
+        var canaries = (await results.ReadAsync<ReleaseRow>()).Select(row => row.Identity()).ToHashSet();
+        return new(versions, canaries, await results.ReadSingleOrDefaultAsync<ConfigQuota>());
     }
 
     /// <summary>列出仍有生效版本的命名空间。</summary>
@@ -185,32 +196,36 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         return rows.ToDictionary(row => new ConfigKey(ns, group, row.Name), row => row.Revision);
     }
 
-    /// <summary>在同一写事务内撤销旧版本的生效状态、追加新修订并裁剪超出条数限制的历史。</summary>
-    public async Task Append(Change change, long now, int historyLimit)
+    /// <summary>在同一写事务内撤销旧版本的生效状态、追加新修订并裁剪超出条数限制的历史，数据库往返次数不随数量增长。</summary>
+    public async Task<List<ConfigVersion>> Append(IReadOnlyCollection<Change> changes, long now, int historyLimit)
     {
-        var key = change.Key;
-        var id = RecordKey.Config(context.Cluster, key);
-        var match = context.Dialect.Key("@id");
-        await context.Execute(context.Dialect.Update("orbit_versions", "live=0", KeyIndex) +
-            $" WHERE cluster_id=@cluster AND record_key={match} AND live=1",
-            new { cluster = context.Cluster, id });
-        var binding = ConfigProtection.Binding(id, change.Format, now);
-        var body = context.Protection.Protect(change.Content, binding);
+        var items = changes.ToDictionary(change => RecordKey.Config(context.Cluster, change.Key));
+        var ids = items.Keys.ToArray();
+        await context.Post(context.Dialect.Update("orbit_versions", "live=0", KeyIndex) +
+            " WHERE record_key" + context.Dialect.AnyKey("@ids") + " AND live=1", ("ids", ids));
         // 删除也占一个修订号，但正文为 NULL 且 live 为 0。空字符串仍是有效正文。
-        await context.Execute("""
-            INSERT INTO orbit_versions(record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live)
-            VALUES(@id,@cluster,@ns,@grp,@DataId,@Type,@body,@now,@digest,@live)
-            """, new { id, cluster = context.Cluster, ns = key.NamespaceId, grp = key.Group, DataId = key.Name,
-                Type = change.Format, body, now, digest = context.Protection.Marker, live = change.Content is null ? 0 : 1 });
+        await context.Insert("orbit_versions(record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live)",
+            items.Select(item =>
+            {
+                var (id, (key, format, content, _, _)) = item;
+                var body = context.Protection.Protect(content, ConfigProtection.Binding(id, format, now));
+                return new object?[] { id, context.Cluster, key.NamespaceId, key.Group, key.Name, format, body, now,
+                    context.Protection.Marker, content is null ? 0 : 1 };
+            }));
 
-        // 修订号在全表分配，同一键的编号可能不连续。按行数定位首个应删除的版本，删除标记也计入上限。
-        var obsolete = await context.Scalar<long?>($"""
-            SELECT revision FROM orbit_versions WHERE record_key={match} AND cluster_id=@cluster
-            ORDER BY revision DESC
-            """ + context.Dialect.Page("1", "@historyLimit") + _seek, new { id, cluster = context.Cluster, historyLimit });
-        if (obsolete.HasValue)
-            await context.Execute(
-                context.Dialect.Delete("orbit_versions", KeyIndex) + $" WHERE record_key={match} AND cluster_id=@cluster AND revision<=@obsolete",
-                new { id, cluster = context.Cluster, obsolete });
+        // 修订号在全表分配，同一键的编号可能不连续，所以按行数定位应删除的版本，删除标记也计入上限。
+        // 记录键已经包含集群，只用索引即可得到结果。
+        var found = await context.Query<PositionRow>($"""
+            SELECT record_key AS Id,revision,position FROM (
+                SELECT record_key,revision,ROW_NUMBER() OVER (PARTITION BY record_key ORDER BY revision DESC) AS position
+                FROM orbit_versions{context.Dialect.WithIndex(KeyIndex)} WHERE record_key{context.Dialect.AnyKey("@ids")}) ranked
+            WHERE position=1 OR position>@historyLimit
+            """, new { ids, historyLimit });
+        foreach (var obsolete in found.Where(row => row.Position > historyLimit).Select(row => row.Revision).Chunk(500))
+            await context.Post(context.Dialect.Delete("orbit_versions") + " WHERE revision" + context.Dialect.AnyText("@obsolete"),
+                ("obsolete", obsolete));
+        return [.. from row in found where row.Position == 1
+            let change = items[row.Id] let key = change.Key where change.Content is not null
+            select new ConfigVersion(key.NamespaceId, key.Group, key.Name, change.Format, change.Content!, row.Revision, now)];
     }
 }

@@ -161,10 +161,26 @@ sequenceDiagram
 
 PostgreSQL, MySQL, and SQL Server use read committed for resource writes and release explicit row locks at transaction end. SQLite acquires write access when the transaction starts, and writes within one process queue in arrival order. Writes to different keys in a busy namespace still queue. The overview skips configuration bodies but reads instances and configuration metadata for the namespace. Use paged endpoints for large queries. See [performance measurements](performance.en.md) for tested volumes.
 
-- **Merged writes.** Heartbeats, registrations, updates and removals pass through [MergedCalls](../src/Orbit.Application/Merging/MergedCalls.cs) before they are written. While one batch is running, new requests join the next batch, which completes in one transaction. An idle node starts at once and never waits to fill a batch. Heartbeats merge up to 500 per batch. Registrations, updates and removals merge per namespace, up to 100 per batch. Each request still gets its own result, and one rejected request does not affect the others. Only a database error fails the whole batch. For the effect, see [merged writes](performance.en.md#merged-writes).
+- **Merged requests.** Requests of the same kind that arrive together pass through [MergedCalls](../src/Orbit.Application/Merging/MergedCalls.cs), which combines them into a batch and completes it in one transaction. While one batch is running, new requests join the next batch. An idle node starts at once and never waits to fill a batch. Each request still gets its own result, and a rejected request does not affect the others. A whole batch fails only when the database fails. See the [rules for each kind of request](#rules-for-merged-requests) and the [measured effect](performance.en.md#merged-reads-and-releases).
+- **Fewer round trips.** A write transaction starts with one round trip that takes the lock and reads the release policy and the database time. Writes that return nothing are held back and sent together with the next query or before the commit. On PostgreSQL, publishing a configuration takes 5 round trips to the database, a registration or heartbeat takes 4, and reading a configuration or querying a service takes 3. SQLite runs inside the process without round trips, so its writes are not held back.
 - **Node leases.** Orbit reads the startup session by node key. It rejects an attempt to join under the name of a node that is still renewing its lease in the same cluster. A record that is no longer renewed was left by an abnormal exit, so the new process waits for it to expire and takes over. A process stops serving if another session replaces its own. On normal shutdown it tries to release the lease. After an abnormal exit the lease expires on database time. Administrators can explicitly retire offline records.
 - **Ephemeral instances.** Reads calculate health and expiration immediately, without waiting for cleanup. Renewal, editing, and deregistration can verify the original settings with `expectedState`. The tag ignores timestamps and temporary health changes. Deleting and recreating an instance with the same settings can produce the same tag.
 - **Persistent instances.** Operators can configure fixed HTTP(S) probe targets. Network requests hold no database transaction. Once consecutive successes or failures reach the threshold, Orbit rechecks the instance state before writing to avoid overwriting newer settings.
+
+### Rules for merged requests
+
+| Request | Which requests are merged | Batch limit | Batches at the same time |
+| --- | --- | ---: | ---: |
+| Heartbeat | Same cluster | 500 | 1 |
+| Register, update, or remove an instance | Same namespace | 100 | 1 |
+| Publish or delete a configuration | Same namespace | 100 | 1 |
+| Read a configuration | Same cluster | 100 | 2 |
+| Query a service | Same group in the same namespace | 200 | 2 |
+
+- **The order does not change.** Writes are processed in the order they arrive. When one batch publishes the same configuration twice, the second release sees the result of the first, and each has its own revision, history entry, and audit event. A version conflict, an exceeded quota, or an active canary affects only the request concerned.
+- **Reads are never stale.** Reads do not use a cache. A batch starts its query only after all of its requests have arrived, so a read that follows a successful release always returns the new version.
+- **Permissions are checked before merging.** Every item in a batch keeps its own account and canary identity, and audit events are recorded under the right account.
+- **Damaged data does not affect other requests.** When a configuration cannot be decrypted, the server repeats the batch one request at a time, and only the requests for that configuration fail. It does not repeat a batch after a lost connection, because the commit may already have taken effect.
 
 ## Tables and recovery scope
 

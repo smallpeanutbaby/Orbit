@@ -84,13 +84,13 @@ internal sealed class SqlSession : IWriteSession
         _audit = new(context, source);
     }
 
-    /// <summary>在已取得必要锁的事务中读取一次时钟。跨集群请求使用目标集群的租约，审计记录入口节点。</summary>
+    /// <summary>为一次事务建立会话。跨集群请求使用目标集群的租约，审计记录入口节点。</summary>
     /// <param name="context">本次事务。</param>
     /// <param name="server">入口节点的部署信息。</param>
-    /// <param name="overdue">判断本节点是否已经连续几轮没有续约成功，需要确认集群是否中断过。取得数据库时间后才调用。</param>
-    public static async Task<SqlSession> Open(SqlSessionContext context, Deployment server, Func<bool> overdue)
+    /// <param name="now">取得必要的锁之后读取的数据库时间。</param>
+    /// <param name="overdue">判断本节点是否已经连续几轮没有续约成功，需要确认集群是否中断过。</param>
+    public static async Task<SqlSession> Open(SqlSessionContext context, Deployment server, long now, Func<bool> overdue)
     {
-        var now = await context.Scalar<long>(context.Dialect.Clock);
         var nodes = new NodeRepository(context);
         var lease = context.Cluster == server.ClusterId && !context.ClusterLocked
             ? server.Lease : await nodes.ReadLease();
@@ -179,7 +179,11 @@ internal sealed class SqlSession : IWriteSession
         _configs.RevisionsByPrefix(ns, group, prefix);
 
     /// <inheritdoc />
-    public Task Append(Change change, int historyLimit) => _configs.Append(change, Now, historyLimit);
+    public Task<ConfigState> ConfigState(string ns, ConfigKey[] keys) => _configs.State(ns, keys);
+
+    /// <inheritdoc />
+    public Task<List<ConfigVersion>> Append(IReadOnlyCollection<Change> changes, int historyLimit) =>
+        _configs.Append(changes, Now, historyLimit);
 
     /// <inheritdoc />
     public Task<List<Member>> Nodes(bool allClusters = false) => _nodes.List(allClusters);

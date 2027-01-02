@@ -64,7 +64,7 @@ public sealed class ConfigProtection
             return content;
         }
         if (!_keys.TryGetValue(marker, out var key))
-            throw new InvalidOperationException("缺少配置正文密钥，请核对 Orbit__ConfigKeys 是否包含旧密钥。");
+            throw new InvalidDataException("缺少配置正文密钥，请核对 Orbit__ConfigKeys 是否包含旧密钥。");
         var envelope = Convert.FromBase64String(content);
         if (envelope.Length < 28) throw new InvalidDataException("配置密文不完整。");
         var plain = new byte[envelope.Length - 28];

@@ -137,19 +137,21 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
             : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted : options.ReadIsolation, cancel));
 
         var context = new SqlSessionContext(db, tx.Current, _dialect, cluster, write, cancel, protection);
+        // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
+        long? now = null;
         if (guard is not null)
         {
-            await context.LockScope(guard);
-            await ClusterProfile.VerifyWrite(context, server);
+            (var policy, now) = await context.Enter(guard);
+            ClusterProfile.VerifyWrite(policy, server, protection);
         }
-        // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
         var own = cluster == server.ClusterId;
         // 续约时刻须早于本次读取的快照，否则会漏掉快照中还没有顺延的租约。
         var renewed = Interlocked.Read(ref _renewed);
-        var session = await SqlSession.Open(context, server, () => own &&
+        var session = await SqlSession.Open(context, server, now ?? await context.Scalar<long>(_dialect.Clock), () => own &&
             (renewed == 0 || Stopwatch.GetElapsedTime(renewed).TotalMilliseconds >= server.OutageAfterMs));
         var result = await work(session);
         if (write) await ConsensusRepository.Confirm(context, consensus, cancel, ready: ready);
+        await context.Flush();
         await tx.CommitAsync(cancel);
         if (own && session.NodeSaved) Interlocked.Exchange(ref _renewed, started);
         if (write && !string.IsNullOrEmpty(guard)) Streams.Notify(cluster, guard);

@@ -6,10 +6,13 @@ namespace Orbit.Infrastructure.Persistence;
 /// <summary>限额空间存储事务计数。无限额空间仅在管理员查看或启用配额时分批计算明文大小。</summary>
 internal sealed class QuotaRepository(SqlSessionContext context)
 {
-    internal Task<ConfigQuota?> Find(string ns) => context.One<ConfigQuota>("""
+    /// <summary>查询命名空间的配额，参数为 cluster 和 ns。</summary>
+    internal const string Select = """
         SELECT ns AS NamespaceId,max_keys AS MaxKeys,max_bytes AS MaxBytes,used_keys AS UsedKeys,used_bytes AS UsedBytes
         FROM orbit_quotas WHERE cluster_id=@cluster AND ns=@ns
-        """, new { cluster = context.Cluster, ns });
+        """;
+
+    internal Task<ConfigQuota?> Find(string ns) => context.One<ConfigQuota>(Select, new { cluster = context.Cluster, ns });
 
     internal async Task<ConfigQuota> Measure(string ns)
     {
@@ -39,8 +42,8 @@ internal sealed class QuotaRepository(SqlSessionContext context)
             VALUES(@cluster,@NamespaceId,@MaxKeys,@MaxBytes,@UsedKeys,@UsedBytes)
             """, "orbit_quotas", "cluster_id,ns", "cluster_id=@cluster AND ns=@NamespaceId",
             "max_keys=@MaxKeys,max_bytes=@MaxBytes,used_keys=@UsedKeys,used_bytes=@UsedBytes");
-        return context.Execute(sql, new { cluster = context.Cluster, quota.NamespaceId,
-            quota.MaxKeys, quota.MaxBytes, quota.UsedKeys, quota.UsedBytes });
+        return context.Post(sql, ("cluster", context.Cluster), ("NamespaceId", quota.NamespaceId), ("MaxKeys", quota.MaxKeys),
+            ("MaxBytes", quota.MaxBytes), ("UsedKeys", quota.UsedKeys), ("UsedBytes", quota.UsedBytes));
     }
 
     internal Task Remove(string ns) => context.Execute(

@@ -86,6 +86,9 @@ internal sealed record SqlDialect(Engine Engine)
     public string SeekRecord(string table, string index) => Engine == Engine.SqlServer
         ? $" OPTION (TABLE HINT({table}, INDEX({index})))" : "";
 
+    /// <summary>与 <see cref="SeekRecord"/> 作用相同，写在子查询的表名之后，此处不能使用语句末尾的提示。</summary>
+    public string WithIndex(string index) => Engine == Engine.SqlServer ? $" WITH (INDEX({index}))" : "";
+
     /// <summary>
     /// 按主键或指定的索引更新已经锁定的行时，写在 WHERE 之前的语句。表较小时 MySQL 和 SQL Server 会扫描其他范围来查找，
     /// 途中要等待其他事务锁住的行，两个各自锁住几行的事务就会互相等待。指定索引后只访问符合条件的行。

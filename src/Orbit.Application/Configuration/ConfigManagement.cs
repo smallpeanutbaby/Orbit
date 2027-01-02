@@ -47,7 +47,7 @@ public sealed class ConfigManagement(IOrbitStore store, ReleasePolicy policy)
                 // 目标已经填写说明时保留，否则沿用源配置的说明。
                 if (description.Length > 0 && await db.ConfigDescription(target) is "")
                     change = change with { Description = description };
-                var saved = await ConfigurationCenter.Apply(db, scope.Actor, change)
+                var saved = await ConfigWriter.Apply(db, scope.Actor, change)
                     ?? throw new InvalidDataException("未能读取克隆结果。");
                 result = new(saved.Revision, 0);
             }

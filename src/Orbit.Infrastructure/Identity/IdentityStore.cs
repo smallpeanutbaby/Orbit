@@ -200,6 +200,7 @@ public sealed class IdentityStore(DatabaseOptions database, Deployment server, I
         var now = await context.Scalar<long>(_sql.Clock);
         await new AuditRepository(context, server.NodeId).Append("public", action, target, scope.Actor, now);
         await ConsensusRepository.Confirm(context, consensus, ct, ready: ready);
+        await context.Flush();
         await tx.CommitAsync(ct);
         return result;
     }

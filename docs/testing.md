@@ -28,8 +28,8 @@ node --test tests/*.test.cjs
 | 写入共识 | [consensus.py](../tests/consensus.py) | 需单独提供 etcd，真实选举、失去多数、恢复、交接后旧主拒写 |
 | 迁移与恢复 | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | 残缺旧库、跨批删除、类型漂移、密钥不符、快照损坏回滚、提升后写入 |
 | 启动与数据库就绪 | [startup.py](../tests/startup.py) | 数据库晚于服务就绪时等待重试，密码错误立即退出。指定外部数据库时另测真实连接 |
-| 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、集群隔离、停机和重启 |
-| 越权与攻击输入 | [security.py](../tests/security.py) | 文档中的每个接口都要求令牌、受限账号无法读写其他资源和其他空间的发布申请、异常编码、重复字段和恶意正文、静态文件不能越出目录、登录失败记录、数据目录权限 |
+| 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、同时发布时各自的结果和历史、集群隔离、停机和重启 |
+| 越权与攻击输入 | [security.py](../tests/security.py) | 文档中的每个接口都要求令牌、受限账号无法读写其他资源和其他空间的发布申请、合并后的请求不会串用账号、异常编码、重复字段和恶意正文、静态文件不能越出目录、登录失败记录、数据目录权限 |
 | 反向代理与登录来源 | [proxy.py](../tests/proxy.py) | 同源校验、Secure Cookie、按客户端限流、伪造转发头和错误配置 |
 | 默认认证 | [authentication.py](../tests/authentication.py) | 自动生成管理员密码、账号和密码须匹配、多进程同时首次启动、外部数据库与匿名访问的启动限制 |
 | 身份与配置治理 | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | 票据撤销、授权分页、审批竞态、加密轮换、导入回滚 |

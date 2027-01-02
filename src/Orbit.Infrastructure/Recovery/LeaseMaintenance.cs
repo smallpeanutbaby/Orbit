@@ -38,6 +38,7 @@ public static class LeaseMaintenance
             $"{old.UnhealthyAfterMs}/{old.ExpireAfterMs} -> {server.Lease.UnhealthyAfterMs}/{server.Lease.ExpireAfterMs}",
             "system:operator", now);
         await ConsensusRepository.Confirm(context, consensus, ct);
+        await context.Flush();
         await tx.CommitAsync(ct);
     }
 }

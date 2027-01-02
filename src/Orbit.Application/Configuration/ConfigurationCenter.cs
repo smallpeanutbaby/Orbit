@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using Orbit.Application.Abstractions;
+using Orbit.Application.Merging;
 using Orbit.Application.Streaming;
 using Orbit.Domain.Common;
 using Orbit.Domain.Configuration;
@@ -7,21 +9,65 @@ using Orbit.Domain.Streaming;
 
 namespace Orbit.Application.Configuration;
 
-/// <summary>管理配置的当前值、变更记录和跨节点的内容监听。</summary>
+/// <summary>
+/// 管理配置的当前值、变更记录和跨节点的内容监听。同时到达的读取共用一个事务，
+/// 同一命名空间同时到达的发布和删除也共用一个事务，每次调用仍得到各自的结果。
+/// </summary>
 public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, ReleasePolicy? policy = null)
 {
+    /// <summary>一个事务最多写入的配置数，也是批量接口的上限。</summary>
+    public const int BatchLimit = 100;
+
+    // 正文最大 256 KiB，限制一批的数量以免一次占用过多内存。
+    private const int ReadLimit = 100;
+
+    // 同时执行的读取批数。再多只会让每批变小，数据库的开销随之增加。
+    private const int ReadLanes = 2;
+
+    private readonly MergedCalls<string, (ConfigKey Key, ConfigReader Reader), ConfigVersion> _reads =
+        new((cluster, items, cancel) => store.Read(cluster, db => Load(db, items), cancel), ReadLimit, ReadLanes, IsDamaged);
+
+    private readonly MergedCalls<(string Cluster, string NamespaceId), ConfigWrite, ConfigVersion> _writes =
+        new((target, writes, cancel) => store.Write<IReadOnlyList<Outcome<ConfigVersion>>>(target.Cluster, target.NamespaceId,
+            async db => await ConfigWriter.Apply(db, writes), cancel), BatchLimit, separable: IsDamaged);
+
+    // 正文被改动或缺少密钥时，只有这一项配置不能读取或改写。
+    private static bool IsDamaged(Exception error) => error is InvalidDataException or CryptographicException or FormatException;
+
     /// <summary>未声明身份的读取只见稳定版。其他客户端与监听共用灰度规则和事务快照。</summary>
-    public Task<ConfigVersion> Get(UserScope scope, ConfigKey key, CancellationToken cancel, ConfigReader? reader = null) =>
-        store.Read(scope.ClusterId, async db =>
+    public async Task<ConfigVersion> Get(UserScope scope, ConfigKey key, CancellationToken cancel, ConfigReader? reader = null) =>
+        (await _reads.Run(scope.ClusterId, (key, reader ?? ConfigReader.Anonymous), cancel))!;
+
+    // 一次取得涉及的正式版和灰度，再逐项选择客户端应得到的版本。
+    private static async Task<IReadOnlyList<Outcome<ConfigVersion>>> Load(IReadSession db,
+        IReadOnlyList<(ConfigKey Key, ConfigReader Reader)> items)
+    {
+        var stable = (await db.Configs([.. items.Select(item => item.Key).Distinct()])).ToDictionary(version => version.Identity());
+        ConfigKey[] targeted = [.. items.Where(item => !item.Reader.IsAnonymous && stable.ContainsKey(item.Key))
+            .Select(item => item.Key).Distinct()];
+        var canaries = targeted.Length == 0 ? [] : (await db.Releases.Canaries(targeted))
+            .GroupBy(canary => canary.Key).ToDictionary(group => group.Key, CanarySet.Of);
+        var candidates = new Dictionary<long, ConfigRelease>();
+        var results = new Outcome<ConfigVersion>[items.Count];
+        for (var i = 0; i < items.Count; i++)
         {
-            var stable = await db.Config(key) ?? throw new Fault(ErrorCode.ConfigNotFound, "配置不存在。");
-            if (reader is null || reader.IsAnonymous) return stable;
-            var canaries = CanarySet.Of(await db.Releases.Canaries([key]));
-            if (canaries.Match(reader, stable.Revision) is not { } canary) return stable;
-            var active = await db.Releases.Find(key.NamespaceId, canary.Id)
-                ?? throw new InvalidDataException("缺少生效中的申请。");
-            return active.Replace(stable);
-        }, cancel);
+            var (key, reader) = items[i];
+            if (!stable.TryGetValue(key, out var version))
+            {
+                results[i] = new(null, new Fault(ErrorCode.ConfigNotFound, "配置不存在。"));
+                continue;
+            }
+            if (canaries.GetValueOrDefault(key)?.Match(reader, version.Revision) is { } canary)
+            {
+                if (!candidates.TryGetValue(canary.Id, out var active))
+                    candidates[canary.Id] = active = await db.Releases.Find(key.NamespaceId, canary.Id)
+                        ?? throw new InvalidDataException("缺少生效中的申请。");
+                version = active.Replace(version);
+            }
+            results[i] = new(version, null);
+        }
+        return results;
+    }
 
     /// <summary>读取尚可恢复的正文，包括已经删除的配置的历史版本。</summary>
     public Task<List<ConfigVersion>> History(UserScope scope, ConfigKey key, CancellationToken cancel) =>
@@ -31,11 +77,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
     public Task<ConfigVersion?> Publish(UserScope scope, Change change, CancellationToken cancel)
     {
         policy?.EnsureDirectWrite();
-        return store.Write(scope.ClusterId, change.Key.NamespaceId, async db =>
-        {
-            await EnsureStable(db, change.Key);
-            return await Apply(db, scope.Actor, change);
-        }, cancel);
+        return _writes.Run((scope.ClusterId, change.Key.NamespaceId), new(scope.Actor, change, cancel), cancel);
     }
 
     /// <summary>返回当前配置或已删除键的元数据，不解密正文。</summary>
@@ -58,8 +100,8 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
             var selected = (await db.History(key)).SingleOrDefault(v => v.Revision == revision)
                 ?? throw new Fault(ErrorCode.ConfigRevisionNotFound, "历史版本不存在或已清理。");
             var change = new Change(key, selected.Format, selected.Content, expectedRevision);
-            var result = await Apply(db, scope.Actor, change);
-            await db.Audit(key.NamespaceId, "config.restore", $"{key.Group}/{key.Name}#{revision}", scope.Actor);
+            var result = await ConfigWriter.Apply(db, scope.Actor, change);
+            await db.Audit(key.NamespaceId, "config.restore", $"{ConfigWriter.Target(key)}#{revision}", scope.Actor);
             return result ?? throw new InvalidDataException("恢复后配置不存在。");
         }, ct);
     }
@@ -81,29 +123,23 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
         store.Write(scope.ClusterId, key.NamespaceId, async db =>
         {
             if (!(await db.Revisions([key])).ContainsKey(key)) throw new Fault(ErrorCode.ConfigNotFound, "配置不存在。");
-            return await SaveDescription(db, scope.Actor, key, description);
+            var text = ConfigMetadata.CheckDescription(description);
+            if (await ConfigWriter.Describe(db, key, text))
+                await db.Audit(key.NamespaceId, "config.describe", ConfigWriter.Target(key), scope.Actor);
+            return text;
         }, ct);
-
-    private static async Task<string> SaveDescription(IWriteSession db, string actor, ConfigKey key, string? description)
-    {
-        var text = ConfigMetadata.CheckDescription(description);
-        if (text == await db.ConfigDescription(key)) return text;
-        await db.SaveConfigDescription(key, text);
-        await db.Audit(key.NamespaceId, "config.describe", $"{key.Group}/{key.Name}", actor);
-        return text;
-    }
 
     private Task<int> Batch(UserScope scope, string ns, Change[] items, CancellationToken ct)
     {
         policy?.EnsureDirectWrite();
-        if (items.Length is < 1 or > 100) throw Fault.Invalid("每批需包含 1 至 100 项。");
+        if (items.Length is < 1 or > BatchLimit) throw Fault.Invalid($"每批需包含 1 至 {BatchLimit} 项。");
         if (items.Any(item => item.Key.NamespaceId != ns)) throw Fault.Invalid("一批配置须属于同一个命名空间。");
-        var keys = items.Select(i => i.Key).Distinct().ToArray();
-        if (keys.Length != items.Length) throw Fault.Invalid("本批配置键重复。");
+        if (items.DistinctBy(item => item.Key).Count() != items.Length) throw Fault.Invalid("本批配置键重复。");
         return store.Write(scope.ClusterId, ns, async db =>
         {
-            if ((await db.Releases.Canaries(keys)).Count > 0) throw new Fault(ErrorCode.ConfigCanaryActive, "请先结束灰度发布。");
-            foreach (var item in items) await Apply(db, scope.Actor, item);
+            var results = await ConfigWriter.Apply(db, [.. items.Select(item => new ConfigWrite(scope.Actor, item))]);
+            // 抛出后整个事务回滚。
+            foreach (var result in results) result.Get();
             return items.Length;
         }, ct);
     }
@@ -111,25 +147,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
     /// <summary>灰度以正式版为基线，正在灰度的键不能直接改写。在命名空间写锁内检查。</summary>
     internal static async Task EnsureStable(IWriteSession db, ConfigKey key)
     {
-        if ((await db.Releases.Canaries([key])).Count > 0) throw new Fault(ErrorCode.ConfigCanaryActive, "请先结束灰度发布。");
-    }
-
-    /// <summary>调用方持有命名空间写锁。稳定版变更、审计与审核状态必须在同一事务中完成。</summary>
-    internal static async Task<ConfigVersion?> Apply(IWriteSession db, string actor, Change change)
-    {
-        var current = await db.Config(change.Key);
-        var applies = change.ShouldApply(current);
-        if (change.Description is { } description) await SaveDescription(db, actor, change.Key, description);
-        if (!applies) return current;
-        if (await db.Quota(change.Key.NamespaceId) is { } quota)
-            await db.SaveQuota(quota.Replace(current?.Content, change.Content));
-        // 每个键保留最近 30 次变更，删除标记也占一个名额。
-        await db.Append(change, 30);
-        await db.Audit(change.Key.NamespaceId, change.Content is null ? "config.delete" : "config.publish",
-            $"{change.Key.Group}/{change.Key.Name}", actor);
-        // 在事务内读回，避免并发发布者的下一次写入影响本次返回值。
-        return change.Content is null ? null : await db.Config(change.Key)
-            ?? throw new InvalidOperationException("发布后未能读取新版本。");
+        if ((await db.Releases.Canaries([key])).Count > 0) throw ConfigWriter.CanaryActive();
     }
 
     /// <summary>先立即检查一次，再等待变化直到超时。只返回发生差异的监听项，正文需另行读取。</summary>

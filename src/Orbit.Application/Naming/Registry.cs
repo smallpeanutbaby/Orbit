@@ -9,7 +9,8 @@ namespace Orbit.Application.Naming;
 
 /// <summary>
 /// 组织注册、发现和续约。所有租约判断都使用本次会话的数据库时间。
-/// 同时到达的续约合并为一个事务，同一命名空间同时到达的注册、更新和注销也合并为一个事务，每次调用仍得到各自的结果。
+/// 同时到达的续约合并为一个事务，同一命名空间同时到达的注册、更新和注销也合并为一个事务，
+/// 同一分组同时到达的服务查询同样共用一个事务，每次调用仍得到各自的结果。
 /// </summary>
 public sealed class Registry(IOrbitStore store)
 {
@@ -18,6 +19,11 @@ public sealed class Registry(IOrbitStore store)
 
     // 续约不使用命名空间的写锁，可以一次处理更多实例。
     private const int BeatLimit = 500;
+
+    private const int QueryLimit = 200;
+
+    // 同时执行的查询批数。再多只会让每批变小，数据库的开销随之增加。
+    private const int QueryLanes = 2;
 
     private static readonly InstancePatch Nothing = new(null, null, null, null, null);
 
@@ -31,6 +37,9 @@ public sealed class Registry(IOrbitStore store)
     private readonly MergedCalls<(string Cluster, string NamespaceId), Write, Instance> _writes =
         new((target, writes, cancel) => store.Write<IReadOnlyList<Outcome<Instance>>>(target.Cluster, target.NamespaceId,
             async db => await Apply(db, writes), cancel), BatchLimit);
+
+    private readonly MergedCalls<(string Cluster, string NamespaceId, string Group), (ServiceKey Service, InstanceFilter Filter), Discovery> _queries =
+        new((target, items, cancel) => store.Read(target.Cluster, db => Discover(db, items), cancel), QueryLimit, QueryLanes);
 
     /// <summary>注册要求键尚未使用，局部更新要求实例仍然存在，成功时返回本次事务写入的状态。</summary>
     public async Task<Instance> Register(UserScope scope, InstanceKey key, InstancePatch patch,
@@ -167,16 +176,31 @@ public sealed class Registry(IOrbitStore store)
             ?? throw new Fault(ErrorCode.InstanceNotFound, "实例不存在或已过期。"), cancel);
 
     /// <summary>先剔除过期端点，再按可用区和可用性过滤，最终按地址和端口排序。</summary>
-    public Task<Discovery> Discover(UserScope scope, ServiceKey key, InstanceFilter filter, CancellationToken cancel) =>
-        store.Read(scope.ClusterId, async db =>
+    public async Task<Discovery> Discover(UserScope scope, ServiceKey key, InstanceFilter filter, CancellationToken cancel) =>
+        (await _queries.Run((scope.ClusterId, key.NamespaceId, key.GroupName), (key, filter), cancel))!;
+
+    // 一次取得同一分组内涉及的全部服务，查询条件相同的调用共用一份结果。
+    private static async Task<IReadOnlyList<Outcome<Discovery>>> Discover(IReadSession db,
+        IReadOnlyList<(ServiceKey Service, InstanceFilter Filter)> items)
+    {
+        var (ns, group, _) = items[0].Service;
+        string[] names = [.. items.Select(item => item.Service.ServiceName).Distinct()];
+        var hosts = Active(await db.Hosts(ns, group, names), db).OrderBy(host => host.Ip).ThenBy(host => host.Port)
+            .ToLookup(host => host.ServiceName);
+        // 没有失联的实例时阈值不起作用，省去一次查询。
+        var settings = await Settings(db, ns, group, [.. names.Where(name => NeedsSettings(hosts[name]))]);
+        var found = new Dictionary<(string, string), Discovery>();
+        return [.. items.Select(item =>
         {
-            Instance[] hosts = [.. Active(await db.Hosts(key.NamespaceId, key), db)];
-            // 没有失联的实例时阈值不起作用，省去一次查询。
-            var settings = NeedsSettings(hosts)
-                ? (await Settings(db, key.NamespaceId, key.GroupName, [key.ServiceName])).GetValueOrDefault(key.ServiceName) : null;
-            var (items, guarded) = filter.Select(hosts, host => host, settings);
-            return new Discovery([.. items.OrderBy(h => h.Ip).ThenBy(h => h.Port)], guarded);
-        }, cancel);
+            var name = item.Service.ServiceName;
+            if (!found.TryGetValue((name, item.Filter.Key), out var result))
+            {
+                var (selected, guarded) = item.Filter.Select(hosts[name], host => host, settings.GetValueOrDefault(name));
+                found[(name, item.Filter.Key)] = result = new(selected, guarded);
+            }
+            return new Outcome<Discovery>(result, null);
+        })];
+    }
 
     /// <summary>读取服务的设置，没有保存过时返回缺省值。</summary>
     public Task<ServiceSettings> Settings(UserScope scope, ServiceKey key, CancellationToken cancel) =>

@@ -85,9 +85,13 @@ internal sealed class ReleaseRepository(SqlSessionContext context) : IReleaseSto
     public async Task<List<Canary>> Canaries(ConfigKey[] keys)
     {
         var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
-        var rows = await context.Query<ReleaseRow>(CanarySql + " AND record_key" + context.Dialect.AnyKey("@ids") + context.Dialect.SeekRecord("orbit_releases", "ix_releases_active"), new { cluster = context.Cluster, ids });
+        var rows = await context.Query<ReleaseRow>(CanariesByKey(context.Dialect), new { cluster = context.Cluster, ids });
         return rows.ConvertAll(Canary);
     }
+
+    /// <summary>按记录键查询灰度，参数为 cluster 和 ids。</summary>
+    internal static string CanariesByKey(SqlDialect dialect) =>
+        CanarySql + " AND record_key" + dialect.AnyKey("@ids") + dialect.SeekRecord("orbit_releases", "ix_releases_active");
 
     /// <inheritdoc />
     public async Task<List<Canary>> Canaries(string ns) =>
