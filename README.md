@@ -391,6 +391,7 @@ Orbit 需要知道哪个反向代理可信。设置 `Orbit__TrustedProxies` 为�
 | [C# 客户端](docs/client.md) | OrbitHub.Client：租约、订阅、配置读写、离线快照 |
 | [网关接入](docs/gateways.md) | OrbitHub.Yarp 和 OrbitHub.Ocelot：路由、权重、本地验证 |
 | [其他语言的 SDK](docs/sdks.md) | Java、Go、Python 和 Node.js 的安装、示例和行为说明 |
+| [本地应急文件](docs/override.md) | Orbit 不可用时，手动让应用改用指定的地址和配置 |
 | [HTTP API](docs/api.md) · [OpenAPI](docs/openapi.yaml) · [错误码](docs/errors.md) | 接口定义、请求示例和错误处理 |
 | [实时订阅](docs/streams.md) | SSE 事件、增量推送、长轮询和订阅目录 |
 

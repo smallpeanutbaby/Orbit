@@ -1,4 +1,7 @@
-/** 一条配置。capturedAt 不为空时，内容是服务端在数据库中断前保留的副本或本地快照，值为取得内容的 Unix 毫秒时间。 */
+/**
+ * 一条配置。capturedAt 不为空时，内容是服务端在数据库中断前保留的副本或本地快照，值为取得内容的 Unix 毫秒时间。
+ * local 为 true 时，内容来自本地应急文件，revision 由内容计算，不能用于更新或删除。
+ */
 export interface Config {
   readonly namespace: string;
   readonly group: string;
@@ -8,6 +11,7 @@ export interface Config {
   readonly revision: number;
   readonly modifiedAt: number;
   readonly capturedAt: number | null;
+  readonly local: boolean;
 }
 
 /** 一个服务实例。address 可以直接用于拼接 URL，IPv6 带方括号。 */
@@ -86,6 +90,11 @@ export interface OrbitOptions extends Scope {
   snapshotDir?: string;
   /** 为 true 时，监听到的实例列表突然变空也继续使用最后一份，直到出现新的实例。默认为 false。 */
   emptyProtection?: boolean;
+  /**
+   * 本地应急文件的路径，可以暂时不存在。Orbit 不可用时，运维在文件中写入服务地址和配置并打开开关，
+   * 读取和监听就改用其中的内容。启动时文件已经存在但内容无效，构造函数抛出 TypeError。
+   */
+  overrideFile?: string;
 }
 
 export class OrbitClient {

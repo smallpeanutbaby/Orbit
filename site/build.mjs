@@ -24,7 +24,8 @@ const groups = [
   { zh: '接入', en: 'Integrate', pages: [
     ['hosting', 'IConfiguration 与依赖注入', 'IConfiguration and DI'], ['client', 'C# 客户端', 'C# client'],
     ['gateways', 'YARP 与 Ocelot 网关', 'YARP and Ocelot'],
-    ['sdks', '其他语言 SDK', 'Other SDKs'], ['api', 'HTTP API', 'HTTP API'], ['errors', '错误码', 'Error codes']] },
+    ['sdks', '其他语言 SDK', 'Other SDKs'], ['api', 'HTTP API', 'HTTP API'], ['override', '本地应急文件', 'Local override file'],
+    ['errors', '错误码', 'Error codes']] },
   { zh: '功能', en: 'Features', pages: [
     ['discovery', '服务发现', 'Service discovery'], ['applications', '应用中心', 'Applications'], ['releases', '配置发布', 'Configuration releases'],
     ['streams', '订阅与监听', 'Subscriptions'], ['capacity', '克隆与配额', 'Cloning and quotas'],

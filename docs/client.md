@@ -235,6 +235,22 @@ var orbit = new OrbitClient(http, endpoints, username, password) { EmptyProtecti
 
 需要 OrbitHub.Client 0.0.3 或更高版本。使用 `AddOrbit` 时在配置中写 `"OrbitClient": { "EmptyProtection": true }`。
 
+### 手动指定地址和配置
+
+Orbit 完全不可用时，可以用[本地应急文件](override.md)让正在运行的应用改用指定的地址和配置。
+
+```csharp
+using Orbit.Client.Overrides;
+
+var file = new OverrideFile("/etc/orders/orbit-override.json")
+{
+    Changed = state => logger.LogWarning(state.Error, "本地应急文件的状态：{State}", state)
+};
+var orbit = new OrbitClient(http, endpoints, username, password) { Overrides = file };
+```
+
+使用 `AddOrbit` 时只要设置 `OrbitClient:OverrideFile`，日志自动写入。
+
 ## 配置读取、灰度和版本保护
 
 先以手工模式运行演示，把下列空间替换成实际输出。示例使用 2 秒长轮询，为 4 秒 HTTP 超时留出余量。

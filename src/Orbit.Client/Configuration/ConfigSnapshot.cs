@@ -19,6 +19,10 @@ public sealed record ConfigSnapshot(
     [JsonIgnore]
     public DateTimeOffset? CapturedAt { get; init; }
 
+    /// <summary>为 true 表示内容来自本地应急文件。修订号由内容计算，不能用于更新或删除。</summary>
+    [JsonIgnore]
+    public bool IsLocal { get; init; }
+
     // 拒绝来源不匹配或版本无效的响应，避免后续条件写入使用了错误的版本。
     internal void Verify(ConfigKey requested)
     {

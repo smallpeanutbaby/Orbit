@@ -3,7 +3,7 @@ import {createInterface} from 'node:readline';
 import {OrbitClient, OrbitError} from '../src/client.js';
 
 const write = row => process.stdout.write(JSON.stringify(row) + '\n');
-const config = value => value && {content:value.content,revision:value.revision,format:value.format,copied:value.capturedAt !== null};
+const config = value => value && {content:value.content,revision:value.revision,format:value.format,copied:value.capturedAt !== null,local:value.local};
 const instances = items => items.map(({address,zone,weight,healthy}) => ({address,zone,weight,healthy}));
 const failure = error => ({status:error.status ?? -1,code:error.code ?? null});
 const handles = new Map();
@@ -31,6 +31,10 @@ const operations = {
     {reconnectGraceMs:(a.grace ?? 10) * 1000,onError:report(a)})); },
   register: async a => { handles.set(a.name,await client.register({service:a.service,ip:a.ip,port:a.port,zone:a.zone,weight:a.weight,
     metadata:a.metadata,takeoverTimeoutMs:(a.takeover ?? 0) * 1000,onError:report(a)})); },
+  check: a => {
+    try { new OrbitClient({nodes:'http://127.0.0.1',overrideFile:a.path}); }
+    catch (error) { return error.message; }
+  },
   close: a => handles.get(a.name).close()
 };
 const report = ({name}) => error => write({event:'error',name,...failure(error)});

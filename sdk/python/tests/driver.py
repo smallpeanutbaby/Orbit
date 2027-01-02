@@ -17,7 +17,8 @@ def write(**fields):
 
 
 def config(value):
-    return value and dict(content=value.content, revision=value.revision, format=value.format, copied=value.captured_at is not None)
+    return value and dict(content=value.content, revision=value.revision, format=value.format, copied=value.captured_at is not None,
+                          local=value.local)
 
 
 def instances(items):
@@ -31,7 +32,7 @@ def failure(error):
 options = json.loads(sys.stdin.readline())
 client = OrbitClient(options["nodes"], options.get("username"), options.get("password"), namespace=options["namespace"], group=options["group"],
                      client_id=options.get("clientId"), labels=options.get("labels"), timeout=2, snapshot_dir=options.get("snapshotDir"),
-                     empty_protection=options.get("emptyProtection", False))
+                     empty_protection=options.get("emptyProtection", False), override_file=options.get("overrideFile"))
 handles = {}
 
 
@@ -64,6 +65,11 @@ def run(op, name, a):
     elif op == "register":
         handles[name] = client.register(a["service"], a["ip"], a["port"], zone=a.get("zone", "DEFAULT"), weight=a.get("weight", 1),
                                         metadata=a.get("metadata"), takeover_timeout=a.get("takeover", 0), on_error=report)
+    elif op == "check":
+        try:
+            OrbitClient("http://127.0.0.1", override_file=a["path"])
+        except ValueError as error:
+            return str(error)
     elif op == "close":
         handles.pop(name).close()
     else:

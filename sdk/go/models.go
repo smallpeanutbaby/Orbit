@@ -51,6 +51,7 @@ func retryable(err error) bool {
 }
 
 // Config 是一条配置。CapturedAt 不为零时，内容是服务端在数据库中断前保留的副本或本地快照，值为取得内容的 Unix 毫秒时间。
+// Local 为 true 时，内容来自本地应急文件，Revision 由内容计算，不能用于更新或删除。
 type Config struct {
 	Namespace  string `json:"namespaceId"`
 	Group      string `json:"group"`
@@ -60,6 +61,16 @@ type Config struct {
 	Revision   int64  `json:"revision"`
 	ModifiedAt int64  `json:"modifiedAt"`
 	CapturedAt int64  `json:"-"`
+	Local      bool   `json:"-"`
+}
+
+// clone 避免应用修改内容后影响其他读取方。
+func (c *Config) clone() *Config {
+	if c == nil {
+		return nil
+	}
+	copied := *c
+	return &copied
 }
 
 // Instance 是一个服务实例。

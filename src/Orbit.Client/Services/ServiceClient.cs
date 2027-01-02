@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Runtime.CompilerServices;
 using Orbit.Client.Http;
+using Orbit.Client.Overrides;
 using Orbit.Client.Snapshots;
 
 namespace Orbit.Client.Services;
@@ -15,6 +16,7 @@ public sealed class ServiceClient
 
     /// <summary>订阅到的实例列表变空时是否继续使用最后一份，由 OrbitClient 在构造时设置。</summary>
     internal bool EmptyProtection { get; set; }
+    internal OverrideFile? Overrides { get; set; }
 
     internal ServiceClient(OrbitTransport transport, string? clientId, string? appId) =>
         (_transport, _clientId, _appId) = (transport, clientId, appId);
@@ -236,15 +238,21 @@ public sealed class ServiceClient
     /// <param name="ct">整个查询及故障切换共享的取消令牌。</param>
     public Task<IReadOnlyList<ServiceInstance>> DiscoverAsync(string service, string namespaceId = "public",
         string group = "DEFAULT_GROUP", IEnumerable<string>? zones = null, bool availableOnly = true,
-        CancellationToken ct = default) =>
-        FetchAsync(DiscoveryPath(service, namespaceId, group, zones, availableOnly), ct);
+        CancellationToken ct = default)
+    {
+        var areas = zones?.ToArray();
+        return Overrides?.Current.Service(service, namespaceId, group, areas, availableOnly) is { } local
+            ? Task.FromResult(local.Value) : FetchAsync(DiscoveryPath(service, namespaceId, group, areas, availableOnly), ct);
+    }
 
     /// <summary>读取可用实例，断网时允许使用指定有效期内的旧快照。调用方应检查 IsStale。</summary>
     public Task<ReadResult<IReadOnlyList<ServiceInstance>>> ReadAsync(string service, string namespaceId = "public",
         string group = "DEFAULT_GROUP", IEnumerable<string>? zones = null, bool availableOnly = true,
         CancellationToken ct = default)
     {
-        var path = DiscoveryPath(service, namespaceId, group, zones, availableOnly);
+        var areas = zones?.ToArray();
+        if (Overrides?.Current.Service(service, namespaceId, group, areas, availableOnly) is { } local) return Task.FromResult(local);
+        var path = DiscoveryPath(service, namespaceId, group, areas, availableOnly);
         return _transport.ReadAsync(path, () => FetchAsync(path, ct), ct);
     }
 
@@ -258,7 +266,8 @@ public sealed class ServiceClient
         var delay = interval ?? TimeSpan.FromSeconds(2);
         if (delay < TimeSpan.FromMilliseconds(100) || delay.TotalMilliseconds > int.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(interval), "轮询间隔至少为 100 毫秒。");
-        var path = DiscoveryPath(service, namespaceId, group, zones, availableOnly);
+        var areas = zones?.ToArray();
+        var path = DiscoveryPath(service, namespaceId, group, areas, availableOnly);
         (string Tag, bool Healthy)[]? previous = null;
         var guard = new EmptyGuard(EmptyProtection);
         var stale = false;
@@ -268,14 +277,15 @@ public sealed class ServiceClient
             ReadResult<IReadOnlyList<ServiceInstance>> snapshot;
             try
             {
-                snapshot = await _transport.ReadAsync(path, () => FetchAsync(path, ct), ct).ConfigureAwait(false);
+                snapshot = Overrides?.Current.Service(service, namespaceId, group, areas, availableOnly) ??
+                    await _transport.ReadAsync(path, () => FetchAsync(path, ct), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRetryable(ex))
             {
                 if (!OrbitTransport.IsTransient(ex)) PreferNext();
                 snapshot = new([], DateTimeOffset.MinValue, true);
             }
-            if (guard.Hold(snapshot.Value) is { } kept && !snapshot.IsStale) snapshot = snapshot with { Value = kept, IsProtected = true };
+            if (!snapshot.IsLocal && guard.Hold(snapshot.Value) is { } kept && !snapshot.IsStale) snapshot = snapshot with { Value = kept, IsProtected = true };
             // 状态标记包含实例身份与可编辑属性。健康状态还会随时间变化，单独比较并忽略纯心跳。
             var current = snapshot.Value.Select(item => (item.StateTag, item.Healthy))
                 .OrderBy(item => item.StateTag, StringComparer.Ordinal).ToArray();
@@ -297,6 +307,19 @@ public sealed class ServiceClient
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         var areas = zones?.ToArray();
+        await foreach (var result in LocalFirst.Merge(Overrides,
+            token => FollowAsync(service, namespaceId, group, areas, availableOnly, token),
+            (content, live) => content.Service(service, namespaceId, group, areas, availableOnly) ?? live,
+            (left, right) => left.IsStale == right.IsStale && left.IsLocal == right.IsLocal && Same(left.Value, right.Value), ct)
+            .ConfigureAwait(false)) yield return result;
+    }
+
+    private static bool Same(IReadOnlyList<ServiceInstance> left, IReadOnlyList<ServiceInstance> right) =>
+        left.Select(item => (item.StateTag, item.Healthy)).SequenceEqual(right.Select(item => (item.StateTag, item.Healthy)));
+
+    private async IAsyncEnumerable<ReadResult<IReadOnlyList<ServiceInstance>>> FollowAsync(string service, string namespaceId, string group,
+        string[]? areas, bool availableOnly, [EnumeratorCancellation] CancellationToken ct)
+    {
         var cacheKey = DiscoveryPath(service, namespaceId, group, areas, availableOnly);
         var path = ApiRoute.Query(ApiRoute.Services + "/stream", ("namespaceId", namespaceId), ("group", group),
             ("service", service), ("zones", areas is null ? null : string.Join(",", areas)),
@@ -332,6 +355,7 @@ public sealed class ServiceClient
     /// <remarks>
     /// 断开时返回带过期标记的空字典，重新连接成功后恢复。没有变化的服务沿用同一个列表对象，可以用引用比较找出变化的服务。
     /// 账号只能看到获准的服务，授权变化后自动更新。不使用本地快照，需要服务端 0.0.6 或更高版本。
+    /// 本地应急文件中有匹配的服务时，其余服务使用最后收到的列表，断开期间也不标记过期。
     /// </remarks>
     /// <param name="pattern">包含星号的服务名，例如 order-*。星号匹配任意长度的字符，其余字符区分大小写。</param>
     /// <param name="namespaceId">命名空间。</param>
@@ -345,8 +369,31 @@ public sealed class ServiceClient
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         ApiRoute.RequirePattern(pattern);
+        var areas = zones?.ToArray();
+        IReadOnlyDictionary<string, IReadOnlyList<ServiceInstance>> latest = new Dictionary<string, IReadOnlyList<ServiceInstance>>();
+        await foreach (var result in LocalFirst.Merge(Overrides,
+            token => FollowPatternAsync(pattern, namespaceId, group, areas, availableOnly, token), Combine,
+            (left, right) => left.IsStale == right.IsStale && left.IsLocal == right.IsLocal && left.Value.Count == right.Value.Count &&
+                left.Value.All(item => right.Value.TryGetValue(item.Key, out var other) && Same(item.Value, other)), ct)
+            .ConfigureAwait(false)) yield return result;
+
+        ReadResult<IReadOnlyDictionary<string, IReadOnlyList<ServiceInstance>>>? Combine(OverrideContent content,
+            ReadResult<IReadOnlyDictionary<string, IReadOnlyList<ServiceInstance>>>? live)
+        {
+            if (live is { IsStale: false }) latest = live.Value;
+            var locals = content.Services(pattern, namespaceId, group, areas, availableOnly);
+            if (locals.Count == 0) return live;
+            foreach (var (name, items) in latest) locals.TryAdd(name, items);
+            return new(locals, DateTimeOffset.UtcNow, false) { IsLocal = true, IsProtected = live?.IsProtected == true };
+        }
+    }
+
+    private async IAsyncEnumerable<ReadResult<IReadOnlyDictionary<string, IReadOnlyList<ServiceInstance>>>> FollowPatternAsync(
+        string pattern, string namespaceId, string group, string[]? areas, bool availableOnly,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
         var path = ApiRoute.Query(ApiRoute.Services + "/stream", ("namespaceId", namespaceId), ("group", group),
-            ("pattern", pattern), ("zones", zones is null ? null : string.Join(",", zones)),
+            ("pattern", pattern), ("zones", areas is null ? null : string.Join(",", areas)),
             ("availableOnly", availableOnly), ("incremental", true), ("appId", _appId), ("clientId", _clientId));
         var disconnected = false;
         var family = new ServiceFamily(namespaceId, group);

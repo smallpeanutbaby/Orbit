@@ -24,7 +24,7 @@ internal sealed class ServiceTracker(OrbitServiceTarget target, OrbitClient clie
             {
                 Lose();
                 if (ex is OrbitException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-                        or HttpStatusCode.NotFound }) Publish([], revoked: true);
+                        or HttpStatusCode.NotFound }) Publish([], chosen: true);
                 report?.Invoke(ex);
             }
             // 一般断线由 SDK 快速重连，这里只处理需要间隔较久再试的错误。
@@ -50,6 +50,7 @@ internal sealed class ServiceTracker(OrbitServiceTarget target, OrbitClient clie
             }
             if (!await next.ConfigureAwait(false)) return;
             if (updates.Current.IsStale) await DisconnectedAsync(ct).ConfigureAwait(false);
+            else if (updates.Current.IsLocal) Replace(updates.Current.Value);
             else Receive(updates.Current.Value, updates.Current.IsProtected);
         }
     }
@@ -73,6 +74,13 @@ internal sealed class ServiceTracker(OrbitServiceTarget target, OrbitClient clie
         Publish([.. live, .. _retained], held);
     }
 
+    // 本地应急文件由运维填写，完全按照其中的内容执行，不保留之前的实例，也不受推空保护影响。
+    private void Replace(IReadOnlyList<ServiceEndpoint> local)
+    {
+        (_lost, _retained, _live) = (false, [], local);
+        Publish(local, chosen: true);
+    }
+
     private async Task DisconnectedAsync(CancellationToken ct)
     {
         Lose();
@@ -93,10 +101,10 @@ internal sealed class ServiceTracker(OrbitServiceTarget target, OrbitClient clie
         _retained = [];
     }
 
-    private void Publish(IReadOnlyList<ServiceEndpoint> endpoints, bool held = false, bool revoked = false)
+    private void Publish(IReadOnlyList<ServiceEndpoint> endpoints, bool held = false, bool chosen = false)
     {
         // 订阅自身已有推空保护，用 held 表示。用本地快照启动、重连后才发现列表为空时，由这里保护。
-        var empty = client.EmptyProtection && !revoked && endpoints.Count == 0 && _published is { Count: > 0 };
+        var empty = client.EmptyProtection && !chosen && endpoints.Count == 0 && _published is { Count: > 0 };
         var protecting = held || empty;
         if (protecting && !_protecting) report?.Invoke(new EmptyListException());
         _protecting = protecting;

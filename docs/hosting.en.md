@@ -54,6 +54,7 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | `AppId` | Empty | Application catalog code shown in the subscription directory |
 | `Timeout` | 5 seconds | Limit for one HTTP round trip |
 | `EmptyProtection` | `false` | [Empty-list protection](client.en.md#empty-list-protection). Keep the last instance list when a subscribed list suddenly becomes empty, until a new instance appears |
+| `OverrideFile` | Empty | Path of the [local override file](override.en.md). When Orbit is unavailable, write addresses and configuration to the file and turn on its switch. The application uses them without a restart |
 
 `AddOrbit(options => ...)` runs after the configuration section is applied and can override these values. `Snapshots` and the `Handler` used for custom certificates can be set only in code.
 

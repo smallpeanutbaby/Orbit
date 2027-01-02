@@ -12,6 +12,8 @@ func (c *Client) WatchConfigs(ctx context.Context, pattern ConfigKey, handler fu
 		Key      string
 		Revision int64
 	}
+	gate := c.configGate(ctx, pattern, handler)
+	defer gate.start(ctx)()
 	delivered := map[string]int64{}
 	address := func(key string) ConfigKey {
 		return ConfigKey{Key: key, Group: pattern.Group, Namespace: pattern.Namespace}
@@ -30,8 +32,8 @@ func (c *Client) WatchConfigs(ctx context.Context, pattern ConfigKey, handler fu
 		if config != nil {
 			delivered[change.Key] = config.Revision
 		}
-		if (config != nil || known) && ctx.Err() == nil {
-			handler(change.Key, config)
+		if config != nil || known {
+			gate.live(change.Key, config)
 		}
 		return nil
 	}
@@ -72,6 +74,7 @@ func (c *Client) WatchConfigs(ctx context.Context, pattern ConfigKey, handler fu
 				failure = err
 			}
 		}
+		gate.synced(current)
 		return failure
 	}
 	query := c.configQuery(pattern)
@@ -91,11 +94,11 @@ func (c *Client) WatchConfigs(ctx context.Context, pattern ConfigKey, handler fu
 // 每次传入服务名和它的完整实例列表，服务消失时列表为空。它会一直阻塞，直到 ctx 取消或权限失效。
 // 断线期间的处理与 WatchService 相同，但不使用本地快照。需要服务端 0.0.6 或更高版本。
 func (c *Client) WatchServices(ctx context.Context, query ServiceQuery, handler func(service string, instances []Instance)) error {
+	gate := c.serviceGate(ctx, query, handler)
+	defer gate.start(ctx)()
 	family := &serviceFamily{views: map[string]*serviceView{}, create: func(service string) *serviceView {
 		return &serviceView{grace: query.grace(), protect: c.options.EmptyProtection, deliver: func(items []Instance) {
-			if ctx.Err() == nil {
-				handler(service, items)
-			}
+			gate.live(service, items)
 		}}
 	}}
 	receive := func(name string, data []byte) error {
@@ -115,6 +118,7 @@ func (c *Client) WatchServices(ctx context.Context, query ServiceQuery, handler 
 				return err
 			}
 			family.keep(list.Names)
+			gate.synced(family.names)
 		case "ping":
 			family.settle()
 		}

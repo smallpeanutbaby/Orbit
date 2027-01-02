@@ -16,6 +16,8 @@ export class Subscription {
 
   constructor(onError) { this.#onError = onError ?? (error => console.error('Orbit 订阅出错',error)); }
 
+  get closed() { return this.#stop.signal.aborted; }
+
   /** 停止订阅，之后不再开始新的回调。 */
   close() { this.#stop.abort(); }
 

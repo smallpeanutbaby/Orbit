@@ -235,6 +235,22 @@ var orbit = new OrbitClient(http, endpoints, username, password) { EmptyProtecti
 
 This needs OrbitHub.Client 0.0.3 or later. With `AddOrbit`, set `"OrbitClient": { "EmptyProtection": true }` in the configuration.
 
+### Set addresses and configuration by hand
+
+When Orbit is completely unavailable, the [local override file](override.en.md) makes running applications use the addresses and configuration you give them.
+
+```csharp
+using Orbit.Client.Overrides;
+
+var file = new OverrideFile("/etc/orders/orbit-override.json")
+{
+    Changed = state => logger.LogWarning(state.Error, "Local override file: {State}", state)
+};
+var orbit = new OrbitClient(http, endpoints, username, password) { Overrides = file };
+```
+
+With `AddOrbit`, set `OrbitClient:OverrideFile` and the log entries are written for you.
+
 ## Read configuration, target canaries, and protect revisions
 
 Run the demo in manual mode with `--watch` first and keep it running. Replace the sample namespace below with the one it prints. A 2-second long poll leaves room within the 4-second HTTP timeout.

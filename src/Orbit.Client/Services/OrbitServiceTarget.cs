@@ -65,7 +65,8 @@ public sealed class OrbitServiceTarget
         await foreach (var update in stream.ConfigureAwait(false))
         {
             ct.ThrowIfCancellationRequested();
-            yield return new(update.IsStale ? [] : Endpoints(update.Value), update.CapturedAt, update.IsStale) { IsProtected = update.IsProtected };
+            yield return new(update.IsStale ? [] : Endpoints(update.Value), update.CapturedAt, update.IsStale)
+                { IsProtected = update.IsProtected, IsLocal = update.IsLocal };
         }
     }
 

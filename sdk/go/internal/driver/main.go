@@ -32,7 +32,7 @@ func config(value *orbit.Config) any {
 	if value == nil {
 		return nil
 	}
-	return fields{"content": value.Content, "revision": value.Revision, "format": value.Format, "copied": value.CapturedAt != 0}
+	return fields{"content": value.Content, "revision": value.Revision, "format": value.Format, "copied": value.CapturedAt != 0, "local": value.Local}
 }
 
 func instances(items []orbit.Instance) any {
@@ -57,7 +57,7 @@ func failure(err error) fields {
 type command struct {
 	ID                                      int
 	Op, Name, Key, Content, Format, Service string
-	IP, Zone                                string
+	IP, Zone, Path                          string
 	Expected                                *int64
 	Port, Times                             int
 	Weight, Grace, Takeover                 float64
@@ -158,6 +158,12 @@ func main() {
 					write(row)
 				}
 			}()
+		case "check":
+			_, err := orbit.New(orbit.Options{Nodes: []string{"http://127.0.0.1"}, OverrideFile: c.Path})
+			if err == nil {
+				return nil, nil
+			}
+			return err.Error(), nil
 		case "close":
 			return nil, closers[c.Name]()
 		default:

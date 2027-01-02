@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Orbit.Client.Http;
+using Orbit.Client.Overrides;
 using Orbit.Client.Snapshots;
 
 namespace Orbit.Client.Configuration;
@@ -22,15 +23,22 @@ public sealed class ConfigClient
             throw new ArgumentException("客户端标识应为 1 到 200 个非控制字符。", nameof(clientId));
     }
 
+    internal OverrideFile? Overrides { get; set; }
+
     private string ReadPath(ConfigKey key) => key.Query(ApiRoute.Configs, clientId: _clientId, labels: _labels.Text);
 
     /// <summary>
     /// 读取当前配置。键不存在时抛出状态码为 404 的 <see cref="OrbitException"/>。
     /// 所有节点都连不上数据库时返回服务端保留的副本，此时 <see cref="ConfigSnapshot.CapturedAt"/> 不为空。
     /// </summary>
-    public async Task<ConfigSnapshot> GetAsync(ConfigKey key, CancellationToken ct = default)
+    public Task<ConfigSnapshot> GetAsync(ConfigKey key, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(key);
+        return Overrides?.Current.Config(key) is { } local ? Task.FromResult(local) : FetchAsync(key, ct);
+    }
+
+    private async Task<ConfigSnapshot> FetchAsync(ConfigKey key, CancellationToken ct)
+    {
         var (snapshot, capturedAt) = await _transport.GetCurrentOrCopyAsync<ConfigSnapshot>(ReadPath(key), ct).ConfigureAwait(false);
         snapshot.Verify(key);
         return snapshot with { CapturedAt = capturedAt };
@@ -40,7 +48,9 @@ public sealed class ConfigClient
     public Task<ReadResult<ConfigSnapshot>> ReadAsync(ConfigKey key, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return _transport.ReadAsync(ReadPath(key), () => GetAsync(key, ct), ct, snapshot => snapshot.CapturedAt);
+        return Overrides?.Current.Config(key) is { } local
+            ? Task.FromResult(new ReadResult<ConfigSnapshot>(local, DateTimeOffset.UtcNow, false) { IsLocal = true })
+            : _transport.ReadAsync(ReadPath(key), () => FetchAsync(key, ct), ct, snapshot => snapshot.CapturedAt);
     }
 
     /// <summary>发布配置并直接返回本次提交的快照，无需再次读取来推断版本。</summary>
@@ -210,6 +220,13 @@ public sealed class ConfigClient
     {
         ArgumentNullException.ThrowIfNull(key);
         key.Validate();
+        await foreach (var change in LocalFirst.Merge(Overrides, token => FollowAsync(key, token),
+            (content, live) => content.Config(key) is { } local ? new(key.NamespaceId, key.Group, key.Key, local.Revision, false) : live,
+            (left, right) => left.Revision == right.Revision, ct).ConfigureAwait(false)) yield return change;
+    }
+
+    private async IAsyncEnumerable<ConfigChange> FollowAsync(ConfigKey key, [EnumeratorCancellation] CancellationToken ct)
+    {
         var path = ApiRoute.Query(ApiRoute.Configs + "/stream", ("namespaceId", key.NamespaceId),
             ("group", key.Group), ("key", key.Key), ("clientId", _clientId), ("labels", _labels.Text), ("appId", _appId));
         long? previous = null;
@@ -243,29 +260,53 @@ public sealed class ConfigClient
         string namespaceId = "public", string group = "DEFAULT_GROUP", [EnumeratorCancellation] CancellationToken ct = default)
     {
         ApiRoute.RequirePattern(pattern);
+        IReadOnlyDictionary<string, long>? known = null;
+        await foreach (var current in LocalFirst.Merge(Overrides, token => FollowPatternAsync(pattern, namespaceId, group, token),
+            Combine, (left, right) => left.Count == right.Count && !left.Except(right).Any(), ct).ConfigureAwait(false))
+        {
+            var changes = (known?.Keys.Where(key => !current.ContainsKey(key)) ?? []).Select(key => Change(key, 0))
+                .Concat(current.Where(item => known?.GetValueOrDefault(item.Key) != item.Value).Select(item => Change(item.Key, item.Value))).ToList();
+            var first = known is null;
+            known = current;
+            if (first || changes.Count > 0) yield return changes;
+        }
+
+        ConfigChange Change(string key, long revision) => new(namespaceId, group, key, revision, revision == 0);
+
+        IReadOnlyDictionary<string, long>? Combine(OverrideContent content, IReadOnlyDictionary<string, long>? live)
+        {
+            var locals = content.Configs(namespaceId, group, pattern).ToList();
+            if (locals.Count == 0) return live;
+            var merged = new Dictionary<string, long>(live ?? new Dictionary<string, long>(), StringComparer.Ordinal);
+            foreach (var local in locals) merged[local.Key] = local.Revision;
+            return merged;
+        }
+    }
+
+    // 每次变化后返回全部配置的修订号。
+    private async IAsyncEnumerable<IReadOnlyDictionary<string, long>> FollowPatternAsync(string pattern, string namespaceId, string group,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
         var path = ApiRoute.Query(ApiRoute.Configs + "/stream", ("namespaceId", namespaceId), ("group", group),
             ("pattern", pattern), ("clientId", _clientId), ("labels", _labels.Text), ("appId", _appId));
         Dictionary<string, long>? known = null;
         await foreach (var change in EventStream.Read(_transport, path, Decode, null, ct).ConfigureAwait(false))
         {
             if (change is null) continue;
-            var changes = new List<ConfigChange>();
+            var changes = change.Items.Where(item => known?.GetValueOrDefault(item.Key) != item.Revision).ToList();
             if (change.IsComplete && known is not null)
-                changes.AddRange(known.Keys.Except(change.Items.Select(item => item.Key)).Select(key => Change(key, 0)));
-            changes.AddRange(change.Items.Where(item => known?.GetValueOrDefault(item.Key) != item.Revision)
-                .Select(item => Change(item.Key, item.Revision)));
+                changes.AddRange(known.Keys.Except(change.Items.Select(item => item.Key)).Select(key => new ConfigRevision(key, 0)));
             if (known is not null && changes.Count == 0) continue;
-            known ??= [];
+            // 已经返回的集合不再修改。
+            known = known is null ? new(StringComparer.Ordinal) : new(known, StringComparer.Ordinal);
             foreach (var item in changes)
             {
-                if (item.Deleted) known.Remove(item.Key);
+                if (item.Revision == 0) known.Remove(item.Key);
                 else known[item.Key] = item.Revision;
                 await DiscardOutdatedAsync(new(item.Key, namespaceId, group), item.Revision).ConfigureAwait(false);
             }
-            yield return changes;
+            yield return known;
         }
-
-        ConfigChange Change(string key, long revision) => new(namespaceId, group, key, revision, revision == 0);
 
         Revisions? Decode(string kind, byte[] data)
         {

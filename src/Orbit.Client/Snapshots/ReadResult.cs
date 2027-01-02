@@ -9,4 +9,7 @@ public sealed record ReadResult<T>(T Value, DateTimeOffset CapturedAt, bool IsSt
 {
     /// <summary>为 true 表示推空保护生效。注册中心返回了空的实例列表，这里是变空之前的最后一份。</summary>
     public bool IsProtected { get; init; }
+
+    /// <summary>为 true 表示内容来自本地应急文件，没有访问 Orbit。</summary>
+    public bool IsLocal { get; init; }
 }

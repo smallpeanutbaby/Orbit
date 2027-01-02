@@ -54,6 +54,7 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | `AppId` | 空 | 应用中心编码，用于订阅目录 |
 | `Timeout` | 5 秒 | 一次 HTTP 往返的时限 |
 | `EmptyProtection` | `false` | [推空保护](client.md#推空保护)。订阅的实例列表突然变空时继续使用最后一份，直到出现新的实例 |
+| `OverrideFile` | 空 | [本地应急文件](override.md)的路径。Orbit 不可用时，在文件中写入地址和配置并打开开关，应用不用重启就改用其中的内容 |
 
 `AddOrbit(options => ...)` 在配置节之后执行，可覆盖这些值。`Snapshots` 和自定义证书使用的 `Handler` 只能在代码中设置。
 

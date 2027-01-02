@@ -37,6 +37,9 @@ type Options struct {
 	SnapshotDir string
 	// EmptyProtection 为 true 时，监听到的实例列表突然变空也继续使用最后一份，直到出现新的实例。
 	EmptyProtection bool
+	// OverrideFile 是本地应急文件的路径，可以暂时不存在。Orbit 不可用时，运维在文件中写入服务地址和配置并打开开关，
+	// 读取和监听就改用其中的内容。启动时文件已经存在但内容无效，New 返回错误。
+	OverrideFile string
 }
 
 // Client 访问一个 Orbit 集群，可以在多个 goroutine 中共用。
@@ -45,6 +48,7 @@ type Client struct {
 	options   Options
 	labels    string
 	snapshots *snapshots
+	overrides *overrides
 }
 
 // New 校验选项并建立客户端，不会立即连接服务端。
@@ -75,6 +79,11 @@ func New(options Options) (*Client, error) {
 	client := &Client{transport: transport, options: options, labels: strings.Join(pairs, ",")}
 	if options.SnapshotDir != "" {
 		if client.snapshots, err = newSnapshots(options.SnapshotDir, transport.nodes, options.Username, options.Password); err != nil {
+			return nil, err
+		}
+	}
+	if options.OverrideFile != "" {
+		if client.overrides, err = newOverrides(options.OverrideFile); err != nil {
 			return nil, err
 		}
 	}
@@ -123,6 +132,13 @@ func optional(query url.Values, name, value string) {
 // GetConfig 读取配置，不存在时返回 Status 为 404 的错误。所有节点都连不上数据库时返回服务端保留的副本，
 // 连不上任何节点时返回本地快照。
 func (c *Client) GetConfig(ctx context.Context, key ConfigKey) (*Config, error) {
+	if local := c.localConfigs(c.overrides.current(), key)[strings.TrimSpace(key.Key)]; local != nil {
+		return local.clone(), nil
+	}
+	return c.liveConfig(ctx, key)
+}
+
+func (c *Client) liveConfig(ctx context.Context, key ConfigKey) (*Config, error) {
 	query, config := c.configQuery(key), &Config{}
 	captured, err := c.snapshots.read(ctx, "config", query, config, func() (int64, error) {
 		latest, err := c.fetchConfig(ctx, query)
@@ -198,6 +214,8 @@ func (c *Client) DeleteConfig(ctx context.Context, key ConfigKey, expectedRevisi
 // WatchConfig 监听配置，先通知当前内容，之后每次变化通知一次，删除或不存在时传入 nil。
 // 它会一直阻塞，断线后自动重连，直到 ctx 取消或权限失效。启动时数据库不可用则先通知服务端保留的副本或本地快照。
 func (c *Client) WatchConfig(ctx context.Context, key ConfigKey, handler func(*Config)) error {
+	gate := c.configGate(ctx, key, func(_ string, config *Config) { handler(config) })
+	defer gate.start(ctx)()
 	delivered := int64(-1)
 	deliver := func(config *Config) {
 		revision := int64(0)
@@ -206,7 +224,7 @@ func (c *Client) WatchConfig(ctx context.Context, key ConfigKey, handler func(*C
 		}
 		if revision != delivered && ctx.Err() == nil {
 			delivered = revision
-			handler(config)
+			gate.live(strings.TrimSpace(key.Key), config)
 		}
 	}
 	receive := func(name string, data []byte) error {
@@ -248,7 +266,7 @@ func (c *Client) WatchConfig(ctx context.Context, key ConfigKey, handler func(*C
 
 // find 读取配置，不存在时返回 nil。
 func (c *Client) find(ctx context.Context, key ConfigKey) (*Config, error) {
-	config, err := c.GetConfig(ctx, key)
+	config, err := c.liveConfig(ctx, key)
 	if IsNotFound(err) {
 		return nil, nil
 	}
@@ -304,6 +322,9 @@ type instanceList struct {
 // Discover 查询实例，默认只返回可以接收流量的。保护阈值生效时也会包含不健康的实例。
 // 启用快照后，Orbit 不可用时返回最后一次查询或监听到的列表。
 func (c *Client) Discover(ctx context.Context, query ServiceQuery) ([]Instance, error) {
+	if local, found := c.localServices(c.overrides.current(), query)[strings.TrimSpace(query.Service)]; found {
+		return local, nil
+	}
 	var list instanceList
 	values := c.serviceQuery(query)
 	if _, err := c.snapshots.read(ctx, "service", values, &list, func() (int64, error) {
@@ -318,10 +339,10 @@ func (c *Client) Discover(ctx context.Context, query ServiceQuery) ([]Instance, 
 // 它会一直阻塞，断线后自动重连，直到 ctx 取消或权限失效。
 // 启用快照后，启动时 Orbit 不可用则先通知快照中的列表。
 func (c *Client) WatchService(ctx context.Context, query ServiceQuery, handler func([]Instance)) error {
+	gate := c.serviceGate(ctx, query, func(_ string, items []Instance) { handler(items) })
+	defer gate.start(ctx)()
 	view := &serviceView{grace: query.grace(), protect: c.options.EmptyProtection, deliver: func(items []Instance) {
-		if ctx.Err() == nil {
-			handler(items)
-		}
+		gate.live(strings.TrimSpace(query.Service), items)
 	}}
 	address := c.serviceQuery(query)
 	var unsaved *instanceList

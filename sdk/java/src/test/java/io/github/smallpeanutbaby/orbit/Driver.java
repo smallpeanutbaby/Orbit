@@ -25,12 +25,12 @@ final class Driver {
     }
 
     private record Options(String[] nodes, String username, String password, String namespace, String group, String clientId,
-                           Map<String, String> labels, String snapshotDir, boolean emptyProtection) {
+                           Map<String, String> labels, String snapshotDir, boolean emptyProtection, String overrideFile) {
     }
 
     private record Command(int id, String op, String name, String key, String content, String format, Long expected, String service,
                            String[] zones, String ip, int port, String zone, Double weight, Map<String, String> metadata,
-                           double grace, double takeover, int times) {
+                           double grace, double takeover, int times, String path) {
     }
 
     private static synchronized void write(Map<String, Object> row) {
@@ -44,7 +44,8 @@ final class Driver {
     }
 
     private static Object config(Config value) {
-        return Map.of("content", value.content(), "revision", value.revision(), "format", value.format(), "copied", value.capturedAt() != null);
+        return Map.of("content", value.content(), "revision", value.revision(), "format", value.format(), "copied", value.capturedAt() != null,
+            "local", value.local());
     }
 
     private static Object instances(List<Instance> items) {
@@ -107,6 +108,13 @@ final class Driver {
                 if (c.metadata != null) options = options.withMetadata(c.metadata);
                 HANDLES.put(c.name, client.register(options));
                 return null;
+            case "check":
+                try {
+                    OrbitClient.builder("http://127.0.0.1").overrideFile(Path.of(c.path)).build();
+                    return null;
+                } catch (IllegalArgumentException error) {
+                    return error.getMessage();
+                }
             case "close":
                 HANDLES.remove(c.name).close();
                 return null;
@@ -122,6 +130,7 @@ final class Driver {
             .clientId(options.clientId).timeout(Duration.ofSeconds(2));
         if (options.labels != null) options.labels.forEach(builder::label);
         if (options.snapshotDir != null) builder.snapshots(Path.of(options.snapshotDir));
+        if (options.overrideFile != null) builder.overrideFile(Path.of(options.overrideFile));
         var client = builder.emptyProtection(options.emptyProtection).build();
         write(Map.of("event", "ready"));
         for (String line; (line = input.readLine()) != null; ) {

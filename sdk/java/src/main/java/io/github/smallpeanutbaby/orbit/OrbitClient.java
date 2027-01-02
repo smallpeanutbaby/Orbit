@@ -34,15 +34,17 @@ public final class OrbitClient {
     private final String appId;
     private final Snapshots snapshots;
     private final boolean protect;
+    private final Overrides overrides;
 
     private OrbitClient(Transport transport, Map<String, Object> scope, Map<String, Object> reader, String appId, Snapshots snapshots,
-                        boolean protect) {
+                        boolean protect, Overrides overrides) {
         this.transport = transport;
         this.scope = scope;
         this.reader = reader;
         this.appId = appId;
         this.snapshots = snapshots;
         this.protect = protect;
+        this.overrides = overrides;
     }
 
     /** 开始建立客户端。nodes 为同一集群的一个或多个根地址。 */
@@ -52,7 +54,7 @@ public final class OrbitClient {
 
     /** 返回使用其他命名空间和分组的客户端，与当前客户端共用连接。 */
     public OrbitClient in(String namespace, String group) {
-        return new OrbitClient(transport, Map.of("namespaceId", namespace, "group", group), reader, appId, snapshots, protect);
+        return new OrbitClient(transport, Map.of("namespaceId", namespace, "group", group), reader, appId, snapshots, protect, overrides);
     }
 
     /**
@@ -60,6 +62,11 @@ public final class OrbitClient {
      * 连不上任何节点时返回本地快照。
      */
     public Config getConfig(String key) {
+        var local = overrides == null ? null : overrides.current().configs(scope, key).get(key.strip());
+        return local != null ? local : liveConfig(key);
+    }
+
+    private Config liveConfig(String key) {
         var query = configQuery(key);
         return config(read("config", query, () -> fetchConfig(query)));
     }
@@ -132,10 +139,11 @@ public final class OrbitClient {
      */
     public Subscription watchConfig(String key, Consumer<Optional<Config>> handler, Consumer<Exception> onError) {
         var subscription = new Subscription(onError);
+        var gate = configGate(key, subscription, (name, config) -> subscription.deliver(handler, config));
         var delivered = new AtomicLong(-1);
         Consumer<Optional<Config>> deliver = config -> {
             var revision = config.map(Config::revision).orElse(0L);
-            if (delivered.getAndSet(revision) != revision) subscription.deliver(handler, config);
+            if (delivered.getAndSet(revision) != revision) gate.live(key.strip(), config);
         };
         var address = configQuery(key);
         var query = new HashMap<>(address);
@@ -148,14 +156,29 @@ public final class OrbitClient {
                 // 订阅会继续重连。
             }
         };
-        // 启用快照时先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
-        Runnable prepare = snapshots == null ? () -> { } : disconnected;
+        Runnable prepare = () -> {
+            gate.start();
+            // 启用快照时先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
+            if (snapshots != null) disconnected.run();
+        };
         subscription.start(transport, CONFIGS + "/stream", query, (name, data) -> {
             if (!name.equals("config")) return;
             var revision = data.get("revision").getAsLong();
             if (revision != delivered.get()) deliver.accept(announced(key, revision));
         }, disconnected, prepare, forget("config", address));
         return subscription;
+    }
+
+    private Gate<Optional<Config>> configGate(String pattern, Subscription subscription, BiConsumer<String, Optional<Config>> deliver) {
+        return new Gate<>(overrides, subscription, content -> {
+            var found = new HashMap<String, Optional<Config>>();
+            content.configs(scope, pattern).forEach((key, config) -> found.put(key, Optional.of(config)));
+            return found;
+        }, deliver, Optional.empty());
+    }
+
+    private Gate<List<Instance>> serviceGate(ServiceQuery query, Subscription subscription, BiConsumer<String, List<Instance>> deliver) {
+        return new Gate<>(overrides, subscription, content -> content.services(scope, query), deliver, List.of());
     }
 
     // 读取刚收到通知的版本，修订号为零表示已经删除。
@@ -194,13 +217,15 @@ public final class OrbitClient {
      */
     public Subscription watchConfigs(String pattern, BiConsumer<String, Optional<Config>> handler, Consumer<Exception> onError) {
         var subscription = new Subscription(onError);
+        var gate = configGate(pattern, subscription, (key, config) ->
+            subscription.deliver(current -> handler.accept(key, current), config));
         var delivered = new HashMap<String, Long>();
         ObjLongConsumer<String> update = (key, revision) -> {
             if (revision == delivered.getOrDefault(key, 0L)) return;
             var config = allowed(key, revision);
             var known = delivered.remove(key) != null;
             config.ifPresent(current -> delivered.put(key, current.revision()));
-            if (known || config.isPresent()) subscription.deliver(current -> handler.accept(key, current), config);
+            if (known || config.isPresent()) gate.live(key, config);
         };
         var query = query(Map.of("pattern", pattern));
         query.putAll(reader);
@@ -222,8 +247,9 @@ public final class OrbitClient {
                     if (failure.status() != 500) throw failure;
                     damaged = failure;
                 }
+            gate.synced(current.keySet());
             if (damaged != null) throw damaged;
-        }, () -> { }, () -> { }, failure -> delivered.keySet().forEach(key -> forget("config", configQuery(key)).accept(failure)));
+        }, () -> { }, gate::start, failure -> delivered.keySet().forEach(key -> forget("config", configQuery(key)).accept(failure)));
         return subscription;
     }
 
@@ -239,6 +265,8 @@ public final class OrbitClient {
 
     /** 按条件查询实例。启用快照后，Orbit 不可用时返回最后一次查询或监听到的列表。 */
     public List<Instance> discover(ServiceQuery service) {
+        var local = overrides == null ? null : overrides.current().services(scope, service).get(service.service().strip());
+        if (local != null) return local;
         var query = query(service);
         return instances(read("service", query, () -> transport.request("GET", SERVICES + "/instances", query, null)).body());
     }
@@ -256,7 +284,8 @@ public final class OrbitClient {
      */
     public Subscription watchService(ServiceQuery service, Consumer<List<Instance>> handler, Consumer<Exception> onError) {
         var subscription = new Subscription(onError);
-        var view = new ServiceView(items -> subscription.deliver(handler, items), service.reconnectGrace(), protect);
+        var gate = serviceGate(service, subscription, (name, items) -> subscription.deliver(handler, items));
+        var view = new ServiceView(items -> gate.live(service.service().strip(), items), service.reconnectGrace(), protect);
         var address = query(service);
         var query = new HashMap<>(address);
         query.put("appId", appId);
@@ -278,6 +307,7 @@ public final class OrbitClient {
             if (snapshots != null && unsaved.get() != null && view.settled())
                 snapshots.save("service", address, unsaved.getAndSet(null), snapshots.ticket());
         }, disconnected, () -> {
+            gate.start();
             if (snapshots == null) return;
             // 节点没有响应时尽快使用快照，不必等到订阅超时。
             try {
@@ -303,8 +333,9 @@ public final class OrbitClient {
      */
     public Subscription watchServices(ServiceQuery services, BiConsumer<String, List<Instance>> handler, Consumer<Exception> onError) {
         var subscription = new Subscription(onError);
-        var family = new ServiceFamily((service, items) -> subscription.deliver(list -> handler.accept(service, list), items),
-            services.reconnectGrace(), protect);
+        var gate = serviceGate(services, subscription, (service, items) ->
+            subscription.deliver(list -> handler.accept(service, list), items));
+        var family = new ServiceFamily(gate::live, services.reconnectGrace(), protect);
         var query = query(services);
         query.put("pattern", query.remove("service"));
         query.put("appId", appId);
@@ -312,12 +343,16 @@ public final class OrbitClient {
         subscription.start(transport, SERVICES + "/stream", query, (name, data) -> {
             switch (name) {
                 case "service" -> family.receive(data.get("service").getAsString(), instances(data));
-                case "services" -> family.keep(StreamSupport.stream(data.getAsJsonArray("names").spliterator(), false)
-                    .map(JsonElement::getAsString).collect(Collectors.toSet()));
+                case "services" -> {
+                    var names = StreamSupport.stream(data.getAsJsonArray("names").spliterator(), false)
+                        .map(JsonElement::getAsString).collect(Collectors.toSet());
+                    family.keep(names);
+                    gate.synced(names);
+                }
                 case "ping" -> family.settle();
                 default -> { }
             }
-        }, family::lose, () -> { }, failure -> { });
+        }, family::lose, gate::start, failure -> { });
         return subscription;
     }
 
@@ -330,7 +365,7 @@ public final class OrbitClient {
 
     private Optional<Config> findConfig(String key) {
         try {
-            return Optional.of(getConfig(key));
+            return Optional.of(liveConfig(key));
         } catch (OrbitException failure) {
             if (failure.status() == 404) return Optional.empty();
             throw failure;
@@ -383,6 +418,7 @@ public final class OrbitClient {
         private Duration timeout = Duration.ofSeconds(5);
         private Path snapshots;
         private boolean protect;
+        private Path overrides;
 
         private Builder(List<String> nodes) {
             this.nodes = new ArrayList<>(nodes);
@@ -444,6 +480,15 @@ public final class OrbitClient {
             return this;
         }
 
+        /**
+         * 本地应急文件，可以暂时不存在。Orbit 不可用时，运维在文件中写入服务地址和配置并打开开关，
+         * 读取和监听就改用其中的内容。启动时文件已经存在但内容无效，build 抛出 IllegalArgumentException。
+         */
+        public Builder overrideFile(Path file) {
+            overrides = file;
+            return this;
+        }
+
         /** 校验选项并建立客户端，不会立即连接服务端。 */
         public OrbitClient build() {
             var reader = new HashMap<String, Object>();
@@ -453,9 +498,10 @@ public final class OrbitClient {
             var transport = new Transport(nodes, username, password, timeout);
             try {
                 return new OrbitClient(transport, Map.of("namespaceId", namespace, "group", group), reader, appId,
-                    snapshots == null ? null : new Snapshots(snapshots, transport.nodes, username, password), protect);
+                    snapshots == null ? null : new Snapshots(snapshots, transport.nodes, username, password), protect,
+                    overrides == null ? null : new Overrides(overrides));
             } catch (IOException failure) {
-                throw new UncheckedIOException("无法建立离线快照目录", failure);
+                throw new UncheckedIOException("无法建立离线快照目录，或无法读取本地应急文件", failure);
             }
         }
     }

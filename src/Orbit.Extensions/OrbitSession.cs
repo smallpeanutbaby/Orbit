@@ -2,6 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Orbit.Client;
+using Orbit.Client.Overrides;
 using Orbit.Extensions.Configuration;
 
 namespace Orbit.Extensions;
@@ -29,7 +30,21 @@ internal sealed class OrbitSession : IHostedService, IDisposable
         { Timeout = options.Timeout };
         Client = new(_http, options.Endpoints, options.Username, options.Password, options.ClusterId, options.Snapshots,
             options.ClientId, options.AppId, options.Labels)
-        { EmptyProtection = options.EmptyProtection };
+        {
+            EmptyProtection = options.EmptyProtection,
+            Overrides = options.OverrideFile is { Length: > 0 } path ? new(path) { Changed = Report } : null
+        };
+        // 启动前已经打开开关时也要留下记录。
+        if (Client.Overrides?.State is { Active: true } state) Report(state);
+    }
+
+    private void Report(OverrideState state)
+    {
+        if (state.Error is { } error)
+            Logger.LogError("本地应急文件 {Path} 无法使用，保持原来的状态。{Reason}", Client.Overrides!.Path, error.Message);
+        else if (state.Active)
+            Logger.LogWarning("正在使用本地应急文件 {Path}，包含 {Services} 个服务和 {Configs} 个配置。", Client.Overrides!.Path, state.Services, state.Configs);
+        else Logger.LogWarning("本地应急文件已经关闭，恢复使用 Orbit 中的内容。");
     }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;

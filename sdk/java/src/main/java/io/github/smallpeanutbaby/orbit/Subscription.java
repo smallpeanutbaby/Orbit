@@ -29,6 +29,10 @@ public final class Subscription implements AutoCloseable {
         return error;
     }
 
+    boolean closed() {
+        return closed;
+    }
+
     /** 停止订阅并断开连接，之后不再开始新的回调。 */
     @Override
     public void close() {

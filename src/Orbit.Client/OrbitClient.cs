@@ -2,6 +2,7 @@ using System.Text.Json;
 using Orbit.Client.Applications;
 using Orbit.Client.Configuration;
 using Orbit.Client.Http;
+using Orbit.Client.Overrides;
 using Orbit.Client.Services;
 using Orbit.Client.Snapshots;
 using Orbit.Client.Subscriptions;
@@ -34,6 +35,16 @@ public sealed class OrbitClient
     {
         get => Services.EmptyProtection;
         init => Services.EmptyProtection = value;
+    }
+
+    /// <summary>
+    /// 本地应急文件，默认不使用。Orbit 不可用或内容有误时，运维可以在文件中写入服务地址和配置并打开开关，应用不用重启就改用文件中的内容。
+    /// 适用于配置和实例的读取与订阅，以及依赖它们的 HttpClient 集成和网关适配包。
+    /// </summary>
+    public OverrideFile? Overrides
+    {
+        get => Services.Overrides;
+        init => Services.Overrides = Configs.Overrides = value;
     }
 
     /// <summary>创建长生命周期客户端。生产环境请提供期望集群标识以校验节点归属。</summary>

@@ -46,6 +46,12 @@ public sealed class OrbitOptions
     /// <remarks>整个服务确实下线后，调用方会继续访问旧地址，直到重启。</remarks>
     public bool EmptyProtection { get; set; }
 
+    /// <summary>
+    /// 本地应急文件的路径，默认不使用。Orbit 不可用时，运维在文件中写入服务地址和配置并打开开关，应用不用重启就改用其中的内容。
+    /// </summary>
+    /// <remarks>文件可以暂时不存在。启动时文件已经存在但内容无效，会终止启动。</remarks>
+    public string? OverrideFile { get; set; }
+
     /// <summary>自定义证书或代理时使用的消息处理器，由宿主释放。必须关闭自动重定向。</summary>
     public HttpMessageHandler? Handler { get; set; }
 }

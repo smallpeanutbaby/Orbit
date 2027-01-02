@@ -4,6 +4,7 @@ import random
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .models import Config, Instance, OrbitError
+from .overrides import NONE, Content, Gate, Overrides, select
 from .registration import Registration
 from .snapshots import Snapshots
 from .subscription import ServiceFamily, ServiceView, Subscription
@@ -20,18 +21,21 @@ class OrbitClient:
     def __init__(self, nodes: Union[str, Sequence[str]], username: Optional[str] = None, password: Optional[str] = None,
                  *, namespace: str = "public", group: str = "DEFAULT_GROUP", client_id: Optional[str] = None,
                  labels: Optional[Dict[str, str]] = None, app_id: Optional[str] = None, timeout: float = 5.0,
-                 snapshot_dir: Optional[str] = None, empty_protection: bool = False):
+                 snapshot_dir: Optional[str] = None, empty_protection: bool = False, override_file: Optional[str] = None):
         """
         nodes 为同一集群的一个或多个根地址。username 和 password 是管理员为应用创建的账号和密码。
         client_id 和 labels 决定灰度发布时读到哪个版本，client_id 应在重启后保持不变。timeout 是单个节点的请求超时秒数。
         snapshot_dir 是本应用独占的目录，设置后保存加密的快照，Orbit 不可用时重启仍能读到最后的配置和实例列表。
         empty_protection 为 True 时，监听到的实例列表突然变空也继续使用最后一份，直到出现新的实例。
+        override_file 是本地应急文件的路径，可以暂时不存在。Orbit 不可用时，运维在文件中写入服务地址和配置并打开开关，
+        读取和监听就改用其中的内容。启动时文件已经存在但内容无效，抛出 ValueError。
         """
         self.namespace, self.group = namespace, group
         self._transport = Transport([nodes] if isinstance(nodes, str) else list(nodes), username, password, timeout)
         self._reader = {"clientId": client_id, "labels": _labels(labels)}
         self._app_id, self._protect = app_id, empty_protection
         self._snapshots = Snapshots(snapshot_dir, self._transport.nodes, username, password) if snapshot_dir else None
+        self._overrides = Overrides(override_file) if override_file else None
 
     def _scope(self, group: Optional[str], namespace: Optional[str]) -> dict:
         return {"namespaceId": namespace or self.namespace, "group": group or self.group}
@@ -43,7 +47,15 @@ class OrbitClient:
         读取配置，不存在时抛出 status 为 404 的 OrbitError。所有节点都连不上数据库时返回服务端保留的副本，
         连不上任何节点时返回本地快照。
         """
-        return _config(*self._read("config", self._config_query(key, group, namespace), self._fetch_config))
+        address = self._config_query(key, group, namespace)
+        return self._local_configs(address, key).get(key.strip()) or self._live_config(address)
+
+    def _live_config(self, address: dict) -> Config:
+        return _config(*self._read("config", address, self._fetch_config))
+
+    def _local_configs(self, address: dict, name: str, content: Optional[Content] = None) -> Dict[str, Config]:
+        content = content or (self._overrides.current if self._overrides else NONE)
+        return content.matching(content.configs, address["namespaceId"], address["group"], name.strip())
 
     def _config_query(self, key, group, namespace) -> dict:
         return dict(self._scope(group, namespace), key=key, **self._reader)
@@ -103,7 +115,7 @@ class OrbitClient:
             revision = config.revision if config else 0
             if revision != delivered:
                 delivered = revision
-                subscription.notify(handler, config)
+                gate.live(key.strip(), config)
 
         def receive(name: str, data: dict) -> None:
             if name == "config" and data["revision"] != delivered:
@@ -118,15 +130,22 @@ class OrbitClient:
                 except OrbitError:
                     pass  # 订阅会继续重连。
 
-        # 启用快照时先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
+        def prepare() -> None:
+            gate.start()
+            # 启用快照时先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
+            if self._snapshots:
+                disconnected()
+
+        gate = Gate(self._overrides, lambda content: self._local_configs(address, key, content),
+                    lambda _, config: subscription.notify(handler, config), lambda: subscription.closed)
         subscription = Subscription(self._transport, CONFIGS + "/stream", dict(address, appId=self._app_id), receive, disconnected, on_error,
-                                    prepare=disconnected if self._snapshots else lambda: None,
+                                    prepare=prepare,
                                     ended=lambda error: self._forget("config", address, error))
         return subscription.start()
 
     def _find(self, key: str, group: Optional[str], namespace: Optional[str]) -> Optional[Config]:
         try:
-            return self.get_config(key, group=group, namespace=namespace)
+            return self._live_config(self._config_query(key, group, namespace))
         except OrbitError as error:
             if error.status == 404:
                 return None
@@ -164,7 +183,7 @@ class OrbitClient:
             if config:
                 delivered[key] = config.revision
             if config or known:
-                subscription.notify(handler, key, config)
+                gate.live(key, config)
 
         def receive(name: str, data: dict) -> None:
             if name == "config":
@@ -183,6 +202,7 @@ class OrbitClient:
                         if error.status != 500:
                             raise
                         failure = error
+                gate.synced(current)
                 if failure:
                     raise failure
 
@@ -191,7 +211,9 @@ class OrbitClient:
                 self._forget("config", self._config_query(key, group, namespace), error)
 
         query = dict(self._scope(group, namespace), pattern=pattern, appId=self._app_id, **self._reader)
-        subscription = Subscription(self._transport, CONFIGS + "/stream", query, receive, lambda: None, on_error, ended=ended)
+        gate = Gate(self._overrides, lambda content: self._local_configs(query, pattern, content),
+                    lambda key, config: subscription.notify(handler, key, config), lambda: subscription.closed)
+        subscription = Subscription(self._transport, CONFIGS + "/stream", query, receive, lambda: None, on_error, prepare=gate.start, ended=ended)
         return subscription.start()
 
     # 服务
@@ -212,9 +234,18 @@ class OrbitClient:
         查询实例，默认只返回可以接收流量的。保护阈值生效时也会包含不健康的实例。
         启用快照后，Orbit 不可用时返回最后一次查询或监听到的列表。
         """
-        rows, _ = self._read("service", self._service(service, zones, available_only, group, namespace),
+        address = self._service(service, zones, available_only, group, namespace)
+        local = self._local_services(address, service).get(service.strip())
+        if local is not None:
+            return local
+        rows, _ = self._read("service", address,
                              lambda query: (self._transport.request("GET", SERVICES + "/instances", query)[0], None))
         return _instances(rows)
+
+    def _local_services(self, address: dict, name: str, content: Optional[Content] = None) -> Dict[str, List[Instance]]:
+        content = content or (self._overrides.current if self._overrides else NONE)
+        found = content.matching(content.services, address["namespaceId"], address["group"], name.strip())
+        return {service: select(items, address["zones"], address["availableOnly"] == "true") for service, items in found.items()}
 
     def watch_service(self, service: str, handler: Callable[[List[Instance]], None], *, zones: Optional[Iterable[str]] = None,
                       available_only: bool = True, group: Optional[str] = None, namespace: Optional[str] = None,
@@ -226,7 +257,9 @@ class OrbitClient:
         """
         address = self._service(service, zones, available_only, group, namespace)
         unsaved = None
-        view = ServiceView(lambda items: subscription.notify(handler, items), reconnect_grace, self._protect)
+        gate = Gate(self._overrides, lambda content: self._local_services(address, service, content),
+                    lambda _, items: subscription.notify(handler, items), lambda: subscription.closed)
+        view = ServiceView(lambda items: gate.live(service.strip(), items), reconnect_grace, self._protect)
 
         def receive(name: str, data: dict) -> None:
             nonlocal unsaved
@@ -247,6 +280,9 @@ class OrbitClient:
             view.lose()
 
         def prepare() -> None:
+            gate.start()
+            if not self._snapshots:
+                return
             # 节点没有响应时尽快使用快照，不必等到订阅超时。
             try:
                 self._transport.request("GET", IDENTITY)
@@ -256,7 +292,7 @@ class OrbitClient:
 
         query = dict(address, appId=self._app_id, clientId=self._reader["clientId"])
         subscription = Subscription(self._transport, SERVICES + "/stream", query, receive, disconnected, on_error,
-                                    prepare=prepare if self._snapshots else lambda: None,
+                                    prepare=prepare,
                                     ended=lambda error: self._forget("service", address, error))
         return subscription.start()
 
@@ -268,19 +304,22 @@ class OrbitClient:
         handler 的参数是服务名和它的完整实例列表，服务消失时列表为空。断线期间的处理与 watch_service 相同，
         但不使用本地快照。需要服务端 0.0.6 或更高版本。
         """
-        family = ServiceFamily(lambda name, items: subscription.notify(handler, name, items), reconnect_grace, self._protect)
+        query = dict(self._selection(zones, available_only, group, namespace), pattern=pattern,
+                     appId=self._app_id, clientId=self._reader["clientId"])
+        gate = Gate(self._overrides, lambda content: self._local_services(query, pattern, content),
+                    lambda name, items: subscription.notify(handler, name, list(items)), lambda: subscription.closed, gone=())
+        family = ServiceFamily(gate.live, reconnect_grace, self._protect)
 
         def receive(name: str, data: dict) -> None:
             if name == "service":
                 family.receive(data["service"], _instances(data))
             elif name == "services":
                 family.keep(data["names"])
+                gate.synced(data["names"])
             elif name == "ping":
                 family.settle()
 
-        query = dict(self._selection(zones, available_only, group, namespace), pattern=pattern,
-                     appId=self._app_id, clientId=self._reader["clientId"])
-        subscription = Subscription(self._transport, SERVICES + "/stream", query, receive, family.lose, on_error)
+        subscription = Subscription(self._transport, SERVICES + "/stream", query, receive, family.lose, on_error, prepare=gate.start)
         return subscription.start()
 
     def _service(self, service, zones, available_only, group, namespace) -> dict:

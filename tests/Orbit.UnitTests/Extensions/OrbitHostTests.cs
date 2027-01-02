@@ -63,6 +63,39 @@ public sealed class OrbitHostTests
         await host.StopAsync();
     }
 
+    /// <summary>设置本地应急文件后，打开开关时配置立即改变，关闭后恢复，并留下日志。</summary>
+    [Fact]
+    public async Task OverrideFileReplacesConfiguration()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "orbit-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            _server.Set("json", """{"Size":1}""", 5);
+            var log = new LogRecorder();
+            var builder = Create(("OrbitClient:Endpoints:0", "http://orbit.local"), ("OrbitClient:OverrideFile", path));
+            builder.Logging.AddProvider(log);
+            builder.AddOrbit(options => options.Handler = _server).AddConfig("orders");
+            using var host = builder.Build();
+            await host.StartAsync();
+            Assert.Equal("1", builder.Configuration["Size"]);
+            File.WriteAllText(path, """{"enabled":true,"configs":[{"key":"orders","content":{"Size":9}}]}""");
+            await Until("9");
+            File.Delete(path);
+            await Until("1");
+            await host.StopAsync();
+            Assert.Contains(log.Lines, line => line.StartsWith("Warning 正在使用本地应急文件") && line.Contains("0 个服务和 1 个配置"));
+            Assert.Contains(log.Lines, line => line.Contains("改用本地应急文件中的内容"));
+            Assert.Contains(log.Lines, line => line.Contains("本地应急文件已经关闭"));
+
+            async Task Until(string size)
+            {
+                for (var i = 0; i < 1000 && builder.Configuration["Size"] != size; i++) await Task.Delay(10);
+                Assert.Equal(size, builder.Configuration["Size"]);
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
     /// <summary>缺少地址、重复接入和无效的注册参数在构建阶段报告。</summary>
     [Fact]
     public void RejectsInvalidSetup()

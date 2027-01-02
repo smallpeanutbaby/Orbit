@@ -225,6 +225,7 @@ To follow many configurations or services and discover new ones automatically, s
 | Request timeout | 5 seconds | How long to wait for one node |
 | Snapshot directory | Off | Where to keep [offline snapshots](#offline-snapshots) |
 | Empty-list protection | Off | [Keep the last list](#empty-list-protection) when the instance list suddenly becomes empty |
+| Local override file | Off | [Switch to addresses and configuration in a file](override.en.md) by hand when Orbit is unavailable |
 
 To use another namespace or group, call `client.in("orders", "shop")` in Java. In the other three languages, pass `namespace` and `group` with the call.
 

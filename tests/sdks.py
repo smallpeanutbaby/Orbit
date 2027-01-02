@@ -492,6 +492,139 @@ class SdkTests(unittest.TestCase):
             self.assertEqual([len(items) for _, items in sdk.seen("all")], expected)
             self.assertEqual(sdk.call("discover", service="x"), [])
 
+    def test_override_file(self):
+        """打开本地应急文件后立即改用其中的内容，关闭后恢复。文件写坏时保持原样，Orbit 全部停机时仍能切换和启动。"""
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        path = Path(data.name) / "override.json"
+        scope = self.scope
+        first, second = self.nodes
+
+        def host(service, number):
+            return dict(scope, service=service, ip=f"10.8.0.{number}", port=80, ephemeral=False)
+
+        def save(enabled, services=None, configs=None):
+            path.write_text(json.dumps(dict(
+                enabled=enabled,
+                services=[dict(scope, service=name, instances=[dict(ip=f"10.9.0.{number}", port=81) for number in numbers])
+                          for name, numbers in (services or {}).items()],
+                configs=[dict(scope, key=key, content=content) for key, content in (configs or {}).items()])), encoding="utf-8")
+
+        def latest(name):
+            return {key: value for key, value in sdk.seen(name)}
+
+        def addresses(items):
+            return sorted(item["address"] for item in items)
+
+        def remote(number):
+            return [f"10.8.0.{number}:80"]
+
+        def local(*numbers):
+            return [f"10.9.0.{number}:81" for number in numbers]
+
+        for key in ("app-a", "app-b"):
+            first.call("PUT", CONFIGS, dict(scope, key=key, content=key))
+        for number, service in enumerate(("order-a", "order-b"), 1):
+            first.call("POST", INSTANCES, host(service, number), status=201)
+        sdk = self.driver(overrideFile=str(path), emptyProtection=True)
+        sdk.call("watch", "config", key="app-a")
+        sdk.call("watchAll", "configs", key="app-*")
+        sdk.call("follow", "service", service="order-a", grace=1)
+        sdk.call("followAll", "services", service="order-*", grace=1)
+        sdk.wait(lambda: len(latest("configs")) == len(latest("services")) == 2 and sdk.seen("config") and sdk.seen("service"), "没有收到 Orbit 的内容")
+
+        # 只替换列出的内容，其余内容继续跟随 Orbit。
+        save(True, {"order-a": [1, 2], "order-x": [3], "billing": [4]}, {"app-a": dict(size=1), "app-x": [1]})
+        value = sdk.until("config", lambda value: value["local"], "没有改用文件中的配置")
+        self.assertEqual((json.loads(value["content"]), value["format"], value["copied"]), (dict(size=1), "json", False))
+        sdk.until("service", lambda items: addresses(items) == local(1, 2), "没有改用文件中的实例")
+        sdk.wait(lambda: {key: value["local"] for key, value in latest("configs").items()} == {"app-a": True, "app-b": False, "app-x": True},
+                 "按模式订阅没有改用文件中的配置")
+        sdk.wait(lambda: {name: addresses(items) for name, items in latest("services").items()} ==
+                 {"order-a": local(1, 2), "order-b": remote(2), "order-x": local(3)}, "按模式订阅没有改用文件中的实例")
+        self.assertEqual(sdk.call("get", key="app-a"), value)
+        self.assertEqual(addresses(sdk.call("discover", service="billing")), local(4))
+        self.assertEqual(addresses(sdk.call("discover", service="order-b")), remote(2))
+        self.assertEqual(sdk.call("get", key="app-b")["content"], "app-b")
+        changed = sdk.call("put", key="app-a", content="changed")
+        first.call("PUT", CONFIGS, dict(scope, key="app-b", content="newer"))
+        sdk.wait(lambda: latest("configs")["app-b"]["content"] == "newer", "没有列出的配置不再更新")
+
+        # 文件写到一半时保持原样。重复的内容不再通知，明确写入的空列表不受推空保护影响。
+        counts = {name: len(sdk.seen(name)) for name in ("config", "configs", "service", "services")}
+        path.write_text(path.read_text(encoding="utf-8")[:-20], encoding="utf-8")
+        time.sleep(2.5)
+        save(True, {"order-a": [], "order-x": [3], "billing": [4]}, {"app-a": dict(size=1), "app-x": [1]})
+        sdk.until("service", lambda items: items == [], "没有使用空列表")
+        sdk.wait(lambda: latest("services")["order-a"] == [], "按模式订阅没有使用空列表")
+        self.assertEqual({name: len(sdk.seen(name)) - count for name, count in counts.items()}, dict(config=0, configs=0, service=1, services=1))
+
+        save(False, {"order-a": [1]})
+        self.assertEqual(sdk.until("config", lambda value: not value["local"], "关闭后没有恢复配置"), changed)
+        sdk.until("service", lambda items: addresses(items) == remote(1), "关闭后没有恢复实例")
+        sdk.wait(lambda: latest("configs").get("app-x") is None and latest("configs")["app-a"] == changed, "按模式订阅没有恢复配置")
+        sdk.wait(lambda: {name: addresses(items) for name, items in latest("services").items()} ==
+                 {"order-a": remote(1), "order-b": remote(2), "order-x": []}, "按模式订阅没有恢复实例")
+        self.assertEqual(sdk.call("discover", service="billing"), [])
+
+        # Orbit 全部停机后打开开关，运行中和新启动的应用都能使用。
+        for node in (first, second):
+            node.stop()
+        save(True, {"order-a": [5]}, {"app-a": dict(size=5)})
+        sdk.until("service", lambda items: addresses(items) == local(5), "停机后没有改用文件")
+        started = self.driver(overrideFile=str(path))
+        started.call("watch", "config", key="app-a")
+        started.call("follow", "service", service="order-a", grace=1)
+        self.assertEqual(json.loads(started.until("config", lambda value: value, "启动时没有使用文件中的配置", timeout=3)["content"]), dict(size=5))
+        self.assertEqual(addresses(started.until("service", lambda items: items, "启动时没有使用文件中的实例", timeout=3)), local(5))
+        self.assertEqual(started.call("get", key="app-b")["status"], 0)
+        # Orbit 还没有恢复就关闭开关时，继续使用文件中的内容，不能变成空列表。
+        path.unlink()
+        time.sleep(3)
+        self.assertEqual((len(started.seen("config")), len(started.seen("service"))), (1, 1))
+        sdk.until("service", lambda items: addresses(items) == remote(1), "没有恢复停机前的列表")
+        first.start(url=first.base)
+        self.assertEqual(started.until("config", lambda value: not value["local"], "启动后没有恢复配置", timeout=25)["content"], "changed")
+        started.until("service", lambda items: addresses(items) == remote(1), "启动后没有恢复实例", timeout=25)
+        self.assertEqual([row for driver in (sdk, started) for row in driver.events if row.get("event") == "error"], [])
+
+    def test_override_format(self):
+        """应用启动时检查本地应急文件，报告出错的位置，不输出内容。各语言的规则相同。"""
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        path = Path(data.name) / "override.json"
+        sdk = self.driver()
+        self.assertIsNone(sdk.call("check", path=str(path)))
+
+        def service(**fields):
+            return dict(services=[dict(dict(service="a", instances=[]), **fields)])
+
+        def instance(**fields):
+            return service(instances=[dict(ip="1.1.1.1", port=1), dict(dict(ip="1.1.1.2", port=2), **fields)])
+
+        def config(**fields):
+            return dict(configs=[dict(dict(key="a", content="secret", format="text"), **fields)])
+
+        for content, reason in (
+                ("{", "不是有效的 JSON"), ('{"a":1} secret', "不是有效的 JSON"), ([], "根节点"), (dict(enabled="secret"), "enabled"),
+                (dict(services={}), "services"), (dict(services=["secret"]), "services[0]"),
+                (service(service=" "), "services[0].service"), (service(instances=None), "services[0].instances"),
+                (service(group=1), "services[0].group"), (dict(services=service()["services"] * 2), "services[1]"),
+                (instance(ip=None), "services[0].instances[1].ip"), (instance(port=0), "services[0].instances[1].port"),
+                (instance(port="80"), "services[0].instances[1].port"), (instance(port=80.5), "services[0].instances[1].port"),
+                (instance(weight=-1), "services[0].instances[1].weight"), (instance(metadata=dict(a=1)), "services[0].instances[1].metadata"),
+                (config(key=None), "configs[0].key"), (config(content=None), "configs[0].content"), (config(content=1), "configs[0].content"),
+                (config(format=None), "configs[0].format"), (config(content={}, format="yaml"), "configs[0].format"),
+                (dict(configs=config()["configs"] * 2), "configs[1]")):
+            path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+            message = sdk.call("check", path=str(path))
+            self.assertIsInstance(message, str, content)
+            self.assertIn(f"{reason} " if "." in reason or "[" in reason else reason, message)
+            self.assertNotIn("secret", message)
+        # 可以省略的字段、没有使用的字段和文件开头的 BOM 都不影响读取。
+        path.write_text("\ufeff" + json.dumps(dict(instance(weight=0, zone="z", metadata=dict(a="1")), **config(), note="说明", enabled=None)), encoding="utf-8")
+        self.assertIsNone(sdk.call("check", path=str(path)))
+
     def test_limited_node(self):
         """一个节点限流时，读取、写入和订阅都改用其他节点。全部限流时报告 429，启用快照后使用快照。"""
         def limited():

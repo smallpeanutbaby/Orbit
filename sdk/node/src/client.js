@@ -1,4 +1,5 @@
 import {OrbitError} from './errors.js';
+import {Gate, Overrides} from './overrides.js';
 import {parseInstance, Registration} from './registration.js';
 import {Snapshots} from './snapshots.js';
 import {ServiceFamily, ServiceView, Subscription} from './subscription.js';
@@ -17,19 +18,26 @@ export class OrbitClient {
   #appId;
   #snapshots;
   #protect;
+  #overrides;
 
   constructor({nodes,username,password,namespace = 'public',group = 'DEFAULT_GROUP',clientId,labels,appId,timeoutMs = 5000,snapshotDir,
-    emptyProtection = false}) {
+    emptyProtection = false,overrideFile}) {
     this.#transport = new Transport(nodes,username,password,timeoutMs);
     this.#scope = ({namespace:ns = namespace,group:g = group} = {}) => ({namespaceId:ns,group:g});
     this.#reader = {clientId,labels:labelText(labels)};
     this.#appId = appId;
     this.#protect = emptyProtection;
     if (snapshotDir) this.#snapshots = new Snapshots(snapshotDir,this.#transport.nodes,username,password);
+    if (overrideFile) this.#overrides = new Overrides(overrideFile);
   }
 
   async getConfig(key, options) {
-    const {data,capturedAt} = await this.#read('config',this.#config(key,options),query => this.#fetchConfig(query));
+    const address = this.#config(key,options);
+    return this.#overrides?.current.matching('configs',address,key).get(key.trim()) ?? this.#liveConfig(address);
+  }
+
+  async #liveConfig(address) {
+    const {data,capturedAt} = await this.#read('config',address,query => this.#fetchConfig(query));
     return parseConfig(data,capturedAt);
   }
 
@@ -73,12 +81,14 @@ export class OrbitClient {
 
   watchConfig(key, handler, {onError,...scope} = {}) {
     const subscription = new Subscription(onError),address = this.#config(key,scope);
+    const gate = new Gate(this.#overrides,{find:content => content.matching('configs',address,key),
+      deliver:(_,config) => subscription.notify(handler,config),closed:() => subscription.closed});
     let delivered = null;
     const deliver = async config => {
       const revision = config?.revision ?? 0;
       if (revision === delivered) return;
       delivered = revision;
-      await subscription.notify(handler,config);
+      await gate.live(key.trim(),config);
     };
     const receive = async (name,data) => {
       if (name === 'config' && data.revision !== delivered) await deliver(await this.#announced(key,data.revision,scope));
@@ -91,14 +101,18 @@ export class OrbitClient {
         if (config) await deliver(config);
       } catch (error) { if (!(error instanceof OrbitError)) throw error; }
     };
-    // 启用快照时先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
+    const prepare = async () => {
+      await gate.start();
+      // 启用快照时先读取一次，节点没有响应也能尽快用快照启动，不必等到订阅超时。
+      if (this.#snapshots) await disconnected();
+    };
     subscription.run(this.#transport,configs + '/stream',{...address,appId:this.#appId},
-      {receive,disconnected,prepare:this.#snapshots && disconnected,ended:error => this.#forget('config',address,error)});
+      {receive,disconnected,prepare,ended:error => this.#forget('config',address,error)});
     return subscription;
   }
 
   async #find(key, scope) {
-    try { return await this.getConfig(key,scope); }
+    try { return await this.#liveConfig(this.#config(key,scope)); }
     catch (error) { if (error.status === 404) return null; throw error; }
   }
 
@@ -115,6 +129,8 @@ export class OrbitClient {
 
   watchConfigs(pattern, handler, {onError,...scope} = {}) {
     const subscription = new Subscription(onError),delivered = new Map();
+    const gate = new Gate(this.#overrides,{find:content => content.matching('configs',this.#scope(scope),pattern),
+      deliver:(key,config) => subscription.notify(handler,key,config),closed:() => subscription.closed});
     const update = async (key,revision) => {
       if (revision === (delivered.get(key) ?? 0)) return;
       let config = null;
@@ -123,7 +139,7 @@ export class OrbitClient {
       catch (error) { if (error.status !== 403) throw error; }
       const known = delivered.delete(key);
       if (config) delivered.set(key,config.revision);
-      if (config || known) await subscription.notify(handler,key,config);
+      if (config || known) await gate.live(key,config);
     };
     const receive = async (name,data) => {
       if (name === 'config') return update(data.key,data.revision);
@@ -140,11 +156,12 @@ export class OrbitClient {
           failure = error;
         }
       }
+      await gate.synced(current.keys());
       if (failure) throw failure;
     };
     const ended = async error => { for (const key of delivered.keys()) await this.#forget('config',this.#config(key,scope),error); };
     subscription.run(this.#transport,configs + '/stream',{...this.#scope(scope),pattern,...this.#reader,appId:this.#appId},
-      {receive,disconnected:() => {},ended});
+      {receive,disconnected:() => {},prepare:() => gate.start(),ended});
     return subscription;
   }
 
@@ -154,13 +171,24 @@ export class OrbitClient {
   }
 
   async discover(service, options) {
+    const local = this.#localServices(this.#overrides?.current,service,options)?.get(service.trim());
+    if (local) return local;
     const {data} = await this.#read('service',this.#service(service,options),query => this.#transport.request('GET',services + '/instances',{query}));
     return data.items.map(parseInstance);
   }
 
+  #localServices(content, name, options) {
+    if (!content) return;
+    const {zones,availableOnly = true,...scope} = options ?? {};
+    const usable = item => (!zones?.length || zones.includes(item.zone)) && (!availableOnly || item.weight > 0);
+    return new Map([...content.matching('services',this.#scope(scope),name)].map(([service,items]) => [service,items.filter(usable)]));
+  }
+
   watchService(service, handler, {onError,reconnectGraceMs = 10000,...options} = {}) {
     const subscription = new Subscription(onError);
-    const view = new ServiceView(items => subscription.notify(handler,items),reconnectGraceMs,this.#protect);
+    const gate = new Gate(this.#overrides,{find:content => this.#localServices(content,service,options),
+      deliver:(_,items) => subscription.notify(handler,items),closed:() => subscription.closed});
+    const view = new ServiceView(items => gate.live(service.trim(),items),reconnectGraceMs,this.#protect);
     const address = this.#service(service,options);
     let unsaved;
     const receive = async (name,data) => {
@@ -179,26 +207,33 @@ export class OrbitClient {
       if (saved) await view.restore(saved.data.items.map(parseInstance));
       view.lose();
     };
-    // 节点没有响应时尽快使用快照，不必等到订阅超时。
     const prepare = async () => {
+      await gate.start();
+      if (!this.#snapshots) return;
+      // 节点没有响应时尽快使用快照，不必等到订阅超时。
       try { await this.#transport.request('GET',api + '/identity'); }
       catch (error) { if (error.retryable) await disconnected(); }
     };
     subscription.run(this.#transport,services + '/stream',{...address,appId:this.#appId,clientId:this.#reader.clientId},
-      {receive,disconnected,prepare:this.#snapshots && prepare,ended:error => this.#forget('service',address,error)});
+      {receive,disconnected,prepare,ended:error => this.#forget('service',address,error)});
     return subscription;
   }
 
   watchServices(pattern, handler, {onError,reconnectGraceMs = 10000,...options} = {}) {
     const subscription = new Subscription(onError);
-    const family = new ServiceFamily((name,items) => subscription.notify(handler,name,items),reconnectGraceMs,this.#protect);
-    const receive = (name,data) => {
+    const gate = new Gate(this.#overrides,{find:content => this.#localServices(content,pattern,options),
+      deliver:(name,items) => subscription.notify(handler,name,items),closed:() => subscription.closed,gone:[]});
+    const family = new ServiceFamily((name,items) => gate.live(name,items),reconnectGraceMs,this.#protect);
+    const receive = async (name,data) => {
       if (name === 'service') return family.receive(data.service,data.items.map(parseInstance));
-      if (name === 'services') return family.keep(data.names);
+      if (name === 'services') {
+        await family.keep(data.names);
+        return gate.synced(data.names);
+      }
       if (name === 'ping') return family.settle();
     };
     subscription.run(this.#transport,services + '/stream',
-      {...this.#selection(options),pattern,appId:this.#appId,clientId:this.#reader.clientId},{receive,disconnected:() => family.lose()});
+      {...this.#selection(options),pattern,appId:this.#appId,clientId:this.#reader.clientId},{receive,disconnected:() => family.lose(),prepare:() => gate.start()});
     return subscription;
   }
 
@@ -216,7 +251,7 @@ export class OrbitClient {
 }
 
 function parseConfig({namespaceId,...row}, capturedAt) {
-  return Object.freeze({namespace:namespaceId,...row,capturedAt});
+  return Object.freeze({namespace:namespaceId,...row,capturedAt,local:false});
 }
 
 function labelText(labels = {}) {

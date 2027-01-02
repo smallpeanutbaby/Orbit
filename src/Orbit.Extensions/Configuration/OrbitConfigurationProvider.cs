@@ -116,7 +116,8 @@ internal sealed class OrbitConfigurationProvider(OrbitConfigurationSource source
                     source.Key, current.Revision, ex.Message);
                 return false;
             }
-            source.Logger.LogInformation("配置 {Key} 已更新到修订号 {Revision}", source.Key, current.Revision);
+            if (result.IsLocal) source.Logger.LogWarning("配置 {Key} 改用本地应急文件中的内容", source.Key);
+            else source.Logger.LogInformation("配置 {Key} 已更新到修订号 {Revision}", source.Key, current.Revision);
             return true;
         }
         catch (Exception ex) when (IsMissing(ex))
