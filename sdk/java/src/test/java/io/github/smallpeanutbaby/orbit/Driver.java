@@ -25,7 +25,7 @@ final class Driver {
     }
 
     private record Options(String[] nodes, String username, String password, String namespace, String group, String clientId,
-                           Map<String, String> labels, String snapshotDir) {
+                           Map<String, String> labels, String snapshotDir, boolean emptyProtection) {
     }
 
     private record Command(int id, String op, String name, String key, String content, String format, Long expected, String service,
@@ -122,7 +122,7 @@ final class Driver {
             .clientId(options.clientId).timeout(Duration.ofSeconds(2));
         if (options.labels != null) options.labels.forEach(builder::label);
         if (options.snapshotDir != null) builder.snapshots(Path.of(options.snapshotDir));
-        var client = builder.build();
+        var client = builder.emptyProtection(options.emptyProtection).build();
         write(Map.of("event", "ready"));
         for (String line; (line = input.readLine()) != null; ) {
             var command = JSON.fromJson(line, Command.class);

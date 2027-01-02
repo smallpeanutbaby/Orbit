@@ -13,6 +13,9 @@ public sealed class ServiceClient
     private readonly string? _clientId;
     private readonly string? _appId;
 
+    /// <summary>订阅到的实例列表变空时是否继续使用最后一份，由 OrbitClient 在构造时设置。</summary>
+    internal bool EmptyProtection { get; set; }
+
     internal ServiceClient(OrbitTransport transport, string? clientId, string? appId) =>
         (_transport, _clientId, _appId) = (transport, clientId, appId);
 
@@ -251,6 +254,7 @@ public sealed class ServiceClient
             throw new ArgumentOutOfRangeException(nameof(interval), "轮询间隔至少为 100 毫秒。");
         var path = DiscoveryPath(service, namespaceId, group, zones, availableOnly);
         (string Tag, bool Healthy)[]? previous = null;
+        var guard = new EmptyGuard(EmptyProtection);
         var stale = false;
         while (true)
         {
@@ -265,6 +269,7 @@ public sealed class ServiceClient
                 if (!OrbitTransport.IsTransient(ex)) PreferNext();
                 snapshot = new([], DateTimeOffset.MinValue, true);
             }
+            if (guard.Hold(snapshot.Value) is { } kept && !snapshot.IsStale) snapshot = snapshot with { Value = kept, IsProtected = true };
             // 状态标记包含实例身份与可编辑属性。健康状态还会随时间变化，单独比较并忽略纯心跳。
             var current = snapshot.Value.Select(item => (item.StateTag, item.Healthy))
                 .OrderBy(item => item.StateTag, StringComparer.Ordinal).ToArray();
@@ -292,6 +297,7 @@ public sealed class ServiceClient
             ("availableOnly", availableOnly), ("incremental", true), ("appId", _appId), ("clientId", _clientId));
         var disconnected = false;
         var list = new ServiceList();
+        var guard = new EmptyGuard(EmptyProtection);
         await foreach (var items in EventStream.Read(_transport, path, list.Apply, cacheKey, ct).ConfigureAwait(false))
         {
             if (items is null)
@@ -304,6 +310,11 @@ public sealed class ServiceClient
             if (items.Any(h => h.Service != service || h.NamespaceId != namespaceId || h.Group != group))
                 throw new InvalidDataException("服务推送中的目标不匹配。");
             disconnected = false;
+            if (guard.Hold(items) is { } kept)
+            {
+                yield return new(kept, DateTimeOffset.UtcNow, false) { IsProtected = true };
+                continue;
+            }
             // 使用 DiscoverAsync 相同的缓存地址，断线后的显式读取可使用最新收到的路由表。
             yield return await _transport.ReadAsync(cacheKey, () => Task.FromResult(items), ct).ConfigureAwait(false);
         }
@@ -333,6 +344,7 @@ public sealed class ServiceClient
             ("availableOnly", availableOnly), ("incremental", true), ("appId", _appId), ("clientId", _clientId));
         var disconnected = false;
         var family = new ServiceFamily(namespaceId, group);
+        var guard = new EmptyGuard(EmptyProtection);
         await foreach (var state in EventStream.Read(_transport, path, family.Apply, null, ct).ConfigureAwait(false))
         {
             if (state is null)
@@ -345,7 +357,8 @@ public sealed class ServiceClient
             else if (state.Services is { } services)
             {
                 disconnected = false;
-                yield return new(services, DateTimeOffset.UtcNow, false);
+                var (usable, kept) = guard.Hold(services);
+                yield return new(usable, DateTimeOffset.UtcNow, false) { IsProtected = kept };
             }
         }
     }

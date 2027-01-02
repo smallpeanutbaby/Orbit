@@ -12,6 +12,7 @@ internal sealed class ServiceTracker(OrbitServiceTarget target, OrbitClient clie
     private List<ServiceEndpoint> _retained = [];
     private long _graceEnds;
     private bool _lost;
+    private bool _protecting;
 
     internal async Task RunAsync(CancellationToken ct)
     {
@@ -23,7 +24,7 @@ internal sealed class ServiceTracker(OrbitServiceTarget target, OrbitClient clie
             {
                 Lose();
                 if (ex is OrbitException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-                        or HttpStatusCode.NotFound }) Publish([]);
+                        or HttpStatusCode.NotFound }) Publish([], revoked: true);
                 report?.Invoke(ex);
             }
             // 一般断线由 SDK 快速重连，这里只处理需要间隔较久再试的错误。
@@ -44,16 +45,16 @@ internal sealed class ServiceTracker(OrbitServiceTarget target, OrbitClient clie
                 {
                     // 宽限期内没有重新出现的实例确实已经下线。
                     _retained = [];
-                    Publish(_live);
+                    Publish(_live, _protecting);
                 }
             }
             if (!await next.ConfigureAwait(false)) return;
             if (updates.Current.IsStale) await DisconnectedAsync(ct).ConfigureAwait(false);
-            else Receive(updates.Current.Value);
+            else Receive(updates.Current.Value, updates.Current.IsProtected);
         }
     }
 
-    private void Receive(IReadOnlyList<ServiceEndpoint> live)
+    private void Receive(IReadOnlyList<ServiceEndpoint> live, bool held)
     {
         if (_lost)
         {
@@ -69,7 +70,7 @@ internal sealed class ServiceTracker(OrbitServiceTarget target, OrbitClient clie
             var addresses = live.Select(item => item.Address).ToHashSet();
             _retained.RemoveAll(item => addresses.Contains(item.Address));
         }
-        Publish([.. live, .. _retained]);
+        Publish([.. live, .. _retained], held);
     }
 
     private async Task DisconnectedAsync(CancellationToken ct)
@@ -92,8 +93,14 @@ internal sealed class ServiceTracker(OrbitServiceTarget target, OrbitClient clie
         _retained = [];
     }
 
-    private void Publish(IReadOnlyList<ServiceEndpoint> endpoints)
+    private void Publish(IReadOnlyList<ServiceEndpoint> endpoints, bool held = false, bool revoked = false)
     {
+        // 订阅自身已有推空保护，用 held 表示。用本地快照启动、重连后才发现列表为空时，由这里保护。
+        var empty = client.EmptyProtection && !revoked && endpoints.Count == 0 && _published is { Count: > 0 };
+        var protecting = held || empty;
+        if (protecting && !_protecting) report?.Invoke(new EmptyListException());
+        _protecting = protecting;
+        if (empty) return;
         _published = endpoints;
         publish(endpoints);
     }

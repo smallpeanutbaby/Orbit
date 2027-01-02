@@ -53,6 +53,7 @@ builder.Services.Configure<OrderSettings>(builder.Configuration.GetSection("Orde
 | `Labels` | Empty | [Canary labels](releases.en.md#target-ips-or-labels), for example `"Labels": { "region": "hz" }`. As an environment variable, use `OrbitClient__Labels__region=hz` |
 | `AppId` | Empty | Application catalog code shown in the subscription directory |
 | `Timeout` | 5 seconds | Limit for one HTTP round trip |
+| `EmptyProtection` | `false` | [Empty-list protection](client.en.md#empty-list-protection). Keep the last instance list when a subscribed list suddenly becomes empty, until a new instance appears |
 
 `AddOrbit(options => ...)` runs after the configuration section is applied and can override these values. `Snapshots` and the `Handler` used for custom certificates can be set only in code.
 

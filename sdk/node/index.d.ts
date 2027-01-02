@@ -84,6 +84,8 @@ export interface OrbitOptions extends Scope {
    * 快照用 password 加密，因此必须提供账号和密码。
    */
   snapshotDir?: string;
+  /** 为 true 时，监听到的实例列表突然变空也继续使用最后一份，直到出现新的实例。默认为 false。 */
+  emptyProtection?: boolean;
 }
 
 export class OrbitClient {

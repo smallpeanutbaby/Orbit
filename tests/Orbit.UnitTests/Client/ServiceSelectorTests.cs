@@ -24,8 +24,42 @@ public sealed class ServiceSelectorTests : IDisposable
         _limit.Dispose();
     }
 
-    private OrbitClient Connect(SnapshotOptions? snapshots = null) =>
-        new(_http, [new Uri("http://orbit.local")], expectedClusterId: "test", snapshots: snapshots);
+    private OrbitClient Connect(SnapshotOptions? snapshots = null, bool protect = false) =>
+        new(_http, [new Uri("http://orbit.local")], expectedClusterId: "test", snapshots: snapshots) { EmptyProtection = protect };
+
+    /// <summary>开启推空保护后，列表突然变空仍使用最后一份，恢复后立即使用新列表。撤销授权不受保护，直接查询返回真实结果。</summary>
+    [Fact]
+    public async Task KeepsTheLastListWhenItSuddenlyBecomesEmpty()
+    {
+        _server.Publish(("10.0.0.1", 1), ("10.0.0.2", 1));
+        var client = Connect(protect: true);
+        var published = new ConcurrentQueue<int>();
+        var reports = new ConcurrentQueue<Exception>();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_limit.Token);
+        var tracking = _orders.TrackAsync(client, items => published.Enqueue(items.Count), reports.Enqueue, TimeSpan.Zero, stop.Token);
+        await Until(() => Task.FromResult(published.Count == 1));
+
+        _server.Publish();
+        await Until(() => Task.FromResult(!reports.IsEmpty));
+        _server.Publish();
+        Assert.Empty(await client.Services.DiscoverAsync("orders", ct: _limit.Token));
+        _server.Publish(("10.0.0.3", 1));
+        await Until(() => Task.FromResult(published.LastOrDefault() == 1));
+        Assert.IsType<EmptyListException>(Assert.Single(reports));
+        Assert.DoesNotContain(0, published);
+
+        // 断线后恢复的第一份列表为空，同样保留。
+        _server.Disconnect();
+        _server.Publish();
+        _server.Reconnect();
+        await Until(() => Task.FromResult(reports.OfType<EmptyListException>().Count() == 2));
+        Assert.DoesNotContain(0, published);
+
+        _server.Deny();
+        await Until(() => Task.FromResult(published.LastOrDefault() == 0));
+        await stop.CancelAsync();
+        await tracking;
+    }
 
     private async Task<Dictionary<string, int>> Count(ServiceSelector selector, int times)
     {

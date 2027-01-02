@@ -33,13 +33,16 @@ public final class OrbitClient {
     private final Map<String, Object> reader;
     private final String appId;
     private final Snapshots snapshots;
+    private final boolean protect;
 
-    private OrbitClient(Transport transport, Map<String, Object> scope, Map<String, Object> reader, String appId, Snapshots snapshots) {
+    private OrbitClient(Transport transport, Map<String, Object> scope, Map<String, Object> reader, String appId, Snapshots snapshots,
+                        boolean protect) {
         this.transport = transport;
         this.scope = scope;
         this.reader = reader;
         this.appId = appId;
         this.snapshots = snapshots;
+        this.protect = protect;
     }
 
     /** 开始建立客户端。nodes 为同一集群的一个或多个根地址。 */
@@ -49,7 +52,7 @@ public final class OrbitClient {
 
     /** 返回使用其他命名空间和分组的客户端，与当前客户端共用连接。 */
     public OrbitClient in(String namespace, String group) {
-        return new OrbitClient(transport, Map.of("namespaceId", namespace, "group", group), reader, appId, snapshots);
+        return new OrbitClient(transport, Map.of("namespaceId", namespace, "group", group), reader, appId, snapshots, protect);
     }
 
     /**
@@ -253,7 +256,7 @@ public final class OrbitClient {
      */
     public Subscription watchService(ServiceQuery service, Consumer<List<Instance>> handler, Consumer<Exception> onError) {
         var subscription = new Subscription(onError);
-        var view = new ServiceView(items -> subscription.deliver(handler, items), service.reconnectGrace());
+        var view = new ServiceView(items -> subscription.deliver(handler, items), service.reconnectGrace(), protect);
         var address = query(service);
         var query = new HashMap<>(address);
         query.put("appId", appId);
@@ -301,7 +304,7 @@ public final class OrbitClient {
     public Subscription watchServices(ServiceQuery services, BiConsumer<String, List<Instance>> handler, Consumer<Exception> onError) {
         var subscription = new Subscription(onError);
         var family = new ServiceFamily((service, items) -> subscription.deliver(list -> handler.accept(service, list), items),
-            services.reconnectGrace());
+            services.reconnectGrace(), protect);
         var query = query(services);
         query.put("pattern", query.remove("service"));
         query.put("appId", appId);
@@ -379,6 +382,7 @@ public final class OrbitClient {
         private String appId;
         private Duration timeout = Duration.ofSeconds(5);
         private Path snapshots;
+        private boolean protect;
 
         private Builder(List<String> nodes) {
             this.nodes = new ArrayList<>(nodes);
@@ -434,6 +438,12 @@ public final class OrbitClient {
             return this;
         }
 
+        /** 开启推空保护。监听到的实例列表突然变空时继续使用最后一份，直到出现新的实例。默认关闭。 */
+        public Builder emptyProtection(boolean enabled) {
+            protect = enabled;
+            return this;
+        }
+
         /** 校验选项并建立客户端，不会立即连接服务端。 */
         public OrbitClient build() {
             var reader = new HashMap<String, Object>();
@@ -443,7 +453,7 @@ public final class OrbitClient {
             var transport = new Transport(nodes, username, password, timeout);
             try {
                 return new OrbitClient(transport, Map.of("namespaceId", namespace, "group", group), reader, appId,
-                    snapshots == null ? null : new Snapshots(snapshots, transport.nodes, username, password));
+                    snapshots == null ? null : new Snapshots(snapshots, transport.nodes, username, password), protect);
             } catch (IOException failure) {
                 throw new UncheckedIOException("无法建立离线快照目录", failure);
             }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math/rand"
 	"net/url"
 	"sort"
@@ -33,6 +34,8 @@ type Options struct {
 	// SnapshotDir 是本应用独占的目录。设置后保存加密的快照，Orbit 不可用时重启仍能读到最后的配置和实例列表。
 	// 快照用 Password 加密，因此必须提供账号和密码。
 	SnapshotDir string
+	// EmptyProtection 为 true 时，监听到的实例列表突然变空也继续使用最后一份，直到出现新的实例。
+	EmptyProtection bool
 }
 
 // Client 访问一个 Orbit 集群，可以在多个 goroutine 中共用。
@@ -314,7 +317,7 @@ func (c *Client) Discover(ctx context.Context, query ServiceQuery) ([]Instance, 
 // 它会一直阻塞，断线后自动重连，直到 ctx 取消或权限失效。
 // 启用快照后，启动时 Orbit 不可用则先通知快照中的列表。
 func (c *Client) WatchService(ctx context.Context, query ServiceQuery, handler func([]Instance)) error {
-	view := &serviceView{grace: query.grace(), deliver: func(items []Instance) {
+	view := &serviceView{grace: query.grace(), protect: c.options.EmptyProtection, deliver: func(items []Instance) {
 		if ctx.Err() == nil {
 			handler(items)
 		}
@@ -332,7 +335,7 @@ func (c *Client) WatchService(ctx context.Context, query ServiceQuery, handler f
 			view.settle()
 		}
 		// 注册中心刚恢复时列表可能不完整，等实例重新注册或宽限期结束后再保存。
-		if c.snapshots != nil && unsaved != nil && len(view.retained) == 0 {
+		if c.snapshots != nil && unsaved != nil && view.settled() {
 			c.snapshots.save("service", address, unsaved, c.snapshots.ticket())
 			unsaved = nil
 		}
@@ -401,15 +404,20 @@ func sleep(ctx context.Context, delay time.Duration) error {
 
 // serviceView 把事件流转换为可以持续用于转发的实例列表。
 type serviceView struct {
-	deliver  func([]Instance)
-	grace    time.Duration
-	known    bool
-	lost     bool
-	deadline time.Time
-	shown    []Instance
-	live     []Instance
-	retained []Instance
+	deliver    func([]Instance)
+	grace      time.Duration
+	protect    bool
+	protecting bool
+	known      bool
+	lost       bool
+	deadline   time.Time
+	shown      []Instance
+	live       []Instance
+	retained   []Instance
 }
+
+// settled 表示列表与注册中心一致，连接没有断开，没有等待重新注册的实例，也没有启用推空保护。
+func (v *serviceView) settled() bool { return !v.lost && len(v.retained) == 0 && !v.protecting }
 
 // restore 在启动时使用快照中的列表，效果与断线前收到过它相同。
 func (v *serviceView) restore(items []Instance) {
@@ -448,6 +456,14 @@ func (v *serviceView) settle() {
 		v.retained = nil
 	}
 	current := append(append(make([]Instance, 0, len(v.live)+len(v.retained)), v.live...), v.retained...)
+	// 推空保护：全部实例同时消失时，多半是注册中心或网络的问题，继续使用最后一份列表。
+	protecting := v.protect && len(current) == 0 && len(v.shown) > 0
+	if protecting && !v.protecting {
+		slog.Warn("收到空的实例列表，推空保护继续使用最后的实例", "count", len(v.shown))
+	}
+	if v.protecting = protecting; protecting {
+		return
+	}
 	same := v.known && len(current) == len(v.shown)
 	for index := 0; same && index < len(current); index++ {
 		// 状态标记包含地址和全部设置，健康状态会随时间变化，单独比较。

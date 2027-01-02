@@ -42,6 +42,10 @@ public sealed class OrbitOptions
     /// <summary>启用后，注册中心暂时不可用时可以用本地加密快照启动。默认不落盘。</summary>
     public SnapshotOptions? Snapshots { get; set; }
 
+    /// <summary>推空保护。开启后，订阅的实例列表突然变空时继续使用最后一份，直到出现新的实例。默认关闭。</summary>
+    /// <remarks>整个服务确实下线后，调用方会继续访问旧地址，直到重启。</remarks>
+    public bool EmptyProtection { get; set; }
+
     /// <summary>自定义证书或代理时使用的消息处理器，由宿主释放。必须关闭自动重定向。</summary>
     public HttpMessageHandler? Handler { get; set; }
 }

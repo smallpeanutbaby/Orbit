@@ -16,12 +16,15 @@ export class OrbitClient {
   #reader;
   #appId;
   #snapshots;
+  #protect;
 
-  constructor({nodes,username,password,namespace = 'public',group = 'DEFAULT_GROUP',clientId,labels,appId,timeoutMs = 5000,snapshotDir}) {
+  constructor({nodes,username,password,namespace = 'public',group = 'DEFAULT_GROUP',clientId,labels,appId,timeoutMs = 5000,snapshotDir,
+    emptyProtection = false}) {
     this.#transport = new Transport(nodes,username,password,timeoutMs);
     this.#scope = ({namespace:ns = namespace,group:g = group} = {}) => ({namespaceId:ns,group:g});
     this.#reader = {clientId,labels:labelText(labels)};
     this.#appId = appId;
+    this.#protect = emptyProtection;
     if (snapshotDir) this.#snapshots = new Snapshots(snapshotDir,this.#transport.nodes,username,password);
   }
 
@@ -157,7 +160,7 @@ export class OrbitClient {
 
   watchService(service, handler, {onError,reconnectGraceMs = 10000,...options} = {}) {
     const subscription = new Subscription(onError);
-    const view = new ServiceView(items => subscription.notify(handler,items),reconnectGraceMs);
+    const view = new ServiceView(items => subscription.notify(handler,items),reconnectGraceMs,this.#protect);
     const address = this.#service(service,options);
     let unsaved;
     const receive = async (name,data) => {
@@ -188,7 +191,7 @@ export class OrbitClient {
 
   watchServices(pattern, handler, {onError,reconnectGraceMs = 10000,...options} = {}) {
     const subscription = new Subscription(onError);
-    const family = new ServiceFamily((name,items) => subscription.notify(handler,name,items),reconnectGraceMs);
+    const family = new ServiceFamily((name,items) => subscription.notify(handler,name,items),reconnectGraceMs,this.#protect);
     const receive = (name,data) => {
       if (name === 'service') return family.receive(data.service,data.items.map(parseInstance));
       if (name === 'services') return family.keep(data.names);

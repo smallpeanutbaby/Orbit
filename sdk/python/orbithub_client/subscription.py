@@ -88,8 +88,9 @@ class Subscription:
 class ServiceView:
     """把事件流转换为可以持续用于转发的实例列表。"""
 
-    def __init__(self, deliver: Callable, grace: float):
-        self._deliver, self._grace = deliver, grace
+    def __init__(self, deliver: Callable, grace: float, protect: bool = False):
+        self._deliver, self._grace, self._protect = deliver, grace, protect
+        self._protecting = False
         self._shown = None
         self._live, self._retained = [], []
         self._lost = False
@@ -102,8 +103,8 @@ class ServiceView:
 
     @property
     def settled(self) -> bool:
-        """列表与注册中心一致，连接没有断开，也没有等待重新注册的实例。"""
-        return not self._lost and not self._retained
+        """列表与注册中心一致，连接没有断开，没有等待重新注册的实例，也没有启用推空保护。"""
+        return not self._lost and not self._retained and not self._protecting
 
     def restore(self, items: list) -> None:
         """启动时使用快照中的列表，效果与断线前收到过它相同。"""
@@ -129,7 +130,12 @@ class ServiceView:
         if self._retained and time.monotonic() >= self._deadline:
             self._retained = []
         current = self._live + self._retained
-        if current != self._shown:
+        # 推空保护：全部实例同时消失时，多半是注册中心或网络的问题，继续使用最后一份列表。
+        protecting = self._protect and not current and bool(self._shown)
+        if protecting and not self._protecting:
+            log.warning("收到空的实例列表，推空保护继续使用最后的 %d 个实例", len(self._shown))
+        self._protecting = protecting
+        if not protecting and current != self._shown:
             self._shown = current
             self._deliver(list(current))
 
@@ -137,14 +143,14 @@ class ServiceView:
 class ServiceFamily:
     """按模式订阅的全部服务，每个服务各有一份列表。"""
 
-    def __init__(self, deliver: Callable[[str, list], None], grace: float):
-        self._deliver, self._grace = deliver, grace
+    def __init__(self, deliver: Callable[[str, list], None], grace: float, protect: bool = False):
+        self._deliver, self._grace, self._protect = deliver, grace, protect
         self._views, self._names = {}, set()
 
     def receive(self, service: str, live: list) -> None:
         view = self._views.get(service)
         if view is None:
-            view = self._views[service] = ServiceView(lambda items: self._deliver(service, items), self._grace)
+            view = self._views[service] = ServiceView(lambda items: self._deliver(service, items), self._grace, self._protect)
         view.receive(live)
 
     def keep(self, names: list) -> None:

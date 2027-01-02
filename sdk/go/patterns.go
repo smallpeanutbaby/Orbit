@@ -92,7 +92,7 @@ func (c *Client) WatchConfigs(ctx context.Context, pattern ConfigKey, handler fu
 // 断线期间的处理与 WatchService 相同，但不使用本地快照。需要服务端 0.0.6 或更高版本。
 func (c *Client) WatchServices(ctx context.Context, query ServiceQuery, handler func(service string, instances []Instance)) error {
 	family := &serviceFamily{views: map[string]*serviceView{}, create: func(service string) *serviceView {
-		return &serviceView{grace: query.grace(), deliver: func(items []Instance) {
+		return &serviceView{grace: query.grace(), protect: c.options.EmptyProtection, deliver: func(items []Instance) {
 			if ctx.Err() == nil {
 				handler(service, items)
 			}
@@ -162,7 +162,7 @@ func (f *serviceFamily) settle() {
 	for service, view := range f.views {
 		view.settle()
 		// 断线后尚未收到新列表时，还不知道服务是否存在。
-		if !view.lost && len(view.retained) == 0 && !f.names[service] {
+		if view.settled() && !f.names[service] {
 			delete(f.views, service)
 		}
 	}

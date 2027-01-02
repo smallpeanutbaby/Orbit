@@ -451,6 +451,28 @@ class SdkTests(unittest.TestCase):
         sdk.wait(lambda: [len(items) for _, items in sdk.seen("broken")] == [1, 0], "没有通知已经消失的服务")
         self.assertEqual([row for row in sdk.events if row.get("event") == "error"], [])
 
+    def test_empty_protection(self):
+        """开启推空保护后，实例全部消失时保留最后一份列表，出现新实例后立即更新。按模式订阅逐个服务保护。"""
+        def row(ip):
+            return dict(namespaceId="n", group="g", service="x", zone="DEFAULT", ip=ip, port=80, weight=1, enabled=True,
+                        healthy=True, ephemeral=True, metadata={}, lastBeat=1, stateTag=ip)
+
+        def pushed(*ips):
+            return "service", dict(service="x", items=[row(ip) for ip in ips])
+
+        events = [pushed("10.7.0.1", "10.7.0.2"), ("services", dict(names=["x"])), ("ping", {}), pushed(), ("ping", {}), 1.5,
+                  ("ping", {}), pushed("10.7.0.3"), 60]
+        node = Script({}, events)
+        self.addCleanup(node.stop)
+        for protect, expected in ((True, [2, 1]), (False, [2, 0, 1])):
+            sdk = self.driver(nodes=[node.url], emptyProtection=protect)
+            sdk.call("follow", "one", service="x", grace=1)
+            sdk.call("followAll", "all", service="*", grace=1)
+            sdk.wait(lambda: len(sdk.seen("one")) == len(expected) == len(sdk.seen("all")), "没有收到新的实例")
+            self.assertEqual([len(items) for items in sdk.seen("one")], expected)
+            self.assertEqual([len(items) for _, items in sdk.seen("all")], expected)
+            self.assertEqual(sdk.call("discover", service="x"), [])
+
     def test_large_service(self):
         """完整列表以压缩方式接收，内容和之后的变化都正确。"""
         host = dict(self.scope, service="large", port=8080, ephemeral=False, metadata={"version": "1.4.2", "owner": "测试"})

@@ -224,6 +224,7 @@ To follow many configurations or services and discover new ones automatically, s
 | Application ID | None | Shown under **Subscriptions** in the console |
 | Request timeout | 5 seconds | How long to wait for one node |
 | Snapshot directory | Off | Where to keep [offline snapshots](#offline-snapshots) |
+| Empty-list protection | Off | [Keep the last list](#empty-list-protection) when the instance list suddenly becomes empty |
 
 To use another namespace or group, call `client.in("orders", "shop")` in Java. In the other three languages, pass `namespace` and `group` with the call.
 
@@ -248,6 +249,22 @@ Java, Python and Node.js watch in the background and call `onError` (`on_error` 
 Configuration reads and service queries can be served from [node memory](architecture.en.md#reads-from-node-memory), with content at most 1 second old. A client that has just written or been notified always reads the new content. Content that another application has just published can take up to 1 second to appear if no notification has arrived.
 
 Notifications run one at a time and in order, so do not wait for long in a callback. Each watch uses one connection. To watch many configuration keys, [subscribe by pattern](#subscribe-by-pattern), which needs only one connection.
+
+## Empty-list protection
+
+A network partition or a mistake can make every instance of a service disappear from the registry while the applications are still running. With empty-list protection on, the SDK keeps using the last list when a watched list suddenly becomes empty, and logs one warning.
+
+| Language | How to enable it |
+| --- | --- |
+| Java | `OrbitClient.builder(...).emptyProtection(true)` |
+| Go | `orbit.Options{EmptyProtection: true}` |
+| Python | `OrbitClient(..., empty_protection=True)` |
+| Node.js | `new OrbitClient({..., emptyProtection: true})` |
+
+- As soon as a new instance appears, the new list is used. A list that only gets shorter is updated as usual.
+- When watching by pattern, each service is protected separately.
+- Only watches are affected. Query methods still return the real result of the registry.
+- The SDK cannot tell a failure from an intentional shutdown. **After a whole service is really taken offline, running callers keep using the old addresses until they restart.** Protection is therefore off by default. Enable it only when callers can handle failed connections.
 
 ## Offline snapshots
 

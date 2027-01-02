@@ -64,14 +64,16 @@ export class ServiceView {
   #retained = [];
   #lost = false;
   #deadline = 0;
+  #protect;
+  #protecting = false;
 
-  constructor(deliver, graceMs) { [this.#deliver,this.#graceMs] = [deliver,graceMs]; }
+  constructor(deliver, graceMs, protect) { [this.#deliver,this.#graceMs,this.#protect] = [deliver,graceMs,protect]; }
 
   /** 已经有可以使用的列表。 */
   get known() { return this.#shown !== null; }
 
-  /** 列表与注册中心一致，连接没有断开，也没有等待重新注册的实例。 */
-  get settled() { return !this.#lost && !this.#retained.length; }
+  /** 列表与注册中心一致，连接没有断开，没有等待重新注册的实例，也没有启用推空保护。 */
+  get settled() { return !this.#lost && !this.#retained.length && !this.#protecting; }
 
   /** 启动时使用快照中的列表，效果与断线前收到过它相同。 */
   async restore(items) {
@@ -98,6 +100,11 @@ export class ServiceView {
   async settle() {
     if (this.#retained.length && performance.now() >= this.#deadline) this.#retained = [];
     const current = [...this.#live,...this.#retained];
+    // 推空保护：全部实例同时消失时，多半是注册中心或网络的问题，继续使用最后一份列表。
+    const protecting = Boolean(this.#protect && !current.length && this.#shown?.length);
+    if (protecting && !this.#protecting) console.warn(`收到空的实例列表，推空保护继续使用最后的 ${this.#shown.length} 个实例`);
+    this.#protecting = protecting;
+    if (protecting) return;
     // 状态标记包含地址和全部设置，健康状态会随时间变化，单独比较。
     const same = this.#shown?.length === current.length &&
       current.every((item,i) => item.stateTag === this.#shown[i].stateTag && item.healthy === this.#shown[i].healthy);
@@ -111,14 +118,15 @@ export class ServiceView {
 export class ServiceFamily {
   #deliver;
   #graceMs;
+  #protect;
   #views = new Map();
   #names = new Set();
 
-  constructor(deliver, graceMs) { [this.#deliver,this.#graceMs] = [deliver,graceMs]; }
+  constructor(deliver, graceMs, protect) { [this.#deliver,this.#graceMs,this.#protect] = [deliver,graceMs,protect]; }
 
   receive(service, live) {
     let view = this.#views.get(service);
-    if (!view) this.#views.set(service,view = new ServiceView(items => this.#deliver(service,items),this.#graceMs));
+    if (!view) this.#views.set(service,view = new ServiceView(items => this.#deliver(service,items),this.#graceMs,this.#protect));
     return view.receive(live);
   }
 

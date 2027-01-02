@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Orbit.Client;
+using Orbit.Client.Services;
 
 namespace Orbit.Ocelot;
 
@@ -14,7 +15,11 @@ internal sealed class OrbitDiscoveryWorker(OrbitClient client, Dictionary<string
             provider.Target.TrackAsync(client, provider.Publish, error => Report(provider, error), ct: stoppingToken)));
 
     // 注册中心故障不应中断业务流量，只有撤销读取权限才清空端点。令牌、响应正文及下游元数据不进入日志。
-    private void Report(OrbitDiscoveryProvider provider, Exception error) =>
-        logger.LogWarning("服务 {Service} 订阅中断，正在重试，当前保留 {Count} 个端点。错误类型 {ErrorType}",
+    private void Report(OrbitDiscoveryProvider provider, Exception error)
+    {
+        if (error is EmptyListException)
+            logger.LogWarning("服务 {Service} 的实例列表突然变空，推空保护继续使用最后的 {Count} 个端点", provider.Target.Service, provider.Count);
+        else logger.LogWarning("服务 {Service} 订阅中断，正在重试，当前保留 {Count} 个端点。错误类型 {ErrorType}",
             provider.Target.Service, provider.Count, error.GetType().Name);
+    }
 }

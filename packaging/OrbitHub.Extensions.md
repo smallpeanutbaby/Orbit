@@ -77,6 +77,7 @@ public sealed class OrderSettings
 | `Labels` | 空 | 按标签灰度时使用，例如 `"Labels": { "region": "hz" }` |
 | `AppId` | 空 | 应用中心里的应用编码，用于在订阅目录中找到这个应用 |
 | `Timeout` | `00:00:05` | 一次 HTTP 往返的时限 |
+| `EmptyProtection` | `false` | 订阅的实例列表突然变空时继续使用最后一份，直到出现新的实例 |
 
 `Snapshots` 和自定义证书使用的 `Handler` 只能在代码中设置。
 
@@ -250,6 +251,7 @@ Settings come from the `OrbitClient` configuration section. `AddOrbit(options =>
 | `Labels` | Empty | Used by canaries that target labels, for example `"Labels": { "region": "hz" }` |
 | `AppId` | Empty | Application code shown in the subscription directory |
 | `Timeout` | `00:00:05` | Limit for one HTTP round trip |
+| `EmptyProtection` | `false` | Keep the last instance list when a subscribed list suddenly becomes empty, until a new instance appears |
 
 `Snapshots` and the `Handler` used for custom certificates can be set only in code.
 

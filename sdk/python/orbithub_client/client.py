@@ -20,16 +20,17 @@ class OrbitClient:
     def __init__(self, nodes: Union[str, Sequence[str]], username: Optional[str] = None, password: Optional[str] = None,
                  *, namespace: str = "public", group: str = "DEFAULT_GROUP", client_id: Optional[str] = None,
                  labels: Optional[Dict[str, str]] = None, app_id: Optional[str] = None, timeout: float = 5.0,
-                 snapshot_dir: Optional[str] = None):
+                 snapshot_dir: Optional[str] = None, empty_protection: bool = False):
         """
         nodes 为同一集群的一个或多个根地址。username 和 password 是管理员为应用创建的账号和密码。
         client_id 和 labels 决定灰度发布时读到哪个版本，client_id 应在重启后保持不变。timeout 是单个节点的请求超时秒数。
         snapshot_dir 是本应用独占的目录，设置后保存加密的快照，Orbit 不可用时重启仍能读到最后的配置和实例列表。
+        empty_protection 为 True 时，监听到的实例列表突然变空也继续使用最后一份，直到出现新的实例。
         """
         self.namespace, self.group = namespace, group
         self._transport = Transport([nodes] if isinstance(nodes, str) else list(nodes), username, password, timeout)
         self._reader = {"clientId": client_id, "labels": _labels(labels)}
-        self._app_id = app_id
+        self._app_id, self._protect = app_id, empty_protection
         self._snapshots = Snapshots(snapshot_dir, self._transport.nodes, username, password) if snapshot_dir else None
 
     def _scope(self, group: Optional[str], namespace: Optional[str]) -> dict:
@@ -225,7 +226,7 @@ class OrbitClient:
         """
         address = self._service(service, zones, available_only, group, namespace)
         unsaved = None
-        view = ServiceView(lambda items: subscription.notify(handler, items), reconnect_grace)
+        view = ServiceView(lambda items: subscription.notify(handler, items), reconnect_grace, self._protect)
 
         def receive(name: str, data: dict) -> None:
             nonlocal unsaved
@@ -267,7 +268,7 @@ class OrbitClient:
         handler 的参数是服务名和它的完整实例列表，服务消失时列表为空。断线期间的处理与 watch_service 相同，
         但不使用本地快照。需要服务端 0.0.6 或更高版本。
         """
-        family = ServiceFamily(lambda name, items: subscription.notify(handler, name, items), reconnect_grace)
+        family = ServiceFamily(lambda name, items: subscription.notify(handler, name, items), reconnect_grace, self._protect)
 
         def receive(name: str, data: dict) -> None:
             if name == "service":

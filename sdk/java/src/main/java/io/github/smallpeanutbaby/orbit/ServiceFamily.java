@@ -11,16 +11,18 @@ import java.util.function.BiConsumer;
 final class ServiceFamily {
     private final BiConsumer<String, List<Instance>> deliver;
     private final Duration grace;
+    private final boolean protect;
     private final Map<String, ServiceView> views = new HashMap<>();
     private Set<String> names = Set.of();
 
-    ServiceFamily(BiConsumer<String, List<Instance>> deliver, Duration grace) {
+    ServiceFamily(BiConsumer<String, List<Instance>> deliver, Duration grace, boolean protect) {
         this.deliver = deliver;
         this.grace = grace;
+        this.protect = protect;
     }
 
     void receive(String service, List<Instance> live) {
-        views.computeIfAbsent(service, name -> new ServiceView(items -> deliver.accept(name, items), grace)).receive(live);
+        views.computeIfAbsent(service, name -> new ServiceView(items -> deliver.accept(name, items), grace, protect)).receive(live);
     }
 
     /** 名称列表之外的服务已经没有实例。刚重新连接时，它们可能只是尚未重新注册。 */

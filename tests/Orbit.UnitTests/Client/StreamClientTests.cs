@@ -258,6 +258,25 @@ public sealed class StreamClientTests
         await Assert.ThrowsAsync<ArgumentException>(() => services.StreamPatternAsync("orders").GetAsyncEnumerator().MoveNextAsync().AsTask());
     }
 
+    /// <summary>推空保护逐个服务生效，一个服务消失不影响其他服务的更新。</summary>
+    [Fact]
+    public async Task ProtectsEachServiceThatMatchesAPattern()
+    {
+        using var http = new HttpClient(new Frames(_ => Of("order-a", Full(Item("10.0.0.1"))) + Of("order-b", Full(Item("10.0.0.2"))) +
+            Names("order-a", "order-b") + Names("order-b") + Of("order-b", Full(Item("10.0.0.3"))) +
+            Of("order-a", Full(Item("10.0.0.4"))) + Names("order-a", "order-b")));
+        await using var iter = new OrbitClient(http, Nodes) { EmptyProtection = true }.Services.StreamPatternAsync("order-*").GetAsyncEnumerator();
+        foreach (var (expected, kept) in new[]
+        {
+            ("10.0.0.1 10.0.0.2", false), ("10.0.0.1 10.0.0.2", true), ("10.0.0.1 10.0.0.3", true), ("10.0.0.4 10.0.0.3", false)
+        })
+        {
+            Assert.True(await iter.MoveNextAsync());
+            Assert.Equal(expected, string.Join(' ', iter.Current.Value.OrderBy(item => item.Key).Select(item => item.Value.Single().Ip)));
+            Assert.Equal(kept, iter.Current.IsProtected);
+        }
+    }
+
     /// <summary>名称列表提到没有推送过的服务，或者实例属于其他服务时，不能继续使用这条连接。</summary>
     [Fact]
     public async Task RejectsInconsistentPatternFrames()

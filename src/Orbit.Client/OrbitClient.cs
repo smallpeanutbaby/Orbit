@@ -25,6 +25,17 @@ public sealed class OrbitClient
     /// <summary>按版本发布、读取、删除、查询历史和监听配置。</summary>
     public ConfigClient Configs { get; }
 
+    /// <summary>
+    /// 推空保护，默认关闭。开启后，订阅的实例列表突然变空时继续使用最后一份，直到出现新的实例。
+    /// 适用于服务订阅、<see cref="ServiceSelector"/>、HttpClient 集成以及 YARP、Ocelot 适配包，直接查询不受影响。
+    /// </summary>
+    /// <remarks>无法区分故障和有意下线。整个服务确实下线后，调用方会继续访问旧地址，直到重启。</remarks>
+    public bool EmptyProtection
+    {
+        get => Services.EmptyProtection;
+        init => Services.EmptyProtection = value;
+    }
+
     /// <summary>创建长生命周期客户端。生产环境请提供期望集群标识以校验节点归属。</summary>
     /// <param name="http">由调用方管理连接池和释放。请关闭自动重定向与额外重试，并设置单次超时。</param>
     /// <param name="endpoints">HTTP(S) 根地址，不能带凭据、子路径、查询字符串或片段。</param>

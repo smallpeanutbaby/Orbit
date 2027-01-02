@@ -30,7 +30,8 @@ def failure(error):
 
 options = json.loads(sys.stdin.readline())
 client = OrbitClient(options["nodes"], options.get("username"), options.get("password"), namespace=options["namespace"], group=options["group"],
-                     client_id=options.get("clientId"), labels=options.get("labels"), timeout=2, snapshot_dir=options.get("snapshotDir"))
+                     client_id=options.get("clientId"), labels=options.get("labels"), timeout=2, snapshot_dir=options.get("snapshotDir"),
+                     empty_protection=options.get("emptyProtection", False))
 handles = {}
 
 

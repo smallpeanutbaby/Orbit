@@ -220,6 +220,21 @@ Console.WriteLine($"连接 {endpoint.Address}");
 
 使用 `HttpClient` 的应用无需自行选择，见[按服务名调用其他服务](hosting.md)。
 
+### 推空保护
+
+网络隔离或误操作可能使一个服务的全部实例同时从注册中心消失，而应用仍在正常运行。开启推空保护后，订阅的列表突然变空时继续使用最后一份，出现新的实例后立即更新。
+
+```csharp
+var orbit = new OrbitClient(http, endpoints, username, password) { EmptyProtection = true };
+```
+
+- 对 `StreamAsync`、`SubscribeAsync`、`StreamPatternAsync`、`ServiceSelector`、`HttpClient` 集成和两个网关适配包都有效。按模式订阅时每个服务单独保护。
+- 保留旧列表时，订阅结果的 `IsProtected` 为 `true`。网关写入一条警告日志。
+- `DiscoverAsync` 仍然返回注册中心的真实结果。账号失去读取权限时照常清空列表。
+- 客户端无法区分故障和有意下线。**整个服务确实下线后，正在运行的调用方仍会访问旧地址，直到重启。** 因此默认关闭。
+
+需要 OrbitHub.Client 0.0.3 或更高版本。使用 `AddOrbit` 时在配置中写 `"OrbitClient": { "EmptyProtection": true }`。
+
 ## 配置读取、灰度和版本保护
 
 先以手工模式运行演示，把下列空间替换成实际输出。示例使用 2 秒长轮询，为 4 秒 HTTP 超时留出余量。

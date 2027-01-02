@@ -220,6 +220,21 @@ Console.WriteLine($"连接 {endpoint.Address}");
 
 Applications that use `HttpClient` do not need to select instances themselves. See [Call other services by name](hosting.en.md).
 
+### Empty-list protection
+
+A network partition or a mistake can make every instance of a service disappear from the registry while the applications are still running. With empty-list protection on, a subscription keeps the last list when it suddenly becomes empty, and updates as soon as a new instance appears.
+
+```csharp
+var orbit = new OrbitClient(http, endpoints, username, password) { EmptyProtection = true };
+```
+
+- It applies to `StreamAsync`, `SubscribeAsync`, `StreamPatternAsync`, `ServiceSelector`, the `HttpClient` integration, and both gateway packages. When subscribing by pattern, each service is protected separately.
+- While an old list is kept, `IsProtected` is `true` on the subscription result. The gateways log one warning.
+- `DiscoverAsync` still returns the real result of the registry. The list is cleared as usual when the account loses read access.
+- The client cannot tell a failure from an intentional shutdown. **After a whole service is really taken offline, running callers keep using the old addresses until they restart.** Protection is therefore off by default.
+
+This needs OrbitHub.Client 0.0.3 or later. With `AddOrbit`, set `"OrbitClient": { "EmptyProtection": true }` in the configuration.
+
 ## Read configuration, target canaries, and protect revisions
 
 Run the demo in manual mode with `--watch` first and keep it running. Replace the sample namespace below with the one it prints. A 2-second long poll leaves room within the 4-second HTTP timeout.

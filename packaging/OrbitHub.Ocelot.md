@@ -115,6 +115,7 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 ## 与 Orbit 断线时
 
 - 沿用最后收到的地址，业务流量不中断，重连后自动更新。重连后的 30 秒内保留尚未重新注册的原有实例。
+- 全部实例突然从注册中心消失时默认清空地址。设置 `OrbitClient:EmptyProtection` 为 `true` 后继续使用最后收到的地址，整个服务确实下线时也会如此。
 - 账号的读取权限被撤销后，下游地址会清空。
 
 ## 不使用 OrbitHub.Extensions
@@ -250,6 +251,7 @@ builder.Services.AddOcelot(builder.Configuration).AddOrbitDiscovery(
 ## When Orbit is unreachable
 
 - The gateway keeps the last addresses, so traffic continues. It updates again after reconnecting, and keeps instances that have not registered again for 30 seconds.
+- Addresses are cleared by default when every instance suddenly disappears from the registry. Set `OrbitClient:EmptyProtection` to `true` to keep the last received addresses, which also applies when the whole service is really taken offline.
 - Downstream addresses are cleared when the account loses read access.
 
 ## Without OrbitHub.Extensions
