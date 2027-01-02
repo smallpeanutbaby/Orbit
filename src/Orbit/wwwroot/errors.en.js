@@ -182,6 +182,10 @@ const orbitEnglishProblems = Object.freeze({
   "数据库暂不可用，持久实例要等恢复后才能修改。": "The database is unavailable. Persistent instances can be changed after it recovers.",
   "备份失败，保留上次完整快照": "Backup failed. The last complete snapshot is still available.",
   "无法读取或写回探活状态": "Failed to read or update health check status.",
+  "无法连接": "cannot connect",
+  "超时": "timed out",
+  "证书无效或 TLS 握手失败": "invalid certificate or failed TLS handshake",
+  "查询结果表示未就绪": "the query result means not ready",
   "服务端集群不存在。": "Server cluster not found.",
   "目标集群尚未登记发布策略。": "The target cluster has no registered release policy.",
   "目标集群的发布策略或活动密钥不同，请通过匹配的节点操作。": "The target cluster has a different release policy or active key. Use a matching node.",
@@ -206,6 +210,9 @@ function englishProblem(message, status) {
   const item = /^第 (\d+) 项：(.+)$/s.exec(message);
   if (item) return 'Item ' + item[1] + ': ' + englishProblem(item[2],status);
 
+  const probe = /^持久实例探活失败 · (.+) · (.+)$/.exec(message);
+  if (probe) return 'Persistent instance health check failed · ' + probe[1] + ' · ' + englishProblem(probe[2],status);
+
   const patterns = [
     [/^正文已加密，一次最多查找 (\d+) 条配置，请先指定分组或配置键缩小范围。$/,
       'Content is encrypted, so one search covers at most $1 configs. Narrow it down by group or key first.'],
@@ -227,8 +234,7 @@ function englishProblem(message, status) {
     [/^服务已归属应用 (.+)，请先解除原有关联。$/, 'This service belongs to application $1. Unlink it there first.'],
     [/^(JSON|XML|YAML) 格式错误，行 (\d+)。$/, 'Invalid $1 at line $2.'],
     [/^YAML 引用了未定义的锚点，行 (\d+)。$/, 'YAML refers to an undefined anchor at line $1.'],
-    [/^Properties Unicode 转义错误，行 (\d+)。$/, 'Invalid Unicode escape in properties at line $1.'],
-    [/^持久实例探活失败 · (.+)$/, 'Persistent instance health check failed · $1']
+    [/^Properties Unicode 转义错误，行 (\d+)。$/, 'Invalid Unicode escape in properties at line $1.']
   ];
   for (const [pattern, translation] of patterns) {
     if (pattern.test(message)) return message.replace(pattern, translation);

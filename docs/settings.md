@@ -177,7 +177,7 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 
 ## 持久实例主动探活
 
-默认没有探活目标。部署者可以在 `Orbit:HealthChecks` 数组声明固定的端点。每个节点最多 256 个目标，不能重复指定同一实例。多节点请明确各自负责的目标，避免对同一端点重复采样。以下是可合并到应用配置文件的片段。
+默认没有探活目标。部署者可以在 `Orbit:HealthChecks` 数组声明固定的端点。每个节点最多 256 个目标，不能重复指定同一实例。多个节点可以配置相同的目标，一个节点停机后由其他节点继续检查，只是端点会收到更多次请求。两个节点的网络不同、结果不一致时，健康状态会反复变化，此时只让一个节点检查。以下是可合并到应用配置文件的片段。
 
 ```json
 {
@@ -204,14 +204,40 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 | --- | --- | --- |
 | `Service`、`Ip`、`Port` | 必填 | 注册的服务名、IPv4 或 IPv6 地址、1 到 65535 的端口 |
 | `NamespaceId`、`Group`、`Zone` | `public`、`DEFAULT_GROUP`、`DEFAULT` | 三项必须与注册信息一致 |
-| `Scheme` | `http` | 小写 `http` 或 `https` |
-| `Path` | `/health` | 以单个斜线开头，不含查询串、片段、反斜线或控制字符 |
+| `Scheme` | `http` | 检查方式，小写的 `http`、`https`、`tcp` 或 `mysql`。后两种从 0.0.7 起可用 |
+| `Path` | `/health` | 用于 `http` 和 `https`。以单个斜线开头，不含查询串、片段、反斜线或控制字符 |
+| `Username`、`Password`、`Database` | 无 | 用于 `mysql`，`Username` 必填 |
+| `Query` | `SELECT 1` | 用于 `mysql`，登录后执行的查询 |
 | `IntervalMs` | 10000 | 500 到 3600000 |
 | `TimeoutMs` | 2000 | 100 到当前 `IntervalMs` |
 | `Successes` | 2 | 连续成功次数，1 到 100 |
 | `Failures` | 3 | 连续失败次数，1 到 100 |
 
-只有已注册、启用且 `ephemeral=false` 的实例会被探测。节点发送 GET，只看响应头。2xx 算成功，超时、网络错误和其他状态算失败，不跟随重定向。探测不会自动注册实例，服务注册请求也不能临时改写探测地址。
+只有已注册、启用且 `ephemeral=false` 的实例会被探测。探测不会自动注册实例，服务注册请求也不能临时改写探测地址。写了对当前方式没有作用的字段时，节点不会启动，日志会指出是哪个字段。
+
+| 检查方式 | 怎样算正常 | 适合 |
+| --- | --- | --- |
+| `http`、`https` | 发送 GET，只看响应头，返回 2xx。不跟随重定向，证书无效算失败 | 提供健康检查路径的应用 |
+| `tcp` | 能建立连接，随后立即断开，不发送数据 | Redis、消息队列和其他没有 HTTP 接口的程序 |
+| `mysql` | 能登录，并且查询返回一行，第一列不是 0、空字符串或 `NULL` | MySQL 和兼容它的数据库 |
+
+每次检查 MySQL 都新建连接，因此也能发现密码失效和连接数用尽。请为它准备只能登录的账号，不要使用业务账号。要把流量只发给可以写入的主库，把查询改为判断只读状态：
+
+```json
+{
+  "Service": "orders-db",
+  "Ip": "10.0.0.21",
+  "Port": 3306,
+  "Scheme": "mysql",
+  "Username": "orbit_health",
+  "Password": "从部署平台的密钥注入",
+  "Query": "SELECT @@global.read_only = 0"
+}
+```
+
+主库和备库都按这段配置登记为 `orders-db` 的持久实例。切换主库后，新主库变为健康，旧主库变为不健康，`availableOnly=true` 的查询和订阅随之更新。默认连续失败 3 次、每 10 秒一次，要更快切换时减小 `IntervalMs`。
+
+探活失败的原因显示在[告警](operations.md#持久实例探活)中，例如“无法连接”“超时”“HTTP 503”或 `MySQL 1045`。最后一种是 MySQL 的错误码，1045 表示用户名或密码不正确。
 
 ## 快照与离线维护
 

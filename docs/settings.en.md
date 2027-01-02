@@ -177,7 +177,7 @@ The console cookie is `orbit.<ClusterId>` with HttpOnly and SameSite=Strict. Sec
 
 ## Active health checks for persistent instances
 
-By default there are no probe targets. Operators can configure fixed endpoints in the `Orbit:HealthChecks` array. A node accepts up to 256 targets and cannot specify an instance twice. In a multi-node deployment assign targets to individual nodes to avoid duplicate sampling. Merge the following fragment into the application configuration file.
+By default there are no probe targets. Operators can configure fixed endpoints in the `Orbit:HealthChecks` array. A node accepts up to 256 targets and cannot specify an instance twice. Several nodes may check the same target. If one of them stops, the others continue, and the endpoint simply receives more requests. If the nodes see different results because of their networks, the health status keeps changing. Let only one node check the target in that case. Merge the following fragment into the application configuration file.
 
 ```json
 {
@@ -204,14 +204,40 @@ For the first item, use environment variable names such as `Orbit__HealthChecks_
 | --- | --- | --- |
 | `Service`, `Ip`, `Port` | Required | Registered service name, IPv4 or IPv6 address, and port from 1 to 65535 |
 | `NamespaceId`, `Group`, `Zone` | `public`, `DEFAULT_GROUP`, `DEFAULT` | All three must match the registration |
-| `Scheme` | `http` | Lowercase `http` or `https` |
-| `Path` | `/health` | Starts with a single slash. No query string, fragment, backslash, or control characters |
+| `Scheme` | `http` | How to check: lowercase `http`, `https`, `tcp`, or `mysql`. The last two are available from 0.0.7 |
+| `Path` | `/health` | For `http` and `https`. Starts with a single slash. No query string, fragment, backslash, or control characters |
+| `Username`, `Password`, `Database` | None | For `mysql`. `Username` is required |
+| `Query` | `SELECT 1` | For `mysql`. The query to run after signing in |
 | `IntervalMs` | 10000 | 500 to 3600000 |
 | `TimeoutMs` | 2000 | 100 to the current `IntervalMs` |
 | `Successes` | 2 | Consecutive successes, 1 to 100 |
 | `Failures` | 3 | Consecutive failures, 1 to 100 |
 
-Only registered, enabled instances with `ephemeral=false` receive probes. The node sends GET and reads only the response headers. A 2xx response counts as success. Timeouts, network errors, and other status codes count as failures. Probes do not follow redirects or register instances automatically. Registration requests cannot override probe addresses.
+Only registered, enabled instances with `ephemeral=false` receive probes. Probes do not register instances automatically, and registration requests cannot override probe addresses. If a field has no effect for the chosen scheme, the node does not start and its log names the field.
+
+| Scheme | What counts as healthy | Suitable for |
+| --- | --- | --- |
+| `http`, `https` | A GET request returns 2xx. Only the response headers are read. Redirects are not followed, and an invalid certificate counts as a failure | Applications with a health path |
+| `tcp` | A connection can be opened. It is closed at once without sending data | Redis, message queues, and other programs without an HTTP endpoint |
+| `mysql` | Signing in works and the query returns a row whose first column is not 0, an empty string, or `NULL` | MySQL and compatible databases |
+
+Every MySQL check opens a new connection, so it also detects an invalid password or an exhausted connection limit. Create an account that can only sign in, and do not reuse the account of an application. To send traffic only to the primary that accepts writes, let the query test the read-only state:
+
+```json
+{
+  "Service": "orders-db",
+  "Ip": "10.0.0.21",
+  "Port": 3306,
+  "Scheme": "mysql",
+  "Username": "orbit_health",
+  "Password": "injected from the secrets of your platform",
+  "Query": "SELECT @@global.read_only = 0"
+}
+```
+
+Register the primary and the replicas as persistent instances of `orders-db` and check each of them this way. After a failover the new primary becomes healthy and the old one unhealthy, and queries and subscriptions with `availableOnly=true` follow. By default a target has to fail 3 times, once every 10 seconds. Reduce `IntervalMs` to switch faster.
+
+The [alert](operations.en.md#active-health-checks-for-persistent-instances) shows why a check failed, such as “cannot connect”, “timed out”, “HTTP 503”, or `MySQL 1045`. The last one is a MySQL error number. 1045 means an incorrect username or password.
 
 ## Snapshots and offline maintenance
 

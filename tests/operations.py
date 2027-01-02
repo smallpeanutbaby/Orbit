@@ -2,7 +2,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import secrets
+import socket
 import tempfile
 import threading
 import unittest
@@ -149,6 +151,64 @@ class Operations(unittest.TestCase):
         self.assertTrue(self.node.get(INSTANCES, address)["healthy"])
         changes = [row["action"] for row in self.node.get(API + "/audit")["items"] if row["actor"] == "system:health"]
         self.assertEqual(changes, ["instance.recovered", "instance.unhealthy"])
+
+    def probe(self, *targets):
+        """把探活目标写入配置并启动节点，再登记对应的持久实例。"""
+        settings = dict(IntervalMs=500, TimeoutMs=400, Failures=2, Successes=2)
+        self.node.start(**{f"Orbit__HealthChecks__{index}__{name}": str(value)
+                           for index, target in enumerate(targets) for name, value in dict(settings, **target).items()})
+        for target in targets:
+            self.node.call("POST", INSTANCES, dict(self.address(target), ephemeral=False), status=201)
+
+    @staticmethod
+    def address(target):
+        return {name: target[name] for name in ("service", "ip", "port", "zone") if name in target}
+
+    def problems(self):
+        """返回各告警最后一段的原因，按可区分的服务名排列。"""
+        return sorted(item["message"].split(" · ", 1)[1] for item in self.node.get(API + "/alerts")["items"])
+
+    def test_tcp_probe(self):
+        """没有 HTTP 健康端点的程序只检查端口。停止监听后不再提供给调用方，恢复后自动加入。"""
+        listener = socket.create_server(("127.0.0.1", 0))
+        target = dict(service="redis", ip="127.0.0.1", port=listener.getsockname()[1], Scheme="tcp")
+        self.probe(target)
+        healthy = lambda: self.node.get(INSTANCES, self.address(target))["healthy"]
+        eventually(lambda: scrape(self.node)["orbit_probe_success_total"] >= 2, "没有探测", timeout=15)
+        self.assertEqual((healthy(), self.problems()), (True, []))
+        listener.close()
+        eventually(lambda: not healthy(), "端口关闭后仍为健康", timeout=15)
+        eventually(lambda: self.problems() == [f"redis 127.0.0.1:{target['port']} · 无法连接"], "告警没有说明原因")
+        with socket.create_server(("127.0.0.1", target["port"])):
+            eventually(healthy, "恢复监听后仍不健康", timeout=15)
+            eventually(lambda: self.problems() == [], "恢复后告警仍存在")
+
+    @unittest.skipUnless(os.environ.get("ORBIT_TEST_PROVIDER", "").lower() == "mysql", "需要 MySQL")
+    def test_mysql_probe(self):
+        """登录并执行查询，区分密码错误、查询表示未就绪和正常。告警不含密码和账号。"""
+        fields = {name.strip().lower(): value.strip() for name, _, value in
+                  (part.partition("=") for part in os.environ["ORBIT_TEST_CONNECTION_STRING"].split(";")) if value}
+        password = next(fields[name] for name in ("password", "pwd") if name in fields)
+        base = dict(ip=socket.gethostbyname(fields.get("server") or fields["host"]), port=int(fields.get("port", 3306)), Scheme="mysql",
+                    Username=next(fields[name] for name in ("user id", "uid", "username", "user") if name in fields), Password=password,
+                    IntervalMs=1000, TimeoutMs=1000)
+        writable = dict(base, service="db-writable", Query="SELECT @@global.read_only = 0")
+        denied = dict(base, service="db-denied", Password="wrong-" + password)
+        standby = dict(base, service="db-standby", Query="SELECT @@global.read_only")
+        empty = dict(base, service="db-empty", Query="SELECT 1 FROM DUAL WHERE 1 = 0", Database=fields["database"])
+        self.probe(writable, denied, standby, empty)
+        where = f"{base['ip']}:{base['port']}"
+        expected = [f"db-denied {where} · MySQL 1045", f"db-empty {where} · 查询结果表示未就绪", f"db-standby {where} · 查询结果表示未就绪"]
+        eventually(lambda: self.problems() == expected, "没有报告预期的问题", timeout=20)
+        self.assertEqual([self.node.get(INSTANCES, self.address(target))["healthy"] for target in (writable, denied, standby, empty)],
+                         [True, False, False, False])
+
+    def test_probe_settings_are_checked_at_startup(self):
+        """协议写错，或写了对当前协议没有作用的设置时不能启动，避免一直检查错误的内容。"""
+        target = dict(service="redis", ip="127.0.0.1", port=6379)
+        for extra in (dict(Scheme="redis"), dict(Scheme="tcp", Path="/health"), dict(Scheme="mysql"), dict(Scheme="http", Password="secret")):
+            with self.subTest(**extra), self.assertRaises(RuntimeError):
+                self.node.start(**{"Orbit__HealthChecks__0__" + name: str(value) for name, value in dict(target, **extra).items()})
 
     def test_cursor_retirement_and_telemetry(self):
         n = self.node

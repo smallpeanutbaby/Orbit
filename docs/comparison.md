@@ -42,7 +42,7 @@
 | 独立服务与可用区管理 | 部分 | [服务列表](../src/Orbit.Infrastructure/Persistence/InstanceRepository.cs)由未过期实例去重生成。可以为还没有实例的服务保存保护阈值和说明，不能维护服务级元数据或单独配置可用区。应用中心的服务关联只是声明。 |
 | 临时与持久生命周期 | 部分 | [持久性](../src/Orbit.Domain/Naming/Instance.cs)按实例设置，同一服务可混用两种实例。Nacos 按服务约束类型。Orbit 用共享库时间和集群统一租期，缺少单实例续约参数、连接关闭即回收的托管模式。 |
 | 批量实例管理 | 已实现 | [批量接口](../src/Orbit/Http/Naming/InstanceEndpoints.cs)一次注册、更新或注销最多 100 个实例，整批成功或全部回滚，控制台可以勾选后操作。元数据按实例整体替换，不能只改一批实例中的某个键。 |
-| 持久实例探活 | 部分 | [探测目标](../src/Orbit/Hosting/ProbeTarget.cs)由部署方逐地址配置 HTTP(S)，支持连续成功与失败阈值。缺 TCP、MySQL 检查和可用区级探测策略。 |
+| 持久实例探活 | 部分 | [探测目标](../src/Orbit/Hosting/ProbeTarget.cs)由部署方逐地址配置，支持 HTTP(S)、TCP 和 MySQL 检查，以及连续成功与失败阈值。不能在控制台按服务设置。 |
 | 运维元数据与摘流 | 部分 | [实例补丁](../src/Orbit.Domain/Naming/InstancePatch.cs)提供字典整体替换。没有独立的运维覆盖层、同名键优先级与撤销覆盖后恢复原值的机制。自动续约遇到运维修改时的处理见[下文](#运维修改与自动续约)。 |
 | 服务保护阈值 | 已实现 | [服务设置](../src/Orbit.Domain/Naming/ServiceSettings.cs)可按服务指定健康比例，低于阈值时查询和订阅会同时返回不健康的实例，并标明保护已生效。停用和零权重的实例始终不返回。 |
 | 选址与订阅过滤 | 部分 | [客户端](../src/Orbit.Client/Services/ServiceSelector.cs)按可用区和可用性筛选，按权重选择一个实例，并暂时避开连接失败的地址。YARP、Ocelot 和 `HttpClient` 也可按权重分流，连接失败时自动换实例。缺少按 IP 模式、元数据条件筛选回调的能力。 |

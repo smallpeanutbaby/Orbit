@@ -90,7 +90,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | 账号与授权 | [登录](../src/Orbit/Security/AccountEndpoints.cs) · [管理](../src/Orbit/Security/AccountManagementEndpoints.cs) | [IdentityService](../src/Orbit.Application/Identity/IdentityService.cs) · [Permissions](../src/Orbit.Domain/Identity/Permissions.cs) | [IdentityStore](../src/Orbit.Infrastructure/Identity/IdentityStore.cs) |
 | 注册、续约与发现 | [实例](../src/Orbit/Http/Naming/InstanceEndpoints.cs) · [服务](../src/Orbit/Http/Naming/ServiceEndpoints.cs) | [Registry](../src/Orbit.Application/Naming/Registry.cs) · [Instance](../src/Orbit.Domain/Naming/Instance.cs) | [InstanceRepository](../src/Orbit.Infrastructure/Persistence/InstanceRepository.cs) |
-| 持久实例探活 | [ProbeWorker](../src/Orbit/Hosting/ProbeWorker.cs) | [HealthWindow](../src/Orbit.Domain/Naming/HealthWindow.cs) · [Registry](../src/Orbit.Application/Naming/Registry.cs) | [InstanceRepository](../src/Orbit.Infrastructure/Persistence/InstanceRepository.cs) |
+| 持久实例探活 | [ProbeWorker](../src/Orbit/Hosting/ProbeWorker.cs) · [ProbeTarget](../src/Orbit/Hosting/ProbeTarget.cs) | [HealthWindow](../src/Orbit.Domain/Naming/HealthWindow.cs) · [Registry](../src/Orbit.Application/Naming/Registry.cs) | [InstanceRepository](../src/Orbit.Infrastructure/Persistence/InstanceRepository.cs) |
 | 发布、恢复与批量变更 | [配置](../src/Orbit/Http/Configuration/ConfigEndpoints.cs) · [目录](../src/Orbit/Http/Configuration/CatalogEndpoints.cs) | [ConfigurationCenter](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [Change](../src/Orbit.Domain/Configuration/Change.cs) | [ConfigRepository](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |
 | 审批与灰度 | [发布申请](../src/Orbit/Http/Configuration/ReleaseEndpoints.cs) | [ReleaseService](../src/Orbit.Application/Configuration/ReleaseService.cs) · [ConfigRelease](../src/Orbit.Domain/Configuration/ConfigRelease.cs) | [ReleaseRepository](../src/Orbit.Infrastructure/Persistence/ReleaseRepository.cs) |
 | 空间和概览 | [管理](../src/Orbit/Http/Management/ManagementEndpoints.cs) | [NamespaceService](../src/Orbit.Application/Namespaces/NamespaceService.cs) · [ConsoleService](../src/Orbit.Application/Operations/ConsoleService.cs) | [NamespaceRepository](../src/Orbit.Infrastructure/Persistence/NamespaceRepository.cs) |
@@ -147,7 +147,7 @@ sequenceDiagram
 
 **数据库中断后的租约。** 中断期间应用无法续约，恢复后若照常判断，仍在运行的实例会一起过期。因此，当集群中所有节点连续三个心跳间隔都没有续约成功时，[会话](../src/Orbit.Infrastructure/Persistence/SqlSession.cs)不把这段时间计入租约，恢复后的第一次节点续约会让中断前健康的临时实例重新开始计时。只要还有一个节点能续约，租约就照常计时，因为应用可以改用那个节点。
 
-**数据库中断时的注册与发现。** 节点每秒把实例登记读入[内存](../src/Orbit.Application/Outage/RegistryCopy.cs)，只重新读取有提交的命名空间。[RegistryOutage](../src/Orbit.Application/Outage/RegistryOutage.cs) 判断由谁响应请求：先访问数据库，失败后联系其他节点，确认没有节点能访问数据库且联系上多数节点，才改用内存。使用内存时，请求执行与平时相同的[应用逻辑](../src/Orbit.Application/Naming/Registry.cs)，只是[会话](../src/Orbit.Application/Outage/RegistryCopySession.cs)不同。
+**数据库中断时的注册与发现。** 节点每秒把实例登记读入[内存](../src/Orbit.Application/Outage/RegistryCopy.cs)，只重新读取有提交的命名空间。[RegistryOutage](../src/Orbit.Application/Outage/RegistryOutage.cs) 判断由谁响应请求：先访问数据库，失败后联系其他节点，确认没有节点能访问数据库、联系上多数节点，并收齐在线节点各自受理的变更，才改用内存。使用内存时，请求执行与平时相同的[应用逻辑](../src/Orbit.Application/Naming/Registry.cs)，只是[会话](../src/Orbit.Application/Outage/RegistryCopySession.cs)不同。
 
 - 每个变更带有时间和节点标识，同一实例以时间较晚的为准，时间相同时比较节点标识，各节点最终得到相同结果。
 - 注册在返回前最多等 1 秒，让其他节点先收到，应用随后访问任意节点都能查到自己。
@@ -174,7 +174,7 @@ PostgreSQL、MySQL 与 SQL Server 的业务写事务使用读已提交，显式�
 - **减少往返。** 写事务开始时用一次往返取得锁、发布策略、数据库时间，以及要修改的实例或配置。这些内容在取得锁之后才读取，与分开查询的结果相同。不需要返回结果的写入先记下，随下一条查询或在提交之前一起发送。在 PostgreSQL 上，没有配置[写入共识](consensus.md)时，最后的写入和提交也一起发送，其中一条出错就不会提交。这样发布一个配置与数据库往返 3 次，注册和心跳各 2 次，读取配置和查询服务各 3 次。SQLite 在进程内执行，没有往返，读取不合并，写入也不延后。
 - **节点租约**按节点键读取启动会话。集群内已有同名节点在续约时拒绝加入。旧记录没有续约，说明上次异常退出，等它到期后接管。进程发现会话已被替换时会停止服务。正常退出尝试释放租约，异常退出后按数据库时间超时。离线记录可由管理员显式退役。
 - **临时实例**的健康和过期状态在读取时计算，不必等清理任务。续约、编辑和注销可使用 `expectedState` 校验原设置。标记忽略时间戳及临时健康波动，同样设置的删除重建可能得到相同标记。
-- **持久实例**可由部署者指定固定 HTTP(S) 探活目标。网络请求期间不持有数据库事务。连续成功或失败达到阈值后，写回时重新检查实例状态，避免覆盖更新的设置。
+- **持久实例**可由部署者指定固定的探活目标，用 HTTP、TCP 或 MySQL 检查。网络请求期间不持有数据库事务。连续成功或失败达到阈值后，写回时重新检查实例状态，避免覆盖更新的设置。
 
 ### 合并请求的规则
 

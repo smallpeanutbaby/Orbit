@@ -54,6 +54,8 @@ test('服务端错误在控制台本地化，服务端状态码和业务正文�
   assert.equal(englishProblem('JSON 格式错误，行 4。',400),'Invalid JSON at line 4.');
   assert.equal(englishProblem('YAML 引用了未定义的锚点，行 2。',400),'YAML refers to an undefined anchor at line 2.');
   assert.match(englishProblem('新的冲突原因',409),/conflict/);
+  assert.equal(englishProblem('持久实例探活失败 · redis 10.0.0.1:6379 · 无法连接'),'Persistent instance health check failed · redis 10.0.0.1:6379 · cannot connect');
+  assert.equal(englishProblem('持久实例探活失败 · db 10.0.0.1:3306 · MySQL 1045'),'Persistent instance health check failed · db 10.0.0.1:3306 · MySQL 1045');
   const api = createOrbitApi({getCluster:()=>'',tr,problemText:englishProblem,
     send:async (path,options) => {
       assert.equal(JSON.parse(options.body).content,'用户名或密码不正确。');

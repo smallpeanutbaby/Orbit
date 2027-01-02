@@ -9,16 +9,10 @@ namespace Orbit.Hosting;
 internal sealed class ProbeWorker(ProbeTarget[] targets, Deployment server, Registry registry, RuntimeMetrics metrics)
     : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        using var client = new HttpClient(new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false, UseProxy = false, UseCookies = false
-        }) { Timeout = Timeout.InfiniteTimeSpan };
-        await Task.WhenAll(targets.Select((t, i) => Monitor(t, i, client, stoppingToken)));
-    }
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(targets.Select((t, i) => Monitor(t, i, stoppingToken)));
 
-    private async Task Monitor(ProbeTarget target, int index, HttpClient client, CancellationToken cancel)
+    private async Task Monitor(ProbeTarget target, int index, CancellationToken cancel)
     {
         var window = new HealthWindow();
         long? registration = null;
@@ -37,11 +31,11 @@ internal sealed class ProbeWorker(ProbeTarget[] targets, Deployment server, Regi
                 }
                 if (registration != host.LastBeat) window = new();
                 registration = host.LastBeat;
-                var ok = await Healthy(client, target, cancel);
-                metrics.Count(ok ? "probe_success" : "probe_failure");
-                if (window.Observe(ok, target.Successes, target.Failures) is not { } healthy) continue;
+                var problem = await Check(target, cancel);
+                metrics.Count(problem is null ? "probe_success" : "probe_failure");
+                if (window.Observe(problem is null, target.Successes, target.Failures) is not { } healthy) continue;
                 if (healthy != host.Healthy) await registry.RecordHealth(server.ClusterId, host, healthy, cancel);
-                metrics.Alert(alert, healthy ? null : $"持久实例探活失败 · {host.ServiceName} {host.Ip}:{host.Port}");
+                metrics.Alert(alert, healthy ? null : $"持久实例探活失败 · {host.ServiceName} {host.Ip}:{host.Port} · {problem}");
             }
             catch (Fault fault) when (fault.Kind == Failure.Missing)
             {
@@ -56,17 +50,11 @@ internal sealed class ProbeWorker(ProbeTarget[] targets, Deployment server, Regi
         }
     }
 
-    // 只检查响应头。禁止重定向，避免健康端点把请求转发给其他主机。
-    private static async Task<bool> Healthy(HttpClient client, ProbeTarget target, CancellationToken cancel)
+    private static async Task<string?> Check(ProbeTarget target, CancellationToken cancel)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(target.TimeoutMs);
-        try
-        {
-            using var response = await client.GetAsync(target.Endpoint, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            return response.IsSuccessStatusCode;
-        }
-        catch (HttpRequestException) { return false; }
-        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return false; }
+        try { return await target.Probe.Check(timeout.Token); }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return "超时"; }
     }
 }

@@ -89,7 +89,7 @@ When an SDK receives a copied configuration, it asks the other nodes first and u
 Without the database to coordinate them, nodes send instance changes directly to each other. They must therefore be able to reach each other at the address set in [`Orbit__PeerAddress`](settings.en.md#listening-addresses-and-clusters).
 
 - **Nodes use memory only when none of them can reach the database.** If a single node loses the database, it answers registrations and lookups with 503, and the SDKs switch to another node.
-- **A node must reach a majority.** With three nodes, one can be stopped or cut off. If two nodes lose contact with each other, both return 503 rather than register different instances. This does not apply to a cluster with a single node. A node that shuts down normally tells the others first and no longer counts.
+- **A node must reach a majority and have all their registrations.** With three nodes, one can be stopped or cut off. If two nodes lose contact with each other but both reach the third, the third one continues alone. In a cluster of two nodes, both return 503 after losing contact rather than register different instances. This does not apply to a cluster with a single node. A node that shuts down normally tells the others first and no longer counts.
 - **An isolated node soon stops answering.** After a few seconds without messages from the others, it returns 503 for registrations and lookups. It catches up by itself once it is connected again.
 - **Working instances are not removed by mistake.** A node that cannot be sure it received every heartbeat removes nothing.
 - **Messages are signed.** The key comes from session identifiers that each node generates at random when it starts and stores in the database, so other programs cannot forge messages. The content is not encrypted. If traffic between nodes crosses an untrusted network, set `Orbit__PeerAddress` to an HTTPS address.
@@ -127,7 +127,7 @@ export Orbit__HealthChecks__0__Failures=3
 export Orbit__HealthChecks__0__Successes=2
 ```
 
-Only registered, enabled, persistent instances participate. HTTP 2xx counts as success. Orbit does not follow redirects. After three consecutive failures the health flag changes to false, and queries with `availableOnly=true` exclude the instance. Two consecutive successes restore it. The audit log records `instance.unhealthy` and `instance.recovered` with actor `system:health`. Client heartbeats maintain ephemeral instances. If the probing node stops, enable the corresponding check on another node.
+Only registered, enabled, persistent instances participate. HTTP 2xx counts as success. Orbit does not follow redirects. For programs without an HTTP endpoint, [check a TCP port or sign in to MySQL](settings.en.md#active-health-checks-for-persistent-instances). After three consecutive failures the health flag changes to false, and queries with `availableOnly=true` exclude the instance. Two consecutive successes restore it. The audit log records `instance.unhealthy` and `instance.recovered` with actor `system:health`. Client heartbeats maintain ephemeral instances. If only one node has a target configured, nobody checks it after that node stops. Configure the same target on at least two nodes.
 
 ### Prometheus and request tracing
 
