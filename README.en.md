@@ -19,9 +19,9 @@ Orbit answers two questions for .NET teams: which instances of a service are ava
 
 Orbit also links each application’s owner, dependencies, instances, configuration, and release history. If your orders service starts failing, you can see which callers are affected in the dependency graph, locate the unhealthy instances by availability zone, and check what changed in the last configuration release.
 
-**Server 0.0.6** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
+**Server 0.0.7** · C# · ASP.NET Core 10 · Dapper · SQLite / PostgreSQL / MySQL / SQL Server
 
-**NuGet 0.0.2** · OrbitHub.Extensions · OrbitHub.Client · OrbitHub.Yarp · OrbitHub.Ocelot, all under the MIT license
+**NuGet 0.0.3** · OrbitHub.Extensions · OrbitHub.Client · OrbitHub.Yarp · OrbitHub.Ocelot, all under the MIT license
 
 ![Orbit dashboard with available instances by service and zone, server nodes, and recent activity](docs/images/overview.en.png)
 
@@ -126,7 +126,7 @@ Run these commands outside the Orbit repository, so the new project doesn’t in
 ```bash
 dotnet new web -n OrdersApi
 cd OrdersApi
-dotnet add package OrbitHub.Extensions --version 0.0.2
+dotnet add package OrbitHub.Extensions --version 0.0.3
 ```
 
 ### 3. Add the connection settings

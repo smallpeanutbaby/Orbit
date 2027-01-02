@@ -4,7 +4,7 @@
 
 [Feature comparison](comparison.en.md) · [Build and test](testing.en.md) · [CI results for this repository](https://github.com/smallpeanutbaby/Orbit/actions)
 
-This page applies to Orbit 0.0.6. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
+This page applies to Orbit 0.0.7. It explains how to verify the main features, which issues have been fixed, and what to confirm before production.
 
 | Feature and review criteria | How to verify |
 | --- | --- |
@@ -16,7 +16,7 @@ This page applies to Orbit 0.0.6. It explains how to verify the main features, w
 
 Page results and counts stay consistent while rows are being added. SQL Server uses snapshot isolation for this, or serializable transactions if snapshot isolation is off. Deleting a namespace clears its quota. Loading legacy snapshots clears newer tables to avoid retaining applications or quotas from a previous snapshot. A local transaction can still fail after majority confirmation. Read the current state before retrying.
 
-## Improved after 0.0.6
+## Improved in 0.0.7
 
 These issues exist in 0.0.6.
 

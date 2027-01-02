@@ -8,7 +8,7 @@ The gateway owns routes, authentication, protocols and load balancing. Orbit sup
 
 ## Choose one package
 
-These packages were tested with .NET 10 and Orbit server 0.0.6. All packages use client version 0.0.2. The server has its own release cycle.
+These packages were tested with .NET 10 and Orbit server 0.0.7. All packages use client version 0.0.3. The server has its own release cycle.
 
 | Application | Direct reference | Dependencies installed by NuGet | Example |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ These packages were tested with .NET 10 and Orbit server 0.0.6. All packages use
 Install the package in your ASP.NET Core project. The following example installs YARP. For Ocelot, replace the package name with `OrbitHub.Ocelot`.
 
 ```bash
-dotnet add package OrbitHub.Yarp --version 0.0.2
+dotnet add package OrbitHub.Yarp --version 0.0.3
 ```
 
 ## Connect to the registry

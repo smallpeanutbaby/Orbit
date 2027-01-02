@@ -23,14 +23,14 @@ Orbit 是一个进程，控制台包含在内，不需要单独部署前端。�
 从 [Docker Hub](https://hub.docker.com/r/hzt07240038/orbit) 拉取，不需要登录，目前只提供 linux/amd64：
 
 ```bash
-docker pull hzt07240038/orbit:0.0.6
-docker tag hzt07240038/orbit:0.0.6 orbit
+docker pull hzt07240038/orbit:0.0.7
+docker tag hzt07240038/orbit:0.0.7 orbit
 ```
 
 连不上 Docker Hub 时，从 [GitHub Releases](https://github.com/smallpeanutbaby/Orbit/releases) 下载同一个镜像再导入：
 
 ```bash
-version=0.0.6
+version=0.0.7
 file="orbit-server-$version-linux-amd64.tar.gz"
 url="https://github.com/smallpeanutbaby/Orbit/releases/download/v$version/$file"
 curl -fL -O "$url" -O "$url.sha256"
@@ -47,7 +47,7 @@ cd Orbit
 docker build -t orbit .
 ```
 
-在多台机器或 Kubernetes 中使用时，把后文中的镜像名换成 `hzt07240038/orbit:0.0.6`，或者推送到自己的镜像仓库后换成对应的地址。
+在多台机器或 Kubernetes 中使用时，把后文中的镜像名换成 `hzt07240038/orbit:0.0.7`，或者推送到自己的镜像仓库后换成对应的地址。
 
 ## Docker 单机
 

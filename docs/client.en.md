@@ -13,7 +13,7 @@ For ASP.NET Core and Worker applications, start with [OrbitHub.Extensions](hosti
 Your application references only `OrbitHub.Client`. Deploy the server separately. Run this command in your .NET 10 application directory.
 
 ```bash
-dotnet add package OrbitHub.Client --version 0.0.2
+dotnet add package OrbitHub.Client --version 0.0.3
 ```
 
 The package name starts with `OrbitHub`, while code still uses `Orbit`, for example `using Orbit.Client;`. Within the same solution, you can use a project reference instead, as shown in [DemoClient](../examples/DemoClient/DemoClient.csproj). Choose one reference method per application.

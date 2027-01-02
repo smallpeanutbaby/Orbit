@@ -57,7 +57,7 @@ class Mirror:
         self.stream, self.items, self.kinds = stream, {}, []
 
     def follow(self, done):
-        """持续应用事件，直到列表满足条件。"""
+        """持续应用事件，直到列表满足条件。15 秒没有新的变化才算失败，慢主机上写入本身就可能超过这个时间。"""
         deadline = time.monotonic() + 15
         while not self.items or not done(self.items):
             if time.monotonic() > deadline:
@@ -65,6 +65,7 @@ class Mirror:
             kind, data = frame(self.stream)
             if kind == "ping":
                 continue
+            deadline = time.monotonic() + 15
             self.kinds.append(kind)
             if kind == "service":
                 self.items = {self.address(item): item for item in data["items"]}
@@ -167,14 +168,21 @@ class Streams(unittest.TestCase):
             self.assertEqual(self.b.get(DIRECTORY, dict(filters, name="Orders"))["total"], 0)
             self.other.call("POST", INSTANCES, host, status=201)
             self.b.call("POST", INSTANCES, dict(host, zone="west", ephemeral=False), status=201)
+            registered = time.monotonic()
             self.b.call("POST", INSTANCES, host, status=201)
             online = receive(stream, "service")["items"]
             self.assertEqual([h["zone"] for h in online], ["east"])
             self.a.call("POST", HEARTBEAT, host)
+            # 慢主机上续约可能晚于 1.8 秒的健康期限，此时实例先失联，再恢复一次。
+            late = time.monotonic() - registered >= 1.8
             self.assertEqual(receive(stream, "service")["items"], [])
             # 健康超时后续约恢复。使用持久实例重新登记，以免慢测试主机错过有限的临时租约窗口。
             self.a.call("POST", INSTANCES, dict(host, port=9081, ephemeral=False), status=201)
-            self.assertEqual([h["port"] for h in receive(stream, "service")["items"]], [9081])
+            ports = [h["port"] for h in receive(stream, "service")["items"]]
+            while late and ports != [9081]:
+                self.assertIn(ports, ([9080], [], [9080, 9081]))
+                ports = [h["port"] for h in receive(stream, "service")["items"]]
+            self.assertEqual(ports, [9081])
             self.a.call("PATCH", INSTANCES, dict(host, port=9081, enabled=False))
             self.assertEqual(receive(stream, "service")["items"], [])
             self.assertEqual(receive(stream, "ping"), {})

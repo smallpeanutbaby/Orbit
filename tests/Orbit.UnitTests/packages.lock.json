@@ -362,7 +362,7 @@
       "orbit.application": {
         "type": "Project",
         "dependencies": {
-          "Orbit.Domain": "[0.0.5, )"
+          "Orbit.Domain": "[0.0.7, )"
         }
       },
       "orbit.domain": {
@@ -382,7 +382,7 @@
           "Microsoft.Extensions.Configuration.Xml": "[10.0.16, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Http": "[10.0.16, )",
-          "OrbitHub.Client": "[0.0.2, )",
+          "OrbitHub.Client": "[0.0.3, )",
           "YamlDotNet": "[18.1.2, )"
         }
       },

@@ -4,7 +4,7 @@
 
 [Small benchmark](../tests/load.py) · [Fleet benchmark](../tests/fleet_load.py) · [Testing guide](testing.en.md) · [Monitoring and operations](operations.en.md)
 
-The results of the [small benchmark](#small-benchmark-results) and the [benchmark with thousands of instances](#results-for-006) come from Orbit 0.0.6. [Merged reads and releases](#merged-reads-and-releases), [reads served from node memory](#reads-served-from-node-memory), and [fewer write round trips](#fewer-write-round-trips) come from the version after it. The 3-hour [long run](#long-run) used 0.0.5. The power loss and network partition tests and the earlier long runs were completed before 0.0.2 was released. Before-and-after comparisons were measured when each change was made.
+The results of the [small benchmark](#small-benchmark-results) and the [benchmark with thousands of instances](#results-for-006) come from Orbit 0.0.6. [Merged reads and releases](#merged-reads-and-releases), [reads served from node memory](#reads-served-from-node-memory), and [fewer write round trips](#fewer-write-round-trips) come from 0.0.7. The 3-hour [long run](#long-run) used 0.0.5. The power loss and network partition tests and the earlier long runs were completed before 0.0.2 was released. Before-and-after comparisons were measured when each change was made.
 
 ## Repeat the benchmark
 
@@ -94,6 +94,19 @@ No run had a failed request, dropped a subscription, missed a change, or marked 
 - **Two nodes.** The 5000 instances and 5000 subscriptions on PostgreSQL were split across two nodes for two runs. The p95 of rolling deployment notifications was 138 and 143 milliseconds, and the peak rate was 6955 and 7403 heartbeats per second. No request failed and no instance was misjudged. Both nodes shared one machine with the database, so this shows only that several nodes work together, not how performance scales.
 - **SQL Server.** With up to 5000 instances, it handled about 5000 to 5800 heartbeats per second, about two thirds of PostgreSQL. With 10000 instances, the p95 of rolling deployment notifications was about 0.8 seconds.
 
+### 0.0.7 compared with 0.0.6
+
+On 2027-01-02, both versions ran three alternating rounds each on one 4-core Linux cloud machine. The table shows the median in requests per second. The load generator, the node, and PostgreSQL 16 shared the machine, with a pool limit of 40. Each version used a service account and its own Java SDK. 32 threads sent the same kind of request without pause, measured after a warm-up.
+
+| Operation | 0.0.6 | 0.0.7 | Ratio |
+| --- | ---: | ---: | ---: |
+| Read configuration, 1 KB | 3040 | 12324 | 4.1 |
+| Query service, 10 instances | 3469 | 10504 | 3.0 |
+| Publish configuration, different keys | 176 | 2397 | 13.6 |
+| Register, then remove | 1222 | 1677 | 1.4 |
+
+Every request succeeded. Configuration reads and service queries reach these results only when both the server and the SDK are upgraded. For the effect of each change, see [merged reads and releases](#merged-reads-and-releases), [reads served from node memory](#reads-served-from-node-memory), and [fewer write round trips](#fewer-write-round-trips).
+
 ### 0.0.6 compared with 0.0.5
 
 The speed of the cloud machine was unstable, so numbers measured at different times cannot be compared. Both versions therefore ran the same load in turn on one machine for three rounds. The order alternated, and every run started with a new empty database. The load was 3000 instances, 300 services, and 3000 subscribers on one node, with a 10-second warm-up. The table shows the median of the three rounds, with 0.0.5 on the left and 0.0.6 on the right.
@@ -124,7 +137,7 @@ A merged transaction locks several instances. With few instances, MySQL and SQL 
 
 ### Merged reads and releases
 
-Version 0.0.6 merges only heartbeats and registrations. Releases were still committed one at a time, and releases in one namespace waited in line. Every configuration read and service query opened its own transaction. Versions after 0.0.6 merge these requests too, and each write needs fewer round trips to the database. See the [rules](architecture.en.md#rules-for-merged-requests) in the architecture guide.
+Version 0.0.6 merges only heartbeats and registrations. Releases were still committed one at a time, and releases in one namespace waited in line. Every configuration read and service query opened its own transaction. Version 0.0.7 merges these requests too, and each write needs fewer round trips to the database. See the [rules](architecture.en.md#rules-for-merged-requests) in the architecture guide.
 
 The comparison ran on 2027-01-02 on a 4-core Linux cloud machine. The load generator, the Orbit nodes, and the database shared the machine, and each node's connection pool was limited to 40. Every run started with a new empty database, and the two versions alternated. Unless noted, one node was running. In the tables, 0.0.6 is on the left and the changed version on the right.
 
@@ -173,7 +186,7 @@ The cloud machine was slower this time, so do not compare these numbers with the
 
 ### Reads served from node memory
 
-Versions after 0.0.6 can serve configuration reads and service queries from [node memory](architecture.en.md#reads-from-node-memory). On 2027-01-02, on the cloud machine described above, this version ran against the version just before the feature and against Nacos 3.3.2 in three alternating rounds. The table shows the median. All three used the same PostgreSQL server with a pool limit of 40. Each was loaded through its own Java SDK by 32 threads that sent the same kind of request without pause, measured after a warm-up. Orbit used a service account. Nacos had authentication enabled, used its administrator account, and had a 2 GB heap.
+Version 0.0.7 can serve configuration reads and service queries from [node memory](architecture.en.md#reads-from-node-memory). On 2027-01-02, on the cloud machine described above, this version ran against the version just before the feature and against Nacos 3.3.2 in three alternating rounds. The table shows the median. All three used the same PostgreSQL server with a pool limit of 40. Each was loaded through its own Java SDK by 32 threads that sent the same kind of request without pause, measured after a warm-up. Orbit used a service account. Nacos had authentication enabled, used its administrator account, and had a 2 GB heap.
 
 | Requests per second | Before | After | Nacos 3.3.2 |
 | --- | ---: | ---: | ---: |
@@ -415,7 +428,7 @@ In total, 6,927 releases were acknowledged. None were lost, the versions of ever
 
 One Orbit node connected to PostgreSQL through a proxy with a fixed delay. The 100 instances belonged to 10 services. Latencies are in milliseconds and list p50, p95, and p99.
 
-The test on 2027-01-02 compared 0.0.6 with two later versions that need [fewer round trips](architecture.en.md#transactions-locks-and-health). No request failed. For the second change, see [fewer write round trips](#fewer-write-round-trips).
+The test on 2027-01-02 compared 0.0.6 with the two changes in 0.0.7 that [reduce round trips](architecture.en.md#transactions-locks-and-health). No request failed. The released 0.0.7 contains both changes. For the second change, see [fewer write round trips](#fewer-write-round-trips).
 
 | Measured round trip | Version | Registrations per second | Steady heartbeat | Rolling deployment notification | Maximum heartbeats per second |
 | ---: | --- | ---: | ---: | ---: | ---: |

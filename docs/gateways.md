@@ -8,7 +8,7 @@
 
 ## 选择一个包
 
-以下组合通过 .NET 10 和 Orbit 服务端 0.0.6 验证。所有包使用同一客户端版本 0.0.2，可与服务端独立升级。
+以下组合通过 .NET 10 和 Orbit 服务端 0.0.7 验证。所有包使用同一客户端版本 0.0.3，可与服务端独立升级。
 
 | 项目 | 直接引用 | 由 NuGet 带入 | 示例 |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@
 在已有的 ASP.NET Core 项目中安装。下面演示 YARP，使用 Ocelot 时将包名换为 `OrbitHub.Ocelot`。
 
 ```bash
-dotnet add package OrbitHub.Yarp --version 0.0.2
+dotnet add package OrbitHub.Yarp --version 0.0.3
 ```
 
 ## 连接注册中心
