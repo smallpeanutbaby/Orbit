@@ -1,4 +1,5 @@
 using Orbit.Application.Clusters;
+using Orbit.Application.Abstractions;
 using Orbit.UnitTests.Support;
 
 namespace Orbit.UnitTests.Application.Clusters;
@@ -44,9 +45,9 @@ public sealed class ClusterManagerTests
 
         Assert.False(await original.OwnsLease(default));
         Assert.True(await replacement.OwnsLease(default));
-        Assert.False(await original.Renew(sweep: true, default));
+        Assert.Null(await original.Renew(sweep: true, 0, default));
         Assert.Equal(session, _store.Members[Deployment.NodeId].SessionId);
-        Assert.True(await replacement.Renew(sweep: false, default));
+        Assert.NotNull(await replacement.Renew(sweep: false, 0, default));
         Assert.Equal(_store.Now, _store.Members[Deployment.NodeId].LastSeen);
     }
 
@@ -96,6 +97,72 @@ public sealed class ClusterManagerTests
             await manager.Clusters(all: true, default));
     }
 
+    /// <summary>要求只对本次启动有效，重启后恢复接收。没有其他节点可以接收时不迁出。</summary>
+    [Fact]
+    public async Task DrainFollowsTheSessionAndNeedsAnotherNode()
+    {
+        UserScope admin = new("alpha", "admin");
+        var one = new ClusterManager(_store, Deployment);
+        await one.Join(null, default);
+        Assert.Equal(new(false, 0), await one.Renew(false, 12, default));
+        Assert.Equal(12, _store.Members["one"].Streams);
+        await Rejected(() => one.Drain(admin, "one", true, default), "没有其他在线节点");
+
+        // 旧版本节点不上报连接数，可以接收连接，但不能迁出。
+        var old = _store.Members["one"] with { NodeId = "old", SessionId = "s2", Streams = null };
+        await _store.SaveNode(old);
+        await Rejected(() => one.Drain(admin, "old", true, default), "版本不支持");
+        await one.Drain(admin, "one", true, default);
+        await one.Drain(admin, "one", true, default);
+        Assert.Equal(new(true, 0), await one.Renew(false, 8, default));
+        Assert.True(_store.Members["one"].Draining);
+
+        // 唯一的去处离线后先恢复接收，它回来后继续迁出。
+        await _store.SaveNode(old with { LastSeen = 0 });
+        Assert.Equal(new(false, 0), await one.Renew(false, 8, default));
+        await Rejected(() => one.Drain(admin, "old", true, default), "已经离线");
+        await _store.SaveNode(old);
+        Assert.Equal(new(true, 0), await one.Renew(false, 8, default));
+        await one.Drain(admin, "one", false, default);
+        Assert.Equal(new(false, 0), await one.Renew(false, 8, default));
+        Assert.Equal(["node.drain", "node.resume"], _store.AuditLog.Select(item => item.Action));
+
+        await one.Drain(admin, "one", true, default);
+        _store.Now += Deployment.NodeTimeoutMs;
+        var restarted = new ClusterManager(_store, Deployment);
+        await restarted.Join(null, default);
+        await _store.SaveNode(old with { LastSeen = _store.Now });
+        Assert.Equal(new(false, 0), await restarted.Renew(false, 0, default));
+    }
+
+    /// <summary>只有高于平均值的节点迁出，要求只执行一次。正在迁出全部连接和版本过旧的节点不参与。</summary>
+    [Fact]
+    public async Task BalanceMovesTheSurplusOnce()
+    {
+        UserScope admin = new("alpha", "admin");
+        var one = new ClusterManager(_store, Deployment);
+        await one.Join(null, default);
+        await Rejected(() => one.Balance(admin, default), "至少需要两个");
+        await one.Renew(false, 900, default);
+        var member = _store.Members["one"];
+        foreach (var (id, streams, drain) in new (string, long?, string?)[] { ("two", 101, null), ("three", 0, null), ("old", null, null), ("leaving", 50, "x") })
+            await _store.SaveNode(member with { NodeId = id, SessionId = "x", Streams = streams, DrainSession = drain });
+
+        NodeMove[] expected = [new("one", 900, 566), new("three", 0, 0), new("two", 101, 0)];
+        for (var i = 0; i < 2; i++)
+            Assert.Equal(expected, (await one.Balance(admin, default)).OrderBy(move => move.NodeId));
+        Assert.Equal(new(false, 566), await one.Renew(false, 900, default));
+        Assert.Equal(new(false, 0), await one.Renew(false, 334, default));
+        Assert.All(_store.AuditLog, item => Assert.Equal(("node.balance", "566"), (item.Action, item.Target)));
+    }
+
+    private static async Task Rejected(Func<Task> action, string reason)
+    {
+        var fault = await Assert.ThrowsAsync<Orbit.Domain.Common.Fault>(action);
+        Assert.Equal("node_not_movable", fault.Code.Name);
+        Assert.Contains(reason, fault.Message);
+    }
+
     /// <summary>管理员不能误删在线成员。离线后退役会移除旧会话并写审计。</summary>
     [Fact]
     public async Task RetirementUsesTheSameLeaseBoundaryAsRenewal()
@@ -108,6 +175,6 @@ public sealed class ClusterManagerTests
         await node.Retire(new("alpha", "admin"), "one", default);
         Assert.Empty(_store.Members);
         Assert.Equal("node.retire", Assert.Single(_store.AuditLog).Action);
-        Assert.False(await node.Renew(false, default));
+        Assert.Null(await node.Renew(false, 0, default));
     }
 }

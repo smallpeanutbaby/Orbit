@@ -144,6 +144,7 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 | --- | --- | --- |
 | `Orbit__NodeHeartbeatMs` | 2000 | 100 到 60000。服务端向共享数据库续约的间隔。所有节点连续三个间隔都没有续约成功时，视为数据库中断，[实例租约暂停计时](operations.md#数据库中断时继续读取配置) |
 | `Orbit__NodeTimeoutMs` | 10000 | 至少为节点心跳间隔的 3 倍。达到阈值时成员离线 |
+| `Orbit__DrainSeconds` | 0 | 收到停止信号后继续服务的秒数，0 到 300。期间把长连接[迁到其他节点](operations.md#迁移长连接)，就绪检查返回 503。为 0 时立即停止 |
 | `Orbit__UnhealthyAfterMs` | 15000 | 至少 300。临时实例失联达到阈值后标记为不健康 |
 | `Orbit__ExpireAfterMs` | 30000 | 必须大于不健康阈值。达到阈值后临时实例不再出现在发现结果中 |
 

@@ -34,6 +34,8 @@ spec:
     metadata:
       labels: { app: orbit }
     spec:
+      # 先用 Orbit__DrainSeconds 迁移长连接，再留出时间结束其他请求。
+      terminationGracePeriodSeconds: 45
       # 尽量把节点分散到不同主机。
       topologySpreadConstraints:
         - maxSkew: 1
@@ -66,6 +68,8 @@ spec:
             - { name: Orbit__Mode, value: Cluster }
             - { name: Orbit__Provider, value: PostgreSQL }
             - { name: Orbit__AllowRemote, value: "true" }
+            # 就绪检查每 5 秒一次，连续失败 3 次后不再转发，这段时间内仍要处理请求。
+            - { name: Orbit__DrainSeconds, value: "15" }
             - name: Orbit__ConnectionString
               valueFrom: { secretKeyRef: { name: orbit, key: connection } }
             - name: Orbit__AdminToken

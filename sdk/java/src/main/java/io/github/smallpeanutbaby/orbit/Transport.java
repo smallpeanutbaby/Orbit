@@ -25,6 +25,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -81,6 +82,23 @@ final class Transport {
     record Reply(JsonObject body, Long capturedAt) {
     }
 
+    /** 节点请客户端改连其他节点，应在 within 毫秒内重新连接。 */
+    static final class Moved extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        final long within;
+
+        Moved(long within) {
+            super("节点请客户端改连其他节点。", null, false, false);
+            this.within = within;
+        }
+    }
+
+    /** 离开 used 节点。随机选择另一个，避免全部集中到列表中的下一个。同一客户端的其他连接已经换过时跟随它。 */
+    private void leave(int used) {
+        if (nodes.size() == 1) return;
+        preferred.compareAndSet(used, (used + ThreadLocalRandom.current().nextInt(1, nodes.size())) % nodes.size());
+    }
+
     void preferNext() {
         preferred.updateAndGet(index -> (index + 1) % nodes.size());
     }
@@ -105,20 +123,27 @@ final class Transport {
      */
     void events(String path, Map<String, ?> query, Consumer<AutoCloseable> opened, BiConsumer<String, JsonObject> receive) {
         var response = open("GET", path, query, null, STREAM_TIMEOUT, HttpResponse.BodyHandlers.ofInputStream(), value -> value);
+        var used = preferred.get();
         opened.accept(response.body());
         var idle = expire(response.body(), STREAM_TIMEOUT);
         try (var reader = new BufferedReader(new InputStreamReader(unpacked(response), StandardCharsets.UTF_8))) {
             var name = "";
             var data = new StringBuilder();
+            var move = -1L;
             for (String line; (line = reader.readLine()) != null; ) {
                 if (line.startsWith("event:")) name = line.substring(6).trim();
                 else if (line.startsWith("data:")) data.append(data.isEmpty() ? "" : "\n").append(line.substring(5));
+                else if (line.matches("retry: ?\\d{1,9}")) move = Long.parseLong(line.substring(6).trim());
                 else if (line.isEmpty() && !data.isEmpty()) {
                     if (name.equals("denied")) throw new OrbitException(403, "permission_denied", "订阅授权已失效。", null);
                     // 处理通知的时间不计入网络超时。
                     idle.cancel(false);
                     if (!name.equals("ping")) changed = System.nanoTime();
                     receive.accept(name, JSON.fromJson(data.toString(), JsonObject.class));
+                    if (move >= 0) {
+                        leave(used);
+                        throw new Moved(move);
+                    }
                     idle = expire(response.body(), STREAM_TIMEOUT);
                     name = "";
                     data.setLength(0);

@@ -128,8 +128,13 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
         await Table("orbit_nodes", $"""
             {cluster}, node_id VARCHAR(100) NOT NULL, address VARCHAR(512) NOT NULL,
             version_text VARCHAR(32) NOT NULL, last_seen BIGINT NOT NULL, timeout_ms BIGINT NOT NULL,
-            session_id VARCHAR(64) NOT NULL, PRIMARY KEY(cluster_id,node_id)
+            session_id VARCHAR(64) NOT NULL, streams BIGINT, drain_session VARCHAR(64), move_count BIGINT,
+            PRIMARY KEY(cluster_id,node_id)
             """);
+        // 0.0.7 之前的节点不写这三列，滚动升级期间可以同时运行。
+        await sql.AddColumn(db, tx, "orbit_nodes", "streams", "BIGINT");
+        await sql.AddColumn(db, tx, "orbit_nodes", "drain_session", "VARCHAR(64)");
+        await sql.AddColumn(db, tx, "orbit_nodes", "move_count", "BIGINT");
         await Table("orbit_hosts", $"""
             host_key CHAR(64) PRIMARY KEY, {cluster}, {ns}, grp VARCHAR(200) NOT NULL,
             service_name VARCHAR(200) NOT NULL, zone_name VARCHAR(200) NOT NULL,

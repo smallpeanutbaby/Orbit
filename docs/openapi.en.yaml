@@ -715,6 +715,64 @@ paths:
         '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/nodes/drain:
+    post:
+      operationId: drainNode
+      tags: ["Operations"]
+      summary: Move the long-lived connections of a node, or cancel
+      description: "Administrators only. The node acts on its next renewal: it asks its clients in batches to use another node, accepts no new long-lived connections, and its readiness checks return 503. It accepts connections again after a restart. Returns 409 if the node is offline, older than 0.0.7, or no other node is online."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/DrainRequest'}}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/nodes/balance:
+    post:
+      operationId: balanceNodes
+      tags: ["Operations"]
+      summary: Balance long-lived connections across nodes
+      description: Administrators only. Nodes with more connections than average ask the surplus clients to use another node. Nodes that are offline, moving their connections out, or older than 0.0.7 take no part. Returns 409 if fewer than two nodes can take part.
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      responses:
+        '200':
+          description: The plan for each node
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [nodeId, streams, move]
+                      properties:
+                        nodeId: {type: string}
+                        streams: {type: integer, format: int64, minimum: 0, description: Push connections before balancing}
+                        move: {type: integer, format: int64, minimum: 0, description: Number of connections to move out}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/audit:
     get:
       operationId: listAudit
@@ -2017,7 +2075,7 @@ components:
         totalNodes: {type: integer, minimum: 0, description: "Includes offline nodes."}
     Node:
       type: object
-      required: [clusterId, nodeId, address, version, lastSeen, online]
+      required: [clusterId, nodeId, address, version, lastSeen, online, draining]
       properties:
         clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
         nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
@@ -2025,6 +2083,8 @@ components:
         version: {type: string}
         lastSeen: {type: integer, format: int64, minimum: 0, description: "Unix timestamp in milliseconds."}
         online: {type: boolean}
+        streams: {type: integer, format: int64, minimum: 0, nullable: true, description: "Push connections at the last renewal. Null if the node is offline or older than 0.0.7"}
+        draining: {type: boolean, description: The node is moving its connections out and accepts no new ones}
     AuditEvent:
       type: object
       required: [id, namespaceId, action, target, actor, createdAt, nodeId]
@@ -2136,6 +2196,13 @@ components:
         name: {$ref: '#/components/schemas/RoleName'}
         description: {$ref: '#/components/schemas/RoleDescription'}
         grants: {$ref: '#/components/schemas/Grants'}
+    DrainRequest:
+      type: object
+      additionalProperties: false
+      required: [nodeId, draining]
+      properties:
+        nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        draining: {type: boolean, description: "true starts moving connections, false accepts them again"}
     EditRole:
       type: object
       required: [version, grants]

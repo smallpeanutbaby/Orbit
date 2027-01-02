@@ -144,6 +144,7 @@ Server node renewals determine cluster membership. Application instance renewals
 | --- | --- | --- |
 | `Orbit__NodeHeartbeatMs` | 2000 | 100 to 60000. Interval between node renewals in the shared database. If no node renews for three intervals, Orbit treats it as a database outage and [pauses instance leases](operations.en.md#keep-reading-configuration-during-a-database-outage) |
 | `Orbit__NodeTimeoutMs` | 10000 | At least 3 times the node heartbeat interval. The member goes offline at this threshold |
+| `Orbit__DrainSeconds` | 0 | Seconds to keep serving after a stop signal, from 0 to 300. Long-lived connections [move to other nodes](operations.en.md#move-long-lived-connections) during this time, and readiness checks return 503. With 0 the node stops at once |
 | `Orbit__UnhealthyAfterMs` | 15000 | At least 300. An ephemeral instance becomes unhealthy after this long without contact |
 | `Orbit__ExpireAfterMs` | 30000 | Must exceed the unhealthy threshold. Ephemeral instances disappear from discovery at this threshold |
 

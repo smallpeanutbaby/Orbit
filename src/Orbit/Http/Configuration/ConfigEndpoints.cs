@@ -78,12 +78,12 @@ internal static class ConfigEndpoints
 
     // 对监听项全部授权后再进入等待，避免部分返回泄露其他键的存在性。
     private static async Task<IResult> WatchChanges(HttpRequest request, ConfigurationCenter center,
-        Subscriptions subscriptions, IHostApplicationLifetime lifetime, RuntimeMetrics metrics, CancellationToken ct)
+        Subscriptions subscriptions, OpenStreams streams, RuntimeMetrics metrics, CancellationToken ct)
     {
         var body = await request.Body<WatchRequest>();
         var watches = body.Probes();
         foreach (var item in watches) request.Demand(item.Key);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, streams.Stopped);
         var client = new StreamClient(body.AppId, body.ClientId);
         var reader = request.Reader(client, ClientLabels.Create(body.Labels));
         if (body.TimeoutMs is < 0 or > 30_000 || watches.Any(w => w.Revision < 0))

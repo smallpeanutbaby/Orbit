@@ -296,7 +296,7 @@ kubectl -n orbit port-forward service/orbit 8848:8848
 
 ## 升级和停止
 
-正常停止会结束长连接，并立即把节点标记为离线。Docker、systemd 和 Kubernetes 默认的停止方式都是正常停止。
+正常停止会结束长连接，并立即把节点标记为离线。Docker、systemd 和 Kubernetes 默认的停止方式都是正常停止。设置 `Orbit__DrainSeconds` 后，节点先把长连接[迁到其他节点](operations.md#迁移长连接)再退出，仓库中的 Kubernetes 文件已经设置为 15 秒。
 
 升级时先备份数据库，再停止同一集群的全部节点，然后启动新版本，完整步骤见[升级](upgrade.md)。Kubernetes 默认逐个更新节点，会让新旧版本同时运行，所以要先停止全部节点：
 

@@ -5,7 +5,10 @@ using System.Runtime.CompilerServices;
 
 namespace Orbit.Client.Http;
 
-/// <summary>使用 .NET 的 SSE 解析器消费无限响应。断线、限流和服务端错误按退避重新连接，协议和授权错误立即上报。</summary>
+/// <summary>
+/// 使用 .NET 的 SSE 解析器消费无限响应。断线、限流和服务端错误按退避重新连接，协议和授权错误立即上报。
+/// 节点准备停机或连接过多时会随心跳发送重连时间，此时立即改连其他节点。
+/// </summary>
 internal static class EventStream
 {
     // 节点重启时所有订阅者同时断开，首次重连就要在较长的范围内错开，避免同时取回完整列表。
@@ -20,7 +23,8 @@ internal static class EventStream
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            await using (var events = Connection(transport, path, decode, ct).GetAsyncEnumerator())
+            var move = new Move();
+            await using (var events = Connection(transport, path, decode, move, ct).GetAsyncEnumerator())
             {
                 while (true)
                 {
@@ -45,15 +49,26 @@ internal static class EventStream
 
             // EOF 与暂时网络错误等价。服务订阅可立即停止路由，配置订阅保留已经生效的版本。
             ct.ThrowIfCancellationRequested();
-            transport.PreferNext();
+            if (move.Within is null) transport.PreferNext();
             yield return null;
+            if (move.Within is { } within)
+            {
+                await Task.Delay(within * Random.Shared.NextDouble(), ct).ConfigureAwait(false);
+                continue;
+            }
             await Task.Delay(Random.Shared.Next(100, delay), ct).ConfigureAwait(false);
             delay = Math.Min(MaxDelay, delay * 2);
         }
     }
 
+    private sealed class Move
+    {
+        /// <summary>服务端要求改连时，应在这段时间内重新连接。</summary>
+        internal TimeSpan? Within { get; set; }
+    }
+
     private static async IAsyncEnumerable<T> Connection<T>(OrbitTransport transport, string path,
-        Func<string, byte[], T?> decode, [EnumeratorCancellation] CancellationToken ct) where T : class
+        Func<string, byte[], T?> decode, Move move, [EnumeratorCancellation] CancellationToken ct) where T : class
     {
         using var response = await transport.ConnectAsync(path, ct).ConfigureAwait(false);
         var type = response.Content.Headers.ContentType?.MediaType;
@@ -78,6 +93,12 @@ internal static class EventStream
                 idle.CancelAfter(Timeout.InfiniteTimeSpan);
                 yield return decode(frame.EventType, frame.Data)
                     ?? throw new InvalidDataException("未知的 Orbit 事件类型。");
+            }
+            if (parser.ReconnectionInterval != Timeout.InfiniteTimeSpan)
+            {
+                move.Within = TimeSpan.FromMilliseconds(Math.Min(parser.ReconnectionInterval.TotalMilliseconds, MaxDelay));
+                transport.Leave(response.RequestMessage?.RequestUri);
+                yield break;
             }
             idle.CancelAfter(timeout);
         }

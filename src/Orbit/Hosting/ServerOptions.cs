@@ -38,6 +38,9 @@ public sealed class ServerOptions
     /// <summary>节点的流量上限，默认不限。</summary>
     public TrafficLimits Limits { get; init; } = new();
 
+    /// <summary>收到停止信号后继续服务的时长，用于把长连接迁到其他节点。为零时立即停止。</summary>
+    public TimeSpan DrainTime { get; init; }
+
     /// <summary>可选的登录票据保护密钥目录。未指定时密钥生命周期与当前进程一致。</summary>
     public string? KeyDirectory { get; init; }
 
@@ -96,6 +99,7 @@ public sealed class ServerOptions
             Outage = db.Engine == Engine.SQLite ? OutagePolicy.Disabled : ReadOutage(section),
             Cache = ReadCachePolicy(section),
             Limits = ReadLimits(section.GetSection("Limits")),
+            DrainTime = ReadDrainTime(section),
             Database = db, Urls = urls, Access = access, AllowRemote = remote, TrustedProxies = proxies,
             KeyDirectory = section["KeyDirectory"] is { Length: > 0 } path ? SafeDirectory(path) : null,
             Server = new(cluster, node, address, version, db.Engine.ToString(), mode == "standalone", lease, beat, timeout)
@@ -110,6 +114,13 @@ public sealed class ServerOptions
         if (minutes is < 0 or > 1440 || megabytes is < 1 or > 4096)
             throw new InvalidOperationException("Orbit__OutageReadMinutes 须为 0 到 1440，Orbit__OutageCacheMb 须为 1 到 4096。");
         return new(TimeSpan.FromMinutes(minutes), megabytes * 1024L * 1024);
+    }
+
+    private static TimeSpan ReadDrainTime(IConfigurationSection section)
+    {
+        var seconds = section.GetValue("DrainSeconds", 0);
+        if (seconds is < 0 or > 300) throw new InvalidOperationException("Orbit__DrainSeconds 须为 0 到 300。");
+        return TimeSpan.FromSeconds(seconds);
     }
 
     private static CachePolicy ReadCachePolicy(IConfigurationSection section)

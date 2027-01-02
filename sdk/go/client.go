@@ -4,6 +4,7 @@ package orbit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand"
@@ -378,6 +379,13 @@ func (c *Client) subscribe(ctx context.Context, path string, query url.Values, r
 		})
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if move := (moved{}); errors.As(err, &move) {
+			disconnected()
+			if sleep(ctx, time.Duration(rand.Int63n(int64(min(limit, move.within))+1))) != nil {
+				return ctx.Err()
+			}
+			continue
 		}
 		if !retryable(err) {
 			return err

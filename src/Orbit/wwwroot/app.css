@@ -52,6 +52,7 @@ button.service-name{border:none;padding:4px 0;background:none;justify-content:fl
 .status.ok{background:#e5f8f1;color:var(--teal)}
 .status.bad{background:#ffebef;color:var(--red)}
 .actions{gap:12px}
+.panel-actions{display:flex;align-items:center;gap:14px}
 /* 同一服务的实例组成一组，首尾行负责外侧圆角。 */
 .hosts{padding:0 24px 16px}
 .host{display:flex;align-items:center;gap:16px;padding:12px 17px;background:var(--sub);border:1px solid var(--edge);font-size:13px;overflow-wrap:anywhere}
@@ -247,7 +248,7 @@ main{max-width:1550px;margin:0 auto;padding:26px var(--gutter) 40px}
 .row.services{grid-template-columns:1.8fr 1.35fr 1.1fr .68fr .85fr 85px}
 .row.configs{grid-template-columns:1.5fr 1.25fr .7fr .52fr 1.4fr 146px}
 .row.namespaces{grid-template-columns:1.15fr 2fr 160px}
-.row.nodes{grid-template-columns:1.05fr 1.2fr .7fr .55fr 1.25fr}
+.row.nodes{grid-template-columns:1.25fr 1.2fr .7fr .5fr .5fr 1.2fr}
 .row.nodes.brief{grid-template-columns:1fr .56fr .55fr 1.25fr}
 .row.nodes + .row.nodes{border-top:1px solid var(--edge)}
 .row.nodes{font-size:13px}
@@ -360,6 +361,7 @@ main{max-width:1550px;margin:0 auto;padding:26px var(--gutter) 40px}
   .filters .search{max-width:none;flex:1 0 100%}
   .filters select,.filters #health-filter{min-width:0;flex:1;width:auto}
   .row.titles{display:none}
+  .row [data-label]::before{content:attr(data-label) " "}
   .row{display:flex;flex-wrap:wrap;gap:10px 16px;justify-content:flex-start;font-size:13px}
   .row>*:first-child{width:100%}
   .row>:last-child{margin-left:auto}

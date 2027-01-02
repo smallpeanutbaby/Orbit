@@ -45,8 +45,14 @@ export class Subscription {
           this.#onError(error);
           return;
         }
-        transport.preferNext();
+        if (error.moveWithin === undefined) transport.preferNext();
         await disconnected();
+        if (error.moveWithin !== undefined) {
+          await pause(Math.random() * Math.min(maxDelay,error.moveWithin),signal);
+          // 循环末尾会加倍。
+          delay = firstDelay / 2;
+          continue;
+        }
       }
       await pause(100 + Math.random() * (delay - 100),signal);
     }

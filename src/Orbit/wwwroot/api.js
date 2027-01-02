@@ -59,6 +59,8 @@ function createOrbitApi({ getCluster, onUnauthorized, tr = value => value, probl
     consensus: () => request('GET', '/consensus'),
     alerts: () => request('GET', '/alerts'),
     audit: (namespaceId,before) => request('GET', '/audit', {namespaceId,before,pageSize:50}),
+    drain: (nodeId,draining) => request('POST', '/nodes/drain', {nodeId,draining}),
+    balance: () => request('POST', '/nodes/balance'),
     retire: nodeId => request('DELETE', '/nodes', {nodeId}),
     overview: (namespaceId,compact = false) => request('GET', '/overview', {namespaceId,compact:compact || undefined}),
     clusters: () => request('GET', '/clusters'),

@@ -144,6 +144,9 @@ public static class OrbitErrorCodes
     /// <summary>HTTP 409。节点仍在线，不能退役。</summary>
     public const string NodeOnline = "node_online";
 
+    /// <summary>HTTP 409。节点离线、版本过旧，或没有其他节点可以接收它的连接。</summary>
+    public const string NodeNotMovable = "node_not_movable";
+
     /// <summary>HTTP 409。入口节点的发布策略、密钥或共识组与目标集群不同。</summary>
     public const string ClusterMismatch = "cluster_mismatch";
 
@@ -165,7 +168,7 @@ public static class OrbitErrorCodes
     /// <summary>HTTP 500。未预期的服务端错误。</summary>
     public const string InternalError = "internal_error";
 
-    /// <summary>HTTP 503。节点尚未加入集群或正在停止。</summary>
+    /// <summary>HTTP 503。节点尚未加入集群，或正在迁出连接准备停止。</summary>
     public const string NodeNotReady = "node_not_ready";
 
     /// <summary>HTTP 503。数据库暂时不可用。</summary>

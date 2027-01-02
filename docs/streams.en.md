@@ -98,6 +98,7 @@ Follow these rules in your own client.
 - A connection has no end, so there is no gzip checksum when it closes. If the library reports incomplete content, treat it as a normal disconnect.
 - Wait a random time before you reconnect, and wait longer after repeated failures. If all clients reconnect at once, a node is overloaded as soon as it starts.
 - A 429 while connecting means that this node has reached its [limit of long-lived connections](operations.en.md#limit-the-traffic-of-a-node). Use another node.
+- A `retry` field means that the node is about to stop, or has more connections than the others. Pick a random moment within the given number of milliseconds and connect to another node. The field arrives with a `ping` event, and the server closes the connection about 1 second later.
 
 The SDKs already do this without any setting. The first wait is 0.1 to 2 seconds. After repeated failures, the upper limit becomes 4, 8, and then 10 seconds. The last known instances are kept in the meantime. For measurements, see [Mass reconnects to a large service](performance.en.md#mass-reconnects-to-a-large-service).
 

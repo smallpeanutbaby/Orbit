@@ -130,6 +130,15 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
         Interlocked.CompareExchange(ref _preferred, (index + 1) % _nodes.Length, index);
     }
 
+    /// <summary>服务端请客户端离开 used 节点。随机选择另一个节点，避免全部集中到列表中的下一个。</summary>
+    internal void Leave(Uri? used)
+    {
+        var index = Volatile.Read(ref _preferred);
+        // 同一客户端的其他连接可能已经换过节点，此时跟随它的选择。
+        if (_nodes.Length == 1 || _nodes[index].Authority != used?.Authority) return;
+        Interlocked.CompareExchange(ref _preferred, (index + Random.Shared.Next(1, _nodes.Length)) % _nodes.Length, index);
+    }
+
     private async Task<HttpResponseMessage> SendRequest(HttpMethod method, string path, byte[]? body, bool stream,
         CancellationToken ct)
     {
@@ -208,6 +217,8 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
                     using (response) throw await ErrorAsync(response, stream, ct).ConfigureAwait(false);
                 }
                 Volatile.Write(ref _preferred, index);
+                // 自定义的处理程序可能没有设置，离开节点时要用它的地址。
+                response.RequestMessage ??= request;
                 return response;
             }
             // 被限流的请求没有执行，写入也可以换一个节点。

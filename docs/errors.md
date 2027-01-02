@@ -113,6 +113,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `namespace_not_empty` | 409 | 空间中还有应用、服务、配置或活动申请。清空后再删除 |
 | `namespace_protected` | 409 | 默认命名空间不能删除 |
 | `node_not_found` | 404 | 服务端节点不存在 |
+| `node_not_movable` | 409 | 节点离线、版本过旧，或没有其他在线节点可以接收它的长连接。启动其他节点后再迁移 |
 | `node_online` | 409 | 节点仍在线。停止节点并等待离线后再退役 |
 | `cluster_not_found` | 404 | 目标集群没有登记 |
 | `cluster_mismatch` | 409 | 入口节点的发布策略、密钥或共识组与目标集群不同。改用目标集群的节点 |
@@ -122,6 +123,6 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | 错误码 | 状态 | 原因与处理 |
 | --- | --- | --- |
 | `internal_error` | 500 | 未预期的错误。用 `X-Trace-Id` 查找服务端日志 |
-| `node_not_ready` | 503 | 节点尚未加入集群或正在停止。换用其他节点 |
+| `node_not_ready` | 503 | 节点尚未加入集群，或正在迁出连接准备停止。换用其他节点 |
 | `storage_unavailable` | 503 | 数据库暂时不可用。稍后重试，写请求须先核对是否已生效 |
 | `write_not_confirmed` | 503 | 未能确认数据库写入权，写入已回滚。检查[共识组](consensus.md) |

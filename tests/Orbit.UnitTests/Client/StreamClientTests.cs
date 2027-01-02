@@ -69,6 +69,32 @@ public sealed class StreamClientTests
         Assert.Equal(2, frames.Calls.Count);
     }
 
+    /// <summary>节点随心跳发送重连时间后，客户端不等连接断开就改连其他节点，也不按断线退避。</summary>
+    [Fact]
+    public async Task MovesToAnotherNodeWhenTheServerAsks()
+    {
+        Uri[] nodes = [.. Nodes, new("https://three.local")];
+        var hosts = new HashSet<string>();
+        for (var round = 0; round < 12; round++)
+        {
+            var frames = new Frames(i => i == 1 ? Change(30) + "retry: 0\nevent: ping\ndata: {}\n\n" + Change(99) : Change(31));
+            using var http = new HttpClient(frames);
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await using var iter = new OrbitClient(http, nodes).Configs.StreamAsync(new("orders"), stop.Token).GetAsyncEnumerator();
+            var started = Environment.TickCount64;
+            foreach (var revision in new long[] { 30, 31 })
+            {
+                Assert.True(await iter.MoveNextAsync());
+                Assert.Equal(revision, iter.Current.Revision);
+            }
+            Assert.True(Environment.TickCount64 - started < 90, "按断线退避等待了");
+            Assert.Equal("one.local", frames.Calls[0].Uri.Host);
+            hosts.Add(frames.Calls[1].Uri.Host);
+        }
+        // 随机选择其他节点，不会全部集中到列表中的下一个。
+        Assert.Equal(["three.local", "two.local"], hosts.Order());
+    }
+
     /// <summary>压缩的事件流在连接结束之前就能逐个交付，没有结尾校验的连接按普通断线处理。</summary>
     [Fact]
     public async Task ReadsCompressedEventsAsTheyArrive()

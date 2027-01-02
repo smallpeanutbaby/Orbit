@@ -296,7 +296,7 @@ If an Ingress provides HTTPS, add the network of the Ingress controller to [`Orb
 
 ## Upgrade and stop
 
-A normal stop ends long-lived connections and marks the node offline at once. Docker, systemd, and Kubernetes all stop Orbit this way by default.
+A normal stop ends long-lived connections and marks the node offline at once. Docker, systemd, and Kubernetes all stop Orbit this way by default. With `Orbit__DrainSeconds`, a node first [moves its long-lived connections](operations.en.md#move-long-lived-connections) to other nodes and then exits. The Kubernetes file in the repository sets it to 15 seconds.
 
 To upgrade, back up the database, stop all nodes in the cluster, and then start the new version. For the full steps, see [Upgrade](upgrade.en.md). By default, Kubernetes updates nodes one at a time, which runs both versions together. Stop all nodes first:
 

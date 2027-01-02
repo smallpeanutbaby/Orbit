@@ -1,5 +1,6 @@
 using Orbit.Application.Clusters;
 using Orbit.Application.Outage;
+using Orbit.Application.Streaming;
 
 namespace Orbit.Hosting;
 
@@ -12,12 +13,15 @@ internal static class Readiness
     private static IResult Status(string status) => Results.Json(new { status, application = "Orbit" });
 
     /// <summary>能否读取配置。数据库中断但内存副本仍然有效时，节点还可以接收读取配置的请求。</summary>
-    internal static async Task<IResult> CheckReads(NodeWorker worker, ClusterManager manager, OutageMirror mirror, CancellationToken ct) =>
-        !mirror.IsAvailable ? await Check(worker, manager, ct) : Status(mirror.IsDown ? "DEGRADED" : "UP");
+    internal static async Task<IResult> CheckReads(NodeWorker worker, ClusterManager manager, OutageMirror mirror,
+        OpenStreams streams, CancellationToken ct) =>
+        streams.IsDraining || !mirror.IsAvailable ? await Check(worker, manager, streams, ct)
+            : Status(mirror.IsDown ? "DEGRADED" : "UP");
 
-    internal static async Task<IResult> Check(NodeWorker worker, ClusterManager manager, CancellationToken ct)
+    internal static async Task<IResult> Check(NodeWorker worker, ClusterManager manager, OpenStreams streams, CancellationToken ct)
     {
-        if (!worker.Ready) return Results.StatusCode(503);
+        // 正在迁出连接的节点仍能处理请求，返回 503 让负载均衡不再转发新的连接。
+        if (!worker.Ready || streams.IsDraining) return Results.StatusCode(503);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
         try

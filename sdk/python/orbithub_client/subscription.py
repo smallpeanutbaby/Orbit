@@ -7,6 +7,7 @@ import time
 from typing import Callable, Optional
 
 from .models import OrbitError
+from .transport import Moved
 
 log = logging.getLogger("orbithub_client")
 
@@ -70,6 +71,12 @@ class Subscription:
                         return
                     self._receive(name, data)
                     delay = FIRST_DELAY
+            except Moved as moved:
+                if self.closed:
+                    return
+                self._disconnected()
+                self._stop.wait(random.uniform(0, min(MAX_DELAY, moved.within)))
+                continue
             except Exception as error:  # noqa: BLE001 后台线程不能无声退出
                 if self.closed:
                     return

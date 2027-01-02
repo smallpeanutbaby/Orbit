@@ -4,6 +4,7 @@ import base64
 import http.client
 import io
 import json
+import random
 import socket
 import time
 from typing import Iterator, List, Optional, Tuple
@@ -22,6 +23,14 @@ STREAM_TIMEOUT = 18
 # 这段时间内要求当前内容，否则可能读到旧内容后不再收到通知。
 RECENT = (API + "/configs", API + "/services/instances")
 SETTLE = 2
+
+
+class Moved(Exception):
+    """节点请客户端改连其他节点，应在 within 秒内重新连接。"""
+
+    def __init__(self, within: float):
+        super().__init__("节点请客户端改连其他节点。")
+        self.within = within
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -77,6 +86,11 @@ class Transport:
     def prefer_next(self) -> None:
         self._preferred = (self._preferred + 1) % len(self.nodes)
 
+    def _leave(self, used: int) -> None:
+        """服务端请客户端离开 used 节点。随机选择另一个，避免全部集中到列表中的下一个。同一客户端的其他连接已经换过时跟随它。"""
+        if len(self.nodes) > 1 and self._preferred == used:
+            self._preferred = (used + random.randrange(1, len(self.nodes))) % len(self.nodes)
+
     def request(self, method: str, path: str, query: Optional[dict] = None, body: Optional[dict] = None) -> Tuple[dict, Optional[int]]:
         """返回响应正文和服务端副本的时间。"""
         def read(response):
@@ -97,6 +111,7 @@ class Transport:
         with self._open("GET", path, query, None, STREAM_TIMEOUT, lambda opened: opened, {"Accept-Encoding": "gzip"}) as response:
             packed = response.headers.get("Content-Encoding", "").lower() == "gzip"
             lines = io.BufferedReader(_Unpacked(response), 65536) if packed else response
+            used, move = self._preferred, None
             name, data = "", []
             while True:
                 try:
@@ -110,6 +125,8 @@ class Transport:
                     name = text[6:].strip()
                 elif text.startswith("data:"):
                     data.append(text[5:].lstrip(" "))
+                elif text.startswith("retry:") and text[6:].strip().isdigit():
+                    move = int(text[6:]) / 1000
                 elif not text and data:
                     if name == "denied":
                         raise OrbitError(403, "permission_denied", "订阅授权已失效。")
@@ -117,6 +134,9 @@ class Transport:
                         self._changed = time.monotonic()
                     yield name, _decode("\n".join(data))
                     name, data = "", []
+                    if move is not None:
+                        self._leave(used)
+                        raise Moved(move)
 
     def _open(self, method, path, query, body, timeout, read, extra=None):
         suffix = "?" + urlencode({k: v for k, v in query.items() if v is not None}) if query else ""

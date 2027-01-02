@@ -30,6 +30,12 @@ export class Transport {
 
   preferNext() { this.preferred = (this.preferred + 1) % this.nodes.length; }
 
+  // 服务端请客户端离开 used 节点。随机选择另一个，避免全部集中到列表中的下一个。同一客户端的其他连接已经换过时跟随它。
+  #leave(used) {
+    const count = this.nodes.length;
+    if (count > 1 && this.preferred === used) this.preferred = (used + 1 + Math.floor(Math.random() * (count - 1))) % count;
+  }
+
   /** 返回响应正文和服务端副本的时间。 */
   async request(method, path, {query,body} = {}) {
     try {
@@ -44,7 +50,7 @@ export class Transport {
     }
   }
 
-  /** 逐个返回事件，包括 ping。连接断开时抛出可以重试的错误，signal 用于主动停止。 */
+  /** 逐个返回事件，包括 ping。连接断开时抛出可以重试的错误，服务端请客户端改连时错误带有 moveWithin。signal 用于主动停止。 */
   async *events(path, query, signal) {
     const idle = new AbortController();
     const stop = () => idle.abort();
@@ -52,8 +58,8 @@ export class Transport {
     let timer = setTimeout(stop,streamTimeout);
     try {
       const response = await this.#open('GET',path,query,undefined,() => idle.signal,async r => r);
-      const decoder = new TextDecoder();
-      let rest = '',name = '',data = [];
+      const decoder = new TextDecoder(),used = this.preferred;
+      let rest = '',name = '',data = [],move = null;
       for await (const chunk of response.body) {
         rest += decoder.decode(chunk,{stream:true});
         const lines = rest.split('\n');
@@ -61,6 +67,7 @@ export class Transport {
         for (const line of lines.map(text => text.replace(/\r$/,''))) {
           if (line.startsWith('event:')) name = line.slice(6).trim();
           else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /,''));
+          else if (/^retry: ?\d+$/.test(line)) move = Number(line.slice(6));
           else if (!line && data.length) {
             if (name === 'denied') throw new OrbitError(403,'permission_denied','订阅授权已失效。');
             // 处理通知的时间不计入网络超时。
@@ -70,6 +77,10 @@ export class Transport {
             timer = setTimeout(stop,streamTimeout);
             name = '';
             data = [];
+            if (move !== null) {
+              this.#leave(used);
+              throw Object.assign(new OrbitError(0,null,'节点请客户端改连其他节点。'),{moveWithin:move});
+            }
           }
         }
       }

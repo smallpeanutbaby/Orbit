@@ -72,7 +72,8 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
                 DbException or EndOfStreamException or TimeoutException or StorageUnavailableException => (503, ApiErrorCode.StorageUnavailable.Name, "数据存储暂不可用，请稍后重试。"),
                 _ => (500, ApiErrorCode.InternalError.Name, "内部错误，请检查服务端日志。")
             };
-            if (status >= 500)
+            // 节点主动拒绝新连接不是故障，迁移期间可能有大量客户端重连。
+            if (status >= 500 && code != ApiErrorCode.NodeNotReady.Name)
                 log.LogError("请求 {RequestId} {Path} 失败，类型 {Type}，位置 {Stack}",
                     trace, req.Path, error.GetType().Name, error.StackTrace);
             await ApiProblem.Write(context, status, code, message);

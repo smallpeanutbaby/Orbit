@@ -20,6 +20,12 @@ internal static class EventFrame
     internal static byte[] Encode(string kind, object data) =>
         Encoding.UTF8.GetBytes($"event: {kind}\ndata: {JsonSerializer.Serialize(data, JsonSerializerOptions.Web)}\n\n");
 
+    /// <summary>
+    /// 附带重连时间的心跳。retry 是 SSE 标准字段，收到后应在这段时间内随机选一个时刻改连其他节点。
+    /// 不认识它的客户端把这一帧当作普通心跳，连接断开后再按自己的间隔重连。
+    /// </summary>
+    internal static readonly byte[] Move = [.. "retry: 200\n"u8, .. Encode("ping", new { })];
+
     /// <summary>编码由多位订阅者共享的内容。source 须为不可变对象，且同一对象总是对应同样的帧。</summary>
     internal static byte[] Share<T>(T source, string kind, Func<T, object> data) where T : class =>
         Shared.GetValue(source, _ => new(() => Encode(kind, data(source)))).Value;

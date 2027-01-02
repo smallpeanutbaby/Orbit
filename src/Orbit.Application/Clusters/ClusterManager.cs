@@ -48,17 +48,25 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
             return null;
         }, cancel);
 
-    /// <summary>只有本次启动仍持有节点记录时才续期。返回 false 表示当前进程应停止服务。</summary>
-    public Task<bool> Renew(bool sweep, CancellationToken cancel) =>
-        store.Write(deployment.ClusterId, ClusterGuard, async db =>
+    /// <summary>只有本次启动仍持有节点记录时才续期，同时取回迁移连接的要求。返回空表示当前进程应停止服务。</summary>
+    /// <param name="sweep">是否顺便清理到期的临时实例。</param>
+    /// <param name="streams">本节点当前的 SSE 连接数。</param>
+    /// <param name="cancel">进程停止时结束等待。</param>
+    public Task<NodeOrder?> Renew(bool sweep, long streams, CancellationToken cancel) =>
+        store.Write<NodeOrder?>(deployment.ClusterId, ClusterGuard, async db =>
         {
             var node = await db.Node(deployment.NodeId);
             // 即便节点名相同，旧进程也不能接管已经由新进程持有的记录。
-            if (node?.SessionId != _sessionId) return false;
-            await db.SaveNode(Self(db.Now));
+            if (node?.SessionId != _sessionId) return null;
+            await db.SaveNode(Self(db.Now) with { Streams = streams, DrainSession = node.DrainSession });
             if (sweep) await db.Sweep(false);
-            return true;
+            // 其他节点都离线或也在迁出时，连接没有去处，先恢复接收。
+            var draining = node.Draining &&
+                (await db.Nodes()).Any(other => other.NodeId != node.NodeId && CanReceive(other, db.Now));
+            return new(draining, (int)Math.Min(node.MoveCount ?? 0, int.MaxValue));
         }, cancel);
+
+    private static bool CanReceive(Member node, long now) => node.Alive(now) && !node.Draining;
 
     /// <summary>正常停机时提前释放本次会话。异常退出则等待租约超时。</summary>
     public Task<bool> Leave(CancellationToken cancel) =>
@@ -76,11 +84,12 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
 
     /// <summary>以同次查询的时间判定节点是否在线。</summary>
     internal static NodeView View(Member n, long now) =>
-        new(n.ClusterId, n.NodeId, n.Address, n.Version, n.LastSeen, n.Alive(now));
+        new(n.ClusterId, n.NodeId, n.Address, n.Version, n.LastSeen, n.Alive(now),
+            n.Alive(now) ? n.Streams : null, n.Alive(now) && n.Draining);
 
     /// <summary>以数据库时间生成本节点记录，进程内多次续约使用相同的会话标识。</summary>
     private Member Self(long now) => new(deployment.ClusterId, deployment.NodeId, deployment.Address,
-        deployment.Version, now, deployment.NodeTimeoutMs, _sessionId);
+        deployment.Version, now, deployment.NodeTimeoutMs, _sessionId, Streams: 0);
 
     /// <summary>在同一把集群锁下判断和移除离线节点，禁止删除仍持有租约的成员。</summary>
     public Task Retire(UserScope scope, string nodeId, CancellationToken cancel) =>
@@ -91,6 +100,45 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
             await db.DropNode(nodeId);
             await db.Audit("public", "node.retire", nodeId, scope.Actor);
             return true;
+        }, cancel);
+
+    /// <summary>要求节点迁出全部 SSE 连接并停止接收，或者取消。节点在下一次续约时执行，重启后自动恢复接收。</summary>
+    /// <exception cref="Fault">节点离线、版本过旧，或没有其他节点可以接收连接。</exception>
+    public Task Drain(UserScope scope, string nodeId, bool draining, CancellationToken cancel) =>
+        store.Write(scope.ClusterId, ClusterGuard, async db =>
+        {
+            var nodes = await db.Nodes();
+            var node = nodes.Find(item => item.NodeId == nodeId) ?? throw new Fault(ErrorCode.NodeNotFound, "节点不存在。");
+            if (node.Draining == draining) return true;
+            if (draining)
+            {
+                if (!node.Alive(db.Now)) throw new Fault(ErrorCode.NodeNotMovable, "节点已经离线，不需要迁移连接。");
+                if (node.Streams is null) throw new Fault(ErrorCode.NodeNotMovable, "节点的版本不支持迁移连接，请先升级。");
+                if (!nodes.Any(other => other.NodeId != nodeId && CanReceive(other, db.Now)))
+                    throw new Fault(ErrorCode.NodeNotMovable, "没有其他在线节点可以接收连接。");
+            }
+            await db.SaveNode(node with { DrainSession = draining ? node.SessionId : null });
+            await db.Audit("public", draining ? "node.drain" : "node.resume", nodeId, scope.Actor);
+            return true;
+        }, cancel);
+
+    /// <summary>请连接数高于平均值的节点迁出多余的 SSE 连接。正在迁出全部连接的节点不参与。</summary>
+    /// <exception cref="Fault">可以参与的节点少于两个。</exception>
+    public Task<NodeMove[]> Balance(UserScope scope, CancellationToken cancel) =>
+        store.Write(scope.ClusterId, ClusterGuard, async db =>
+        {
+            var nodes = (await db.Nodes()).Where(node => CanReceive(node, db.Now) && node.Streams is not null).ToArray();
+            if (nodes.Length < 2) throw new Fault(ErrorCode.NodeNotMovable, "至少需要两个可以接收连接的在线节点。");
+            var total = nodes.Sum(node => node.Streams!.Value);
+            var level = (total + nodes.Length - 1) / nodes.Length;
+            var moves = nodes.Select(node =>
+                new NodeMove(node.NodeId, node.Streams!.Value, Math.Max(0, node.Streams!.Value - level))).ToArray();
+            foreach (var (node, move) in nodes.Zip(moves))
+                // 覆盖还没有取走的要求，重复操作不会累加。
+                if (move.Move != (node.MoveCount ?? 0)) await db.SaveNode(node with { MoveCount = move.Move });
+            if (moves.Any(move => move.Move > 0))
+                await db.Audit("public", "node.balance", $"{moves.Sum(move => move.Move)}", scope.Actor);
+            return moves;
         }, cancel);
 
     /// <summary>就绪判断同时确认存储可达、当前会话仍是租约持有者，且尚未达到数据库时间的过期边界。</summary>

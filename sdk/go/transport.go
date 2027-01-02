@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"net"
 	"net/http"
 	"net/url"
@@ -115,6 +116,7 @@ func (t *transport) events(ctx context.Context, path string, query url.Values, r
 	return t.open(ctx, http.MethodGet, path, query, nil, 0, func(response *http.Response) error {
 		reader := bufio.NewReader(response.Body)
 		name, data := "", []string{}
+		move := time.Duration(-1)
 		for {
 			line, err := reader.ReadString('\n')
 			if err != nil {
@@ -126,6 +128,10 @@ func (t *transport) events(ctx context.Context, path string, query url.Values, r
 				name = strings.TrimSpace(line[6:])
 			case strings.HasPrefix(line, "data:"):
 				data = append(data, strings.TrimPrefix(line[5:], " "))
+			case strings.HasPrefix(line, "retry:"):
+				if value, err := strconv.ParseUint(strings.TrimSpace(line[6:]), 10, 31); err == nil {
+					move = time.Duration(value) * time.Millisecond
+				}
 			case line == "" && len(data) > 0:
 				if name == "denied" {
 					return &Error{Status: 403, Code: "permission_denied", Message: "订阅授权已失效"}
@@ -138,11 +144,28 @@ func (t *transport) events(ctx context.Context, path string, query url.Values, r
 				if err := receive(name, []byte(strings.Join(data, "\n"))); err != nil {
 					return err
 				}
+				if move >= 0 {
+					t.leave(response.Request.URL.Scheme + "://" + response.Request.URL.Host)
+					return moved{move}
+				}
 				idle.Reset(streamTimeout)
 				name, data = "", data[:0]
 			}
 		}
 	})
+}
+
+// moved 表示节点请客户端改连其他节点，应在 within 内重新连接。
+type moved struct{ within time.Duration }
+
+func (moved) Error() string { return "节点请客户端改连其他节点" }
+
+// leave 离开 used 节点。随机选择另一个，避免全部集中到列表中的下一个。同一客户端的其他连接已经换过时跟随它。
+func (t *transport) leave(used string) {
+	index, count := t.preferred.Load(), int64(len(t.nodes))
+	if count > 1 && t.nodes[index] == used {
+		t.preferred.CompareAndSwap(index, (index+1+rand.Int63n(count-1))%count)
+	}
 }
 
 func (t *transport) open(ctx context.Context, method, path string, query url.Values, body any, timeout time.Duration,
@@ -212,7 +235,8 @@ func (t *transport) try(ctx context.Context, method, target string, payload []by
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		err = read(response)
 		var failure *Error
-		if err == nil || errors.As(err, &failure) {
+		var move moved
+		if err == nil || errors.As(err, &failure) || errors.As(err, &move) {
 			return true, err
 		}
 		// 代理可能用 200 返回登录页，内容不是 JSON 时同样换一个节点。

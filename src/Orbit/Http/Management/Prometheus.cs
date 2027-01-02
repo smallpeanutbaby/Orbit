@@ -4,6 +4,7 @@ using System.Text.Json;
 using Orbit.Application.Caching;
 using Orbit.Application.Operations;
 using Orbit.Application.Outage;
+using Orbit.Application.Streaming;
 
 namespace Orbit.Http.Management;
 
@@ -11,7 +12,7 @@ namespace Orbit.Http.Management;
 internal static class Prometheus
 {
     internal static IResult Render(RuntimeMetrics metrics, NodeWorker worker, OutageMirror mirror, ReadCache cache,
-        TrafficControl traffic)
+        TrafficControl traffic, OpenStreams streams)
     {
         var text = new StringBuilder();
         void Metric(string name, string type, long value) =>
@@ -42,6 +43,7 @@ internal static class Prometheus
             foreach (var (label, push) in kinds) text.Append($"orbit_{name}{{{label}}} {value(push)}\n");
         }
         Metric("ready", "gauge", worker.Ready ? 1 : 0);
+        Metric("draining", "gauge", streams.IsDraining ? 1 : 0);
         Metric("alerts", "gauge", metrics.Alerts.Length);
         Metric("memory_bytes", "gauge", Environment.WorkingSet);
         foreach (var name in new[] { "requests", "server_errors", "conflicts", "login_failures", "renewal_failures",

@@ -13,6 +13,8 @@ internal static class OperationsEndpoints
             Results.Ok(new { server.ClusterId, server.NodeId, server.Version, policy.RequireApproval })).WithMetadata(new OutageOperation(), TrafficClass.Exempt);
         api.MapGet("/consensus", Consensus).WithMetadata(new AdminOnly());
         api.MapDelete("/nodes", Retire).WithMetadata(new AdminOnly());
+        api.MapPost("/nodes/drain", Drain).WithMetadata(new AdminOnly());
+        api.MapPost("/nodes/balance", Balance).WithMetadata(new AdminOnly());
         api.MapGet("/audit", Audit).WithMetadata(new AdminOnly());
         api.MapGet("/alerts", (RuntimeMetrics metrics, Deployment server, NodeWorker worker) => Results.Ok(new
         {
@@ -27,6 +29,17 @@ internal static class OperationsEndpoints
         await manager.Retire(request.Scope(), node, ct);
         return Results.NoContent();
     }
+
+    private static async Task<IResult> Drain(HttpRequest request, ClusterManager manager, CancellationToken ct)
+    {
+        var body = await request.Body<DrainRequest>();
+        await manager.Drain(request.Scope(), ServerOptions.CheckId(body.NodeId ?? ""),
+            body.Draining ?? throw Fault.Invalid("需要 draining。"), ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> Balance(HttpRequest request, ClusterManager manager, CancellationToken ct) =>
+        Results.Ok(new { items = await manager.Balance(request.Scope(), ct) });
 
     // 多取一行以判断是否还有下一页，游标指向最后一条已返回的事件。
     private static async Task<IResult> Audit(HttpRequest request, IOrbitStore store, CancellationToken ct)

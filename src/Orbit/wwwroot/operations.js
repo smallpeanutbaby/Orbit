@@ -18,6 +18,26 @@ function retireDialog(node) {
     },{destructive:true});
 }
 
+// 迁出后节点不再接收长连接，数量降到 0 时可以停止。重启会自动恢复接收。
+function drainDialog(node, draining) {
+  const text = draining
+    ? tr('该节点的长连接会分批改连其他节点，就绪检查返回 503，不再接收新的连接。普通请求照常处理。长连接降到 0 后可以停止节点，重启后自动恢复接收。')
+    : tr('该节点重新接收长连接，就绪检查恢复正常。已经迁走的连接不会自动迁回，需要时使用平衡连接。');
+  dialog(draining ? tr('迁出连接') : tr('恢复接收'),[el('strong','',node.nodeId),hint(text)],draining ? tr('开始迁出') : tr('恢复接收'),async () => {
+    await api.drain(node.nodeId,draining);
+    return draining ? tr('节点将在几秒内开始迁出连接') : tr('节点将在几秒内恢复接收');
+  });
+}
+
+function balanceDialog() {
+  dialog(tr('平衡连接'),[hint(tr('连接数高于平均值的节点请多余的客户端改连其他节点。客户端需要填写多个节点地址，或者通过负载均衡访问。'))],
+    tr('开始平衡'),async () => {
+      const {items} = await api.balance();
+      const count = items.reduce((total,item) => total + item.move,0);
+      return count ? tr('正在迁移的长连接：') + count : tr('各节点的连接数已经平衡');
+    });
+}
+
 // 入口进程的告警不随管理员切换的数据集群改变，标题始终标明来源。
 async function renderAlerts(board) {
   const container = el('div','alerts');

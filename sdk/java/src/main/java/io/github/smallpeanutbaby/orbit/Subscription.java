@@ -82,6 +82,11 @@ public final class Subscription implements AutoCloseable {
                     delay[0] = FIRST_DELAY;
                     if (!closed) receive.accept(name, data);
                 });
+            } catch (Transport.Moved moved) {
+                if (closed) return;
+                disconnected.run();
+                pause(1 + ThreadLocalRandom.current().nextLong(Math.min(MAX_DELAY, moved.within) + 1));
+                continue;
             } catch (RuntimeException failure) {
                 if (closed) return;
                 if (!(failure instanceof OrbitException problem && problem.retryable())) {

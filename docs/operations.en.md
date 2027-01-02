@@ -190,8 +190,33 @@ The `kind` label of `orbit_limited_total` names the limit that was exceeded, and
 | `ip_requests` | `RequestsPerIpPerSecond` |
 | `connections`, `ip_connections` | `Connections` and `ConnectionsPerIp` |
 
-## Set the database connection pool
+## Move long-lived connections
 
+Subscriptions between applications and Orbit are long-lived connections that do not change nodes by themselves. If you simply stop a node, they all break at once, and the clients reconnect to other nodes within a few seconds. The restarted node then stays idle for a long time. Starting with 0.0.7, there are three ways to avoid this.
+
+**Move them automatically on shutdown.** Set `Orbit__DrainSeconds`, for example to 15. After a stop signal, the node keeps listening, its readiness checks return 503, and it asks its clients in batches to use another node. It exits when the time is up. This also gives a load balancer time to notice that the node is no longer ready, so choose a value longer than its check interval multiplied by its failure count. Whatever stops the process must wait at least 10 seconds longer than that, for example with `stop_grace_period` in Docker Compose or `terminationGracePeriodSeconds` in Kubernetes.
+
+**Move them by hand before maintenance.** Click **Move connections** in **Cluster nodes** of the console, or run the following command. The node starts within a few seconds and accepts no new long-lived connections, while ordinary requests are still served. Stop the node once its stream count reaches 0. It accepts connections again after a restart. To cancel, set `draining` to `false`.
+
+```bash
+orbit_admin -H 'Content-Type: application/json' \
+  -d '{"nodeId":"orders-02","draining":true}' "$base/api/v1/nodes/drain"
+```
+
+**Balance the number of connections.** After you restart nodes one by one, the last one has almost no connections. Click **Balance connections**, or run the following command. Nodes with more connections than average ask the surplus clients to use another node.
+
+```bash
+orbit_admin -H 'Content-Type: application/json' -d '{}' "$base/api/v1/nodes/balance"
+```
+
+- About 500 connections move per second, so that the other nodes do not have to handle a large burst. If the shutdown time is too short for that, the node moves them faster.
+- Clients need several node addresses, or a load balancer. A client with a single node address cannot move and retries until the node is back.
+- OrbitHub.Client 0.0.3 and the other SDKs of the same release reconnect within 0.2 seconds. Older versions do not know the notice. The server disconnects them after about 1 second, and they reconnect as after any disconnect. In both cases they keep the known instances and miss no change.
+- Long polls do not move. They end by themselves within 30 seconds, and the next request goes to another node.
+- A node cannot move its connections out if no other node is online. The request returns 409 with `node_not_movable`. If all other nodes go offline in the meantime, the node accepts connections again for the time being.
+- The metric `orbit_draining` is 1 while connections are moving out, and `orbit_push_connections` shows how many remain.
+
+## Set the database connection pool
 By default, the PostgreSQL and MySQL drivers let each Orbit node open up to 100 connections. PostgreSQL accepts only 100 in total by default, and MySQL accepts 151. With more nodes or a burst of requests, the database rejects new connections and requests return 503 with `storage_unavailable`. If heartbeats keep failing for longer than the instance expiry time, the instances are removed.
 
 Limit the connections of each node with `Maximum Pool Size` at the end of the connection string. Keep the total of all nodes below the database limit, and leave room for backups, monitoring, and manual sessions. For example, use 30 per node when three nodes share a PostgreSQL server with default settings.
@@ -285,7 +310,7 @@ On PostgreSQL, a heartbeat or registration takes 2 round trips between Orbit and
 
 ## Retire nodes and adjust leases
 
-Before retiring a node, remove it from the load balancer, drain requests, and shut it down gracefully. After an unexpected stop, wait for the node’s own `NodeTimeoutMs` to elapse. As an administrator, retire the offline member in **Cluster nodes** or run the following command. A 204 response means the record was removed. A 409 means the node is still online. Retirement preserves audit history and allows a future process with the same name to rejoin.
+Before retiring a node, [move its long-lived connections](#move-long-lived-connections), remove it from the load balancer, and shut it down gracefully once its requests have finished. After an unexpected stop, wait for the node’s own `NodeTimeoutMs` to elapse. As an administrator, retire the offline member in **Cluster nodes** or run the following command. A 204 response means the record was removed. A 409 means the node is still online. Retirement preserves audit history and allows a future process with the same name to rejoin.
 
 A crashed node can restart under its own name at once, without being retired. The new process waits for the old lease to expire and then takes over, within about 10 seconds by default. Until then it does not listen on its port, so readiness checks fail. A log entry saying that the previous run did not exit cleanly (`上次运行没有正常退出`) is expected.
 

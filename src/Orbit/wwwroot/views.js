@@ -66,7 +66,11 @@ function nodeView(board) {
     cards.append(pick);
   }
   const current = data.nodes.filter(n => n.online).length + ' / ' + data.nodes.length + tr(' 在线');
-  const nodes = panel(tr('节点列表'),el('span','muted',current),nodeTable(data.nodes,false));
+  const detail = el('div','panel-actions',el('span','muted',current));
+  // 连接数只有 0.0.7 起的节点上报，至少两个节点能迁移时才有平衡的意义。
+  if (data.nodes.filter(n => n.online && n.streams != null && !n.draining).length > 1)
+    detail.append(button(tr('平衡连接'),balanceDialog,'link'));
+  const nodes = panel(tr('节点列表'),detail,nodeTable(data.nodes,false));
   board.append(cards, nodes);
   renderConsensus(board);
   renderAlerts(board);
@@ -75,7 +79,7 @@ function nodeView(board) {
 function nodeTable(nodes, compact) {
   if (!nodes.length) return smallEmpty(tr('暂无节点'),tr('当前集群没有节点信息'));
   const list = el('div','node-list');
-  const cols = compact ? [tr('节点 ID'),tr('状态'),tr('版本'),tr('最近心跳')] : [tr('节点 ID'),tr('地址'),tr('状态'),tr('版本'),tr('最近心跳')];
+  const cols = compact ? [tr('节点 ID'),tr('状态'),tr('版本'),tr('最近心跳')] : [tr('节点 ID'),tr('地址'),tr('状态'),tr('长连接'),tr('版本'),tr('最近心跳')];
   const css = 'row nodes' + (compact ? ' brief' : '');
   list.append(el('div',css+' titles',...cols.map(c => el('span','',c))));
   for (const node of nodes) {
@@ -84,10 +88,22 @@ function nodeTable(nodes, compact) {
     if (node.clusterId === localCluster && node.nodeId === data.nodeId) name.append(el('span','tag',tr('本机')));
     const row = el('div',css,name);
     if (!compact) row.append(el('span','mono',node.address || '—'));
-    row.append(el('div','',el('span','status ' + (node.online ? 'ok' : 'bad'),node.online ? tr('在线') : tr('离线'))),
+    const [state,text] = !node.online ? ['bad',tr('离线')] : node.draining ? ['pending',tr('正在迁出')] : ['ok',tr('在线')];
+    row.append(el('div','',el('span','status ' + state,text)));
+    if (!compact) {
+      const streams = el('span','muted',node.streams ?? '—');
+      // 手机上不显示表头，由样式把名称放在数字前面。
+      streams.dataset.label = tr('长连接');
+      row.append(streams);
+    }
+    row.append(
       el('span','muted',node.version || '—'),el('time','',node.lastSeen > 0 ? time(node.lastSeen) : '—'));
     if (!compact && !node.online)
       name.append(button(tr('退役'),() => retireDialog(node),'link danger'));
+    else if (!compact && node.draining)
+      name.append(button(tr('恢复接收'),() => drainDialog(node,false),'link'));
+    else if (!compact && node.streams != null)
+      name.append(button(tr('迁出连接'),() => drainDialog(node,true),'link'));
     list.append(row);
   }
   return list;
@@ -102,7 +118,7 @@ const eventTitles = localized(() => (new Map(Object.entries({
   'release.reject':tr('驳回申请'), 'release.cancel':tr('撤销申请'),
   'account.create':tr('创建账号'), 'account.update':tr('更新账号'), 'account.rotate':tr('更换密码'),
   'account.revoke':tr('撤销密码'), 'role.create':tr('新建角色'), 'role.update':tr('编辑角色'), 'role.delete':tr('删除角色'),
-  'node.retire':tr('退役节点'),
+  'node.retire':tr('退役节点'), 'node.drain':tr('迁出节点连接'), 'node.resume':tr('恢复节点接收'), 'node.balance':tr('平衡节点连接'),
   'instance.register':tr('注册实例'), 'instance.update':tr('更新实例'), 'instance.delete':tr('注销实例'),
   'instance.override':tr('保存运维设置'), 'instance.restore':tr('恢复应用的设置'),
   'instance.deregister':tr('注销实例'), 'instance.expire':tr('实例过期'),

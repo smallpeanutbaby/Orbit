@@ -715,6 +715,64 @@ paths:
         '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/nodes/drain:
+    post:
+      operationId: drainNode
+      tags: [运维]
+      summary: 迁出节点的长连接，或取消
+      description: 仅管理员可用。节点在下一次续约时执行，分批请客户端改连其他节点，不再接收新的长连接，就绪检查返回 503。重启后自动恢复接收。节点离线、版本低于 0.0.7 或没有其他在线节点时返回 409。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/DrainRequest'}}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/nodes/balance:
+    post:
+      operationId: balanceNodes
+      tags: [运维]
+      summary: 平衡各节点的长连接数
+      description: 仅管理员可用。连接数高于平均值的节点请多余的客户端改连其他节点。正在迁出连接、离线和版本低于 0.0.7 的节点不参与，可参与的节点少于两个时返回 409。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      responses:
+        '200':
+          description: 每个节点的安排
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [nodeId, streams, move]
+                      properties:
+                        nodeId: {type: string}
+                        streams: {type: integer, format: int64, minimum: 0, description: 平衡之前的推送连接数}
+                        move: {type: integer, format: int64, minimum: 0, description: 需要迁出的连接数}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/audit:
     get:
       operationId: listAudit
@@ -2017,7 +2075,7 @@ components:
         totalNodes: {type: integer, minimum: 0, description: 含已离线节点。}
     Node:
       type: object
-      required: [clusterId, nodeId, address, version, lastSeen, online]
+      required: [clusterId, nodeId, address, version, lastSeen, online, draining]
       properties:
         clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
         nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
@@ -2025,6 +2083,8 @@ components:
         version: {type: string}
         lastSeen: {type: integer, format: int64, minimum: 0, description: Unix 毫秒时间}
         online: {type: boolean}
+        streams: {type: integer, format: int64, minimum: 0, nullable: true, description: 最近一次续约时的推送连接数。离线或版本低于 0.0.7 时为空}
+        draining: {type: boolean, description: 正在迁出连接，不再接收新的连接}
     AuditEvent:
       type: object
       required: [id, namespaceId, action, target, actor, createdAt, nodeId]
@@ -2136,6 +2196,13 @@ components:
         name: {$ref: '#/components/schemas/RoleName'}
         description: {$ref: '#/components/schemas/RoleDescription'}
         grants: {$ref: '#/components/schemas/Grants'}
+    DrainRequest:
+      type: object
+      additionalProperties: false
+      required: [nodeId, draining]
+      properties:
+        nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+        draining: {type: boolean, description: true 开始迁出，false 恢复接收}
     EditRole:
       type: object
       required: [version, grants]

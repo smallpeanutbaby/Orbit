@@ -193,7 +193,9 @@ class Script:
                         continue
                     name, data = event
                     try:
-                        self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+                        # 名称可以带有其他字段，例如 retry。
+                        prefix = name if "\n" in name else "event: " + name
+                        self.wfile.write(f"{prefix}\ndata: {json.dumps(data)}\n\n".encode())
                         self.wfile.flush()
                     except OSError:
                         return
@@ -493,6 +495,24 @@ class SdkTests(unittest.TestCase):
         other.until("a", lambda value: value and value["content"] == "1", "没有改用其他节点订阅", timeout=5)
         self.assertEqual(sdk.call("get", key="a")["content"], "1")
         self.assertEqual(self.driver(nodes=[full.url]).call("get", key="a")["status"], 429)
+
+    def test_moves_when_asked(self):
+        """节点请客户端改连时，不等连接断开就换到另一个节点，不按断线退避。"""
+        def event(revision):
+            return "config", dict(namespaceId="n", group="g", key="color", revision=revision)
+
+        # 第二个节点上配置已经删除，收到删除说明已经换了节点。
+        first = Script(dict(color="blue"), [event(3), ("retry: 0\nevent: ping", {}), 60])
+        second = Script({}, [event(0), 60])
+        for node in (first, second):
+            self.addCleanup(node.stop)
+        sdk = self.driver(nodes=[first.url, second.url])
+        started = time.monotonic()
+        sdk.call("watch", "color", key="color")
+        sdk.until("color", lambda value: value, "没有收到配置")
+        sdk.until("color", lambda value: value is None, "没有改连另一个节点", timeout=3)
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual((first.opened, second.opened), (1, 1))
 
     def test_large_service(self):
         """完整列表以压缩方式接收，内容和之后的变化都正确。"""

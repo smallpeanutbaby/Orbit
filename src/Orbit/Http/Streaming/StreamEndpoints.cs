@@ -17,7 +17,7 @@ internal static class StreamEndpoints
         api.MapGet("/subscriptions", List).WithMetadata(new AdminOnly());
     }
 
-    private static Task Config(HttpRequest request, IHostApplicationLifetime lifetime)
+    private static Task Config(HttpRequest request)
     {
         var client = new StreamClient(request.Field("appId"), request.Field("clientId"));
         var reader = request.Reader();
@@ -25,7 +25,7 @@ internal static class StreamEndpoints
         {
             var (ns, group) = (ApiInput.Namespace(request.Field("namespaceId")), ApiInput.Group(request.Field("group")));
             request.DemandConfigs(ns, group);
-            return EventWriter.Run(request, lifetime, new(ns, group, StreamTarget.ConfigKind, pattern, true), client,
+            return EventWriter.Run(request, new(ns, group, StreamTarget.ConfigKind, pattern, true), client,
                 p => p.AllowsConfigs(ns, group), new ConfigFamily(ns, group, reader).Select);
         }
         var key = ConfigAddress.FromQuery(request);
@@ -40,10 +40,10 @@ internal static class StreamEndpoints
             return [ConfigFamily.Changed(key, revision)];
         }
 
-        return EventWriter.Run(request, lifetime, StreamTarget.Config(key), client, p => p.Allows(key), Select);
+        return EventWriter.Run(request, StreamTarget.Config(key), client, p => p.Allows(key), Select);
     }
 
-    private static Task Service(HttpRequest request, IHostApplicationLifetime lifetime)
+    private static Task Service(HttpRequest request)
     {
         var client = new StreamClient(request.Field("appId"), request.Field("clientId"));
         var filter = new InstanceFilter((request.Field("zones") ?? "").Split(',',
@@ -53,7 +53,7 @@ internal static class StreamEndpoints
         {
             var (ns, group) = (ApiInput.Namespace(request.Field("namespaceId")), ApiInput.Group(request.Field("group")));
             request.DemandServices(ns, group);
-            return EventWriter.Run(request, lifetime, new(ns, group, StreamTarget.ServiceKind, pattern, true), client,
+            return EventWriter.Run(request, new(ns, group, StreamTarget.ServiceKind, pattern, true), client,
                 p => p.AllowsServices(ns, group), new ServiceFamily(ns, group, frames).Select,
                 paced: !frames.Incremental, compressible: true);
         }
@@ -69,7 +69,7 @@ internal static class StreamEndpoints
             return frame is null ? [] : [frame];
         }
 
-        return EventWriter.Run(request, lifetime, StreamTarget.Service(key), client, p => p.Allows(key), Select,
+        return EventWriter.Run(request, StreamTarget.Service(key), client, p => p.Allows(key), Select,
             paced: !frames.Incremental, compressible: true);
     }
 

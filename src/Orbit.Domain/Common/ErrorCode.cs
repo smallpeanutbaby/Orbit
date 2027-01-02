@@ -111,6 +111,9 @@ public sealed class ErrorCode
     /// <summary>节点仍在线，不能退役。</summary>
     public static readonly ErrorCode NodeOnline = new("node_online", Failure.Conflict);
 
+    /// <summary>节点离线、版本过旧，或没有其他节点可以接收它的连接。</summary>
+    public static readonly ErrorCode NodeNotMovable = new("node_not_movable", Failure.Conflict);
+
     /// <summary>入口节点的发布策略、密钥或共识组与目标集群不同。</summary>
     public static readonly ErrorCode ClusterMismatch = new("cluster_mismatch", Failure.Conflict);
 

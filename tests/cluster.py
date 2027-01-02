@@ -5,6 +5,7 @@
 """
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from http.client import HTTPException
 from http.cookiejar import CookieJar
 import itertools
 import os
@@ -494,6 +495,87 @@ class ClusterTests(unittest.TestCase):
         eventually(lambda: seen(self.a, True), "节点重启后未恢复在线")
         self.assertEqual(self.a.get(CONFIGS, key)["content"], "saved")
         self.assertFalse(self.peer.get(INSTANCES, host)["ephemeral"])
+
+    def stream(self, node, service):
+        """打开一条服务订阅，在后台读取。返回的列表依次记录收到的行，连接结束后追加 None。"""
+        lines = []
+        call = Request(f"{node.base}/api/v1/services/stream?service={service}", headers={"Authorization": "Bearer " + ADMIN})
+        response = build_opener(ProxyHandler({})).open(call, timeout=20)
+
+        def read():
+            try:
+                for line in response:
+                    lines.append(line.decode().strip())
+            except (OSError, ValueError, AttributeError, HTTPException):
+                pass
+            lines.append(None)
+
+        threading.Thread(target=read, daemon=True).start()
+        self.addCleanup(response.close)
+        return lines
+
+    # 迁出期间节点继续处理普通请求，只是不再接收长连接。收到通知的客户端可以立即改连其他节点。
+    def test_drain_and_balance(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        nodes = [Node(folder.name, "move-" + RUN, f"move-{i}") for i in range(2)]
+        for node in nodes:
+            self.addCleanup(node.stop)
+            node.start()
+        first, second = nodes
+
+        def state(node):
+            return next(row for row in second.get(OVERVIEW)["nodes"] if row["nodeId"] == node.name)
+
+        def order(draining):
+            first.call("POST", "/api/v1/nodes/drain", dict(nodeId=first.name, draining=draining), status=204)
+
+        streams = [self.stream(first, "orders") for _ in range(6)]
+        eventually(lambda: state(first)["streams"] == 6, "没有上报连接数")
+        first.call("POST", "/api/v1/nodes/balance", {}, token=WRITER, status=403, code="admin_required")
+        moves = {row["nodeId"]: row["move"] for row in second.call("POST", "/api/v1/nodes/balance", {})["items"]}
+        self.assertEqual(moves, {first.name: 3, second.name: 0})
+        eventually(lambda: sum(lines[-1] is None for lines in streams) == 3, "没有迁出多余的连接")
+        for lines in streams:
+            self.assertEqual("retry: 200" in lines, lines[-1] is None)
+        eventually(lambda: state(first)["streams"] == 3, "连接数没有更新")
+
+        order(True)
+        eventually(lambda: all(lines[-1] is None for lines in streams), "没有迁出全部连接")
+        eventually(lambda: state(first)["draining"] and state(first)["streams"] == 0, "没有显示迁出状态")
+        for path in ("/health", "/health/read"):
+            first.call("GET", path, token=None, status=503)
+        first.call("GET", "/health/live", token=None)
+        first.call("GET", "/api/v1/services/stream", dict(service="orders"), status=503, code="node_not_ready")
+        first.call("PUT", CONFIGS, dict(key="still-" + RUN, content="works"))
+        second.call("POST", "/api/v1/nodes/drain", dict(nodeId=second.name, draining=True), status=409, code="node_not_movable")
+        order(False)
+        eventually(lambda: first.call("GET", "/health", token=None, status=None) == 200, "取消后没有恢复")
+        self.stream(first, "orders")
+
+    # 收到停止信号后端口继续服务，连接迁完并等满时长才退出。没有设置时长时立即停止。
+    @unittest.skipIf(os.name == "nt", "Windows 不能向子进程发送停止信号")
+    def test_stop_moves_streams_first(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        node = Node(folder.name, "stop-" + RUN, "stop")
+        self.addCleanup(node.stop)
+        node.start(Orbit__DrainSeconds="3")
+        lines = self.stream(node, "orders")
+        started = time.monotonic()
+        node.proc.terminate()
+        eventually(lambda: lines and lines[-1] is None, "停止前没有迁出连接", 2.5)
+        self.assertIn("retry: 200", lines)
+        node.call("GET", "/health", token=None, status=503)
+        node.call("PUT", CONFIGS, dict(key="late-" + RUN, content="accepted"))
+        self.assertEqual(node.proc.wait(20), 0)
+        self.assertGreater(time.monotonic() - started, 2.9)
+        node.start(node.base)
+        self.assertEqual(node.get(CONFIGS, dict(key="late-" + RUN))["content"], "accepted")
+        started = time.monotonic()
+        node.proc.terminate()
+        self.assertEqual(node.proc.wait(20), 0)
+        self.assertLess(time.monotonic() - started, 2.5)
 
     # 进程崩溃后由守护程序立即拉起，旧租约还没有到期。同一个新进程应等待并接管，不能退出。
     def test_crashed_node_restarts_under_the_same_name(self):

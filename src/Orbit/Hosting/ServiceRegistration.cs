@@ -25,6 +25,10 @@ internal static class ServiceRegistration
         services.AddSingleton<Orbit.Application.Streaming.IStreamStore>(
             new Orbit.Infrastructure.Streaming.StreamStore(settings.Database));
         services.AddSingleton<Orbit.Application.Streaming.Subscriptions>();
+        services.AddSingleton<Orbit.Application.Streaming.OpenStreams>();
+        services.AddHostedService<DrainWorker>();
+        // 迁移连接的时间不占用各个后台任务停止的时间。
+        services.Configure<HostOptions>(host => host.ShutdownTimeout += settings.DrainTime);
         services.AddSingleton<Orbit.Application.Streaming.ChangeFeed>();
         services.AddSingleton<Orbit.Application.Streaming.ConnectionChecks>();
         services.AddSingleton<Orbit.Application.Streaming.AccountVersions>();

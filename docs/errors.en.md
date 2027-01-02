@@ -113,6 +113,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `namespace_not_empty` | 409 | The namespace still has applications, services, configurations, or active requests. Remove them before deleting it |
 | `namespace_protected` | 409 | The default namespace cannot be deleted |
 | `node_not_found` | 404 | The server node does not exist |
+| `node_not_movable` | 409 | The node is offline or too old, or no other online node can take its long-lived connections. Start another node before moving them |
 | `node_online` | 409 | The node is online. Stop it and wait until it is offline before retiring it |
 | `cluster_not_found` | 404 | The target cluster is not registered |
 | `cluster_mismatch` | 409 | The entry node has a different release policy, key, or consensus group than the target cluster. Use a node in that cluster |
@@ -122,6 +123,6 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | Code | Status | Cause and next step |
 | --- | --- | --- |
 | `internal_error` | 500 | An unexpected error. Use `X-Trace-Id` to find it in the server logs |
-| `node_not_ready` | 503 | The node has not joined the cluster yet or is stopping. Use another node |
+| `node_not_ready` | 503 | The node has not joined the cluster yet, or is moving its connections out before it stops. Use another node |
 | `storage_unavailable` | 503 | The database is temporarily unavailable. Try again later. For writes, first check whether the change was applied |
 | `write_not_confirmed` | 503 | Database write ownership could not be confirmed, so the write was rolled back. Check the [consensus group](consensus.en.md) |

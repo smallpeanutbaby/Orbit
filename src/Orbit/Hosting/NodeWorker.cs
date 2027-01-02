@@ -1,12 +1,13 @@
 using System.Diagnostics;
 using Orbit.Application.Clusters;
 using Orbit.Application.Operations;
+using Orbit.Application.Streaming;
 
 namespace Orbit.Hosting;
 
 /// <summary>维护本进程的节点租约，在正常关机时主动离开集群。</summary>
 internal sealed class NodeWorker(ClusterManager manager, Deployment server,
-    ILogger<NodeWorker> log, IHostApplicationLifetime lifetime, RuntimeMetrics metrics) : BackgroundService
+    ILogger<NodeWorker> log, IHostApplicationLifetime lifetime, RuntimeMetrics metrics, OpenStreams streams) : BackgroundService
 {
     private long _lastRenewal;
 
@@ -33,12 +34,15 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
             try
             {
                 // 会话已被替换时必须结束旧进程，不能靠后续重试夺回同名节点。
-                if (!await manager.Renew(++count % 3 == 0, stoppingToken))
+                if (await manager.Renew(++count % 3 == 0, streams.Count, stoppingToken) is not { } order)
                 {
                     log.LogError("节点租约已被替换，当前进程停止服务。");
                     lifetime.StopApplication();
                     return;
                 }
+                if (order.Draining != streams.IsDraining && !lifetime.ApplicationStopping.IsCancellationRequested)
+                    log.LogInformation("{Action}，当前有 {Count} 条长连接。", order.Draining ? "开始迁出连接" : "恢复接收连接", streams.Count);
+                streams.Follow(order);
                 metrics.Alert("renewal", null);
                 Interlocked.Exchange(ref _lastRenewal, Stopwatch.GetTimestamp());
             }
