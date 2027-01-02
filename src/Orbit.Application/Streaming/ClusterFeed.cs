@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Orbit.Application.Abstractions;
-using Orbit.Application.Outage;
 using Orbit.Domain.Streaming;
 
 namespace Orbit.Application.Streaming;
@@ -9,7 +8,7 @@ namespace Orbit.Application.Streaming;
 /// 一个集群在本节点的变更读取循环。每轮用一次查询比较各命名空间的变更位置，只重新读取受影响的目标，
 /// 因此没有变更时的数据库开销不随订阅者和目标的数量增长。
 /// </summary>
-internal sealed class ClusterFeed(string cluster, IOrbitStore store, OutageMirror? mirror = null)
+internal sealed class ClusterFeed(string cluster, IOrbitStore store)
 {
     // 其他节点的提交没有本机通知，由定时检查发现。
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(400);
@@ -139,6 +138,7 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store, OutageMirro
         if (due.Length == 0) return;
 
         var states = new Dictionary<StreamTarget, StreamSnapshot>();
+        var held = new List<FeedTopic>();
         foreach (var kind in due.GroupBy(topic => (topic.Target.Kind, topic.Target.IsPattern)))
             await store.Read(cluster, async db =>
             {
@@ -146,19 +146,22 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store, OutageMirro
                 {
                     (StreamTarget.ServiceKind, false) => FeedReader.Services(db, kind),
                     (StreamTarget.ServiceKind, true) => FeedReader.ServicePatterns(db, kind, cursors, now),
-                    _ when db.IsCopy => Task.FromResult(FeedReader.HeldConfigs(mirror, kind)),
+                    // 数据库中断期间不能发布，已经交付的配置保持不变。
+                    _ when db.IsCopy => Task.FromResult(kind.Where(topic => topic.Latest is not null)
+                        .ToDictionary(topic => topic.Target, topic => topic.Latest!)),
                     (_, false) => FeedReader.Configs(db, kind),
                     _ => FeedReader.ConfigPatterns(db, kind)
                 };
                 foreach (var (target, snapshot) in await read) states[target] = snapshot;
+                if (db.IsCopy && kind.Key.Kind == StreamTarget.ConfigKind) held.AddRange(kind);
                 return true;
             }, ct);
 
         lock (_gate)
         {
             var updated = new Dictionary<StreamView, long?>();
-            // 数据库中断期间，副本中没有的配置无法交付，由客户端改用其他节点或自己的快照。
-            foreach (var view in due.Where(topic => !states.ContainsKey(topic.Target)).SelectMany(topic => topic.Views))
+            // 本节点保留的配置可能比客户端从其他节点收到的旧，中断期间不接受新的配置订阅，客户端继续使用已有的内容。
+            foreach (var view in held.SelectMany(topic => topic.Views).Where(view => !view.IsStarted))
                 view.Fail(new StorageUnavailableException());
             foreach (var topic in due.Where(topic => states.ContainsKey(topic.Target)))
             {

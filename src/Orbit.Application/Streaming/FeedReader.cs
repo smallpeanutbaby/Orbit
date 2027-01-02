@@ -1,6 +1,5 @@
 using Orbit.Application.Abstractions;
 using Orbit.Application.Naming;
-using Orbit.Application.Outage;
 using Orbit.Domain.Configuration;
 using Orbit.Domain.Naming;
 using Orbit.Domain.Streaming;
@@ -104,24 +103,6 @@ internal static class FeedReader
                 states[topic.Target] = Combine(revisions.Where(item => topic.Pattern!.Matches(item.Key.Name))
                     .Select(item => KeyValuePair.Create(item.Key.Name,
                         new StreamSnapshot([], item.Value, CanarySet.Of(canaries[item.Key])))), partial: false);
-        }
-        return states;
-    }
-
-    /// <summary>
-    /// 数据库中断期间不能发布，已经交付的配置保持不变。新订阅使用副本中的修订号，副本中没有的配置不出现在结果中，
-    /// 不能当作已删除。
-    /// </summary>
-    internal static Dictionary<StreamTarget, StreamSnapshot> HeldConfigs(OutageMirror? mirror, IEnumerable<FeedTopic> topics)
-    {
-        var states = new Dictionary<StreamTarget, StreamSnapshot>();
-        foreach (var topic in topics)
-        {
-            var target = topic.Target;
-            var held = topic.Latest ?? (topic.Pattern is not { } pattern
-                ? mirror?.Snapshot(new(target.NamespaceId, target.Group, target.Name))
-                : mirror?.Snapshots(target.NamespaceId, target.Group, pattern) is { } members ? Combine(members, partial: false) : null);
-            if (held is not null) states[target] = held;
         }
         return states;
     }

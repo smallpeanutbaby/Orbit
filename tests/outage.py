@@ -220,11 +220,8 @@ class Reads(Scenario):
                 self.assertEqual(self.probe("/health"), 503)
                 self.link.switch("down")
                 self.node.call("PUT", CONFIGS, dict(self.key, content="red"), status=503)
-                # 长轮询使用副本中的修订号。副本中没有的配置不能报告为已删除。
-                watched = dict(self.key, revision=0)
-                changed = self.node.call("POST", WATCH, dict(items=[watched], timeoutMs=0), token=READER)["changes"]
-                self.assertEqual([item["revision"] for item in changed], [stable["revision"]])
-                self.node.call("POST", WATCH, dict(items=[dict(watched, key="missing", revision=3)], timeoutMs=0), token=READER, status=503)
+                # 副本可能比客户端已经收到的内容旧，中断期间不接受新的配置监听。
+                self.node.call("POST", WATCH, dict(items=[dict(self.key, revision=0)], timeoutMs=0), token=READER, status=503)
                 eventually(lambda: "outage" in [item["key"] for item in self.node.get("/api/v1/alerts")["items"]], "没有告警")
                 self.assertGreater(self.metric("orbit_outage_reads_total"), 0)
                 self.link.switch("up")
@@ -496,6 +493,9 @@ class Registration(Scenario):
         self.own.switch("down")
         self.nodes[0].call("PUT", CONFIGS, dict(self.key, content="red"), status=503)
         # 中断期间新建的连接也能使用，没有停止续约的实例被移除，其余全部保留。
+        # 节点的副本可能比客户端已经收到的配置旧，新的监听要等数据库恢复，已经有监听的配置也一样。
+        for node in self.nodes[:2]:
+            node.get(CONFIG, self.key, token=token, status=503, code="storage_unavailable")
         fresh = Mirror(connect(self.nodes[0], SERVICE, dict(namespaceId=self.ns, service="orders"), token))
         dying.kill()
         alive = sorted([*known, late])

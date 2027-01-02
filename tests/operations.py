@@ -82,7 +82,9 @@ class Operations(unittest.TestCase):
         """超出上限的请求返回 429，续约、注销和登录不受影响。只统计时照常处理。"""
         n = self.node
         n.start(Orbit__Limits__Mode="Enforce", Orbit__Limits__ReadsPerSecond="1", Orbit__Limits__RegistrationsPerSecond="2",
-                Orbit__Limits__ManagementPerSecond="200", Orbit__Limits__ConnectionsPerIp="2")
+                Orbit__Limits__ManagementPerSecond="200", Orbit__Limits__ConnectionsPerIp="2",
+                # 较慢的机器上，前面的读取可能超过测试节点的租期。
+                Orbit__UnhealthyAfterMs="60000", Orbit__ExpireAfterMs="120000")
         host = dict(service="billing", ip="10.0.0.1", port=9100)
         n.call("POST", INSTANCES, host, status=201)
 

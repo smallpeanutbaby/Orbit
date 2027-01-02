@@ -70,7 +70,8 @@ With PostgreSQL, MySQL, or SQL Server, each node keeps its cluster's configurati
 | Read a configuration that is not in the copy | Returns 503 instead of 404, so applications do not conclude that it was deleted |
 | Register, renew, change, or deregister an ephemeral instance | Works as usual. The result goes to the other nodes at once and is written to the database after recovery |
 | Look up services and instances | Works as usual and includes instances registered during the outage. Instances that stop renewing are still removed when their lease ends |
-| Service subscriptions and configuration watches | Connections stay open and keep delivering instance changes. New connections are accepted |
+| Service subscriptions | Connections stay open and keep delivering instance changes. New connections are accepted |
+| Configuration watches | Existing connections stay open. New ones return 503. The SDK keeps the content it has and connects again after recovery. A node's copy may be older than what the SDK already received, so it cannot be used for change notifications |
 | Requests from existing accounts | Checked against the accounts and grants in the copy. A password that is not in the copy gets 503 |
 | Publishing configuration, changing persistent instances, and everything else in the console | Returns 503. Wait until the database is back |
 

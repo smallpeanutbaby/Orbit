@@ -1,6 +1,8 @@
 using Orbit.Application.Abstractions;
+using Orbit.Application.Streaming;
 using Orbit.Domain.Common;
 using Orbit.Domain.Naming;
+using Orbit.Domain.Streaming;
 using Orbit.UnitTests.Support;
 
 namespace Orbit.UnitTests.Application.Outage;
@@ -41,6 +43,33 @@ public sealed class RegistryOutageTests
             Assert.All(data.AuditLog, entry => Assert.Equal("web", entry.Actor));
         });
         Assert.Equal([1, 3], await cluster.Ports("a"));
+    }
+
+    /// <summary>
+    /// 本节点保留的配置可能比客户端从其他节点收到的旧。中断期间已有的监听不变，不接受新的监听。服务订阅不受影响。
+    /// </summary>
+    [Fact]
+    public async Task RefusesNewConfigSubscriptionsWhileDown()
+    {
+        var cluster = new OutageCluster("a");
+        await cluster.Register("a", 1);
+        await cluster.Round();
+        var node = cluster.Nodes["a"];
+        var config = StreamTarget.Config(new("prod", "shop", "flag"));
+        var orders = StreamTarget.Service(OutageCluster.Key(1).Service);
+        var feed = new ChangeFeed(node, node.Signals, node.Live);
+        var limit = TimeSpan.FromSeconds(10);
+        using var kept = feed.Observe("alpha", config);
+        Assert.True(await kept.WaitAsync(limit, default));
+
+        cluster.Store.Down = true;
+        await cluster.Settle();
+        using var late = feed.Observe("alpha", config);
+        await Assert.ThrowsAsync<StorageUnavailableException>(() => late.WaitAsync(limit, default));
+        using var service = feed.Observe("alpha", orders);
+        Assert.True(await service.WaitAsync(limit, default));
+        Assert.Equal(1, Assert.Single(service[orders].Hosts).Port);
+        Assert.False(await kept.WaitAsync(TimeSpan.FromSeconds(1), default));
     }
 
     /// <summary>崩溃后重新启动的节点不能延长旧记录，否则等不到它到期，也不能用旧记录与其他节点通信。</summary>

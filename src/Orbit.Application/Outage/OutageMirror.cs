@@ -98,18 +98,6 @@ public sealed class OutageMirror(IOrbitStore store, IIdentityStore identities, D
     private Task<T> Limited<T>(Func<CancellationToken, Task<T>> read, CancellationToken ct) =>
         DatabaseCall.Run(read, Patience, _clock, default, ct);
 
-    /// <summary>副本中一个配置的修订号和灰度，供数据库中断期间的新订阅使用。副本中没有时返回空，不能当作未发布。</summary>
-    internal StreamSnapshot? Snapshot(ConfigKey key) => IsAvailable && Find(key) is { } copy ? copy.Snapshot() : null;
-
-    /// <summary>副本中符合名称模式的全部配置。没有可用的副本时返回空。</summary>
-    internal IReadOnlyDictionary<string, StreamSnapshot>? Snapshots(string ns, string group, NamePattern pattern)
-    {
-        if (!IsAvailable) return null;
-        lock (_gate)
-            return new SortedList<string, StreamSnapshot>(_configs.Values.Where(copy => copy.Key.NamespaceId == ns && copy.Key.Group == group &&
-                pattern.Matches(copy.Key.Name)).ToDictionary(copy => copy.Key.Name, copy => copy.Snapshot()), StringComparer.Ordinal);
-    }
-
     /// <summary>副本中各账号的版本，用来判断长连接的授权有没有变化。</summary>
     /// <exception cref="StorageUnavailableException">没有可用的副本。</exception>
     internal IReadOnlyDictionary<string, string> Versions(IReadOnlySet<string> usernames) => !IsAvailable ? throw new StorageUnavailableException()

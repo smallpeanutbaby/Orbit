@@ -24,6 +24,9 @@ public sealed class StreamView : IDisposable
     /// <summary>从此轮次开始的读取才晚于订阅时刻。</summary>
     internal long Since { get; }
 
+    /// <summary>已经交付过内容。只由循环在锁内访问。</summary>
+    internal bool IsStarted => _started;
+
     internal IEnumerable<FeedTopic> Topics => _topics.Values;
 
     /// <summary>等待新的状态，首次等待会在全部目标都读取后返回。超时返回 false，读取循环失败时抛出原因。</summary>

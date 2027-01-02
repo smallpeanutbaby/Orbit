@@ -19,7 +19,8 @@ internal sealed class OutageNode : IOrbitStore
         Outage = new(this, Server, new(TimeSpan.FromMinutes(30), 1 << 20), link, Signals, clock);
         Joined = joined;
         if (joined) Outage.Join(Session(name));
-        Registry = new(this, null, new RegistryStore(this, Outage, Server));
+        Live = new(this, Outage, Server);
+        Registry = new(this, null, Live);
     }
 
     internal static string Session(string name) => "session-" + name;
@@ -27,6 +28,7 @@ internal sealed class OutageNode : IOrbitStore
     internal Deployment Server { get; }
     internal RegistryOutage Outage { get; }
     internal Registry Registry { get; }
+    internal RegistryStore Live { get; }
     internal StreamSignal Signals { get; } = new();
 
     /// <summary>为假表示上次启动的记录还没有到期，正在等待接管。</summary>
