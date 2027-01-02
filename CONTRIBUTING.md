@@ -83,7 +83,7 @@ Python 由 GitHub Actions 发布，仓库不保存密钥。
 2. 等待主分支最新提交的验证流程通过。
 3. 选择 [Publish Python package](.github/workflows/publish-pypi.yml)，从 `main` 运行，填写版本号。
 
-npm 要求包已经存在，才能为它设置自动发布，因此首个版本用 npm 账号手动发布。在主分支最新且通过验证的提交上执行以下命令，按提示在浏览器中登录并完成两步验证。
+npm 要求包已经存在，才能为它设置自动发布，因此首个版本用 npm 账号手动发布。目前还没有发布，[README](sdk/node/README.md) 和[使用说明](docs/sdks.md)写的是从源码安装，发布前先把安装命令改为 `npm install orbithub-client`。在主分支最新且通过验证的提交上执行以下命令，按提示在浏览器中登录并完成两步验证。
 
 ```bash
 npm login

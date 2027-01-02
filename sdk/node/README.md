@@ -10,10 +10,10 @@ Node.js client for the [Orbit](https://smallpeanutbaby.github.io/Orbit/en/) serv
 
 ## 安装
 
-需要 Node.js 18 或更高版本，以及一个可访问的 Orbit 服务端。
+需要 Node.js 18 或更高版本，以及一个可访问的 Orbit 服务端。这个包还没有发布到 npm，请在自己的项目目录中克隆 Orbit 仓库，再打包并安装。
 
 ```bash
-npm install orbithub-client
+npm pack ./Orbit/sdk/node && npm install ./orbithub-client-0.0.1.tgz
 ```
 
 这个包只提供 ES 模块，请使用 `import`。
@@ -93,10 +93,10 @@ const client = new OrbitClient({
 
 ## Install
 
-You need Node.js 18 or later and a running Orbit server.
+You need Node.js 18 or later and a running Orbit server. This package is not on npm yet. Clone the Orbit repository into your project directory, then pack and install it.
 
 ```bash
-npm install orbithub-client
+npm pack ./Orbit/sdk/node && npm install ./orbithub-client-0.0.1.tgz
 ```
 
 The package provides ES modules only, so use `import`.
