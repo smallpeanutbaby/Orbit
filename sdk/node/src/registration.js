@@ -117,7 +117,10 @@ export class Registration {
     } catch (error) {
       if (error.status === 404) {
         // 租约确实不存在时才重新注册。地址已被其他进程占用时返回 409，续约随之停止。
-        await this.#register();
+        try { await this.#register(); } catch (conflict) {
+          if (conflict.status !== 409 || !await this.#stillOwned()) throw conflict;
+          return 500;
+        }
         // 重新注册后代次已经改变，之前的连接不再有效。
         this.#change.abort();
         return 100;
@@ -159,6 +162,18 @@ export class Registration {
       // 连接一时建立不起来时，先续约一次表明进程仍在运行。
       if (!moved) this.#wake.abort();
     }
+  }
+
+  // 收到 404 之后又因地址已占用而不能注册，多半是回答 404 的节点登记落后。仍是自己的注册时继续续约。
+  async #stillOwned() {
+    try {
+      const latest = await this.#read();
+      if (latest.metadata[owner] !== this.instance.metadata[owner]) return false;
+      this.instance = latest;
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+    return true;
   }
 
   // 设置被管理员修改后换用新的状态标记。代次不同说明地址已被其他进程占用。

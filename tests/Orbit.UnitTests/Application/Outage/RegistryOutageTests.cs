@@ -233,6 +233,80 @@ public sealed class RegistryOutageTests
         foreach (var node in cluster.Nodes.Keys) Assert.Empty(await cluster.Ports(node, healthy: false));
     }
 
+    /// <summary>重新连通后只收到一个节点的消息时，可能还缺少另一个节点受理的注册，收齐之后才能回答。</summary>
+    [Fact]
+    public async Task RejoinedNodeWaitsForEveryReachableNode()
+    {
+        var cluster = new OutageCluster("a", "b", "c");
+        await cluster.Round();
+        cluster.Store.Down = true;
+        var pending = cluster.Ports("c");
+        await cluster.Settle();
+        await pending;
+        cluster.Mute("c");
+        for (var second = 0; second < 7; second++)
+        {
+            cluster.Advance(1000);
+            await cluster.Round();
+        }
+        await cluster.Register("b", 1);
+        cluster.Mute(null);
+        cluster.Sever("b", "c");
+        await cluster.Settle();
+        await Assert.ThrowsAsync<StorageUnavailableException>(() => cluster.Ports("c"));
+        Assert.Equal("还没有收齐其他节点的登记", cluster.Nodes["c"].Outage.Status().Obstacle);
+        cluster.Sever("b", "c", false);
+        await cluster.Settle();
+        Assert.Equal([1], await cluster.Ports("c"));
+    }
+
+    /// <summary>两个节点只是互相断开时，它们停止回答，由能联系上双方的节点继续。</summary>
+    [Fact]
+    public async Task OnlyTheNodeThatReachesEveryoneServesAfterAPartialCut()
+    {
+        var cluster = new OutageCluster("a", "b", "c");
+        await cluster.Round();
+        cluster.Store.Down = true;
+        var pending = cluster.Ports("c");
+        await cluster.Settle();
+        await pending;
+        cluster.Sever("b", "c");
+        cluster.Sever("c", "b");
+        for (var second = 0; second < 13; second++)
+        {
+            cluster.Advance(1000);
+            await cluster.Round();
+        }
+        await cluster.Register("a", 1);
+        Assert.Equal([1], await cluster.Ports("a"));
+        foreach (var node in new[] { "b", "c" }) await Assert.ThrowsAsync<StorageUnavailableException>(() => cluster.Ports(node));
+        cluster.Sever("b", "c", false);
+        cluster.Sever("c", "b", false);
+        await cluster.Settle();
+        foreach (var node in cluster.Nodes.Keys) Assert.Equal([1], await cluster.Ports(node));
+    }
+
+    /// <summary>一个节点崩溃后没有节点能联系上它，其余节点不中断地继续回答。</summary>
+    [Fact]
+    public async Task OthersKeepServingAfterANodeCrashes()
+    {
+        var cluster = new OutageCluster("a", "b", "c");
+        await cluster.Register("a", 1);
+        await cluster.Round();
+        cluster.Store.Down = true;
+        var pending = cluster.Ports("a");
+        await cluster.Settle();
+        await pending;
+        cluster.Isolate("c");
+        for (var second = 0; second < 15; second++)
+        {
+            cluster.Advance(1000);
+            await cluster.Beat("a", 1);
+            await cluster.Round("a", "b");
+            foreach (var node in new[] { "a", "b" }) Assert.Equal([1], await cluster.Ports(node));
+        }
+    }
+
     /// <summary>最后几秒的变更很多时分成几条消息，全部收到之后才能回答。</summary>
     [Fact]
     public async Task ManyRecentChangesArriveBeforeTheFirstAnswer()

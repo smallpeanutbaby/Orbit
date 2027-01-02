@@ -316,6 +316,10 @@ func (r *Registration) renew(ctx context.Context) (time.Duration, error) {
 				r.relink()
 			}
 			r.lock.Unlock()
+		} else if status(err) == 409 {
+			if owned, failure := r.stillOwned(ctx); owned || failure != nil {
+				return 500 * time.Millisecond, failure
+			}
 		}
 		return 100 * time.Millisecond, err
 	case 409:
@@ -324,6 +328,19 @@ func (r *Registration) renew(ctx context.Context) (time.Duration, error) {
 		}
 	}
 	return time.Duration(reply.IntervalMs) * time.Millisecond, err
+}
+
+// stillOwned 在收到 404 之后又因地址已占用而不能注册时核对，多半是回答 404 的节点登记落后。仍是自己的注册时继续续约。
+func (r *Registration) stillOwned(ctx context.Context) (bool, error) {
+	latest, err := r.read(ctx)
+	if status(err) == 404 {
+		return true, nil
+	}
+	if err != nil || latest.Metadata[ownerKey] != r.Instance().Metadata[ownerKey] {
+		return false, err
+	}
+	r.set(latest)
+	return true, nil
 }
 
 // refresh 在设置被管理员修改后换用新的状态标记。代次不同说明地址已被其他进程占用。

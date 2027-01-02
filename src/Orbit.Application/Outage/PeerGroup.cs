@@ -12,7 +12,10 @@ internal sealed class PeerGroup(string nodeId, Func<Peer, Task<bool>> exchange, 
     private static readonly TimeSpan MaxLag = TimeSpan.FromSeconds(10);
     // 中断期间每个节点约每秒发送一次。只能发出而收不到消息的节点不能回答，它的登记会逐渐过时。
     private static readonly TimeSpan MaxSilence = TimeSpan.FromSeconds(6);
+    // 节点断电时，要等发送超时才能确认大家都联系不上它。正在回答的节点多等一会儿，避免全部节点同时停止。
+    private static readonly TimeSpan MaxGap = TimeSpan.FromSeconds(12);
     private readonly Dictionary<string, Peer> _peers = new(StringComparer.Ordinal);
+    private bool _blocked;
 
     /// <summary>本次启动的标识，加入集群后才有。</summary>
     internal string? SessionId { get; set; }
@@ -29,13 +32,19 @@ internal sealed class PeerGroup(string nodeId, Func<Peer, Task<bool>> exchange, 
     {
         get
         {
-            var reached = _peers.Values.Where(peer => peer.Connected).SelectMany(peer => peer.Contacts).ToHashSet(StringComparer.Ordinal);
+            var reached = Reached;
             return _peers.Values.All(peer => IsMutual(peer) || !peer.Connected && !reached.Contains(peer.Node.NodeId));
         }
     }
 
+    // 联系得上的节点各自又能联系上哪些节点。
+    private HashSet<string> Reached =>
+        _peers.Values.Where(peer => peer.Connected).SelectMany(peer => peer.Contacts).ToHashSet(StringComparer.Ordinal);
+
     /// <summary>双方都能收到对方的消息。</summary>
-    internal bool IsMutual(Peer peer) => peer.Connected && peer.HeardAt is { } heard && clock.GetElapsedTime(heard) < MaxSilence;
+    internal bool IsMutual(Peer peer) => peer.Connected && Heard(peer, MaxSilence);
+
+    private bool Heard(Peer peer, TimeSpan within) => peer.HeardAt is { } heard && clock.GetElapsedTime(heard) < within;
 
     /// <summary>各节点最近一次消息中最早的时刻，此后的心跳可能还没有收齐。没有其他节点时为空。</summary>
     internal long? HeardAt => _peers.Values.Where(IsMutual).Min(peer => peer.HeardAt);
@@ -70,9 +79,10 @@ internal sealed class PeerGroup(string nodeId, Func<Peer, Task<bool>> exchange, 
     {
         foreach (var peer in _peers.Values)
         {
-            (peer.Checked, peer.Connected, peer.Up, peer.BeatsSent) = (false, false, false, now);
+            (peer.Checked, peer.Connected, peer.Up, peer.BeatsSent, peer.Contacts) = (false, false, false, now, []);
             peer.Pending.Clear();
         }
+        _blocked = true;
     }
 
     internal void Enqueue(InstanceKey key)
@@ -84,10 +94,21 @@ internal sealed class PeerGroup(string nodeId, Func<Peer, Task<bool>> exchange, 
     /// <param name="age">本节点距最近一次与数据库核对的时长。</param>
     internal string? Obstacle(TimeSpan age)
     {
+        var obstacle = Examine(age);
+        _blocked = obstacle is not null;
+        return obstacle;
+    }
+
+    private string? Examine(TimeSpan age)
+    {
         var connected = _peers.Values.Where(peer => peer.Connected).ToArray();
         // 让应用改用仍能访问数据库的节点，避免同一个服务在不同节点上看到不同的实例。
         if (connected.Any(peer => peer.Up)) return "其他节点仍能访问数据库";
         if ((connected.Count(IsMutual) + 1) * 2 <= _peers.Count + 1) return "联系不上多数节点";
+        // 每个节点只发送自己受理的变更。缺少任何一个在线节点的登记，都会把仍在运行的实例当作不存在。
+        var (reached, gap) = (Reached, _blocked ? MaxSilence : MaxGap);
+        if (_peers.Values.Any(peer => !Heard(peer, peer.Connected ? MaxSilence : gap) && (peer.Connected || reached.Contains(peer.Node.NodeId))))
+            return "还没有收齐其他节点的登记";
         return connected.Any(peer => age - peer.Age > MaxLag) ? "本节点的登记已经过时" : null;
     }
 }

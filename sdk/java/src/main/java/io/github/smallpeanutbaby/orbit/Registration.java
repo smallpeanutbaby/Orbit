@@ -143,7 +143,12 @@ public final class Registration implements AutoCloseable {
         } catch (OrbitException failure) {
             if (failure.status() == 404) {
                 // 租约确实不存在时才重新注册。地址已被其他进程占用时返回 409，续约随之停止。
-                register();
+                try {
+                    register();
+                } catch (OrbitException conflict) {
+                    if (conflict.status() != 409 || !stillOwned()) throw conflict;
+                    return 500;
+                }
                 relink();
                 return 100;
             }
@@ -234,6 +239,18 @@ public final class Registration implements AutoCloseable {
         var running = pause(millis, () -> woken);
         woken = false;
         return running;
+    }
+
+    /** 收到 404 之后又因地址已占用而不能注册，多半是回答 404 的节点登记落后。仍是自己的注册时继续续约。 */
+    private boolean stillOwned() {
+        try {
+            var latest = read();
+            if (!instance.metadata().get(OWNER).equals(latest.metadata().get(OWNER))) return false;
+            instance = latest;
+        } catch (OrbitException failure) {
+            if (failure.status() != 404) throw failure;
+        }
+        return true;
     }
 
     /** 设置被管理员修改后换用新的状态标记。代次不同说明地址已被其他进程占用。 */

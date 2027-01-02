@@ -12,6 +12,7 @@ internal sealed class OutageCluster : IPeerLink
     private static readonly UserScope Scope = new("alpha", "web");
     private readonly ManualClock _clock = new();
     private readonly HashSet<string> _unreachable = [];
+    private readonly HashSet<(string From, string To)> _severed = [];
     private volatile string? _muted;
 
     internal OutageCluster(params string[] names)
@@ -31,6 +32,12 @@ internal sealed class OutageCluster : IPeerLink
     internal void Isolate(string name, bool isolated = true)
     {
         lock (_unreachable) _ = isolated ? _unreachable.Add(name) : _unreachable.Remove(name);
+    }
+
+    /// <summary>只断开一个节点到另一个节点的方向。</summary>
+    internal void Sever(string from, string to, bool severed = true)
+    {
+        lock (_unreachable) _ = severed ? _severed.Add((from, to)) : _severed.Remove((from, to));
     }
 
     /// <summary>把此后注册的实例租约改为指定时长。</summary>
@@ -86,7 +93,8 @@ internal sealed class OutageCluster : IPeerLink
     public async Task<PeerReply> Send(Member self, Member peer, PeerMessage message, CancellationToken ct)
     {
         lock (_unreachable)
-            if (_unreachable.Contains(self.NodeId) || _unreachable.Contains(peer.NodeId) || _muted == peer.NodeId) throw new HttpRequestException("无法连接");
+            if (_unreachable.Contains(self.NodeId) || _unreachable.Contains(peer.NodeId) || _muted == peer.NodeId ||
+                _severed.Contains((self.NodeId, peer.NodeId))) throw new HttpRequestException("无法连接");
         // 经过与真实请求相同的编码，确认内容没有丢失。
         var received = JsonSerializer.Deserialize<PeerMessage>(JsonSerializer.Serialize(message, JsonSerializerOptions.Web), JsonSerializerOptions.Web)!;
         return await Nodes[peer.NodeId].Outage.Receive(received, ct) ?? throw new HttpRequestException("消息重复");

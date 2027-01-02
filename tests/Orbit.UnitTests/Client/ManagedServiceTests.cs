@@ -180,6 +180,48 @@ public sealed class ManagedServiceTests
         Assert.Contains("expectedState=disabled", handler.Calls[6].Uri.Query);
     }
 
+    /// <summary>登记落后的节点误报实例不存在时，重新注册会得到冲突。核对代次后继续续约，地址属于其他注册时才结束。</summary>
+    [Theory]
+    [InlineData(Generation, true)]
+    [InlineData("9124addb8bbc474d99685785144d5479", false)]
+    public async Task ChecksTheOwnerBeforeGivingUpAfterAMissingLease(string owner, bool kept)
+    {
+        var renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new RecordingHandler(i => i switch
+        {
+            1 => HttpStatusCode.Created,
+            2 => HttpStatusCode.NotFound,
+            3 => HttpStatusCode.Conflict,
+            _ => HttpStatusCode.OK
+        })
+        {
+            JsonBody = i =>
+            {
+                if (i == 5) renewed.TrySetResult();
+                return i switch
+                {
+                    1 => ManagedHost("initial"),
+                    4 => ManagedHost("edited", owner),
+                    5 => """{"intervalMs":60000}""",
+                    _ => "{}"
+                };
+            }
+        };
+        using var http = new HttpClient(handler);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var lease = await new OrbitClient(http, Nodes).Services.MaintainAsync(Key, ct: stop.Token);
+        if (!kept)
+        {
+            var error = await Assert.ThrowsAsync<OrbitException>(() => lease.Completion.WaitAsync(stop.Token));
+            Assert.Equal((HttpStatusCode.Conflict, 4), (error.StatusCode, handler.Calls.Count));
+            return;
+        }
+        await renewed.Task.WaitAsync(stop.Token);
+        Assert.Equal(HttpMethod.Get, handler.Calls[3].Method);
+        Assert.Contains("edited", handler.Calls[4].Body);
+        await lease.DisposeAsync();
+    }
+
     /// <summary>同名换代、手工重注册和持久实例都不属于旧客户端。读取后不再续约或删除。</summary>
     [Theory]
     [InlineData("manual")]

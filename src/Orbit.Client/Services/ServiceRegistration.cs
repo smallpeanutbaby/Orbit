@@ -7,6 +7,7 @@ namespace Orbit.Client.Services;
 public sealed class ServiceRegistration : IAsyncDisposable
 {
     internal const string OwnerKey = "orbit.registration";
+    private const int DisputeDelay = 500;
     private readonly ServiceClient _services;
     private readonly InstanceKey _key;
     private readonly InstanceSettings _settings;
@@ -74,15 +75,34 @@ public sealed class ServiceRegistration : IAsyncDisposable
     // 仅在写入冲突后核对原注册代次。下一次写入仍携带最新 StateTag，防止核对和写入之间被接管。
     private async Task<bool> RefreshOwnedStateAsync(CancellationToken ct)
     {
-        if (_generation is null) return false;
-        var latest = await _services.GetAsync(_key, ct).ConfigureAwait(false);
-        var current = Current;
-        if (!latest.Ephemeral || latest.Metadata.GetValueOrDefault(OwnerKey) != _generation ||
-            latest.NamespaceId != current.NamespaceId || latest.Group != current.Group || latest.Service != current.Service ||
-            latest.Zone != current.Zone || latest.Ip != current.Ip || latest.Port != current.Port ||
-            string.IsNullOrEmpty(latest.StateTag) || latest.StateTag == current.StateTag) return false;
+        if (await ReadOwnedAsync(ct).ConfigureAwait(false) is not { } latest || latest.StateTag == Current.StateTag) return false;
         Volatile.Write(ref _current, latest);
         return true;
+    }
+
+    // 收到 404 之后又因地址已占用而不能注册，多半是回答 404 的节点登记落后。仍是自己的注册时继续续约，刚好过期时也由下一次续约决定。
+    private async Task<bool> IsStillOwnedAsync(CancellationToken ct)
+    {
+        if (_generation is null) return false;
+        try
+        {
+            if (await ReadOwnedAsync(ct).ConfigureAwait(false) is not { } latest) return false;
+            Volatile.Write(ref _current, latest);
+            return true;
+        }
+        catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound) { return true; }
+    }
+
+    // 地址属于其他注册时返回空。
+    private async Task<ServiceInstance?> ReadOwnedAsync(CancellationToken ct)
+    {
+        if (_generation is null) return null;
+        var latest = await _services.GetAsync(_key, ct).ConfigureAwait(false);
+        var current = Current;
+        return !latest.Ephemeral || latest.Metadata.GetValueOrDefault(OwnerKey) != _generation ||
+            latest.NamespaceId != current.NamespaceId || latest.Group != current.Group || latest.Service != current.Service ||
+            latest.Zone != current.Zone || latest.Ip != current.Ip || latest.Port != current.Port ||
+            string.IsNullOrEmpty(latest.StateTag) ? null : latest;
     }
 
     private async Task RunAsync(CancellationToken ct)
@@ -124,7 +144,13 @@ public sealed class ServiceRegistration : IAsyncDisposable
         catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
             // 仅在服务端确认租约缺失后重建。若已由其他进程占用，409 必须结束托管。
-            var next = await _services.RegisterAsync(_key, _settings, ct).ConfigureAwait(false);
+            ServiceInstance next;
+            try { next = await _services.RegisterAsync(_key, _settings, ct).ConfigureAwait(false); }
+            catch (OrbitException conflict) when (conflict.StatusCode == HttpStatusCode.Conflict)
+            {
+                if (!await IsStillOwnedAsync(ct).ConfigureAwait(false)) throw;
+                return DisputeDelay;
+            }
             Volatile.Write(ref _generation, IssuedGeneration(next));
             Volatile.Write(ref _current, next);
             _link?.Restart();

@@ -255,6 +255,48 @@ class Split:
         self.server.server_close()
 
 
+class Lagging:
+    """登记落后的节点。转发全部请求，missing 大于 0 时先按次数对续约回答实例不存在。"""
+
+    def __init__(self, target):
+        self.missing = 0
+        lagging, address = self, urlsplit(target)
+
+        class Handler(BaseHTTPRequestHandler):
+            def forward(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.path.endswith("/heartbeat") and lagging.missing > 0:
+                    lagging.missing -= 1
+                    self.reply(404, json.dumps(dict(detail="实例不存在。", code="instance_not_found")).encode())
+                    return
+                link = HTTPConnection(address.hostname, address.port, timeout=20)
+                link.request(self.command, self.path, body, {name: value for name, value in self.headers.items() if name.lower() not in ("host", "connection")})
+                response = link.getresponse()
+                self.reply(response.status, response.read())
+                link.close()
+
+            def reply(self, status, body):
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = do_DELETE = forward
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
 def unused_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -372,6 +414,22 @@ class SdkTests(unittest.TestCase):
         self.assertEqual(len(sdk.call("discover", service="orders")), 1)
         lost = self.driver(nodes=[down.url, dead])
         self.assertIn(lost.call("register", "main", service="orders", ip="10.0.0.4", port=8080)["status"], (0, 503))
+
+    def test_registration_survives_a_lagging_node(self):
+        """个别节点误报实例不存在时，核对后继续续约，不会当作地址已被占用而停止。"""
+        lagging = Lagging(self.nodes[0].base)
+        self.addCleanup(lagging.stop)
+        sdk = self.driver(nodes=[lagging.url])
+        host = dict(self.scope, service="orders", zone="DEFAULT", ip="10.0.0.5", port=8080)
+        self.assertEqual(sdk.call("register", "main", service="orders", ip="10.0.0.5", port=8080), None)
+        owner = self.nodes[0].get(INSTANCES, host)["metadata"]
+        lagging.missing = 2
+        eventually(lambda: lagging.missing == 0, "没有继续续约", timeout=15)
+        # 超过租期后仍然健康，代次也没有改变。
+        time.sleep(5)
+        current = self.nodes[0].get(INSTANCES, host)
+        self.assertEqual((current["healthy"], current["metadata"]), (True, owner))
+        self.assertEqual([row for row in sdk.events if row.get("event") == "error"], [])
 
     def test_remove_on_disconnect(self):
         """进程崩溃后不必等到租约过期就移除实例。节点停机、被移除后重新注册和正常退出都不会误删。"""
