@@ -145,6 +145,7 @@ internal sealed class SqlSession : IWriteSession
     public async Task<Instance?> Host(InstanceKey key) => await _instances.Find(key) is { } host ? Resume(host) : null;
 
     /// <inheritdoc />
+    public Task<List<ServiceKey>> ServiceNames(string ns) => _instances.Names(ns);
     public Task<List<string>> InstanceNamespaces() => _instances.Namespaces();
 
     /// <inheritdoc />

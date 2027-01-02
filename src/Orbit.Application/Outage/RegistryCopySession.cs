@@ -127,6 +127,8 @@ internal sealed class RegistryCopySession(RegistryCopy copy) : IWriteSession
     public IReleaseStore ReleaseCommands => throw Refused();
     public IApplicationQueries Applications => throw Refused();
     public IApplicationStore ApplicationCommands => throw Refused();
+    public Task<List<ServiceKey>> ServiceNames(string ns) => Task.FromResult(
+        (copy.Spaces.GetValueOrDefault(ns)?.Services.Keys.Select(key => new ServiceKey(ns, key.Group, key.Service)) ?? []).ToList());
     public Task<List<string>> InstanceNamespaces() => throw Refused();
     public Task<Dictionary<InstanceKey, long>> SilentInstances() => throw Refused();
     public Task SaveServiceSettings(ServiceSettings settings) => throw Refused();

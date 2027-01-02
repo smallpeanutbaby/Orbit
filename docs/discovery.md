@@ -2,7 +2,7 @@
 
 **简体中文** · [English](discovery.en.md)
 
-[核心概念](concepts.md) · [C# 客户端](client.md) · [其他语言的 SDK](sdks.md) · [HTTP API](api.md#注册与发现)
+[核心概念](concepts.md) · [C# 客户端](client.md) · [其他语言的 SDK](sdks.md) · [通过 DNS 查询](dns.md) · [HTTP API](api.md#注册与发现)
 
 这一页说明实例从注册到移除的全过程，以及发布、扩容和故障时怎样控制流量。命令使用 Bash 和 curl，可以在[本机启动的 Orbit](quickstart.md#启动-orbit)上依次执行。
 

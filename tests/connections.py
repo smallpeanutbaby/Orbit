@@ -202,6 +202,9 @@ class Connections(unittest.TestCase):
         database.switch("up")
         eventually(lambda: self.nodes[1].call("GET", "/health", token=None, status=None) == 200, "恢复后没有就绪", 20)
         eventually(lambda: self.nodes[0].call("GET", "/health", token=None, status=None) == 200, "恢复后没有就绪", 20)
+        # 写回中断期间的登记时会顺延租约。在此之前断开的实例无法确认是否仍在运行，改为等租约到期。
+        for node in self.nodes:
+            eventually(lambda: scrape(node)["orbit_outage_registry_serving"] == 0, "恢复后没有写回登记", 20)
         self.assertEqual((self.ports(), self.removed()), ([8001, 8002, 8003, 8004], []))
         # 跨过整个中断的连接继续有效。
         links[8002].cut()

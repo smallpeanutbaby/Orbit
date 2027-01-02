@@ -1,3 +1,4 @@
+using Orbit.Dns;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +14,7 @@ namespace Orbit.Http.Management;
 internal static class Prometheus
 {
     internal static IResult Render(RuntimeMetrics metrics, NodeWorker worker, OutageMirror mirror, ReadCache cache,
-        TrafficControl traffic, OpenStreams streams, RegistryOutage outage, InstanceConnections connections)
+        TrafficControl traffic, OpenStreams streams, RegistryOutage outage, InstanceConnections connections, ServerOptions settings)
     {
         var text = new StringBuilder();
         void Metric(string name, string type, long value) =>
@@ -63,6 +64,12 @@ internal static class Prometheus
         Metric("outage_registry_unsaved", "gauge", registry.Unsaved);
         Metric("outage_registry_rejected_total", "counter", registry.Rejected);
         Metric("unreachable_peers", "gauge", registry.Unreachable.Count);
+        if (settings.DnsEndpoints.Length > 0)
+        {
+            text.Append("# TYPE orbit_dns_queries_total counter\n");
+            foreach (var result in DnsWorker.Results)
+                text.Append($"orbit_dns_queries_total{{result=\"{result}\"}} {metrics.Total("dns_" + result)}\n");
+        }
         text.Append("# TYPE orbit_limited_total counter\n");
         foreach (var kind in Enum.GetValues<TrafficKind>())
         {

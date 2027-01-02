@@ -1,3 +1,5 @@
+using Orbit.Application.Dns;
+using Orbit.Dns;
 using Orbit.Application.Clusters;
 using Orbit.Application.Configuration;
 using Orbit.Application.Namespaces;
@@ -69,6 +71,12 @@ internal static class ServiceRegistration
         // 健康路由读取的启动和心跳时间必须来自正在运行的同一个后台任务。
         services.AddSingleton<NodeWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<NodeWorker>());
+        // 取得节点身份之后才开始答复，停止时先于节点退出集群结束。
+        if (settings.DnsEndpoints.Length > 0)
+        {
+            services.AddSingleton(provider => new DnsResolver(provider.GetRequiredService<Registry>(), settings.Dns, settings.Server.ClusterId));
+            services.AddHostedService<DnsWorker>();
+        }
         services.AddOrbitLogin(settings);
     }
 }

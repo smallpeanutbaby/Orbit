@@ -9,6 +9,9 @@ public interface IInstanceQueries
     /// <summary>在当前会话内按授权、分组和租约过滤服务，去重后返回总数与指定页。</summary>
     Task<ServicePage> Services(ServiceFilter filter);
 
+    /// <summary>列出命名空间内有实例记录的全部服务，可能包含实例已经过期的服务。</summary>
+    Task<List<ServiceKey>> ServiceNames(string ns);
+
     /// <summary>列出保存过实例、运维设置或服务设置的命名空间。</summary>
     Task<List<string>> InstanceNamespaces();
 

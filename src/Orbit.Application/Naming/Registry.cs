@@ -301,6 +301,10 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null, Registr
         return results;
     }
 
+    /// <summary>列出命名空间内的全部服务，可能包含实例已经过期的服务。</summary>
+    public Task<List<ServiceKey>> Names(UserScope scope, string namespaceId, CancellationToken cancel) =>
+        (live ?? store).Read(scope.ClusterId, db => db.ServiceNames(namespaceId), cancel);
+
     /// <summary>读取服务的设置，没有保存过时返回缺省值。</summary>
     public Task<ServiceSettings> Settings(UserScope scope, ServiceKey key, CancellationToken cancel) =>
         store.Read(scope.ClusterId, async db =>

@@ -276,6 +276,19 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 
 心跳、注销、登录、节点身份、健康检查、指标和运行设置不受这些上限影响。
 
+## DNS 服务
+
+默认关闭。从 0.0.7 起可用，用法见[通过 DNS 查询服务](dns.md)。
+
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `Orbit__Dns__Listen` | 空 | 监听地址，例如 `127.0.0.1:8653`，多个用逗号分隔。同时使用 UDP 和 TCP。本机以外的地址须同时设置 `Orbit__AllowRemote=true` |
+| `Orbit__Dns__Suffix` | `orbit` | 名称的后缀，只答复以此结尾的查询 |
+| `Orbit__Dns__Namespaces` | `public` | 允许查询的命名空间，多个用逗号分隔。查询时省略命名空间表示第一个 |
+| `Orbit__Dns__TtlSeconds` | 5 | 调用方可以缓存结果的秒数，0 到 300 |
+
+DNS 查询没有账号，请限制能访问这个端口的机器。
+
 ## 固定限制与排查
 
 下列值由代码限定，没有对应的启动开关。请求字段和分页参数见 [HTTP API](api.md)。

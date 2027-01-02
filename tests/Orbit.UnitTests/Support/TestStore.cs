@@ -138,6 +138,9 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
             names.Skip((filter.Page - 1) * filter.PageSize).Take(filter.PageSize).ToList()));
     }
 
+    public Task<List<ServiceKey>> ServiceNames(string ns) =>
+        Task.FromResult(Instances.Keys.Select(key => key.Service).Where(key => key.NamespaceId == ns).Distinct().ToList());
+
     public Task<List<string>> InstanceNamespaces() =>
         Task.FromResult(Instances.Keys.Select(key => key.Service.NamespaceId).Concat(Settings.Keys.Select(key => key.NamespaceId)).Distinct().ToList());
 

@@ -103,6 +103,11 @@ internal sealed class InstanceRepository(SqlSessionContext context)
         return rows.Select(r => r.Map()).ToList();
     }
 
+    /// <summary>列出命名空间内有实例记录的全部服务。</summary>
+    public Task<List<ServiceKey>> Names(string ns) => context.Query<ServiceKey>("""
+        SELECT DISTINCT ns AS NamespaceId,grp AS GroupName,service_name AS ServiceName FROM orbit_hosts WHERE cluster_id=@cluster AND ns=@ns
+        """, new { cluster = context.Cluster, ns });
+
     /// <summary>列出保存过实例、运维设置或服务设置的命名空间。</summary>
     public Task<List<string>> Namespaces() => context.Query<string>("""
         SELECT ns FROM orbit_hosts WHERE cluster_id=@cluster UNION SELECT ns FROM orbit_overrides WHERE cluster_id=@cluster

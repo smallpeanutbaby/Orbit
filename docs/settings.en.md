@@ -276,6 +276,19 @@ Unlimited by default. Each node counts on its own, and 0 means no limit. See [Li
 
 Heartbeats, deregistration, sign-in, node identity, health checks, metrics, and runtime settings are never limited.
 
+## DNS server
+
+Off by default. Available from 0.0.7. See [Find services through DNS](dns.en.md).
+
+| Environment variable | Default | Effect |
+| --- | --- | --- |
+| `Orbit__Dns__Listen` | empty | Listening address such as `127.0.0.1:8653`, separated by commas if there are several. Uses both UDP and TCP. Addresses other than the local machine also need `Orbit__AllowRemote=true` |
+| `Orbit__Dns__Suffix` | `orbit` | Suffix of the names. Only queries ending with it are answered |
+| `Orbit__Dns__Namespaces` | `public` | Namespaces that can be looked up, separated by commas. Names without a namespace refer to the first one |
+| `Orbit__Dns__TtlSeconds` | 5 | Seconds that callers may cache a result, 0 to 300 |
+
+DNS queries carry no account, so restrict which machines can reach this port.
+
 ## Fixed limits and troubleshooting
 
 The following values are set in code and have no startup switches. For request fields and pagination parameters, see the [HTTP API](api.en.md).

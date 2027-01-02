@@ -391,6 +391,7 @@ For more problems, see [Troubleshooting](docs/troubleshooting.en.md). For codes 
 | [C# client](docs/client.en.md) | OrbitHub.Client: leases, subscriptions, configuration, and offline snapshots |
 | [Gateways](docs/gateways.en.md) | OrbitHub.Yarp and OrbitHub.Ocelot: routes, weights, and local verification |
 | [SDKs for other languages](docs/sdks.en.md) | Installation, examples, and behavior for Java, Go, Python, and Node.js |
+| [Find services through DNS](docs/dns.en.md) | Programs without an SDK, Nginx, and Kubernetes find services by domain name |
 | [Local override file](docs/override.en.md) | Make applications use given addresses and configuration when Orbit is unavailable |
 | [HTTP API](docs/api.en.md) · [OpenAPI](docs/openapi.en.yaml) · [Error codes](docs/errors.en.md) | API definitions, sample requests, and error handling |
 | [Live subscriptions](docs/streams.en.md) | SSE events, incremental updates, long polling, and the subscription directory |

@@ -1,6 +1,7 @@
 using System.Net;
 using Orbit.Infrastructure.Database;
 using Orbit.Application.Clusters;
+using Orbit.Application.Dns;
 using Orbit.Application.Outage;
 using Orbit.Application.Caching;
 using Orbit.Application.Operations;
@@ -43,6 +44,12 @@ public sealed class ServerOptions
 
     /// <summary>实例的连接断开后，等待多久没有重新连接才移除实例。为零时不提前移除。</summary>
     public TimeSpan DisconnectGrace { get; init; }
+
+    /// <summary>DNS 服务的监听地址，为空时不提供。</summary>
+    public IPEndPoint[] DnsEndpoints { get; init; } = [];
+
+    /// <summary>DNS 服务的名称后缀、命名空间和缓存时间。</summary>
+    public DnsSettings Dns { get; init; } = new("orbit", ["public"], 5);
 
     /// <summary>可选的登录票据保护密钥目录。未指定时密钥生命周期与当前进程一致。</summary>
     public string? KeyDirectory { get; init; }
@@ -103,6 +110,8 @@ public sealed class ServerOptions
             Limits = ReadLimits(section.GetSection("Limits")),
             DrainTime = ReadDrainTime(section),
             DisconnectGrace = ReadDisconnectGrace(section),
+            DnsEndpoints = ReadDnsEndpoints(section["Dns:Listen"], remote),
+            Dns = new DnsSettings(section["Dns:Suffix"] ?? "orbit", Items(section["Dns:Namespaces"] ?? "public"), section.GetValue("Dns:TtlSeconds", 5)).Check(),
             Database = db, Urls = urls, Access = access, AllowRemote = remote, TrustedProxies = proxies,
             KeyDirectory = section["KeyDirectory"] is { Length: > 0 } path ? SafeDirectory(path) : null,
             Server = new(cluster, node, address, version, db.Engine.ToString(), mode == "standalone", lease, beat, timeout)
@@ -143,6 +152,19 @@ public sealed class ServerOptions
         return TimeSpan.FromMilliseconds(milliseconds);
     }
 
+    private static string[] Items(string? value) =>
+        (value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    // DNS 查询没有账号，因此只接受明确写出的地址，开放给其他机器时与 HTTP 使用同一个开关。
+    private static IPEndPoint[] ReadDnsEndpoints(string? value, bool remote)
+    {
+        IPEndPoint[] endpoints = [.. Items(value).Select(item => IPEndPoint.TryParse(item, out var endpoint) && endpoint.Port > 0 ? endpoint
+            : throw new InvalidOperationException("Orbit__Dns__Listen 须为逗号分隔的 IP 地址和端口，例如 127.0.0.1:8653。"))];
+        if (!remote && endpoints.Any(endpoint => !IPAddress.IsLoopback(endpoint.Address)))
+            throw new InvalidOperationException("Orbit__Dns__Listen 使用本机以外的地址时须同时设置 Orbit__AllowRemote=true。");
+        return endpoints;
+    }
+
     private static CachePolicy ReadCachePolicy(IConfigurationSection section)
     {
         var megabytes = section.GetValue("ReadCacheMb", 64);
@@ -162,8 +184,7 @@ public sealed class ServerOptions
     }.Check();
 
     // 拒绝全网段、10.1 一类的缩写地址和 10.0.0.5/8 一类的主机地址，避免信任范围超出管理员的本意。
-    private static IPNetwork[] ReadProxies(string? value) => (value ?? "")
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+    private static IPNetwork[] ReadProxies(string? value) => Items(value)
         .Select(item =>
         {
             var parts = item.Split('/', 2);

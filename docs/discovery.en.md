@@ -2,7 +2,7 @@
 
 [简体中文](discovery.md) · **English**
 
-[Core concepts](concepts.en.md) · [C# client](client.en.md) · [Other SDKs](sdks.en.md) · [HTTP API](api.en.md#registration-and-discovery)
+[Core concepts](concepts.en.md) · [C# client](client.en.md) · [Other SDKs](sdks.en.md) · [DNS lookups](dns.en.md) · [HTTP API](api.en.md#registration-and-discovery)
 
 This page follows an instance from registration to removal and shows how to control traffic during releases, scaling, and failures. The commands use Bash and curl. Run them in order against [Orbit on your own machine](quickstart.en.md#start-orbit).
 
