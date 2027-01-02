@@ -1,6 +1,7 @@
 using Orbit.Application.Abstractions;
 using Orbit.Application.Caching;
 using Orbit.Application.Merging;
+using Orbit.Application.Outage;
 using Orbit.Application.Streaming;
 using Orbit.Domain.Auditing;
 using Orbit.Domain.Common;
@@ -13,7 +14,10 @@ namespace Orbit.Application.Naming;
 /// 同时到达的续约合并为一个事务，同一命名空间同时到达的注册、更新和注销也合并为一个事务，
 /// 同一分组同时到达的服务查询同样共用一个事务，每次调用仍得到各自的结果。
 /// </summary>
-public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
+/// <param name="store">数据库。</param>
+/// <param name="cache">最近读过的实例列表。</param>
+/// <param name="live">数据库中断时改用内存登记，没有提供时请求随数据库一起失败。</param>
+public sealed class Registry(IOrbitStore store, ReadCache? cache = null, RegistryStore? live = null)
 {
     /// <summary>一个事务最多写入的实例数，也是批量接口的上限。数量过多会长时间占用命名空间的写锁。</summary>
     public const int BatchLimit = 100;
@@ -33,13 +37,13 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
     private sealed record Write(Operation Operation, string Actor, InstanceChange Change, CancellationToken Cancel);
 
     private readonly MergedCalls<string, (InstanceKey Key, string? ExpectedState), int?> _beats =
-        new((cluster, beats, cancel) => RenewAll(store, cluster, beats, cancel), BeatLimit);
+        new((cluster, beats, cancel) => RenewAll(live ?? store, cluster, beats, cancel), BeatLimit);
 
     private readonly MergedCalls<(string Cluster, string NamespaceId), Write, Instance> _writes =
-        new(async (target, writes, cancel) => await Apply(store, target.Cluster, target.NamespaceId, writes, results => results, cancel), BatchLimit);
+        new(async (target, writes, cancel) => await Apply(live ?? store, target.Cluster, target.NamespaceId, writes, results => results, cancel), BatchLimit);
 
     private readonly MergedCalls<(string Cluster, string NamespaceId, string Group), (ServiceKey Service, InstanceFilter Filter, CacheTicket? Ticket), Discovery> _queries =
-        new((target, items, cancel) => store.Read(target.Cluster, db => Discover(db, items, cache), cancel), QueryLimit, QueryLanes);
+        new((target, items, cancel) => (live ?? store).Read(target.Cluster, db => Discover(db, items, cache), cancel), QueryLimit, QueryLanes);
 
     /// <summary>注册要求键尚未使用，局部更新要求实例仍然存在，成功时返回本次事务写入的状态。</summary>
     public async Task<Instance> Register(UserScope scope, InstanceKey key, InstancePatch patch,
@@ -92,7 +96,9 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
         var ns = changes[0].Key.Service.NamespaceId;
         if (changes.Any(change => change.Key.Service.NamespaceId != ns)) throw Fault.Invalid("同一批实例须属于同一命名空间。");
         if (changes.DistinctBy(change => change.Key).Count() != changes.Count) throw Fault.Invalid("本批实例重复。");
-        return Apply(store, scope.ClusterId, ns, [.. changes.Select(change => new Write(operation, scope.Actor, change, default))], results =>
+        // 运维设置只保存在数据库中，中断期间不能修改。
+        IOrbitStore target = operation is Operation.Override or Operation.Restore ? store : live ?? store;
+        return Apply(target, scope.ClusterId, ns, [.. changes.Select(change => new Write(operation, scope.Actor, change, default))], results =>
         {
             // 抛出后整个事务回滚。指出是哪一项，调用方不必逐个重试。
             var failed = Array.FindIndex(results, result => result.Error is not null);
@@ -167,6 +173,7 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
         CheckState(old, change.ExpectedState);
         var name = old is null ? "instance.register" : "instance.update";
         var host = Instance.Apply(change.Key, old is null || cover is null ? old : cover.Reveal(old), change.Patch, db.Now);
+        if (db.IsCopy && !(host.Ephemeral && old?.Ephemeral != false)) throw Refused();
         return cover is null ? (name, host, null) : (name, cover.Cover(host), cover with { Own = OwnSettings.Of(host) });
     }
 
@@ -175,8 +182,11 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
         InstanceOverride? cover, IReadSession db)
     {
         CheckState(stored?.At(db.Now, db.Lease), change.ExpectedState);
+        if (db.IsCopy && stored is { Ephemeral: false }) throw Refused();
         return (stored is null ? null : "instance.delete", stored, cover);
     }
+
+    private static Fault Refused() => new(ErrorCode.StorageUnavailable, "数据库暂不可用，持久实例要等恢复后才能修改。");
 
     private static (string? Audit, Instance? Host, InstanceOverride? Cover) Cover(Instance? stored, InstanceChange change,
         InstanceOverride? cover, string actor, IReadSession db)
@@ -201,7 +211,7 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
     public async Task<int?> Renew(UserScope scope, InstanceKey key, CancellationToken cancel, string? expectedState = null) =>
         await _beats.Run(scope.ClusterId, (key, expectedState), cancel)
             // 合并时没有找到的实例可能正被其他事务修改。单独等待并确认，不拖慢同一批的其他实例。
-            ?? await store.Write<int?>(scope.ClusterId, null, async db =>
+            ?? await (live ?? store).Write<int?>(scope.ClusterId, null, async db =>
             {
                 var host = (await db.Host(key))?.At(db.Now, db.Lease);
                 if (host is null) return null;
@@ -240,7 +250,7 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
 
     /// <summary>查询单一端点。过期与从未注册使用相同的缺失语义。</summary>
     public Task<Instance> Get(UserScope scope, InstanceKey key, CancellationToken cancel) =>
-        store.Read(scope.ClusterId, async db => (await db.Host(key))?.At(db.Now, db.Lease)
+        (live ?? store).Read(scope.ClusterId, async db => (await db.Host(key))?.At(db.Now, db.Lease)
             ?? throw new Fault(ErrorCode.InstanceNotFound, "实例不存在或已过期。"), cancel);
 
     /// <summary>先剔除过期端点，再按可用区和可用性过滤，最终按地址和端口排序。</summary>
@@ -324,7 +334,7 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
 
     /// <summary>服务目录在同一读事务内计算可见总数和当前页，不必加载实例元数据。</summary>
     public Task<ServicePage> Services(UserScope scope, ServiceFilter filter, CancellationToken cancel) =>
-        store.Read(scope.ClusterId, db => db.Services(filter), cancel);
+        (live ?? store).Read(scope.ClusterId, db => db.Services(filter), cancel);
 
     /// <summary>对同一批实例使用同一时刻，保留尚未过期的不健康实例供管理端展示。</summary>
     internal static IEnumerable<Instance> Active(IEnumerable<Instance> hosts, IReadSession db) =>
@@ -338,7 +348,7 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
     }
 
     /// <summary>拼出便于阅读的审计目标。存储定位仍用结构化实例键。</summary>
-    private static string Target(InstanceKey k) => $"{Target(k.Service)}/{k.ClusterName}/{k.Ip}:{k.Port}";
+    internal static string Target(InstanceKey k) => $"{Target(k.Service)}/{k.ClusterName}/{k.Ip}:{k.Port}";
 
     internal static string Target(ServiceKey k) => $"{k.GroupName}/{k.ServiceName}";
 

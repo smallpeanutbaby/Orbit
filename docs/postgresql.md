@@ -68,7 +68,7 @@ curl -fsS -H "Authorization: Bearer $ORBIT_ADMIN_TOKEN" "$base/api/v1/overview?c
 | Kerberos 加密 | 默认关闭，避免 DNS 不可用时每条新连接多等十几秒。需要时在连接字符串中设置 `GSS Encryption Mode` |
 | 大小写 | 服务名和配置键区分大小写 |
 | 死锁 | 读取自动重试。写入会回滚并返回 503，心跳由 SDK 重试，发布等操作需要重新提交 |
-| 数据库重启或切换 | 几秒内自动重新连接。中断期间[从内存副本读取配置](operations.md#数据库中断时继续读取配置) |
+| 数据库重启或切换 | 几秒内自动重新连接。中断期间[用内存继续工作](operations.md#数据库中断时继续工作) |
 
 ## 高可用
 

@@ -13,7 +13,7 @@ internal sealed class NodeRepository(SqlSessionContext context)
     public Task<List<Member>> List(bool allClusters) => context.Query<Member>("""
         SELECT cluster_id AS ClusterId, node_id AS NodeId, address, version_text AS Version,
                last_seen AS LastSeen, timeout_ms AS TimeoutMs, session_id AS SessionId,
-               streams, drain_session AS DrainSession, move_count AS MoveCount
+               streams, drain_session AS DrainSession, move_count AS MoveCount, peer_address AS PeerAddress
         FROM orbit_nodes
         """ + (allClusters ? "" : " WHERE cluster_id=@cluster") + " ORDER BY cluster_id,node_id", new { cluster = context.Cluster });
 
@@ -23,15 +23,15 @@ internal sealed class NodeRepository(SqlSessionContext context)
         var args = new
         {
             cluster = context.Cluster, node.NodeId, node.Address, node.Version,
-            node.LastSeen, node.TimeoutMs, node.SessionId, node.Streams, node.DrainSession, node.MoveCount
+            node.LastSeen, node.TimeoutMs, node.SessionId, node.Streams, node.DrainSession, node.MoveCount, node.PeerAddress
         };
         var sql = context.Dialect.Upsert("""
             INSERT INTO orbit_nodes(cluster_id,node_id,address,version_text,last_seen,timeout_ms,session_id,
-                streams,drain_session,move_count)
-            VALUES(@cluster,@NodeId,@Address,@Version,@LastSeen,@TimeoutMs,@SessionId,@Streams,@DrainSession,@MoveCount)
+                streams,drain_session,move_count,peer_address)
+            VALUES(@cluster,@NodeId,@Address,@Version,@LastSeen,@TimeoutMs,@SessionId,@Streams,@DrainSession,@MoveCount,@PeerAddress)
             """, "orbit_nodes", "cluster_id,node_id", "cluster_id=@cluster AND node_id=@NodeId",
             "address=@Address,version_text=@Version,last_seen=@LastSeen,timeout_ms=@TimeoutMs,session_id=@SessionId," +
-            "streams=@Streams,drain_session=@DrainSession,move_count=@MoveCount");
+            "streams=@Streams,drain_session=@DrainSession,move_count=@MoveCount,peer_address=@PeerAddress");
         await context.Execute(sql, args);
     }
 
@@ -57,7 +57,7 @@ internal sealed class NodeRepository(SqlSessionContext context)
     internal Task<Member?> Find(string nodeId) => context.One<Member>("""
         SELECT cluster_id AS ClusterId, node_id AS NodeId, address, version_text AS Version,
                last_seen AS LastSeen, timeout_ms AS TimeoutMs, session_id AS SessionId,
-               streams, drain_session AS DrainSession, move_count AS MoveCount
+               streams, drain_session AS DrainSession, move_count AS MoveCount, peer_address AS PeerAddress
         FROM orbit_nodes WHERE cluster_id=@cluster AND node_id=@nodeId
         """, new { cluster = context.Cluster, nodeId });
 

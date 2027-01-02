@@ -38,7 +38,7 @@ Files in the directory:
 
 - **Writes are queued.** SQLite allows one writer at a time, so registrations, renewals, and publications run one after another. Reads are not affected.
 - **Crash recovery.** SQLite uses a write-ahead log. After a process crash, restart Orbit to continue. Writes that were already confirmed are not lost.
-- **No copy in memory.** The database is local, so [configuration reads during a database outage](operations.en.md#keep-reading-configuration-during-a-database-outage) do not apply. While Orbit is stopped, applications keep the configuration and instance lists they already have.
+- **No copy in memory.** The database is local, so [configuration reads during a database outage](operations.en.md#keep-working-during-a-database-outage) do not apply. While Orbit is stopped, applications keep the configuration and instance lists they already have.
 
 ## Back up
 

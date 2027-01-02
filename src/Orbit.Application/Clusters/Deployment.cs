@@ -17,6 +17,9 @@ public sealed record Deployment(
     /// <summary>集群内所有节点必须采用相同的发布审批策略。</summary>
     public bool RequireApproval { get; init; }
 
+    /// <summary>其他节点访问本节点使用的地址。数据库中断时不登记实例的节点没有地址。</summary>
+    public string? PeerAddress { get; init; }
+
     /// <summary>所有节点超过此时长没有续约成功，视为集群无法写入。实例的租约在此期间暂停计时。</summary>
     public int OutageAfterMs => NodeHeartbeatMs * 3;
 }

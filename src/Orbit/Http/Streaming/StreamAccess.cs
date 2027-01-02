@@ -24,7 +24,7 @@ internal sealed class StreamAccess(HttpRequest request, Func<Permissions, bool> 
         if (!services.GetRequiredService<ServerOptions>().Access.Enabled) return true;
         var auth = services.GetRequiredService<RequestAuthenticator>();
         var current = request.Headers.TryGetValue("Authorization", out var header)
-            ? await auth.Header(header.ToString(), ct)
+            ? await auth.Header(header.ToString(), ct, duringOutage: true)
             : await TicketValid() ? await auth.Session(context) : null;
         _verified = current is not null && current.Username == request.Scope().Actor && check(current.Permissions) ? current : null;
         return _verified is not null;

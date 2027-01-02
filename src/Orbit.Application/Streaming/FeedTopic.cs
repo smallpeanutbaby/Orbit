@@ -28,6 +28,9 @@ internal sealed class FeedTopic(StreamTarget target)
     /// <summary>按模式订阅时上一次读到的全部匹配项，尚未读取时为空集合。</summary>
     internal IReadOnlyDictionary<string, StreamSnapshot> Members => _current?.Members ?? new Dictionary<string, StreamSnapshot>();
 
+    /// <summary>上一次读到的内容，尚未读取时为空。</summary>
+    internal StreamSnapshot? Latest => _current;
+
     internal StreamSnapshot Current => _current ?? throw new InvalidOperationException("订阅目标尚未读取。");
 
     // 实例列表内容不变时，之后一秒内的新订阅者共用已经筛选、编码和压缩好的列表。

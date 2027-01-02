@@ -5,13 +5,19 @@ using Orbit.Domain.Streaming;
 namespace Orbit.Application.Streaming;
 
 /// <summary>管理长连接和长轮询在订阅目录中的临时租约。变更本身由 <see cref="ChangeFeed"/> 提供。</summary>
-public sealed class Subscriptions(IStreamStore directory, Deployment server)
+public sealed class Subscriptions(IStreamStore directory, Deployment server, StreamOutage? outage = null)
 {
     // 节点重启后几千条连接同时到达，逐条写入会占满数据库连接，连心跳也要排队。
     private const int BatchSize = 500;
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
-    private readonly SharedCalls<StreamLease, bool> _opening = new(batch => Write(batch, directory.Register), BatchSize);
-    private readonly SharedCalls<StreamLease, bool> _closing = new(batch => Write(batch, directory.Remove), BatchSize);
+    private readonly SharedCalls<StreamLease, bool> _opening = new(async batch =>
+    {
+        // 数据库中断期间先不登记，恢复后由连接的第一次续约补上。
+        if (!await Write(batch, directory.Register, outage)) return false;
+        foreach (var lease in batch) lease.Saved();
+        return true;
+    }, BatchSize);
+    private readonly SharedCalls<StreamLease, bool> _closing = new(batch => Write(batch, directory.Remove, outage), BatchSize);
 
     /// <summary>为 SSE 或批量长轮询登记临时租约。重复的查询项只计一次。</summary>
     public async Task<StreamLease> Open(UserScope scope, StreamClient client, string protocol,
@@ -42,10 +48,13 @@ public sealed class Subscriptions(IStreamStore directory, Deployment server)
         directory.List(scope.ClusterId, filter, ct);
 
     private static async Task<bool> Write(IReadOnlyCollection<StreamLease> leases,
-        Func<IReadOnlyCollection<StreamLease>, CancellationToken, Task> write)
+        Func<IReadOnlyCollection<StreamLease>, CancellationToken, Task> write, StreamOutage? outage)
     {
         using var limit = new CancellationTokenSource(Limit);
-        await write(leases, limit.Token);
-        return true;
+        return await StreamOutage.Run(outage, async token =>
+        {
+            await write(leases, token);
+            return true;
+        }, _ => false, limit.Token);
     }
 }

@@ -145,6 +145,13 @@ sequenceDiagram
 
 **数据库中断后的租约。** 中断期间应用无法续约，恢复后若照常判断，仍在运行的实例会一起过期。因此，当集群中所有节点连续三个心跳间隔都没有续约成功时，[会话](../src/Orbit.Infrastructure/Persistence/SqlSession.cs)不把这段时间计入租约，恢复后的第一次节点续约会让中断前健康的临时实例重新开始计时。只要还有一个节点能续约，租约就照常计时，因为应用可以改用那个节点。
 
+**数据库中断时的注册与发现。** 节点每秒把实例登记读入[内存](../src/Orbit.Application/Outage/RegistryCopy.cs)，只重新读取有提交的命名空间。[RegistryOutage](../src/Orbit.Application/Outage/RegistryOutage.cs) 判断由谁响应请求：先访问数据库，失败后联系其他节点，确认没有节点能访问数据库且联系上多数节点，才改用内存。使用内存时，请求执行与平时相同的[应用逻辑](../src/Orbit.Application/Naming/Registry.cs)，只是[会话](../src/Orbit.Application/Outage/RegistryCopySession.cs)不同。
+
+- 每个变更带有时间和节点标识，同一实例以时间较晚的为准，时间相同时比较节点标识，各节点最终得到相同结果。
+- 注册在返回前最多等 1 秒，让其他节点先收到，应用随后访问任意节点都能查到自己。
+- 第一条消息包含中断前最后几秒的变更。数据库切换到备库后丢失了其中的提交时，也会一起补回。
+- 恢复后由各节点把变更[成批写回](../src/Orbit.Application/Outage/RegistryImport.cs)，并写入审计。数据库中已有更晚的变更时跳过。
+
 ## 事务、锁与健康状态
 
 [OrbitStore](../src/Orbit.Infrastructure/Database/OrbitStore.cs) 实现 [IOrbitStore](../src/Orbit.Application/Abstractions/IOrbitStore.cs)。读写回调各自拥有连接和事务。[SqlSessionContext](../src/Orbit.Infrastructure/Persistence/SqlSessionContext.cs) 负责参数化命令、超时和取消，[SqlSession](../src/Orbit.Infrastructure/Persistence/SqlSession.cs) 为多个仓储提供同一数据库时间与租约策略。回调完成后先提交，再把结果返回上层。

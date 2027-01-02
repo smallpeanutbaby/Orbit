@@ -19,6 +19,8 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
     private readonly AuthenticationHeaderValue? _auth = Credentials(username, password);
     private readonly SnapshotStore? _snapshots = snapshots is null ? null : new(snapshots, expectedClusterId!, password);
 
+    internal int NodeCount => _nodes.Length;
+
     // 并发调用共享最近成功的节点索引。每次调用在第一次尝试前读取一次。
     private int _preferred;
 

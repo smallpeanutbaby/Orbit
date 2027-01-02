@@ -24,7 +24,7 @@ curl -sS -w '\n%{http_code}\n' "$base/health/read"
 | `/health/live` | `/health` | `/health/read` | Meaning |
 | --- | --- | --- | --- |
 | 200 | 200 | 200 | The server works. Check addresses, namespaces, and permissions next |
-| 200 | 503 | 200, `DEGRADED` | The database is unavailable and configuration is [served from memory](operations.en.md#keep-reading-configuration-during-a-database-outage). Restore the database first |
+| 200 | 503 | 200, `DEGRADED` | The database is unavailable and the node is [working from memory](operations.en.md#keep-working-during-a-database-outage). Restore the database first |
 | 200 | 503 | 503 | The database is unavailable and there is no usable copy, or the node has not finished starting |
 | No connection | No connection | No connection | The process is not running, or the address, port, or firewall is wrong. Read the server log |
 

@@ -1,3 +1,4 @@
+using Orbit.Application.Streaming;
 using Orbit.Domain.Configuration;
 
 namespace Orbit.Application.Outage;
@@ -19,6 +20,9 @@ internal sealed class ConfigCopy(ConfigKey key)
     /// <summary>更换正在灰度的候选，包含正文。</summary>
     internal void SetCanaries(ConfigRelease[] releases) => _canaries = releases.Length == 0 ? Candidates.None
         : new(CanarySet.Of(releases.Select(release => release.ToCanary())), releases);
+
+    /// <summary>订阅使用的修订号和灰度，不含正文。</summary>
+    internal StreamSnapshot Snapshot() => new([], Revision, _canaries.Rules);
 
     /// <summary>最近一次被客户端读取的时刻，内存不足时优先保留最近用过的配置。</summary>
     internal long LastRead { get => Interlocked.Read(ref _lastRead); set => Interlocked.Exchange(ref _lastRead, value); }

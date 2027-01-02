@@ -1,4 +1,5 @@
 using Orbit.Application.Abstractions;
+using Orbit.Application.Outage;
 using Orbit.Domain.Streaming;
 
 namespace Orbit.Application.Streaming;
@@ -9,11 +10,16 @@ public sealed class ChangeFeed
     private readonly Lock _gate = new();
     private readonly Dictionary<string, ClusterFeed> _feeds = [];
     private readonly IOrbitStore _store;
+    private readonly OutageMirror? _mirror;
 
     /// <summary>循环在首次订阅时启动，没有订阅者时不访问数据库。</summary>
-    public ChangeFeed(IOrbitStore store, StreamSignal signals)
+    /// <param name="store">数据库。</param>
+    /// <param name="signals">本机提交后的通知。</param>
+    /// <param name="live">数据库中断时改用内存登记，没有提供时订阅随数据库一起中断。</param>
+    /// <param name="mirror">数据库中断期间供新订阅使用的配置副本。</param>
+    public ChangeFeed(IOrbitStore store, StreamSignal signals, RegistryStore? live = null, OutageMirror? mirror = null)
     {
-        _store = store;
+        (_store, _mirror) = (live ?? store, mirror);
         signals.Committed += Notify;
     }
 
@@ -25,7 +31,7 @@ public sealed class ChangeFeed
         lock (_gate)
         {
             if (_feeds.GetValueOrDefault(cluster)?.Attach(wanted) is { } view) return view;
-            var feed = _feeds[cluster] = new(cluster, _store);
+            var feed = _feeds[cluster] = new(cluster, _store, _mirror);
             view = feed.Attach(wanted)!;
             // 共享任务不继承第一个 HTTP 请求的上下文和身份。
             using (ExecutionContext.SuppressFlow())

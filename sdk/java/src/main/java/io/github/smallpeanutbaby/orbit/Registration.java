@@ -50,11 +50,17 @@ public final class Registration implements AutoCloseable {
 
     private void acquire(Duration takeover) {
         var deadline = System.nanoTime() + takeover.toNanos();
-        while (true) {
+        for (var failed = 1; ; ) {
             try {
                 register();
                 return;
             } catch (OrbitException failure) {
+                // 单个节点可能断开了数据库，换一个节点再试。上次注册其实已经生效时会返回 409。
+                if (failure.retryable()) {
+                    transport.preferNext();
+                    if (failed++ >= transport.nodes.size()) throw failure;
+                    continue;
+                }
                 // 上次进程崩溃时留下的租约到期后才能重新注册。持久实例不会过期，不必等待。
                 if (!"instance_exists".equals(failure.code()) || !waitVacant(deadline)) throw failure;
             }

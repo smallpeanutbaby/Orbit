@@ -86,26 +86,33 @@ public sealed class ServerOptions
         if (beat is < 100 or > 60000 || timeout < beat * 3 || lease.UnhealthyAfterMs < 300 ||
             lease.ExpireAfterMs <= lease.UnhealthyAfterMs)
             throw new InvalidOperationException("节点心跳须为 100–60000 ms，节点超时至少为其 3 倍。实例租约须满足 300 ≤ 不健康阈值 < 过期阈值。");
-        var address = section["AdvertisedAddress"] ?? urls[0];
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("http" or "https")
-            || address.Length > 512 || endpoint.UserInfo.Length + endpoint.Query.Length + endpoint.Fragment.Length != 0)
-            throw new InvalidOperationException("AdvertisedAddress 必须为不含账号与查询参数的 HTTP(S) 地址。");
+        var address = CheckAddress("AdvertisedAddress", section["AdvertisedAddress"] ?? urls[0]);
+        var peer = CheckAddress("PeerAddress", section["PeerAddress"] ?? address);
+        var outage = db.Engine == Engine.SQLite ? OutagePolicy.Disabled : ReadOutage(section);
 
         var cluster = CheckId(section["ClusterId"] ?? "default");
         var node = CheckId(section["NodeId"] ?? $"{Environment.MachineName}-{new Uri(urls[0]).Port}");
         var version = typeof(ServerOptions).Assembly.GetName().Version!.ToString(3);
         return new()
         {
-            Outage = db.Engine == Engine.SQLite ? OutagePolicy.Disabled : ReadOutage(section),
+            Outage = outage,
             Cache = ReadCachePolicy(section),
             Limits = ReadLimits(section.GetSection("Limits")),
             DrainTime = ReadDrainTime(section),
             Database = db, Urls = urls, Access = access, AllowRemote = remote, TrustedProxies = proxies,
             KeyDirectory = section["KeyDirectory"] is { Length: > 0 } path ? SafeDirectory(path) : null,
             Server = new(cluster, node, address, version, db.Engine.ToString(), mode == "standalone", lease, beat, timeout)
-            { RequireApproval = section.GetValue<bool>("RequireApproval") }
+            {
+                RequireApproval = section.GetValue<bool>("RequireApproval"),
+                PeerAddress = outage is { Enabled: true, Services: true } ? peer : null
+            }
         };
     }
+
+    private static string CheckAddress(string name, string address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var endpoint) && endpoint.Scheme is ("http" or "https") && address.Length <= 512 &&
+            endpoint.UserInfo.Length + endpoint.Query.Length + endpoint.Fragment.Length == 0 ? address
+            : throw new InvalidOperationException($"{name} 必须为不含账号与查询参数的 HTTP(S) 地址。");
 
     private static OutagePolicy ReadOutage(IConfigurationSection section)
     {
@@ -113,7 +120,7 @@ public sealed class ServerOptions
         var megabytes = section.GetValue("OutageCacheMb", 64);
         if (minutes is < 0 or > 1440 || megabytes is < 1 or > 4096)
             throw new InvalidOperationException("Orbit__OutageReadMinutes 须为 0 到 1440，Orbit__OutageCacheMb 须为 1 到 4096。");
-        return new(TimeSpan.FromMinutes(minutes), megabytes * 1024L * 1024);
+        return new(TimeSpan.FromMinutes(minutes), megabytes * 1024L * 1024) { Services = section.GetValue("OutageServices", true) };
     }
 
     private static TimeSpan ReadDrainTime(IConfigurationSection section)

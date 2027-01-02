@@ -103,6 +103,20 @@ internal sealed class InstanceRepository(SqlSessionContext context)
         return rows.Select(r => r.Map()).ToList();
     }
 
+    /// <summary>列出保存过实例、运维设置或服务设置的命名空间。</summary>
+    public Task<List<string>> Namespaces() => context.Query<string>("""
+        SELECT ns FROM orbit_hosts WHERE cluster_id=@cluster UNION SELECT ns FROM orbit_overrides WHERE cluster_id=@cluster
+        UNION SELECT ns FROM orbit_services WHERE cluster_id=@cluster
+        """, new { cluster = context.Cluster });
+
+    /// <summary>查找最后心跳不晚于 cutoff 且不晚于 limit 的临时实例，返回它们的最后心跳。</summary>
+    public async Task<Dictionary<InstanceKey, long>> Silent(long cutoff, long limit) =>
+        (await context.Query<(string Ns, string Grp, string Service, string Zone, string Ip, int Port, long Beat)>("""
+            SELECT ns AS Ns,grp AS Grp,service_name AS Service,zone_name AS Zone,ip AS Ip,port AS Port,last_beat AS Beat
+            FROM orbit_hosts WHERE cluster_id=@cluster AND ephemeral=1 AND last_beat<=@cutoff
+            """, new { cluster = context.Cluster, cutoff = Math.Min(cutoff, limit) }))
+        .ToDictionary(row => new InstanceKey(new(row.Ns, row.Grp, row.Service), row.Zone, row.Ip, row.Port), row => row.Beat);
+
     /// <summary>一次读取同一分组内多个服务的实例，供订阅循环成批刷新。</summary>
     public async Task<List<Instance>> List(string ns, string group, string[] services)
     {

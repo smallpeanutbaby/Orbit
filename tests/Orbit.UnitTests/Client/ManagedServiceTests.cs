@@ -278,6 +278,22 @@ public sealed class ManagedServiceTests
         await lease.DisposeAsync();
     }
 
+    /// <summary>首次注册遇到不可用的节点时，允许等待的调用依次改用其他节点，不等待的调用立即报告，但下次从另一个节点开始。</summary>
+    [Fact]
+    public async Task FirstRegistrationTriesEveryNode()
+    {
+        var handler = new RecordingHandler(i => i == 4 ? HttpStatusCode.Created : HttpStatusCode.ServiceUnavailable) { JsonBody = _ => Host };
+        using var http = new HttpClient(handler);
+        var services = new OrbitClient(http, [Nodes[0], new("https://two.local")]).Services;
+        await Assert.ThrowsAsync<OrbitException>(() => services.MaintainAsync(Key));
+        await Assert.ThrowsAsync<OrbitException>(() => services.MaintainAsync(Key, null, TimeSpan.FromSeconds(1), default));
+        Assert.Equal(["one.local", "two.local", "one.local"], handler.Calls.Select(call => call.Uri.Host));
+
+        var lease = await services.MaintainAsync(Key, null, TimeSpan.FromSeconds(1), default);
+        Assert.Equal("two.local", handler.Calls[3].Uri.Host);
+        await Assert.ThrowsAsync<OrbitException>(() => lease.DisposeAsync().AsTask());
+    }
+
     /// <summary>只有地址被占用才值得等待旧租约到期，其他冲突立即交给调用方。</summary>
     [Fact]
     public async Task DoesNotWaitForUnrelatedConflicts()

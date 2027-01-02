@@ -126,7 +126,7 @@ paths:
       operationId: registerInstance
       tags: ["Instances"]
       summary: "Register an instance"
-      description: "Create only. Returns 409 if an instance with the same identity still exists."
+      description: "Create only. Returns 409 if an instance with the same identity still exists. Ephemeral instances can still be registered during a database outage. Persistent instances get 503."
       parameters:
         - {$ref: '#/components/parameters/Console'}
       requestBody:

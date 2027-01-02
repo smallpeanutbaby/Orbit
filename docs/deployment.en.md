@@ -247,13 +247,14 @@ To form a cluster, install Orbit this way on every server, point them all at one
 | `Orbit__ClusterId` | Same | Decides which cluster a node belongs to |
 | `Orbit__NodeId` | Different | Use a fixed name such as `orbit-1` |
 | `Orbit__AdvertisedAddress` | Different | The address shown in the node list of the console |
+| `Orbit__PeerAddress` | Different | The address that other nodes use to reach this node. Defaults to the value above. Nodes [talk to each other directly](operations.en.md#how-nodes-stay-consistent) during a database outage, so the firewall must allow traffic between them |
 | `Orbit__AdminToken`, `Orbit__ConfigKeys`, `Orbit__RequireApproval` | Same | If the administrator password, encryption keys, or approval setting differ, nodes refuse to start or return different results |
 | `Orbit__UnhealthyAfterMs`, `Orbit__ExpireAfterMs` | Same | The whole cluster shares one set of instance lease times |
 | `Orbit__KeyDirectory` | One shared directory | Holds the sign-in keys. If you cannot share it, make the load balancer keep each user on one node |
 
 List the addresses of all nodes in `Endpoints` in your applications. The SDK switches between them, so no load balancer is needed. You can open the console on any node.
 
-If you do use a load balancer, make `/health/read` its health check, so that nodes keep receiving configuration reads during a database outage. Service subscriptions and configuration watches hold connections open for a long time. Turn off response buffering and set the idle timeout to more than 60 seconds.
+If you do use a load balancer, make `/health/read` its health check, so that nodes keep handling configuration reads, registration, and discovery during a database outage. Service subscriptions and configuration watches hold connections open for a long time. Turn off response buffering and set the idle timeout to more than 60 seconds.
 
 ## Kubernetes
 

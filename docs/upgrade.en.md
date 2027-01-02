@@ -120,7 +120,7 @@ Check before you upgrade:
 
 Behavior that changes after the upgrade:
 
-- **Reading configuration during a database outage.** Nodes now [keep serving from a copy in memory](operations.en.md#keep-reading-configuration-during-a-database-outage) for up to 30 minutes by default. They used to return 503. Meanwhile the content can be out of date, and read access that was just revoked can keep working. Set `Orbit__OutageReadMinutes=0` if you cannot accept this. SQLite is not affected.
+- **Reading configuration during a database outage.** Nodes now [keep serving from a copy in memory](operations.en.md#keep-working-during-a-database-outage) for up to 30 minutes by default. They used to return 503. Meanwhile the content can be out of date, and read access that was just revoked can keep working. Set `Orbit__OutageReadMinutes=0` if you cannot accept this. SQLite is not affected.
 - **The database is unreachable at startup.** The server [retries for about a minute](settings.en.md#storage-and-operating-mode) before exiting. It used to exit at once. It does not listen on its port meanwhile, so give startup checks more time.
 - **A node restarts after a crash.** It can use its own name again at once. The new process waits for the old record to expire and then takes over, within about 10 seconds by default. It used to exit with an error.
 - **Kerberos encryption with PostgreSQL.** The server no longer tries it by default, which avoids slow connections when DNS is unavailable. Set `GSS Encryption Mode` in the connection string if you need it.

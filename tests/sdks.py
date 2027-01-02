@@ -129,6 +129,9 @@ class Stub:
             def do_PUT(self):
                 self.send_error(429)
 
+            def do_POST(self):
+                self.send_error(status)
+
             def log_message(self, *_):
                 pass
 
@@ -358,6 +361,17 @@ class SdkTests(unittest.TestCase):
         restarted.call("close", "ipv6")
         watcher.until("orders", lambda items: items == [], "注销后仍在列表中")
         self.assertEqual([row for row in sdk.events if row.get("event") == "error"], [])
+
+    def test_registration_changes_node(self):
+        """首次注册时节点连不上数据库或已经停机，依次改用其他节点。都不可用时报告错误。"""
+        down = Stub(None, status=503)
+        self.addCleanup(down.stop)
+        dead = f"http://127.0.0.1:{unused_port()}"
+        sdk = self.driver(nodes=[down.url, dead, self.nodes[0].base])
+        self.assertEqual(sdk.call("register", "main", service="orders", ip="10.0.0.3", port=8080), None)
+        self.assertEqual(len(sdk.call("discover", service="orders")), 1)
+        lost = self.driver(nodes=[down.url, dead])
+        self.assertIn(lost.call("register", "main", service="orders", ip="10.0.0.4", port=8080)["status"], (0, 503))
 
     def test_patterns(self):
         """按模式订阅能发现新建的配置和服务。断线期间发生的删除在重连后补发，实例列表先保留一段时间。"""

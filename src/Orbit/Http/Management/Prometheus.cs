@@ -12,7 +12,7 @@ namespace Orbit.Http.Management;
 internal static class Prometheus
 {
     internal static IResult Render(RuntimeMetrics metrics, NodeWorker worker, OutageMirror mirror, ReadCache cache,
-        TrafficControl traffic, OpenStreams streams)
+        TrafficControl traffic, OpenStreams streams, RegistryOutage outage)
     {
         var text = new StringBuilder();
         void Metric(string name, string type, long value) =>
@@ -56,6 +56,11 @@ internal static class Prometheus
             Metric("outage_copy_configs", "gauge", held);
             Metric("outage_copy_omitted", "gauge", omitted);
         }
+        var registry = outage.Status();
+        Metric("outage_registry_serving", "gauge", registry.IsServing ? 1 : 0);
+        Metric("outage_registry_unsaved", "gauge", registry.Unsaved);
+        Metric("outage_registry_rejected_total", "counter", registry.Rejected);
+        Metric("unreachable_peers", "gauge", registry.Unreachable.Count);
         text.Append("# TYPE orbit_limited_total counter\n");
         foreach (var kind in Enum.GetValues<TrafficKind>())
         {

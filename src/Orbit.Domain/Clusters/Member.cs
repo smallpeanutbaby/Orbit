@@ -11,6 +11,7 @@ namespace Orbit.Domain.Clusters;
 /// <param name="Streams">节点上的 SSE 连接数。为空表示节点的版本还不能迁移连接。</param>
 /// <param name="DrainSession">管理员要求迁出连接的那次启动。节点重启后标识改变，自动恢复接收。</param>
 /// <param name="MoveCount">为平衡负载要求节点迁出的连接数，节点取走后清空。</param>
+/// <param name="PeerAddress">其他节点访问它使用的地址。为空表示节点的版本过旧，或者没有开启内存登记。</param>
 public sealed record Member(
     string ClusterId,
     string NodeId,
@@ -21,7 +22,8 @@ public sealed record Member(
     string SessionId,
     long? Streams = null,
     string? DrainSession = null,
-    long? MoveCount = null)
+    long? MoveCount = null,
+    string? PeerAddress = null)
 {
     /// <summary>管理员已要求本次启动的节点迁出全部连接。</summary>
     public bool Draining => DrainSession == SessionId;

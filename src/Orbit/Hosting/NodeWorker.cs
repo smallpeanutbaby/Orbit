@@ -1,13 +1,14 @@
 using System.Diagnostics;
 using Orbit.Application.Clusters;
 using Orbit.Application.Operations;
+using Orbit.Application.Outage;
 using Orbit.Application.Streaming;
 
 namespace Orbit.Hosting;
 
 /// <summary>维护本进程的节点租约，在正常关机时主动离开集群。</summary>
 internal sealed class NodeWorker(ClusterManager manager, Deployment server,
-    ILogger<NodeWorker> log, IHostApplicationLifetime lifetime, RuntimeMetrics metrics, OpenStreams streams) : BackgroundService
+    ILogger<NodeWorker> log, IHostApplicationLifetime lifetime, RuntimeMetrics metrics, OpenStreams streams, RegistryOutage outage) : BackgroundService
 {
     private long _lastRenewal;
 
@@ -44,6 +45,7 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
                     log.LogInformation("{Action}，当前有 {Count} 条长连接。", order.Draining ? "开始迁出连接" : "恢复接收连接", streams.Count);
                 streams.Follow(order);
                 metrics.Alert("renewal", null);
+                outage.Written();
                 Interlocked.Exchange(ref _lastRenewal, Stopwatch.GetTimestamp());
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)

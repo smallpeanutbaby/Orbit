@@ -51,6 +51,7 @@ services:
       Orbit__ClusterId: alpha
       Orbit__NodeId: alpha-1
       Orbit__AdvertisedAddress: http://127.0.0.1:8848
+      Orbit__PeerAddress: http://alpha-1:8848
     ports:
       - "127.0.0.1:8848:8848"
     volumes:
@@ -66,6 +67,7 @@ services:
       Orbit__ClusterId: alpha
       Orbit__NodeId: alpha-2
       Orbit__AdvertisedAddress: http://127.0.0.1:8849
+      Orbit__PeerAddress: http://alpha-2:8848
     ports:
       - "127.0.0.1:8849:8848"
     volumes:

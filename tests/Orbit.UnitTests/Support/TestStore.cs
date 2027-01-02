@@ -136,6 +136,13 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
             names.Skip((filter.Page - 1) * filter.PageSize).Take(filter.PageSize).ToList()));
     }
 
+    public Task<List<string>> InstanceNamespaces() =>
+        Task.FromResult(Instances.Keys.Select(key => key.Service.NamespaceId).Concat(Settings.Keys.Select(key => key.NamespaceId)).Distinct().ToList());
+
+    public Task<Dictionary<InstanceKey, long>> SilentInstances() =>
+        Task.FromResult(Instances.Where(item => item.Value.Ephemeral && Now - item.Value.LastBeat >= Lease.UnhealthyAfterMs)
+            .ToDictionary(item => item.Key, item => item.Value.LastBeat));
+
     public Task<Instance?> Host(InstanceKey key) => Task.FromResult(Instances.GetValueOrDefault(key));
     public Task<List<Instance>> Hosts(string ns, ServiceKey? service = null) =>
         Task.FromResult(Instances.Values.Where(h => h.NamespaceId == ns &&
@@ -295,9 +302,13 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         Task.FromResult(marks.ToDictionary(item => item.Key, item =>
         {
             var events = AuditLog.Where(e => e.NamespaceId == item.Key).ToArray();
-            return item.Value == ChangeMark.None || events.Any(e => Mark(e) == item.Value)
-                ? events.Where(e => e.Id > item.Value.Id).Select(e => new CommittedChange(e.NamespaceId, e.Action, e.Target)).ToList() : null;
+            return item.Value.Time == 0 || events.Any(e => Mark(e) == item.Value)
+                ? events.Where(e => e.Id > item.Value.Id).Select(e => new CommittedChange(e.NamespaceId, e.Action, e.Target, e.CreatedAt, e.Actor)).ToList() : null;
         }));
+
+    public Task<Dictionary<string, long>> ChangeTimes(string ns, long after, long since) =>
+        Task.FromResult(AuditLog.Where(e => e.NamespaceId == ns && e.Id > after && e.CreatedAt > since)
+            .GroupBy(e => e.Target).ToDictionary(g => g.Key, g => g.Max(e => e.CreatedAt)));
 
     private static ChangeMark Mark(AuditEntry entry) => new(entry.Id, entry.CreatedAt);
 

@@ -75,10 +75,19 @@ func (c *Client) Register(ctx context.Context, options InstanceOptions) (*Regist
 	r := &Registration{transport: c.transport, address: address, done: make(chan struct{})}
 	r.payload = r.body(map[string]any{"weight": options.Weight, "ephemeral": true, "metadata": metadata})
 	deadline := time.Now().Add(options.TakeoverTimeout)
-	for {
+	for failed := 1; ; {
 		err := r.register(ctx)
 		if err == nil {
 			break
+		}
+		// 单个节点可能断开了数据库，换一个节点再试。上次注册其实已经生效时会返回 409。
+		if ctx.Err() == nil && retryable(err) {
+			r.transport.preferNext()
+			if failed >= len(r.transport.nodes) {
+				return nil, err
+			}
+			failed++
+			continue
 		}
 		// 上次进程崩溃时留下的租约到期后才能重新注册。持久实例不会过期，不必等待。
 		var failure *Error

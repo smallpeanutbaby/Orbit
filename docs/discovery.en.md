@@ -51,7 +51,7 @@ stateDiagram-v2
 
 These are the default times for ephemeral instances. Change them for [the whole cluster](settings.en.md#two-types-of-leases) with `Orbit__UnhealthyAfterMs` and `Orbit__ExpireAfterMs`. Shorter times detect failures sooner but are more likely to misjudge a brief network problem.
 
-Applications cannot renew while the database is down. That time [does not count against leases](operations.en.md#keep-reading-configuration-during-a-database-outage), so the service list does not suddenly become empty after recovery.
+While the database is down, nodes [register and look up instances in memory](operations.en.md#keep-working-during-a-database-outage). If they cannot do that either, applications cannot renew. That time does not count against leases, so the service list does not suddenly become empty after recovery.
 
 ## Query and subscribe
 

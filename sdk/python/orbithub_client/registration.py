@@ -39,11 +39,18 @@ class Registration:
         self.close()
 
     def _register(self, takeover: float) -> Instance:
-        deadline = time.monotonic() + takeover
+        deadline, failed = time.monotonic() + takeover, 1
         while True:
             try:
                 return Instance.parse(self._transport.request("POST", INSTANCES, body=self._payload)[0])
             except OrbitError as error:
+                # 单个节点可能断开了数据库，换一个节点再试。上次注册其实已经生效时会返回 409。
+                if error.retryable:
+                    self._transport.prefer_next()
+                    if failed >= len(self._transport.nodes):
+                        raise
+                    failed += 1
+                    continue
                 # 上次进程崩溃时留下的租约到期后才能重新注册。持久实例不会过期，不必等待。
                 if error.code != "instance_exists" or not self._wait_vacant(deadline):
                     raise

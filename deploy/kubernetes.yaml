@@ -17,6 +17,8 @@ metadata:
   name: orbit-nodes
 spec:
   clusterIP: None
+  # 节点之间直接通信，未就绪的节点也要能解析到。
+  publishNotReadyAddresses: true
   selector: { app: orbit }
   ports:
     - { name: http, port: 8848, targetPort: http }

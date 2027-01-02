@@ -8,8 +8,8 @@ internal static class ServiceEndpoints
 {
     internal static void MapServices(this RouteGroupBuilder api)
     {
-        api.MapGet("/services", List);
-        api.MapGet("/services/instances", Discover).WithMetadata(TrafficClass.Reads);
+        api.MapGet("/services", List).WithMetadata(new OutageOperation());
+        api.MapGet("/services/instances", Discover).WithMetadata(new OutageOperation(), TrafficClass.Reads);
         api.MapGet("/services/settings", Settings);
         api.MapPut("/services/settings", Configure);
         api.MapDelete("/services/settings", Reset);

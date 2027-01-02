@@ -65,7 +65,7 @@ The second command should print `MySQL shop ['shop-1']`. To start another node, 
 | Concurrent writes | Uses read committed isolation and row locks. Configuration writes in one namespace run one after another, and writes that arrive together [share one transaction](architecture.en.md#rules-for-merged-requests). Different namespaces do not affect each other |
 | Reads | Uses repeatable read, so all queries in one request see the same data |
 | Deadlocks | Reads are retried automatically. Writes are rolled back and return 503. The SDK retries heartbeats. Submit other operations, such as publishing, again |
-| Database restarts and failovers | Nodes reconnect within seconds. During the outage, they [read configuration from memory](operations.en.md#keep-reading-configuration-during-a-database-outage) |
+| Database restarts and failovers | Nodes reconnect within seconds. During the outage, they [keep working from memory](operations.en.md#keep-working-during-a-database-outage) |
 
 ## High availability
 

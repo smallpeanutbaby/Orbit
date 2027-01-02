@@ -32,11 +32,17 @@ export class Registration {
 
   async start(takeoverMs) {
     const deadline = performance.now() + takeoverMs;
-    for (;;) {
+    for (let failed = 1;;) {
       try {
         await this.#register();
         break;
       } catch (error) {
+        // 单个节点可能断开了数据库，换一个节点再试。上次注册其实已经生效时会返回 409。
+        if (error.retryable) {
+          this.#transport.preferNext();
+          if (failed++ >= this.#transport.nodes.length) throw error;
+          continue;
+        }
         // 上次进程崩溃时留下的租约到期后才能重新注册。持久实例不会过期，不必等待。
         if (error.code !== 'instance_exists' || !await this.#waitVacant(deadline)) throw error;
       }

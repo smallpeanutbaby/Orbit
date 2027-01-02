@@ -47,14 +47,28 @@ public sealed class ConnectionChecksTests
         Assert.Empty(_storage.Lookups);
     }
 
-    private static StreamLease Lease(string id) => new(id, new UserScope("alpha", "reader"), "node-1", "sse",
-        new StreamClient(null, null), [StreamTarget.Service(new("dev", "shop", "orders"))]);
+    /// <summary>中断期间没有登记成功的连接不断开，恢复后重新登记。</summary>
+    [Fact]
+    public async Task RegistersLeasesMissedDuringAnOutage()
+    {
+        Assert.True((await _checks.CheckAsync(Lease("lost", saved: false), null, default)).Alive);
+        Assert.Equal(["lost"], _storage.Registered);
+    }
+
+    private static StreamLease Lease(string id, bool saved = true)
+    {
+        var lease = new StreamLease(id, new UserScope("alpha", "reader"), "node-1", "sse",
+            new StreamClient(null, null), [StreamTarget.Service(new("dev", "shop", "orders"))]);
+        if (saved) lease.Saved();
+        return lease;
+    }
 
     // 只实现心跳用到的两个查询，其他调用都视为错误。
     private sealed class Storage : IStreamStore, IIdentityStore
     {
         internal readonly List<int> Renewals = [];
         internal readonly List<string[]> Lookups = [];
+        internal readonly List<string> Registered = [];
         internal int Failures;
 
         public Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, CancellationToken ct)
@@ -72,7 +86,12 @@ public sealed class ConnectionChecksTests
                 usernames.Where(name => name != "robot-3").ToDictionary(name => name, name => "version-of-" + name));
         }
 
-        public Task Register(IReadOnlyCollection<StreamLease> leases, CancellationToken ct) => throw new NotSupportedException();
+        public Task Register(IReadOnlyCollection<StreamLease> leases, CancellationToken ct)
+        {
+            Registered.AddRange(leases.Select(lease => lease.Id));
+            return Task.CompletedTask;
+        }
+
         public Task Remove(IReadOnlyCollection<StreamLease> leases, CancellationToken ct) => throw new NotSupportedException();
         public Task<SubscriptionPage> List(string cluster, SubscriptionFilter filter, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyDictionary<string, Account>> Credentials(string cluster, CancellationToken ct) => throw new NotSupportedException();

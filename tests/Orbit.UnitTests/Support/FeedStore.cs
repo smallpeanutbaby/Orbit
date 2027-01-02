@@ -38,6 +38,14 @@ internal sealed class FeedStore : IOrbitStore
     }
 
     public Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command, CancellationToken cancel,
-        WriteTargets? targets = null) =>
-        throw new NotSupportedException();
+        WriteTargets? targets = null)
+    {
+        if (Down) throw new IOException("数据库不可用");
+        lock (_gate)
+        {
+            var result = _data.Write(cluster, guard, command, cancel, targets);
+            Assert.True(result.IsCompleted);
+            return result;
+        }
+    }
 }

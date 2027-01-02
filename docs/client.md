@@ -261,7 +261,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ConfigNotFound)
 
 - `GetAsync` 和 `WatchAsync` 自动使用同一个 `clientId`。省略时读取正式版。灰度转正式或撤销时修订号可能减小，只比较相等性。监听超时返回空集合，删除时对应游标重置为 0。应用成功切换配置后再推进游标。
 - 直接发布允许时，使用 `PutAsync(key, content, "json", expectedRevision: 0)` 仅创建。更新或删除时传入正式版修订号。冲突后重新读取并比较，避免覆盖别人的修改。历史通过 `HistoryAsync` 获取。审批、导入导出入口见 [HTTP 文档](api.md)。
-- GET 和心跳遇到连接、DNS、传输中断、超时或 502、503、504 时切换节点。每个不同地址单轮只尝试一次，后续优先上次成功的节点。节点[用内存副本响应](operations.md#数据库中断时继续读取配置)时，先询问其他节点，都只有副本时返回最新的一份，并在 `CapturedAt` 中给出副本的时间。写入和单次监听发送后不自动重放。遇到不确定的写入结果先查询实际状态。
+- GET 和心跳遇到连接、DNS、传输中断、超时或 502、503、504 时切换节点。每个不同地址单轮只尝试一次，后续优先上次成功的节点。节点[用内存副本响应](operations.md#数据库中断时继续工作)时，先询问其他节点，都只有副本时返回最新的一份，并在 `CapturedAt` 中给出副本的时间。写入和单次监听发送后不自动重放。遇到不确定的写入结果先查询实际状态。
 - 非成功响应抛出 [OrbitException](../src/Orbit.Client/OrbitException.cs)。按 `Code` 判断具体原因，例如 `OrbitErrorCodes.ConfigChanged`，取值见[错误码](errors.md)。旧版服务端和代理返回的错误没有 `Code`，此时按 `StatusCode` 处理。异常消息只含状态码和错误码，可以写入日志。避免记录密码、正文或 `Detail`。
 
 读取配置和查询服务可以由[节点内存](architecture.md#节点内存中的读取)响应，内容最多是 1 秒前的。同一个 `OrbitClient` 写入后，以及收到通知后，立即读取一定得到新内容。其他应用刚发布的内容，在没有收到通知时可能晚 1 秒才能读到。

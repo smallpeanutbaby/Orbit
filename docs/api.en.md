@@ -163,7 +163,7 @@ Watch 1–256 entries per request. The wait time is 0–30000 milliseconds, defa
 
 `labels` is used by [canaries that target labels](releases.en.md#target-ips-or-labels). In a query string, write `labels=region=hz,env=test`. In the watch body, use an object such as `{"region":"hz","env":"test"}`. Send at most 16 labels. Names and values are 1–64 characters each and cannot contain commas or equals signs.
 
-The `X-Orbit-Captured-At` response header appears only while the database is unavailable. It means that the content comes from a copy in the node's memory, and its value is the time when that copy was last checked against the database. See [Keep reading configuration during a database outage](operations.en.md#keep-reading-configuration-during-a-database-outage).
+The `X-Orbit-Captured-At` response header appears only while the database is unavailable. It means that the content comes from a copy in the node's memory, and its value is the time when that copy was last checked against the database. See [Keep reading configuration during a database outage](operations.en.md#keep-working-during-a-database-outage).
 
 ## Listing and bulk transfers
 

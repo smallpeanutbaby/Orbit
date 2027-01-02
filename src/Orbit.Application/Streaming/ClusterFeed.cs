@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Orbit.Application.Abstractions;
+using Orbit.Application.Outage;
 using Orbit.Domain.Streaming;
 
 namespace Orbit.Application.Streaming;
@@ -8,7 +9,7 @@ namespace Orbit.Application.Streaming;
 /// 一个集群在本节点的变更读取循环。每轮用一次查询比较各命名空间的变更位置，只重新读取受影响的目标，
 /// 因此没有变更时的数据库开销不随订阅者和目标的数量增长。
 /// </summary>
-internal sealed class ClusterFeed(string cluster, IOrbitStore store)
+internal sealed class ClusterFeed(string cluster, IOrbitStore store, OutageMirror? mirror = null)
 {
     // 其他节点的提交没有本机通知，由定时检查发现。
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(400);
@@ -145,6 +146,7 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
                 {
                     (StreamTarget.ServiceKind, false) => FeedReader.Services(db, kind),
                     (StreamTarget.ServiceKind, true) => FeedReader.ServicePatterns(db, kind, cursors, now),
+                    _ when db.IsCopy => Task.FromResult(FeedReader.HeldConfigs(mirror, kind)),
                     (_, false) => FeedReader.Configs(db, kind),
                     _ => FeedReader.ConfigPatterns(db, kind)
                 };
@@ -155,7 +157,10 @@ internal sealed class ClusterFeed(string cluster, IOrbitStore store)
         lock (_gate)
         {
             var updated = new Dictionary<StreamView, long?>();
-            foreach (var topic in due)
+            // 数据库中断期间，副本中没有的配置无法交付，由客户端改用其他节点或自己的快照。
+            foreach (var view in due.Where(topic => !states.ContainsKey(topic.Target)).SelectMany(topic => topic.Views))
+                view.Fail(new StorageUnavailableException());
+            foreach (var topic in due.Where(topic => states.ContainsKey(topic.Target)))
             {
                 var since = commits.TryGetValue(topic.Target.NamespaceId, out var commit) ? commit : topic.DueSince(now);
                 var changed = topic.Update(states[topic.Target], cursors.GetValueOrDefault(topic.Target.NamespaceId), now,

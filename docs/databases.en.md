@@ -10,7 +10,7 @@ Orbit supports four databases with the same features. Choose one with `Orbit__Pr
 | --- | --- | --- | --- | --- |
 | Separate installation | Not needed | Needed | Needed | Needed |
 | Nodes on several machines | Not supported | Supported | Supported | Supported |
-| Configuration reads during an outage | Not applicable. The database is local | [Supported](operations.en.md#keep-reading-configuration-during-a-database-outage) | Supported | Supported |
+| Configuration reads, registration, and discovery during an outage | Not applicable. The database is local | [Supported](operations.en.md#keep-working-during-a-database-outage) | Supported | Supported |
 | Tested versions | Included with Orbit | 16 and 17 | 8.0 and 8.4 | 2022 |
 | Ran well in benchmarks | 10,000 instances | 10,000 instances | 10,000 instances | 10,000 instances |
 | Update notification p95 at that size | 0.3 seconds | 0.3 seconds | 0.8 seconds | 0.8 seconds |
@@ -27,7 +27,7 @@ If you have no preference, choose PostgreSQL. Of the three external databases, i
 - **Create the database and account first.** Orbit creates and upgrades its tables but does not create the database itself. The account needs to create tables and indexes and to read and write data.
 - **Limit connections.** The pools of all nodes together must stay below the database limit. See [Set the database connection pool](operations.en.md#set-the-database-connection-pool).
 - **Encrypt the connection.** If the database is on another machine, turn on TLS in the connection string and verify the certificate.
-- **Plan for high availability.** Nodes coordinate through the database. When it stops, only configuration reads keep working. Adding Orbit nodes does not prevent this.
+- **Plan for high availability.** Nodes coordinate through the database. When it stops, nodes keep configuration reads, registration, and discovery working from memory for up to 30 minutes by default. Nothing else works. Adding Orbit nodes does not prevent this.
 - **Keep nodes close to the database.** Nodes and the primary belong in the same region, because [distance slows them down](operations.en.md#distance-between-orbit-nodes-and-the-database).
 - **Do not edit tables by hand.** Use the console or the API, which also write the audit log and history.
 

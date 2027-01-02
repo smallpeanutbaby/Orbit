@@ -142,6 +142,13 @@ internal sealed class SqlSession : IWriteSession
     public async Task<Instance?> Host(InstanceKey key) => await _instances.Find(key) is { } host ? Resume(host) : null;
 
     /// <inheritdoc />
+    public Task<List<string>> InstanceNamespaces() => _instances.Namespaces();
+
+    /// <inheritdoc />
+    public async Task<Dictionary<InstanceKey, long>> SilentInstances() =>
+        await _instances.Silent(Now - Lease.UnhealthyAfterMs, _healthySince ?? long.MaxValue);
+
+    /// <inheritdoc />
     public async Task<List<Instance>> Hosts(string ns, ServiceKey? service = null) =>
         (await _instances.List(ns, service)).ConvertAll(Resume);
 
@@ -242,7 +249,7 @@ internal sealed class SqlSession : IWriteSession
     /// <inheritdoc />
     public Task Audit(string ns, IReadOnlyCollection<AuditItem> items)
     {
-        _changes.AddRange(items.Select(item => new CommittedChange(ns, item.Action, item.Target)));
+        _changes.AddRange(items.Select(item => new CommittedChange(ns, item.Action, item.Target, Now, item.Actor)));
         return _audit.Append(ns, items, Now);
     }
 
@@ -260,6 +267,9 @@ internal sealed class SqlSession : IWriteSession
 
     /// <inheritdoc />
     public Task<Dictionary<string, List<CommittedChange>?>> ChangesSince(IReadOnlyDictionary<string, ChangeMark> marks) => _audit.Since(marks);
+
+    /// <inheritdoc />
+    public Task<Dictionary<string, long>> ChangeTimes(string ns, long after, long since) => _audit.Times(ns, after, since);
 
     /// <summary>单机重启时清除所有临时实例，集群节点只清除过期实例。审计保留 30 天。</summary>
     public async Task Sweep(bool resetEphemeral)

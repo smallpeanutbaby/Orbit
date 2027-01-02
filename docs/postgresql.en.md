@@ -68,7 +68,7 @@ The second command should print `PostgreSQL shop ['shop-1']`. To start another n
 | Kerberos encryption | Off by default, because it delays every new connection by more than ten seconds when DNS is unavailable. Set `GSS Encryption Mode` in the connection string if you need it |
 | Case | Service names and configuration keys are case-sensitive |
 | Deadlocks | Reads are retried automatically. Writes are rolled back and return 503. The SDK retries heartbeats. Submit other operations, such as publishing, again |
-| Database restarts and failovers | Nodes reconnect within seconds. During the outage, they [read configuration from memory](operations.en.md#keep-reading-configuration-during-a-database-outage) |
+| Database restarts and failovers | Nodes reconnect within seconds. During the outage, they [keep working from memory](operations.en.md#keep-working-during-a-database-outage) |
 
 ## High availability
 

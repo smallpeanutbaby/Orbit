@@ -4,15 +4,17 @@ using Orbit.Application.Identity;
 namespace Orbit.Application.Streaming;
 
 /// <summary>把同一时刻到期的连接心跳合并为一次续约和一次账号查询，数据库开销不随空闲连接数增长。</summary>
-public sealed class ConnectionChecks(IStreamStore directory, IIdentityStore accounts, Deployment server)
+public sealed class ConnectionChecks(IStreamStore directory, IIdentityStore accounts, Deployment server, StreamOutage? outage = null)
 {
     private static readonly TimeSpan Window = TimeSpan.FromMilliseconds(20);
+    // 正常的连接每 5 秒续约一次，超过此时长说明期间无法访问数据库。
+    private static readonly TimeSpan Interrupted = TimeSpan.FromSeconds(20);
     private readonly Lock _gate = new();
     private Batch? _open;
 
     private sealed class Batch
     {
-        internal readonly HashSet<string> Leases = [];
+        internal readonly Dictionary<string, StreamLease> Leases = [];
         internal readonly HashSet<string> Accounts = [];
         internal readonly TaskCompletionSource<(IReadOnlySet<string> Alive, IReadOnlyDictionary<string, string> Versions)>
             Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -34,7 +36,7 @@ public sealed class ConnectionChecks(IStreamStore directory, IIdentityStore acco
                     _ = Task.Run(() => RunAsync(created), CancellationToken.None);
             }
             batch = _open;
-            batch.Leases.Add(lease.Id);
+            batch.Leases[lease.Id] = lease;
             if (account is not null) batch.Accounts.Add(account);
         }
         var (alive, versions) = await batch.Result.Task.WaitAsync(ct);
@@ -55,10 +57,21 @@ public sealed class ConnectionChecks(IStreamStore directory, IIdentityStore acco
 
     // 续约和读取账号版本都可以安全重复。
     private Task<(IReadOnlySet<string>, IReadOnlyDictionary<string, string>)> ReadAsync(Batch batch) =>
-        BriefFailures.RetryAsync<(IReadOnlySet<string>, IReadOnlyDictionary<string, string>)>(async ct =>
+        BriefFailures.RetryAsync(ct => StreamOutage.Run<(IReadOnlySet<string>, IReadOnlyDictionary<string, string>)>(outage, async token =>
         {
-            var alive = await directory.Renew(batch.Leases, ct);
+            var alive = await RenewAsync(batch.Leases, token);
             return (alive, batch.Accounts.Count == 0 ? new Dictionary<string, string>()
-                : await accounts.Versions(server.ClusterId, batch.Accounts, ct));
-        });
+                : await accounts.Versions(server.ClusterId, batch.Accounts, token));
+        }, copy => (batch.Leases.Keys.ToHashSet(), copy.Versions(batch.Accounts)), ct));
+
+    // 中断期间没有续约的记录已经被清理，重新登记即可，不必让全部连接同时重连。
+    private async Task<IReadOnlySet<string>> RenewAsync(Dictionary<string, StreamLease> leases, CancellationToken ct)
+    {
+        var alive = (await directory.Renew(leases.Keys, ct)).ToHashSet();
+        StreamLease[] lost = [.. leases.Values.Where(lease => !alive.Contains(lease.Id) && lease.IsOverdue(Interrupted))];
+        if (lost.Length > 0) await directory.Register(lost, ct);
+        alive.UnionWith(lost.Select(lease => lease.Id));
+        foreach (var id in alive) leases[id].Saved();
+        return alive;
+    }
 }

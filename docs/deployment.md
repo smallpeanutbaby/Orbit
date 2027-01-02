@@ -247,13 +247,14 @@ journalctl -u orbit -n 50 --no-pager
 | `Orbit__ClusterId` | 相同 | 决定节点属于哪个集群 |
 | `Orbit__NodeId` | 不同 | 建议使用固定的名称，例如 `orbit-1` |
 | `Orbit__AdvertisedAddress` | 不同 | 显示在控制台节点列表中的地址 |
+| `Orbit__PeerAddress` | 不同 | 其他节点访问本节点使用的地址，默认与上一项相同。数据库中断时节点之间用它[直接通信](operations.md#节点之间如何保持一致)，防火墙须允许节点之间互相访问 |
 | `Orbit__AdminToken`、`Orbit__ConfigKeys`、`Orbit__RequireApproval` | 相同 | 管理员密码、加密密钥和审批开关不一致时，节点会拒绝启动或返回不同结果 |
 | `Orbit__UnhealthyAfterMs`、`Orbit__ExpireAfterMs` | 相同 | 实例租约由整个集群共用 |
 | `Orbit__KeyDirectory` | 共享同一目录 | 保存登录密钥。无法共享时，让负载均衡把同一用户固定到一个节点 |
 
 应用在 `Endpoints` 中填写全部节点的地址即可，SDK 会自动切换，不需要负载均衡。控制台可以直接打开任意一个节点。
 
-使用负载均衡时，把 `/health/read` 作为健康检查。数据库中断时，它让节点继续接收配置读取请求。服务订阅和配置监听会长时间保持连接，请关闭响应缓冲，并把空闲超时设为 60 秒以上。
+使用负载均衡时，把 `/health/read` 作为健康检查。数据库中断时，它让节点继续处理读取配置、注册和服务发现。服务订阅和配置监听会长时间保持连接，请关闭响应缓冲，并把空闲超时设为 60 秒以上。
 
 ## Kubernetes
 
@@ -279,7 +280,7 @@ kubectl -n orbit port-forward service/orbit 8848:8848
 
 - **使用 StatefulSet。** 节点重启后名称不变，控制台不会留下一串离线节点。
 - **存活检查用 `/health/live`。** 它不访问数据库。如果改用 `/health`，数据库中断时 Kubernetes 会反复重启节点，内存中的配置副本随之丢失。
-- **就绪检查用 `/health/read`。** 数据库中断时节点仍能返回配置，不应从服务中摘除。
+- **就绪检查用 `/health/read`。** 数据库中断时节点仍能返回配置、登记实例，不应从服务中摘除。
 - **服务开启了会话保持。** 各节点的登录密钥不同，同一来源需要访问同一个节点。
 - **容器没有额外权限。** 程序目录只读，只有 `/tmp` 和 `/var/lib/orbit` 可以写入。后者保存登录密钥，Pod 重建后控制台需要重新登录。
 

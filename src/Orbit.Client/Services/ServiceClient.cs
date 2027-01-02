@@ -50,12 +50,18 @@ public sealed class ServiceClient
             throw new ArgumentException("orbit.registration 是托管实例的保留字段。", nameof(settings));
         var owned = settings with { Metadata = metadata, Ephemeral = true };
         var started = Stopwatch.GetTimestamp();
-        while (true)
+        for (var failed = 1; ;)
         {
             try
             {
                 var initial = await RegisterAsync(key, owned, ct).ConfigureAwait(false);
                 return new(this, key, owned, initial, ct);
+            }
+            // 单个节点可能断开了数据库，换一个节点再试。上次注册其实已经生效时会返回 409，随后按等待时限处理。
+            catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRetryable(ex))
+            {
+                PreferNext();
+                if (takeoverTimeout == TimeSpan.Zero || failed++ >= _transport.NodeCount) throw;
             }
             // 旧版服务端没有错误码。其他原因的冲突不会随旧租约到期而消失，直接交给调用方。
             catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.Conflict &&

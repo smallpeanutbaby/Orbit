@@ -33,9 +33,12 @@ public interface IOperationsQueries
 
     /// <summary>
     /// 读取各命名空间在指定变更之后的变更，用来判断哪些内容需要重新读取。
-    /// 指定的变更已经不存在或内容不同时对应空值，说明数据库换成了另一份数据。
+    /// 指定的变更已经不存在或内容不同时对应空值，说明数据库换成了另一份数据。时间为零表示只给出起始编号，不核对内容。
     /// </summary>
     Task<Dictionary<string, List<CommittedChange>?>> ChangesSince(IReadOnlyDictionary<string, ChangeMark> marks);
+
+    /// <summary>读取编号大于 after、时间晚于 since 的变更，返回每个审计目标最近一次变更的时间。</summary>
+    Task<Dictionary<string, long>> ChangeTimes(string ns, long after, long since);
 
     /// <summary>检查应用、未过期实例、当前配置和活动申请，历史与审计不阻止删除空间。</summary>
     Task<bool> ContainsData(string ns);

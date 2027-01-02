@@ -51,9 +51,6 @@ public sealed class ApiErrorCode
     /// <summary>节点尚未加入集群，或正在迁出连接准备停止。</summary>
     public static readonly ApiErrorCode NodeNotReady = new("node_not_ready", 503);
 
-    /// <summary>数据库暂时不可用。</summary>
-    public static readonly ApiErrorCode StorageUnavailable = new("storage_unavailable", 503);
-
     private ApiErrorCode(string name, int status) => (Name, Status) = (name, status);
 
     /// <summary>响应中的 code 字段。</summary>

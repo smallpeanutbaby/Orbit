@@ -1,8 +1,11 @@
 using Orbit.Application.Abstractions;
 using Orbit.Application.Clusters;
 using Orbit.Application.Identity;
+using Orbit.Application.Streaming;
+using Orbit.Domain.Common;
 using Orbit.Domain.Configuration;
 using Orbit.Domain.Identity;
+using Orbit.Domain.Streaming;
 
 namespace Orbit.Application.Outage;
 
@@ -92,23 +95,25 @@ public sealed class OutageMirror(IOrbitStore store, IIdentityStore identities, D
 
     private bool IsOutage(Exception error) => error is TimeoutException || store.IsUnavailable(error);
 
-    // 部分驱动在建立连接时不响应取消，因此只等待到时限，未结束的任务留在后台自行失败。
-    private async Task<T> Limited<T>(Func<CancellationToken, Task<T>> read, CancellationToken ct)
+    private Task<T> Limited<T>(Func<CancellationToken, Task<T>> read, CancellationToken ct) =>
+        DatabaseCall.Run(read, Patience, _clock, default, ct);
+
+    /// <summary>副本中一个配置的修订号和灰度，供数据库中断期间的新订阅使用。副本中没有时返回空，不能当作未发布。</summary>
+    internal StreamSnapshot? Snapshot(ConfigKey key) => IsAvailable && Find(key) is { } copy ? copy.Snapshot() : null;
+
+    /// <summary>副本中符合名称模式的全部配置。没有可用的副本时返回空。</summary>
+    internal IReadOnlyDictionary<string, StreamSnapshot>? Snapshots(string ns, string group, NamePattern pattern)
     {
-        var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var task = read(stop.Token);
-        try { return await task.WaitAsync(Patience, _clock, ct); }
-        finally
-        {
-            // 取消回调可能需要另建连接通知数据库，同样不能等待。
-            var cancelled = task.IsCompleted ? Task.CompletedTask : stop.CancelAsync();
-            _ = Task.WhenAll(task, cancelled).ContinueWith(done =>
-            {
-                _ = done.Exception;
-                stop.Dispose();
-            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        }
+        if (!IsAvailable) return null;
+        lock (_gate)
+            return new SortedList<string, StreamSnapshot>(_configs.Values.Where(copy => copy.Key.NamespaceId == ns && copy.Key.Group == group &&
+                pattern.Matches(copy.Key.Name)).ToDictionary(copy => copy.Key.Name, copy => copy.Snapshot()), StringComparer.Ordinal);
     }
+
+    /// <summary>副本中各账号的版本，用来判断长连接的授权有没有变化。</summary>
+    /// <exception cref="StorageUnavailableException">没有可用的副本。</exception>
+    internal IReadOnlyDictionary<string, string> Versions(IReadOnlySet<string> usernames) => !IsAvailable ? throw new StorageUnavailableException()
+        : _accounts.Values.Where(account => usernames.Contains(account.Username)).ToDictionary(account => account.Username, account => account.Version);
 
     /// <summary>与数据库核对一次，只重新读取有变更的命名空间。不能并发调用。</summary>
     /// <exception cref="Exception">数据库不可用或数据无法读取，已有的副本保持不变。</exception>

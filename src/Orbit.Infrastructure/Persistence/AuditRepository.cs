@@ -74,7 +74,7 @@ internal sealed class AuditRepository(SqlSessionContext context, string sourceNo
 
     /// <summary>
     /// 读取各空间在指定变更之后的变更。编号在同一空间内按提交顺序递增，不会漏掉较晚提交的记录。
-    /// 一并读取指定的变更，它已经不存在或时间不同时，该空间对应空值。
+    /// 一并读取指定的变更，它已经不存在或时间不同时，该空间对应空值。时间为零时只使用编号，不核对。
     /// </summary>
     public async Task<Dictionary<string, List<CommittedChange>?>> Since(IReadOnlyDictionary<string, ChangeMark> marks)
     {
@@ -86,18 +86,30 @@ internal sealed class AuditRepository(SqlSessionContext context, string sourceNo
             {
                 args.Add($"ns{i}", item.Key);
                 args.Add($"after{i}", item.Value.Id);
-                return $"SELECT {i} AS Slot,event_id AS Id,created_at AS Time,event_name AS Action,target AS Target FROM orbit_events " +
+                return $"SELECT {i} AS Slot,event_id AS Id,created_at AS Time,event_name AS Action,target AS Target,actor AS Actor FROM orbit_events " +
                     $"WHERE cluster_id=@cluster AND ns=@ns{i} AND event_id>=@after{i}";
             }));
-            var rows = (await context.Query<(int Slot, long Id, long Time, string Action, string Target)>(query, args)).ToLookup(row => row.Slot);
+            var rows = (await context.Query<(int Slot, long Id, long Time, string Action, string Target, string Actor)>(query, args)).ToLookup(row => row.Slot);
             for (var i = 0; i < batch.Length; i++)
             {
                 var (ns, mark) = batch[i];
-                changes[ns] = mark == ChangeMark.None || rows[i].Any(row => row.Id == mark.Id && row.Time == mark.Time)
-                    ? [.. rows[i].Where(row => row.Id > mark.Id).Select(row => new CommittedChange(ns, row.Action, row.Target))] : null;
+                changes[ns] = mark.Time == 0 || rows[i].Any(row => row.Id == mark.Id && row.Time == mark.Time)
+                    ? [.. rows[i].Where(row => row.Id > mark.Id).Select(row => new CommittedChange(ns, row.Action, row.Target, row.Time, row.Actor))] : null;
             }
         }
         return changes;
+    }
+
+    /// <summary>读取编号大于 after、时间晚于 since 的变更，返回每个目标最近一次变更的时间。</summary>
+    public async Task<Dictionary<string, long>> Times(string ns, long after, long since)
+    {
+        var times = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var (target, time) in await context.Query<(string Target, long Time)>("""
+            SELECT target AS Target,created_at AS Time FROM orbit_events
+            WHERE cluster_id=@cluster AND ns=@ns AND event_id>@after AND created_at>@since
+            """, new { cluster = context.Cluster, ns, after, since }))
+            if (time > times.GetValueOrDefault(target)) times[target] = time;
+        return times;
     }
 
     /// <summary>按事件号倒序读取命名空间最近 100 条事件，供控制台概览使用。</summary>

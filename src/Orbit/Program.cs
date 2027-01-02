@@ -100,6 +100,7 @@ api.MapServices();
 api.MapConfigs();
 api.MapManagement();
 api.MapOperations();
+app.MapPeers();
 app.MapGet("/metrics", Prometheus.Render).WithMetadata(new AdminOnly());
 app.Lifetime.ApplicationStarted.Register(() =>
 {

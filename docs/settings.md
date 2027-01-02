@@ -69,6 +69,7 @@ docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
 | `Orbit__ClusterId` | `default` | 同一数据库内的数据范围。可用 ASCII 字母、数字、点、下划线和连字符，共 1 到 100 个字符 |
 | `Orbit__NodeId` | 机器名加连字符和首个监听端口 | 字符规则同集群 ID。同一集群内不能与在线节点重名 |
 | `Orbit__AdvertisedAddress` | 第一个监听地址 | 展示在节点列表的地址。使用最长 512 字符的 HTTP(S) 绝对地址，不含用户信息、查询串或片段 |
+| `Orbit__PeerAddress` | 同 `Orbit__AdvertisedAddress` | 其他节点访问本节点使用的地址，格式要求相同。数据库中断时，节点之间用它[互相发送实例变化](operations.md#节点之间如何保持一致)。须指向本节点，不能是负载均衡的地址。访问时不使用代理，也不跟随重定向 |
 
 允许其他主机连接时，还需显式配置非回环监听地址。使用 HTTPS 时需同时为宿主或网关提供证书。浏览器请求带有 `Origin` 时，其协议、主机和端口必须与应用收到的请求一致。由代理提供 HTTPS 时须[登记代理地址](operations.md#通过-https-反向代理访问)，部署后先验证登录、写操作和 Cookie 传递。
 
@@ -89,14 +90,15 @@ docker run --detach --name orbit --publish 127.0.0.1:8848:8848 \
 
 启动时连不上数据库，服务会自动重试约一分钟，并在日志中记录原因。适用于网络不通、连接超时和数据库正在启动，期间不监听端口。仍连不上时进程退出，请让部署平台自动重启。账号、密码或证书错误会立即退出。
 
-### 数据库中断时读取配置
+### 数据库中断时继续工作
 
 | 环境变量 | 默认值 | 规则 |
 | --- | --- | --- |
-| `Orbit__OutageReadMinutes` | 30 | 0 到 1440。数据库中断后，最长用内存副本响应配置读取的分钟数。0 表示关闭 |
+| `Orbit__OutageReadMinutes` | 30 | 0 到 1440。数据库中断后，最长用内存继续工作的分钟数。0 表示关闭，包括注册和查询服务 |
+| `Orbit__OutageServices` | `true` | 数据库中断时是否继续注册临时实例和查询服务。设为 `false` 时只能读取配置。集群内各节点须相同 |
 | `Orbit__OutageCacheMb` | 64 | 1 到 4096。副本中正文占用的内存上限，超出的配置在中断时不能读取 |
 
-只用于 PostgreSQL、MySQL 和 SQL Server，SQLite 不使用副本。中断期间各类请求的结果见[运行手册](operations.md#数据库中断时继续读取配置)。
+只用于 PostgreSQL、MySQL 和 SQL Server，SQLite 不使用这些功能。中断期间各类请求的结果见[运行手册](operations.md#数据库中断时继续工作)。
 
 ### 节点内存中的读取
 
@@ -142,7 +144,7 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 
 | 环境变量 | 默认值 | 校验与影响 |
 | --- | --- | --- |
-| `Orbit__NodeHeartbeatMs` | 2000 | 100 到 60000。服务端向共享数据库续约的间隔。所有节点连续三个间隔都没有续约成功时，视为数据库中断，[实例租约暂停计时](operations.md#数据库中断时继续读取配置) |
+| `Orbit__NodeHeartbeatMs` | 2000 | 100 到 60000。服务端向共享数据库续约的间隔。所有节点连续三个间隔都没有续约成功时，视为数据库中断，[实例租约暂停计时](operations.md#数据库中断时继续工作) |
 | `Orbit__NodeTimeoutMs` | 10000 | 至少为节点心跳间隔的 3 倍。达到阈值时成员离线 |
 | `Orbit__DrainSeconds` | 0 | 收到停止信号后继续服务的秒数，0 到 300。期间把长连接[迁到其他节点](operations.md#迁移长连接)，就绪检查返回 503。为 0 时立即停止 |
 | `Orbit__UnhealthyAfterMs` | 15000 | 至少 300。临时实例失联达到阈值后标记为不健康 |

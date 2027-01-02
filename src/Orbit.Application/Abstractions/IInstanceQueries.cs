@@ -9,6 +9,12 @@ public interface IInstanceQueries
     /// <summary>在当前会话内按授权、分组和租约过滤服务，去重后返回总数与指定页。</summary>
     Task<ServicePage> Services(ServiceFilter filter);
 
+    /// <summary>列出保存过实例、运维设置或服务设置的命名空间。</summary>
+    Task<List<string>> InstanceNamespaces();
+
+    /// <summary>查找已经失联、尚未移除的临时实例，返回它们的最后心跳时间。</summary>
+    Task<Dictionary<InstanceKey, long>> SilentInstances();
+
     /// <summary>读取已保存的服务设置，没有保存过的服务不出现在结果中。</summary>
     /// <param name="ns">命名空间。</param>
     /// <param name="group">省略时返回整个命名空间的设置。</param>

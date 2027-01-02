@@ -145,6 +145,13 @@ sequenceDiagram
 
 **Leases after a database outage.** Applications cannot renew during an outage. If leases kept running, all working instances would expire together when the database returns. When no node in the cluster has renewed for three heartbeat intervals, the [session](../src/Orbit.Infrastructure/Persistence/SqlSession.cs) does not count that time towards leases. The first node renewal after recovery restarts the lease of every ephemeral instance that was healthy before the outage. As long as one node can renew, leases run normally, because applications can switch to that node.
 
+**Registration and discovery during a database outage.** Every second, a node reads registered instances into [memory](../src/Orbit.Application/Outage/RegistryCopy.cs) and rereads only the namespaces that have new commits. [RegistryOutage](../src/Orbit.Application/Outage/RegistryOutage.cs) decides what answers a request. It tries the database first and contacts the other nodes if that fails. Memory is used only when no node can reach the database and this node can reach a majority. Requests then run the same [application logic](../src/Orbit.Application/Naming/Registry.cs) as usual with a different [session](../src/Orbit.Application/Outage/RegistryCopySession.cs).
+
+- Each change carries a time and a node identifier. For the same instance, the later change wins, and equal times are decided by the node identifier, so all nodes end up with the same result.
+- Before it returns, a registration waits up to 1 second for the other nodes to receive it. The application can then find itself on any node.
+- The first message contains the changes of the last few seconds before the outage. This also restores commits that were lost when the database failed over to a standby.
+- After recovery, nodes [write the changes back in batches](../src/Orbit.Application/Outage/RegistryImport.cs) together with audit records. A change is skipped if the database already has a later one.
+
 ## Transactions, locks, and health
 
 [OrbitStore](../src/Orbit.Infrastructure/Database/OrbitStore.cs) implements [IOrbitStore](../src/Orbit.Application/Abstractions/IOrbitStore.cs). Each read or write callback owns its connection and transaction. [SqlSessionContext](../src/Orbit.Infrastructure/Persistence/SqlSessionContext.cs) handles parameterized commands, timeouts, and cancellation. [SqlSession](../src/Orbit.Infrastructure/Persistence/SqlSession.cs) gives repositories a common database time and lease policy. After the callback finishes, the store commits before returning the result to its caller.

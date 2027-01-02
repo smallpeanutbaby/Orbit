@@ -16,6 +16,9 @@ public interface IReadSession : IInstanceQueries, IConfigQueries, IOperationsQue
     /// <summary>当前事务初始化时取得的数据库 Unix 毫秒值，避免节点系统时钟偏差。</summary>
     long Now { get; }
 
+    /// <summary>数据库不可用，本次会话读写的是内存中的登记。此时只能处理临时实例。</summary>
+    bool IsCopy => false;
+
     /// <summary>目标集群的实例租约，管理员跨集群时可能与入口节点的设置不同。</summary>
     LeasePolicy Lease { get; }
 }

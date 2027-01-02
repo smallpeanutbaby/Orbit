@@ -24,7 +24,7 @@ internal static class SchemaCheck
             new("orbit_profiles", "cluster_id,release_policy"),
             new("orbit_replica", "slot_id,role_name,source_id,snapshot_at"),
             new("orbit_clusters", "cluster_id,unhealthy_ms,expire_ms,standalone"),
-            new("orbit_nodes", "cluster_id,node_id,address,version_text,last_seen,timeout_ms,session_id,streams,drain_session,move_count"),
+            new("orbit_nodes", "cluster_id,node_id,address,version_text,last_seen,timeout_ms,session_id,streams,drain_session,move_count,peer_address"),
             new("orbit_guards", "cluster_id,scope_id")
         ];
         foreach (var table in system.Concat(SnapshotTable.Durable))

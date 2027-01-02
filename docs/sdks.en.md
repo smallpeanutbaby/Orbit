@@ -234,7 +234,7 @@ To use another namespace or group, call `client.in("orders", "shop")` in Java. I
 | --- | --- |
 | A node exceeds its [traffic limits](operations.en.md#limit-the-traffic-of-a-node) and returns 429 | Uses the next node at once, also for writes, because the request was not executed. If all nodes reject, subscriptions and renewals retry in the background, and a single call reports 429 |
 | A node is unreachable or returns 502, 503 or 504 | Reads and heartbeats try the next node. Other writes change nodes only when the request certainly was not delivered, so nothing runs twice |
-| The configuration comes from a [copy kept during a database outage](operations.en.md#keep-reading-configuration-during-a-database-outage) | Asks the other nodes first. If none has the current content, returns the newest copy with its time in `capturedAt` |
+| The configuration comes from a [copy kept during a database outage](operations.en.md#keep-working-during-a-database-outage) | Asks the other nodes first. If none has the current content, returns the newest copy with its time in `capturedAt` |
 | A node is about to stop, or has more connections than the others | After a [notice to move](operations.en.md#move-long-lived-connections), subscriptions connect to another random node within 0.2 seconds. The known instances are kept and no change is missed |
 | Every node is unreachable or returns 429, 502, 503 or 504 | With [offline snapshots](#offline-snapshots) on, returns the configuration and instances from the snapshot. Without a snapshot, reports the error |
 | A subscription drops | Reconnects after a random wait of up to 2 seconds, or up to 10 seconds after repeated failures. The last configuration and instance list stay in place, and no empty list is reported |

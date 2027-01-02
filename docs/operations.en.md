@@ -60,24 +60,42 @@ server {
 - **Pass Host unchanged.** Include the port when it is not the default. In nginx, use `$http_host`. Orbit does not read `X-Forwarded-Host`.
 - **Verify the result.** Sign in with a browser, publish a test configuration, and confirm in the developer tools that the cookie is Secure. If sign-in reports "The browser used HTTPS but the server received HTTP", check the registered address and `X-Forwarded-Proto`.
 
-## Keep reading configuration during a database outage
+## Keep working during a database outage
 
-With PostgreSQL, MySQL, or SQL Server, each node keeps a copy of its cluster's configuration in memory and checks it against the database every 3 seconds. If the database is unreachable or does not respond within 3 seconds, the node serves configuration reads from the copy, so applications can restart and still get their configuration. Once the database is back, the node reads current content again.
+With PostgreSQL, MySQL, or SQL Server, each node keeps its cluster's configuration and registered instances in memory. If the database is unreachable or does not respond within 3 seconds, the node works from memory. Applications can restart and still get their configuration, register themselves, and find other services. Once the database is back, the node uses it again.
 
 | Request | During the outage |
 | --- | --- |
 | Read one configuration | Returns the content in the copy. Canary rules still apply. The `X-Orbit-Captured-At` header gives the time of the last check |
 | Read a configuration that is not in the copy | Returns 503 instead of 404, so applications do not conclude that it was deleted |
+| Register, renew, change, or deregister an ephemeral instance | Works as usual. The result goes to the other nodes at once and is written to the database after recovery |
+| Look up services and instances | Works as usual and includes instances registered during the outage. Instances that stop renewing are still removed when their lease ends |
+| Service subscriptions and configuration watches | Connections stay open and keep delivering instance changes. New connections are accepted |
 | Requests from existing accounts | Checked against the accounts and grants in the copy. A password that is not in the copy gets 503 |
-| Publishing, registration, heartbeats, discovery, watches, and everything else in the console | Returns 503. The SDKs keep the instance list they have and retry |
+| Publishing configuration, changing persistent instances, and everything else in the console | Returns 503. Wait until the database is back |
 
-- **An outage does not count towards instance leases.** After recovery, ephemeral instances that were healthy before the outage get a full new lease and have time to renew, so service lists do not suddenly turn empty. Instances that were already silent before the outage are still removed.
-- **The copy serves reads for up to 30 minutes.** Change this with `Orbit__OutageReadMinutes`, or set it to 0 to turn the feature off. A restarted node loses its copy and cannot serve reads until the database is back, so do not restart working nodes during an outage.
-- **The copy can be out of date.** Content published in the last few seconds before the outage may be missing. Read access that was just revoked can also keep working until the outage ends. If revocation must take effect immediately, turn the feature off.
+### The copy of configuration and accounts
+
+- **The copy is used for up to 30 minutes.** Change this with `Orbit__OutageReadMinutes`, or set it to 0 to turn off everything in this section. A restarted node loses its copy and cannot start until the database is back, so do not restart working nodes during an outage.
+- **The copy can be out of date.** Nodes check configuration and accounts every 3 seconds, so content published just before the outage may be missing. Access that was just revoked can also keep working until the outage ends. If revocation must take effect immediately, turn the feature off.
 - **The copy uses memory.** If the total content exceeds `Orbit__OutageCacheMb` (64 by default), the node does not keep the excess. The log reports how many configurations are affected, and `orbit_outage_copy_omitted` rises above 0.
-- **Use `/health/read` to route read-only traffic.** `/health` returns 503 during an outage, which removes nodes that can still serve configuration. For liveness, use `/health/live`. It does not use the database, so an outage does not restart your nodes.
+- **Use `/health/read` to route traffic.** `/health` returns 503 during an outage, which removes nodes that can still work. For liveness, use `/health/live`. It does not use the database, so an outage does not restart your nodes.
 
-When an SDK receives a copy, it asks the other nodes first and uses the copy only if no node has current content. In C#, `ConfigSnapshot.CapturedAt` tells you whether the content came from a copy.
+When an SDK receives a copied configuration, it asks the other nodes first and uses the copy only if no node has current content. In C#, `ConfigSnapshot.CapturedAt` tells you whether the content came from a copy.
+
+### How nodes stay consistent
+
+Without the database to coordinate them, nodes send instance changes directly to each other. They must therefore be able to reach each other at the address set in [`Orbit__PeerAddress`](settings.en.md#listening-addresses-and-clusters).
+
+- **Nodes use memory only when none of them can reach the database.** If a single node loses the database, it answers registrations and lookups with 503, and the SDKs switch to another node.
+- **A node must reach a majority.** With three nodes, one can be stopped or cut off. If two nodes lose contact with each other, both return 503 rather than register different instances. This does not apply to a cluster with a single node. A node that shuts down normally tells the others first and no longer counts.
+- **An isolated node soon stops answering.** After a few seconds without messages from the others, it returns 503 for registrations and lookups. It catches up by itself once it is connected again.
+- **Working instances are not removed by mistake.** A node that cannot be sure it received every heartbeat removes nothing.
+- **Messages are signed.** The key comes from session identifiers that each node generates at random when it starts and stores in the database, so other programs cannot forge messages. The content is not encrypted. If traffic between nodes crosses an untrusted network, set `Orbit__PeerAddress` to an HTTPS address.
+
+Each node checks every 30 seconds whether it can reach the others. If it cannot, the console shows the alert "Some nodes cannot be reached directly", and the log gives the address and the reason. Fix this before you go live. Otherwise registration may stop during a database outage.
+
+To turn this off, set `Orbit__OutageServices` to `false`. Only configuration reads then work during an outage, and applications keep the instance list they have. The outage does not count towards instance leases, so service lists do not suddenly turn empty after recovery.
 
 ## Inspect nodes and alerts
 
@@ -133,6 +151,7 @@ scrape_configs:
 | Are releases conflicting or requests failing? | Apply `rate` to `orbit_conflicts_total`, `orbit_server_errors_total`, and `orbit_requests_total` |
 | Are node renewals, probes, or snapshots failing? | Check `orbit_renewal_failures_total`, `orbit_probe_failure_total`, `orbit_backup_failure_total`, and `orbit_alerts` |
 | Is someone repeatedly trying to sign in? | Apply `rate` to `orbit_login_failures_total`. The `登录失败` log entry records the source address. It omits the username, because a password may have been typed there by mistake |
+| Can applications register during a database outage? | `orbit_unreachable_peers` should normally be 0. A higher value means that some nodes cannot be reached. During an outage, `orbit_outage_registry_serving` is 1 while the node registers instances in memory, and `orbit_outage_registry_unsaved` is the number of instances waiting to be written back. `orbit_outage_registry_rejected_total` counts changes that could not be written back. Applications register again in that case |
 | Are configuration reads being served from the copy? | Check `orbit_outage_reads_total` and the `outage` alert. `orbit_outage_copy_age_seconds` is the time since the last check and is normally only a few seconds |
 | How many reads are served from node memory? | Compare the `rate` of `orbit_read_cache_hits_total` with `orbit_read_cache_misses_total`. `orbit_read_cache_items` and `orbit_read_cache_bytes` show how many items are kept and roughly how much memory they use |
 | Are pushes timely? | Compute quantiles from the `orbit_push_seconds` histogram. See [Push monitoring](#push-monitoring) |
@@ -229,7 +248,7 @@ When all connections are in use, further requests wait inside the node, so a sma
 
 ## Fail over the database automatically
 
-All Orbit nodes share one database. While it is down, running applications keep the configuration and instance addresses they already have, but nobody can release configuration or register new instances. More Orbit nodes do not prevent this. In production, the database needs automatic failover.
+All Orbit nodes share one database. While it is down, nodes [keep working from memory](#keep-working-during-a-database-outage) for up to 30 minutes by default, but nobody can release configuration. More Orbit nodes do not prevent this. In production, the database needs automatic failover.
 
 Each database needs its own setup. The one below is for PostgreSQL and was [tested](performance.en.md#power-loss-and-network-partitions) with PostgreSQL 16. For the others, see [MySQL](#fail-over-mysql) and [SQL Server](#fail-over-sql-server).
 

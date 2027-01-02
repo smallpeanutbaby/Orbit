@@ -126,7 +126,7 @@ paths:
       operationId: registerInstance
       tags: [实例]
       summary: 注册实例
-      description: 仅允许创建。相同身份的实例仍存在时返回 409。
+      description: 仅允许创建。相同身份的实例仍存在时返回 409。数据库中断期间仍可注册临时实例，持久实例返回 503。
       parameters:
         - {$ref: '#/components/parameters/Console'}
       requestBody:

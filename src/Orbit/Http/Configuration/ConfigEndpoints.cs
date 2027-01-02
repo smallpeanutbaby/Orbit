@@ -20,7 +20,7 @@ internal static class ConfigEndpoints
         configs.MapDelete("", Delete);
         configs.MapGet("/history", History);
         configs.MapPost("/restore", Restore);
-        configs.MapPost("/watch", WatchChanges).WithMetadata(new ReadOperation(), TrafficClass.Connections);
+        configs.MapPost("/watch", WatchChanges).WithMetadata(new OutageOperation(), new ReadOperation(), TrafficClass.Connections);
         configs.MapCatalog();
         configs.MapReleases();
     }

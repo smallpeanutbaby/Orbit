@@ -126,6 +126,9 @@ public sealed class ErrorCode
     /// <summary>未能确认数据库写入权，本次写入已回滚。</summary>
     public static readonly ErrorCode WriteNotConfirmed = new("write_not_confirmed", Failure.Unavailable);
 
+    /// <summary>数据库暂时不可用，中断期间不能执行此操作。</summary>
+    public static readonly ErrorCode StorageUnavailable = new("storage_unavailable", Failure.Unavailable);
+
     private ErrorCode(string name, Failure kind) => (Name, Kind) = (name, kind);
 
     /// <summary>响应中的 code 字段。</summary>

@@ -3,6 +3,7 @@ using Orbit.Application.Configuration;
 using Orbit.Application.Namespaces;
 using Orbit.Application.Naming;
 using Orbit.Application.Operations;
+using Orbit.Application.Outage;
 
 namespace Orbit.Hosting;
 
@@ -47,8 +48,13 @@ internal static class ServiceRegistration
         services.AddHostedService<ProbeWorker>();
         services.AddSingleton<ConfigurationCenter>();
         services.AddSingleton(settings.Outage);
-        services.AddSingleton<Orbit.Application.Outage.OutageMirror>();
+        services.AddSingleton<OutageMirror>();
         if (settings.Outage.Enabled) services.AddHostedService<OutageWorker>();
+        services.AddSingleton<IPeerLink, PeerClient>();
+        services.AddSingleton<RegistryOutage>();
+        services.AddSingleton<RegistryStore>();
+        services.AddSingleton<Orbit.Application.Streaming.StreamOutage>();
+        if (settings.Outage is { Enabled: true, Services: true }) services.AddHostedService<RegistryWorker>();
         services.AddSingleton<ConsoleService>();
         services.AddSingleton<NamespaceService>();
         services.AddSingleton<ClusterManager>();

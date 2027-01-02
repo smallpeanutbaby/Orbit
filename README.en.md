@@ -213,7 +213,7 @@ Each request picks an instance by the weights set in the console. If a connectio
 
 | Situation | What the application does |
 | --- | --- |
-| The database behind Orbit is down | Can still read configuration, even after a restart, for up to 30 minutes by default. Everything else waits for the database. See [reading configuration during a database outage](docs/operations.en.md#keep-reading-configuration-during-a-database-outage) |
+| The database behind Orbit is down | Can still read configuration, register, and find services, even after a restart, for up to 30 minutes by default. Publishing and other changes wait for the database. See [working during a database outage](docs/operations.en.md#keep-working-during-a-database-outage) |
 | It loses its connection to Orbit | Keeps the current configuration, calls services at the last known addresses, and reconnects in the background |
 | Orbit is unavailable at startup | Startup fails if a required configuration can’t be read. With `optional: true`, the application uses other sources until Orbit is back. You can also enable [encrypted snapshots](docs/hosting.en.md#start-while-orbit-is-unavailable) |
 | Someone publishes content the application can’t read, such as JSON with an array at the root, or text where a number belongs | Keeps the current values and logs an error. The server rejects content with syntax errors at publication |

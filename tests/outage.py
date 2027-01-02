@@ -1,9 +1,10 @@
-"""数据库中断期间读取配置。需要外部数据库，设置 ORBIT_TEST_PROVIDER 和 ORBIT_TEST_CONNECTION_STRING 后运行。
+"""数据库中断期间读取配置、登记和查询服务。需要外部数据库，设置 ORBIT_TEST_PROVIDER 和 ORBIT_TEST_CONNECTION_STRING 后运行。
 
 服务端经本地转发器连接数据库。转发器可以断开连接，也可以保持连接而不转发，分别模拟数据库停机和网络失去响应。
 """
 import json
 import os
+import random
 import re
 import secrets
 import socket
@@ -18,6 +19,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from cluster import ADMIN, Node, READER, RUN, WRITER, eventually
 from orbit_http import API, CONFIGS, DISCOVERY, HEARTBEAT, INSTANCES, WATCH
+from streams import CONFIG, Mirror, SERVICE, connect, frame
 
 ACCOUNTS = API + "/accounts"
 PORTS = dict(postgresql=5432, mysql=3306, sqlserver=1433)
@@ -126,7 +128,10 @@ def read(node, key, token, **extra):
 
 
 @unittest.skipUnless(os.environ.get("ORBIT_TEST_PROVIDER"), "数据库中断测试需要外部数据库")
-class Outage(unittest.TestCase):
+class Scenario(unittest.TestCase):
+    """通过转发器连接数据库的一个节点，以及各组用例共用的请求。"""
+    SETTINGS = {}
+
     def setUp(self):
         provider = os.environ["ORBIT_TEST_PROVIDER"].lower()
         target, rewrite = through(os.environ["ORBIT_TEST_CONNECTION_STRING"], provider)
@@ -137,7 +142,7 @@ class Outage(unittest.TestCase):
         self.addCleanup(self.link.close)
         self.node = Node(self.data.name, self.cluster, "outage-a")
         self.addCleanup(self.node.stop)
-        self.settings = dict(Orbit__ConnectionString=rewrite(self.link.port))
+        self.settings = dict(Orbit__ConnectionString=rewrite(self.link.port), **self.SETTINGS)
         self.node.start(**self.settings)
         self.ns = "outage-" + secrets.token_hex(4)
         self.key = dict(namespaceId=self.ns, group="orders", key="limits")
@@ -154,6 +159,20 @@ class Outage(unittest.TestCase):
         with OPEN.open(request, timeout=10) as response:
             found = re.search(rf"^{name} (\d+)$", response.read().decode(), re.MULTILINE)
         return int(found.group(1)) if found else 0
+
+    def instance(self, service, port):
+        return dict(namespaceId=self.ns, service=service, ip="127.0.0.1", port=port)
+
+    def ports(self, node, healthy=True):
+        """返回健康的或全部实例端口。数据库尚未恢复时返回空值。"""
+        query = dict(namespaceId=self.ns, service="orders", availableOnly=str(healthy).lower())
+        if node.call("GET", DISCOVERY, query, status=None) != 200:
+            return None
+        return [item["port"] for item in node.get(DISCOVERY, query)["items"]]
+
+
+class Reads(Scenario):
+    """读取配置。"""
 
     def decide(self, release, action):
         self.node.call("POST", f"{CONFIGS}/releases/{release['id']}/{action}?namespaceId={self.ns}")
@@ -197,7 +216,11 @@ class Outage(unittest.TestCase):
                 self.assertEqual(self.probe("/health"), 503)
                 self.link.switch("down")
                 self.node.call("PUT", CONFIGS, dict(self.key, content="red"), status=503)
-                self.node.call("POST", WATCH, dict(items=[dict(self.key, revision=0)], timeoutMs=0), token=READER, status=503)
+                # 长轮询使用副本中的修订号。副本中没有的配置不能报告为已删除。
+                watched = dict(self.key, revision=0)
+                changed = self.node.call("POST", WATCH, dict(items=[watched], timeoutMs=0), token=READER)["changes"]
+                self.assertEqual([item["revision"] for item in changed], [stable["revision"]])
+                self.node.call("POST", WATCH, dict(items=[dict(watched, key="missing", revision=3)], timeoutMs=0), token=READER, status=503)
                 eventually(lambda: "outage" in [item["key"] for item in self.node.get("/api/v1/alerts")["items"]], "没有告警")
                 self.assertGreater(self.metric("orbit_outage_reads_total"), 0)
                 self.link.switch("up")
@@ -268,15 +291,10 @@ class Outage(unittest.TestCase):
         # 副本只在期限内有效，进程重启后需要重新建立。
         self.assertEqual(self.probe("/health/read"), 200)
 
-    def instance(self, service, port):
-        return dict(namespaceId=self.ns, service=service, ip="127.0.0.1", port=port)
 
-    def ports(self, node, healthy=True):
-        """返回健康的或全部实例端口。数据库尚未恢复时返回空值。"""
-        query = dict(namespaceId=self.ns, service="orders", availableOnly=str(healthy).lower())
-        if node.call("GET", DISCOVERY, query, status=None) != 200:
-            return None
-        return [item["port"] for item in node.get(DISCOVERY, query)["items"]]
+class Leases(Scenario):
+    """关闭内存登记时，中断期间应用无法续约，租约暂停计时。"""
+    SETTINGS = dict(Orbit__OutageServices="false")
 
     def test_leases_pause_while_nobody_can_renew(self):
         """中断超过租约时间，恢复后的第一次查询仍返回中断前健康的实例，之后照常过期。早已失联的实例不会因此复活。"""
@@ -333,7 +351,7 @@ class Outage(unittest.TestCase):
         """只有一个节点连不上数据库时，应用可以改用其他节点，租约照常到期。"""
         peer = Node(self.data.name, self.cluster, "outage-c")
         self.addCleanup(peer.stop)
-        peer.start()
+        peer.start(**self.SETTINGS)
         self.node.call("POST", INSTANCES, self.instance("orders", 8003), status=201)
         self.link.switch("down")
         eventually(lambda: self.ports(peer) == [], "租约没有到期", timeout=6)
@@ -350,6 +368,200 @@ class Outage(unittest.TestCase):
         self.node.start(url=self.node.base, **self.settings)
         # 用例不发送心跳。机器繁忙时从恢复到查询可能超过健康时限，因此只核对实例没有被删除。
         self.assertEqual(self.ports(self.node, healthy=False), [8004])
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class App(threading.Thread):
+    """持续续约的应用实例。一个节点不能处理时依次改用其他节点，与各语言 SDK 的做法相同。"""
+
+    def __init__(self, nodes, instance):
+        super().__init__(daemon=True)
+        self.nodes, self.instance, self.stopped, self.missing = nodes, instance, threading.Event(), []
+        self.start()
+
+    def send(self, method, path, expected):
+        for node in random.sample(self.nodes, len(self.nodes)):
+            try:
+                if (status := node.call(method, path, self.instance, status=None)) in expected:
+                    return status, node.name
+            except OSError:
+                pass
+        return None, None
+
+    def run(self):
+        while not self.stopped.wait(0.5):
+            status, node = self.send("POST", HEARTBEAT, (200, 404))
+            if status == 404:
+                self.missing.append((node, *self.send("POST", INSTANCES, (201, 409))))
+
+    def kill(self):
+        self.stopped.set()
+        self.join()
+
+
+class Registration(Scenario):
+    """三个节点都失去数据库时用内存登记实例。节点之间通过各自的转发器访问，可以单独断开。"""
+
+    def setUp(self):
+        super().setUp()
+        self.node.stop()
+        target, rewrite = through(os.environ["ORBIT_TEST_CONNECTION_STRING"], os.environ["ORBIT_TEST_PROVIDER"].lower())
+        # 第二个转发器只供节点 a 使用，用来单独断开它与数据库的连接。
+        self.own = Forwarder(target)
+        self.addCleanup(self.own.close)
+        self.nodes, self.doors = [], []
+        for index, name in enumerate("abc"):
+            port = free_port()
+            door = Forwarder(("127.0.0.1", port))
+            self.addCleanup(door.close)
+            node = Node(self.data.name, self.cluster, "outage-" + name)
+            self.addCleanup(node.stop)
+            node.start(url=f"http://127.0.0.1:{port}", Orbit__PeerAddress=f"http://127.0.0.1:{door.port}",
+                       Orbit__ConnectionString=rewrite((self.link if index else self.own).port))
+            self.nodes.append(node)
+            self.doors.append(door)
+        self.apps = []
+        self.addCleanup(lambda: [app.kill() for app in self.apps])
+
+    def app(self, port, node=None):
+        (node or self.nodes[0]).call("POST", INSTANCES, self.instance("orders", port), status=201)
+        self.apps.append(App(self.nodes, self.instance("orders", port)))
+        return self.apps[-1]
+
+    def database(self, state):
+        for link in (self.own, self.link):
+            link.switch(state)
+
+    def serving(self, node):
+        request = Request(node.base + "/metrics", headers={"Authorization": "Bearer " + ADMIN})
+        with OPEN.open(request, timeout=10) as response:
+            return b"\norbit_outage_registry_serving 1\n" in response.read()
+
+    def everywhere(self, ports, message, nodes=None, healthy=True, timeout=12):
+        for node in nodes or self.nodes:
+            try:
+                eventually(lambda: self.ports(node, healthy) == ports, message, timeout=timeout)
+            except AssertionError:
+                raise AssertionError(f"{message}，{node.name} 返回 {self.ports(node, healthy)}，预期 {ports}") from None
+
+    def test_cluster_registers_while_the_database_is_down(self):
+        self.survive("down")
+
+    def test_cluster_registers_while_the_database_hangs(self):
+        self.survive("hung")
+
+    def survive(self, state):
+        """中断期间应用仍可以注册、续约和发现其他服务，已有的长连接不断开，恢复后全部写回数据库。"""
+        self.nodes[1].call("PUT", CONFIGS, dict(self.key, content="blue"))
+        token = self.nodes[1].call("POST", ACCOUNTS, dict(username="app-" + secrets.token_hex(3), kind="service", grants=[
+            dict(namespaceId=self.ns, group="*", resource=kind, name="*", access="write") for kind in ("config", "service")]),
+            status=201)["token"]
+        self.app(8001)
+        fixed = dict(self.instance("orders", 8009), ephemeral=False)
+        self.nodes[0].call("POST", INSTANCES, fixed, status=201)
+        known, doomed, late = [8001, 8009], 8012, 8013
+        dying = self.app(doomed)
+        # 账号和实例都要先进入各节点的副本。
+        time.sleep(4)
+        services = Mirror(connect(self.nodes[2], SERVICE, dict(namespaceId=self.ns, service="orders"), token))
+        configs = connect(self.nodes[1], CONFIG, self.key, token)
+        self.assertEqual(frame(configs)[0], "config")
+        services.follow(lambda items: len(items) >= len(known))
+
+        self.database(state)
+        started = time.monotonic()
+        self.nodes[0].call("POST", INSTANCES, self.instance("orders", late), token=token, status=201)
+        print(f"{state} 后 {time.monotonic() - started:.1f} 秒注册成功", flush=True)
+        self.assertLess(time.monotonic() - started, 12)
+        self.apps.append(App(self.nodes, self.instance("orders", late)))
+        # 返回成功时其他节点已经可以查到。
+        for node in self.nodes[1:]:
+            self.assertIn(late, self.ports(node))
+        services.follow(lambda items: late in {port for _, _, port in items})
+        # 修改实例同样立即生效，持久实例和其他写入仍要等数据库恢复。
+        self.nodes[1].call("PATCH", INSTANCES, dict(self.instance("orders", late), weight=7), token=token)
+        self.assertEqual(self.nodes[2].get(INSTANCES, self.instance("orders", late))["weight"], 7)
+        self.nodes[0].call("PATCH", INSTANCES, dict(fixed, weight=3), status=503, code="storage_unavailable")
+        self.nodes[0].call("POST", INSTANCES, dict(fixed, port=8008), status=503, code="storage_unavailable")
+        self.link.switch("down")
+        self.own.switch("down")
+        self.nodes[0].call("PUT", CONFIGS, dict(self.key, content="red"), status=503)
+        # 中断期间新建的连接也能使用，没有停止续约的实例被移除，其余全部保留。
+        fresh = Mirror(connect(self.nodes[0], SERVICE, dict(namespaceId=self.ns, service="orders"), token))
+        dying.kill()
+        alive = sorted([*known, late])
+        fresh.follow(lambda items: sorted(port for _, _, port in items) == alive)
+        self.everywhere(alive, "失联的实例没有移除", healthy=False)
+        self.assertTrue(all(self.serving(node) for node in self.nodes))
+        time.sleep(2)
+
+        self.database("up")
+        for node in self.nodes:
+            eventually(lambda: node.call("GET", "/health", token=None, status=None) == 200, "恢复后没有就绪", timeout=20)
+            eventually(lambda: not self.serving(node), "恢复后仍在使用内存", timeout=20)
+        self.everywhere(alive, "恢复后的实例不一致", healthy=False)
+        self.assertEqual(self.nodes[2].get(INSTANCES, self.instance("orders", late))["weight"], 7)
+        # 同一条连接跨过整个中断，恢复后继续收到变更。
+        self.nodes[0].call("DELETE", INSTANCES, self.instance("orders", late), status=204)
+        self.apps.pop().kill()
+        services.follow(lambda items: late not in {port for _, _, port in items})
+        self.nodes[0].call("DELETE", INSTANCES, self.instance("orders", late), status=204)
+        revision = self.nodes[0].call("PUT", CONFIGS, dict(self.key, content=state))["revision"]
+        while (event := frame(configs))[0] == "ping":
+            pass
+        self.assertEqual(event[1]["revision"], revision)
+        self.assertEqual([app.missing for app in self.apps if app is not dying], [[]])
+        events = [(item["action"], item["target"].rsplit(":", 1)[-1], item["actor"])
+                  for item in self.nodes[0].get(API + "/audit", dict(namespaceId=self.ns, limit=50))["items"]]
+        self.assertIn(("instance.delete", str(doomed), "system:lease"), events)
+
+    def test_only_connected_nodes_answer(self):
+        """只有一个节点断库时由其他节点处理。全部断库后，联系不上多数节点的一方停止回答，重新连通后补齐。"""
+        a, b, c = self.nodes
+        self.app(8001)
+        self.everywhere([8001], "实例没有登记")
+        time.sleep(1.5)
+        self.own.switch("down")
+        eventually(lambda: a.call("GET", DISCOVERY, self.instance("orders", 8001), status=None) in (400, 503), "节点没有停止回答")
+        self.assertIsNone(self.ports(a))
+        self.app(8002, b)
+        self.everywhere([8001, 8002], "其他节点受到影响", [b, c])
+
+        self.link.switch("down")
+        self.everywhere([8001, 8002], "断库后没有改用内存", timeout=15)
+        # 其他节点连不上 c。c 仍能访问它们，但收不到它们的变更，几秒后停止回答。
+        self.doors[2].switch("down")
+        eventually(lambda: self.ports(c) is None, "孤立的节点仍在回答", timeout=12)
+        self.app(8003, b)
+        self.everywhere([8001, 8002, 8003], "多数节点没有继续登记", [a, b])
+        for _ in range(5):
+            self.assertIsNone(self.ports(c))
+            time.sleep(0.4)
+        # 联系不上的节点不影响判断失联。
+        self.apps.pop(1).kill()
+        self.everywhere([8001, 8003], "失联的实例没有移除", [a, b], healthy=False)
+        self.doors[2].switch("up")
+        self.everywhere([8001, 8003], "重新连通后没有补齐", healthy=False)
+
+        # 正常停止的节点会先通知其他节点，剩下的两个节点继续登记。
+        c.stop()
+        self.app(8004, a)
+        self.everywhere([8001, 8003, 8004], "停止一个节点后不能登记", [a, b])
+        self.database("up")
+        for node in (a, b):
+            eventually(lambda: not self.serving(node), "恢复后仍在使用内存", timeout=20)
+        self.everywhere([8001, 8003, 8004], "恢复后的实例不一致", [a, b], healthy=False)
+        self.assertEqual([app.missing for app in self.apps], [[]] * len(self.apps))
+
+    def test_messages_between_nodes_are_signed(self):
+        """节点之间的接口只接受集群内节点签名的消息，账号和管理员密码都不能使用。"""
+        for headers in ({}, {"X-Orbit-Node": "outage-b", "X-Orbit-Sequence": "1", "X-Orbit-Digest": "0" * 64, "X-Orbit-Signature": "0" * 64}):
+            self.nodes[0].call("POST", "/peer/registry", dict(), headers=headers, status=403, code="permission_denied")
 
 
 if __name__ == "__main__":

@@ -163,7 +163,7 @@ curl -fsS -u "$auth" "$base/configs/restore" -H "$json" \
 
 `labels` 用于[按标签灰度](releases.md#指定-ip-或标签)。查询串中写成 `labels=region=hz,env=test`，监听请求体中是 `{"region":"hz","env":"test"}` 这样的对象。最多 16 个标签，名和值各 1 到 64 个字符，不能含逗号和等号。
 
-响应头 `X-Orbit-Captured-At` 只在数据库不可用时出现，表示内容来自节点内存中的副本，值为副本最后一次与数据库核对的时间。见[数据库中断时继续读取配置](operations.md#数据库中断时继续读取配置)。
+响应头 `X-Orbit-Captured-At` 只在数据库不可用时出现，表示内容来自节点内存中的副本，值为副本最后一次与数据库核对的时间。见[数据库中断时继续工作](operations.md#数据库中断时继续工作)。
 
 ## 列表与批量迁移
 
