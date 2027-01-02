@@ -15,14 +15,10 @@ The four SDKs have the same features: read and watch configuration, register an 
 
 ## Install
 
-For Python and Node.js, install `orbithub-client` from PyPI or npm. In Python code, import it as `orbithub_client`.
+For Python, install `orbithub-client` from PyPI. In your code, import it as `orbithub_client`.
 
 ```bash
 pip install orbithub-client
-```
-
-```bash
-npm install orbithub-client
 ```
 
 > The `orbit-client` packages on PyPI and npm belong to other projects and are not clients for Orbit. If you installed an earlier build with that name from source, uninstall it first, then change the import in your code to the new name.
@@ -33,10 +29,14 @@ Go fetches the SDK straight from the repository.
 go get github.com/smallpeanutbaby/Orbit/sdk/go@main
 ```
 
-The Java SDK is not on Maven Central. Clone the repository, then install the SDK into your local Maven repository.
+The Node.js and Java SDKs are not on npm and Maven Central yet. Clone the repository, then pack the SDK into your project or your local Maven repository.
 
 ```bash
 git clone https://github.com/smallpeanutbaby/Orbit.git
+```
+
+```bash
+npm pack ./Orbit/sdk/node && npm install ./orbithub-client-0.0.1.tgz
 ```
 
 ```bash

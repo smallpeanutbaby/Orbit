@@ -152,9 +152,9 @@ class Documentation(unittest.TestCase):
         for folder, language, install in (("python", "python", "pip"), ("node", "js", "npm")):
             source = (ROOT / "sdk" / folder / "README.md").read_text(encoding="utf-8")
             example = re.search(rf"^```{language}\n.*?^```$", source, re.M | re.S)[0]
-            for text in (source, *guides):
-                self.assertIn(example, text)
-                self.assertIn(f"{install} install {node['name']}\n", text)
+            self.assertIn(f"{install} install {node['name']}\n", source)
+            for guide in guides:
+                self.assertIn(example, guide)
             self.assertEqual((ROOT / "sdk" / folder / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
 
 

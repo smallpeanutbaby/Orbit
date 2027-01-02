@@ -15,14 +15,10 @@
 
 ## 安装
 
-Python 和 Node.js 的包名都是 `orbithub-client`，可以直接从 PyPI 和 npm 安装。Python 代码中的导入名是 `orbithub_client`。
+Python 的包名是 `orbithub-client`，从 PyPI 安装。代码中的导入名是 `orbithub_client`。
 
 ```bash
 pip install orbithub-client
-```
-
-```bash
-npm install orbithub-client
 ```
 
 > PyPI 和 npm 上的 `orbit-client` 属于其他项目，不是 Orbit 的客户端。以前从源码安装过同名旧版的，请先卸载，再把代码中的导入名改为新名称。
@@ -33,10 +29,14 @@ Go 直接从仓库获取。
 go get github.com/smallpeanutbaby/Orbit/sdk/go@main
 ```
 
-Java 没有发布到 Maven Central，需要先克隆仓库，再安装到本机的 Maven 仓库。
+Node.js 和 Java 的 SDK 还没有发布到 npm 和 Maven Central，需要先克隆仓库，再打包到自己的项目或本机的 Maven 仓库。
 
 ```bash
 git clone https://github.com/smallpeanutbaby/Orbit.git
+```
+
+```bash
+npm pack ./Orbit/sdk/node && npm install ./orbithub-client-0.0.1.tgz
 ```
 
 ```bash
