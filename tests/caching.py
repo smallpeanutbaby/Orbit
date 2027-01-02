@@ -354,6 +354,7 @@ class Caching(unittest.TestCase):
 
 
 @unittest.skipUnless(os.environ.get("ORBIT_TEST_PROVIDER"), "数据库中断测试需要外部数据库")
+@unittest.skipIf("(localdb)" in os.environ.get("ORBIT_TEST_CONNECTION_STRING", "").lower(), "LocalDB 只接受命名管道，不能经过 TCP 转发器")
 class CachingOutage(unittest.TestCase):
     def test_outage_falls_back_within_a_second(self):
         """数据库失去响应后，内存中的内容最多再用 1 秒，之后改用标明时间的副本。恢复后不返回中断期间被取代的内容。"""

@@ -36,8 +36,7 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
         new((cluster, beats, cancel) => RenewAll(store, cluster, beats, cancel), BeatLimit);
 
     private readonly MergedCalls<(string Cluster, string NamespaceId), Write, Instance> _writes =
-        new((target, writes, cancel) => store.Write<IReadOnlyList<Outcome<Instance>>>(target.Cluster, target.NamespaceId,
-            async db => await Apply(db, writes), cancel), BatchLimit);
+        new(async (target, writes, cancel) => await Apply(store, target.Cluster, target.NamespaceId, writes, results => results, cancel), BatchLimit);
 
     private readonly MergedCalls<(string Cluster, string NamespaceId, string Group), (ServiceKey Service, InstanceFilter Filter, CacheTicket? Ticket), Discovery> _queries =
         new((target, items, cancel) => store.Read(target.Cluster, db => Discover(db, items, cache), cancel), QueryLimit, QueryLanes);
@@ -70,9 +69,8 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
         var ns = changes[0].Key.Service.NamespaceId;
         if (changes.Any(change => change.Key.Service.NamespaceId != ns)) throw Fault.Invalid("同一批实例须属于同一命名空间。");
         if (changes.DistinctBy(change => change.Key).Count() != changes.Count) throw Fault.Invalid("本批实例重复。");
-        return store.Write(scope.ClusterId, ns, async db =>
+        return Apply(store, scope.ClusterId, ns, [.. changes.Select(change => new Write(operation, scope.Actor, change, default))], results =>
         {
-            var results = await Apply(db, [.. changes.Select(change => new Write(operation, scope.Actor, change, default))]);
             // 抛出后整个事务回滚。指出是哪一项，调用方不必逐个重试。
             var failed = Array.FindIndex(results, result => result.Error is not null);
             if (failed >= 0) throw new Fault(results[failed].Error!.Code, $"第 {failed + 1} 项：{results[failed].Error!.Message}");
@@ -81,9 +79,16 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
     }
 
     // 先一次读取并锁定涉及的实例，按顺序算出每一项的结果，再成批写入。业务错误只影响所在的一项。
-    private static async Task<Outcome<Instance>[]> Apply(IWriteSession db, IReadOnlyList<Write> writes)
+    private static Task<T> Apply<T>(IOrbitStore store, string cluster, string ns, IReadOnlyList<Write> writes,
+        Func<Outcome<Instance>[], T> finish, CancellationToken cancel)
     {
-        var stored = (await db.LockInstances([.. writes.Select(write => write.Change.Key).Distinct()]))
+        InstanceKey[] keys = [.. writes.Select(write => write.Change.Key).Distinct()];
+        return store.Write(cluster, ns, async db => finish(await Apply(db, writes, keys)), cancel, new(Instances: keys));
+    }
+
+    private static async Task<Outcome<Instance>[]> Apply(IWriteSession db, IReadOnlyList<Write> writes, InstanceKey[] keys)
+    {
+        var stored = (await db.LockInstances(keys))
             .ToDictionary(host => host.Identity());
         // 同一实例可能在一批中出现多次，后面的操作须看到前面的结果。空值表示已经移除。
         var changed = new Dictionary<InstanceKey, Instance?>();
@@ -148,10 +153,12 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
 
     // 只处理没有被其他事务锁住的实例。持有行锁时从不等待其他行锁，因此不会与注册、清理或其他节点的续约死锁。
     private static Task<IReadOnlyList<Outcome<int?>>> RenewAll(IOrbitStore store, string cluster,
-        IReadOnlyList<(InstanceKey Key, string? ExpectedState)> beats, CancellationToken cancel) =>
-        store.Write<IReadOnlyList<Outcome<int?>>>(cluster, null, async db =>
+        IReadOnlyList<(InstanceKey Key, string? ExpectedState)> beats, CancellationToken cancel)
+    {
+        InstanceKey[] keys = [.. beats.Select(beat => beat.Key).Distinct()];
+        return store.Write<IReadOnlyList<Outcome<int?>>>(cluster, null, async db =>
         {
-            var hosts = (await db.LockFreeInstances([.. beats.Select(beat => beat.Key).Distinct()]))
+            var hosts = (await db.LockFreeInstances(keys))
                 .Select(host => host.At(db.Now, db.Lease)).OfType<Instance>().ToDictionary(host => host.Identity());
             var renewed = new HashSet<InstanceKey>();
             var results = new Outcome<int?>[beats.Count];
@@ -169,7 +176,8 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
             }
             await db.RenewInstances(renewed);
             return results;
-        }, cancel);
+        }, cancel, new(FreeInstances: keys));
+    }
 
     /// <summary>查询单一端点。过期与从未注册使用相同的缺失语义。</summary>
     public Task<Instance> Get(UserScope scope, InstanceKey key, CancellationToken cancel) =>

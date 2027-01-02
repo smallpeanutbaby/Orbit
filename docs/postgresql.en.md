@@ -76,7 +76,7 @@ Orbit must connect to the writable primary. It does not use read replicas. We re
 
 - **Use synchronous replication.** With asynchronous replication, a failover can lose the last few writes, including configuration that was just published.
 - **Do not rely on several hosts in the connection string.** When the old primary does not respond, the driver keeps trying to reach it and causes pauses.
-- **Keep nodes in the same region as the primary.** One heartbeat takes 4 round trips to the database, so [distance slows nodes down](operations.en.md#distance-between-orbit-nodes-and-the-database).
+- **Keep nodes in the same region as the primary.** One heartbeat takes 2 round trips to the database, so [distance slows nodes down](operations.en.md#distance-between-orbit-nodes-and-the-database).
 
 If you use the failover of a managed cloud database, practice it before you go live, and check that nodes become ready and can read and write. Transaction pooling in PgBouncer has not been tested. Each node has its own pool, so you usually do not need another layer.
 

@@ -14,7 +14,10 @@ internal static class ConfigWriter
 
     /// <summary>应用一项变更，返回写入后的版本，删除时返回空。调用方负责检查灰度。</summary>
     internal static async Task<ConfigVersion?> Apply(IWriteSession db, string actor, Change change) =>
-        (await Apply(db, [new(actor, change)], duringCanary: true))[0].Get();
+        (await Apply(db, [new(actor, change)], [change.Key], duringCanary: true))[0].Get();
+
+    /// <summary>一批变更涉及的键，不含重复。</summary>
+    internal static ConfigKey[] Keys(IReadOnlyList<ConfigWrite> writes) => [.. writes.Select(write => write.Change.Key).Distinct()];
 
     /// <summary>
     /// 按顺序应用同一命名空间的多项变更。先一次读取当前状态，逐项算出结果，再成批写入，数据库往返次数不随数量增长。
@@ -22,12 +25,13 @@ internal static class ConfigWriter
     /// </summary>
     /// <param name="db">写会话。</param>
     /// <param name="writes">依次应用的变更，后面的变更能看到前面的结果。</param>
+    /// <param name="keys">由 <see cref="Keys"/> 得到的键。</param>
     /// <param name="duringCanary">是否允许改写正在灰度的配置，只用于灰度放量。</param>
-    internal static async Task<Outcome<ConfigVersion>[]> Apply(IWriteSession db, IReadOnlyList<ConfigWrite> writes,
+    internal static async Task<Outcome<ConfigVersion>[]> Apply(IWriteSession db, IReadOnlyList<ConfigWrite> writes, ConfigKey[] keys,
         bool duringCanary = false)
     {
         var ns = writes[0].Change.Key.NamespaceId;
-        var state = await db.ConfigState(ns, [.. writes.Select(write => write.Change.Key).Distinct()]);
+        var state = await db.ConfigState(ns, keys);
         var current = state.Versions.ToDictionary(version => version.Identity());
         var quota = state.Quota;
         var audit = new List<AuditItem>(writes.Count);

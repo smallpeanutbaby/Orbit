@@ -26,7 +26,7 @@ node --test tests/*.test.cjs
 | 数据库中断 | [outage.py](../tests/outage.py) | 需要外部数据库。断开和挂起时用副本读取，并发读取也不会超时，缺失的键返回 503，恢复后读到新值。所有节点都无法续约时租约暂停，仍有节点可用时照常计时 |
 | Java、Go、Python、Node.js SDK | [sdks.py](../tests/sdks.py) | 四种语言执行相同的命令，核对读写、灰度标签、按模式订阅、续约、节点切换和副本 |
 | 长时间运行 | [soak.py](../tests/soak.py) | 反复停止节点和数据库，核对配置不回退、通知不丢失、实例不误删、内存不增长 |
-| 写入共识 | [consensus.py](../tests/consensus.py) | 需单独提供 etcd，真实选举、失去多数、恢复、交接后旧主拒写 |
+| 写入共识 | [consensus.py](../tests/consensus.py) | 需单独提供 etcd，真实选举、失去多数、恢复、交接后旧主拒写，没有配置共识的节点不能写入已绑定的集群 |
 | 迁移与恢复 | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | 残缺旧库、跨批删除、类型漂移、密钥不符、快照损坏回滚、提升后写入 |
 | 启动与数据库就绪 | [startup.py](../tests/startup.py) | 数据库晚于服务就绪时等待重试，密码错误立即退出。指定外部数据库时另测真实连接 |
 | 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、同时发布时各自的结果和历史、集群隔离、停机和重启 |
@@ -44,7 +44,7 @@ node --test tests/*.test.cjs
 ## 额外环境验证
 
 - [SQL Server](sqlserver.md) 在 Windows 上执行 `pwsh -File tests/sqlserver.ps1`，使用临时 LocalDB，先验证 SQLite 恢复和提升，再运行多进程套件。
-- [etcd](consensus.md) 设置 `ORBIT_ETCD` 指向本地 etcd 服务端程序，运行 `python3 tests/consensus.py`。默认 SQLite 验证不依赖 etcd。
+- [etcd](consensus.md) 设置 `ORBIT_ETCD` 指向本地 etcd 服务端程序，运行 `python3 tests/consensus.py`。设置 `ORBIT_TEST_PROVIDER` 后改用外部数据库，只运行共用数据库的用例。默认 SQLite 验证不依赖 etcd。
 
 ## PostgreSQL 与 MySQL
 

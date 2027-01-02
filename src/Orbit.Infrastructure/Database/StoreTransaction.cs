@@ -21,6 +21,9 @@ internal sealed class StoreTransaction(DbTransaction current) : IAsyncDisposable
         _committed = true;
     }
 
+    /// <summary>提交语句已经随最后一次写入执行，不再单独提交。</summary>
+    public void MarkCommitted() => _committed = true;
+
     /// <summary>释放事务，尚未提交的修改由数据库撤销。</summary>
     public async ValueTask DisposeAsync()
     {

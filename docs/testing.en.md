@@ -26,7 +26,7 @@ The first command clears external application and test database environment vari
 | Database outage | [outage.py](../tests/outage.py) | Requires an external database. Reads from the copy while the database is disconnected or hangs, also under concurrent requests, 503 for missing keys, and current values after recovery. Leases pause when no node can renew and keep running while another node works |
 | Java, Go, Python, and Node.js SDKs | [sdks.py](../tests/sdks.py) | All four languages run the same commands. Checks reads and writes, canary labels, pattern subscriptions, renewal, failover, and copies |
 | Long runs | [soak.py](../tests/soak.py) | Repeatedly stops nodes and the database. Checks that configuration never goes back, no notification is lost, no instance is wrongly removed, and memory does not grow |
-| Write consensus | [consensus.py](../tests/consensus.py) | Supply etcd separately. Test actual elections, loss of quorum, recovery, and rejection of writes by the former primary after handoff |
+| Write consensus | [consensus.py](../tests/consensus.py) | Supply etcd separately. Test actual elections, loss of quorum, recovery, rejection of writes by the former primary after handoff, and rejection of writes to a bound cluster from nodes without consensus |
 | Migration and recovery | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | Incomplete legacy databases, deletions across batches, type drift, key mismatches, rollback on snapshot corruption, and writes after promotion |
 | Startup and database readiness | [startup.py](../tests/startup.py) | Retries while the database comes online, and an immediate exit on a wrong password. Also tests a real connection when an external database is configured |
 | Multi-process service registry | [cluster.py](../tests/cluster.py) | Cross-node renewal, concurrent writes against the same revision, individual results and history when many releases arrive together, cluster isolation, shutdown, and restart |
@@ -44,7 +44,7 @@ Before running a suite on its own, build with `dotnet build Orbit.slnx -c Releas
 ## Additional environments
 
 - [SQL Server](sqlserver.en.md). On Windows, run `pwsh -File tests/sqlserver.ps1`. It uses temporary LocalDB to verify a restore from SQLite and promotion before running the multi-process suites.
-- [etcd](consensus.en.md). Set `ORBIT_ETCD` to the local etcd server executable and run `python3 tests/consensus.py`. The default SQLite checks run without etcd.
+- [etcd](consensus.en.md). Set `ORBIT_ETCD` to the local etcd server executable and run `python3 tests/consensus.py`. With `ORBIT_TEST_PROVIDER` set, it uses the external database and runs only the shared-database case. The default SQLite checks run without etcd.
 
 ## PostgreSQL and MySQL
 

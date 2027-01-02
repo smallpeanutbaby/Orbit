@@ -103,6 +103,13 @@ internal sealed partial class SqlSessionContext(DbConnection db, DbTransaction t
     [GeneratedRegex(@"(?<!@)@(?=\w)")]
     private static partial Regex ParameterMark();
 
+    /// <summary>
+    /// 用一次往返发送已经记下的写入、执行检查并提交。只用于 PostgreSQL：一次发送的语句中有一条出错，
+    /// 后面的都不再执行，包括提交，其余数据库没有同样的保证。
+    /// </summary>
+    /// <param name="check">不允许提交时出错的查询，可以使用参数 cluster。</param>
+    public Task Commit(string check) => db.ExecuteAsync(Command(check + "; COMMIT", new { cluster = Cluster }));
+
     /// <summary>立即发送已经记下的写入。提交之前必须调用。</summary>
     public async Task Flush()
     {
@@ -153,15 +160,34 @@ internal sealed partial class SqlSessionContext(DbConnection db, DbTransaction t
     }
 
     /// <summary>
-    /// 写事务的固定开头，用一次往返取得作用域锁、目标集群的发布策略和数据库时间。
-    /// 各条语句依次执行，后两条在取得锁之后才开始，不会用到等锁之前的策略和时间。
+    /// 事务的固定开头，用一次往返取得作用域锁、目标集群的发布策略和数据库时间。
+    /// 各条语句依次执行，后面的语句在取得锁之后才开始，不会用到等锁之前的策略、时间和内容。
     /// </summary>
-    public async Task<(string? Policy, long Now)> Enter(string guard)
+    /// <param name="guard">作用域，为空时不加锁，也不读取策略。</param>
+    /// <param name="early">已经知道要读取的内容，结果由 <see cref="Take"/> 取得。</param>
+    public async Task<(string? Policy, long Now)> Enter(string? guard, EarlyQuery? early = null)
     {
-        _scopes.Add(guard);
-        await using var results = await QueryMany($"{LockStatement}; {PolicyQuery}; {Dialect.Clock}", new { cluster = Cluster, guard });
-        if (Dialect.ForUpdate.Length > 0) await results.ReadAsync<string>();
-        return ((await results.ReadAsync<string>()).SingleOrDefault(), await results.ReadSingleAsync<long>());
+        if (guard is null && early is null) return (null, await Scalar<long>(Dialect.Clock));
+        var args = new DynamicParameters(new { cluster = Cluster, guard });
+        if (early is not null) args.AddDynamicParams(early.Args);
+        if (guard is not null) _scopes.Add(guard);
+        await using var results = await QueryMany((guard is null ? "" : $"{LockStatement}; {PolicyQuery}; ") + Dialect.Clock +
+            (early is null ? "" : "; " + early.Sql), args);
+        if (guard is not null && Dialect.ForUpdate.Length > 0) await results.ReadAsync<string>();
+        var policy = guard is null ? null : (await results.ReadAsync<string>()).SingleOrDefault();
+        var now = await results.ReadSingleAsync<long>();
+        if (early is not null) _early = (early.Keys, await early.Read(results));
+        return (policy, now);
+    }
+
+    private (object Keys, object Result)? _early;
+
+    /// <summary>取得已经随固定开头读取的结果，没有时返回空。之后的写入可能改变内容，所以只能取一次。</summary>
+    public T? Take<T>(object keys) where T : class
+    {
+        if (_early is not { } early || !ReferenceEquals(early.Keys, keys)) return null;
+        _early = null;
+        return (T)early.Result;
     }
 
     private const string PolicyQuery = "SELECT release_policy FROM orbit_profiles WHERE cluster_id=@cluster";

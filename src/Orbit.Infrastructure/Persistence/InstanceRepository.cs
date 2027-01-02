@@ -1,3 +1,4 @@
+using Dapper;
 using Orbit.Application.Naming;
 using System.Text.Json;
 using Orbit.Domain.Naming;
@@ -56,14 +57,22 @@ internal sealed class InstanceRepository(SqlSessionContext context)
     /// </summary>
     public async Task<List<Instance>> Lock(IReadOnlyCollection<InstanceKey> keys, bool free = false)
     {
+        if (context.Take<List<HostRow>>(keys) is { } rows) return rows.ConvertAll(row => row.Map());
         var ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray();
         return ids.Length == 0 ? [] : (await Lock(ids, free)).ConvertAll(row => row.Map());
     }
 
+    /// <summary>与事务的开头一起锁定并读取实例，由 <see cref="Lock(IReadOnlyCollection{InstanceKey}, bool)"/> 取得结果。</summary>
+    internal static EarlyQuery Early(SqlSessionContext context, InstanceKey[] keys, bool free = false) => new(keys, LockSql(context, free),
+        new { ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray() },
+        async results => (await results.ReadAsync<HostRow>()).AsList());
+
     // 主键已经包含集群。条件只含主键，避免数据库改用集群或到期时间的索引，锁住无关的行。
-    private Task<List<HostRow>> Lock(string[] ids, bool free = false) => context.Query<HostRow>(
+    private static string LockSql(SqlSessionContext context, bool free) =>
         HostSql + (free ? context.Dialect.FreeHint : context.UpdateHint) + " WHERE host_key" + context.Dialect.AnyKey("@ids") +
-        " ORDER BY host_key" + (free ? context.Dialect.ForUpdateFree : context.RowLock), new { ids });
+        " ORDER BY host_key" + (free ? context.Dialect.ForUpdateFree : context.RowLock);
+
+    private Task<List<HostRow>> Lock(string[] ids, bool free = false) => context.Query<HostRow>(LockSql(context, free), new { ids });
 
     /// <summary>读取命名空间中的候选实例。指定服务时额外限定分组和服务名，保留尚未清理的过期行供上层判断。</summary>
     public async Task<List<Instance>> List(string ns, ServiceKey? service)

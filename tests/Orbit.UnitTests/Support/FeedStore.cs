@@ -37,6 +37,7 @@ internal sealed class FeedStore : IOrbitStore
         }
     }
 
-    public Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command, CancellationToken cancel) =>
+    public Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command, CancellationToken cancel,
+        WriteTargets? targets = null) =>
         throw new NotSupportedException();
 }

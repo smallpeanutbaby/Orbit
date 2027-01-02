@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Dapper;
+using Npgsql;
 using Orbit.Application.Clusters;
 using Orbit.Domain.Clusters;
 using Orbit.Domain.Common;
@@ -28,6 +29,21 @@ internal static class ConsensusRepository
         await db.ExecuteAsync("""
             INSERT INTO orbit_fences(cluster_id,quorum_id,owner_id,confirmed) VALUES(@cluster,@group,@owner,0)
             """, new { cluster, group, owner = Guid.NewGuid().ToString("N") }, tx);
+    }
+
+    // 绑定了共识组时 1-COUNT(*) 为零，除法出错，同一次发送的提交不会执行。
+    private const string Unbound = "SELECT 1/(1-COUNT(*)) FROM orbit_fences WHERE cluster_id=@cluster";
+
+    /// <summary>
+    /// 没有配置共识的入口在 PostgreSQL 上提交时，把记下的写入、绑定检查和提交合成一次往返。
+    /// 返回 false 表示不适用，由调用方逐步确认和提交。
+    /// </summary>
+    internal static async Task<bool> TryCommit(SqlSessionContext context, IWriteConsensus consensus)
+    {
+        if (consensus.Group is not null || context.Dialect.Engine != Engine.PostgreSQL) return false;
+        try { await context.Commit(Unbound); }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.DivisionByZero) { throw EtcdGateway.Unavailable(); }
+        return true;
     }
 
     internal static Task<WriteFence?> Read(SqlSessionContext context) => context.One<WriteFence>($"""

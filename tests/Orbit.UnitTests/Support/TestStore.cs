@@ -111,7 +111,7 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
 
     /// <summary>记录应用请求的保护范围，直接执行回调。测试替身不模拟数据库锁。</summary>
     public async Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command,
-        CancellationToken cancel)
+        CancellationToken cancel, WriteTargets? targets = null)
     {
         cancel.ThrowIfCancellationRequested();
         Interlocked.Increment(ref _writes);

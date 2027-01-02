@@ -99,9 +99,12 @@ class Driver:
 
 
 class Stub:
-    """返回固定配置的节点，模拟连不上数据库时用副本响应。"""
+    """返回固定配置的节点，模拟连不上数据库时用副本响应。stall 为真时只发送一半正文，然后停住。"""
 
-    def __init__(self, content, captured=None, status=200):
+    def __init__(self, content, captured=None, status=200, stall=False):
+        self.done = threading.Event()
+        done = self.done
+
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 if "/stream" in self.path or status != 200:
@@ -116,16 +119,23 @@ class Stub:
                     self.send_header("X-Orbit-Captured-At", str(captured))
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
+                if stall:
+                    self.wfile.write(body[:len(body) // 2])
+                    self.wfile.flush()
+                    done.wait(60)
+                    return
                 self.wfile.write(body)
 
             def log_message(self, *_):
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def stop(self):
+        self.done.set()
         self.server.shutdown()
         self.server.server_close()
 
@@ -480,6 +490,21 @@ class SdkTests(unittest.TestCase):
         # 停机期间租约已经过期，但客户端看到的列表不能变空。
         counts = [len(items) for items in sdk.seen("orders")]
         self.assertNotIn(0, counts[counts.index(1):])
+
+    def test_stalled_response(self):
+        """节点只返回一半正文就停住时，到达请求超时后换一个节点，期间其他请求不受影响。"""
+        stalled, healthy = Stub("half", stall=True), Stub("whole")
+        for stub in (stalled, healthy):
+            self.addCleanup(stub.stop)
+        sdk = self.driver([stalled.url, healthy.url])
+        started = time.monotonic()
+        self.assertEqual(sdk.call("get", key="color")["content"], "whole")
+        # 驱动程序把请求超时设为 2 秒。
+        elapsed = time.monotonic() - started
+        self.assertTrue(1.5 < elapsed < 5, f"没有在请求超时后切换节点，用时 {elapsed:.1f} 秒")
+        started = time.monotonic()
+        self.assertEqual(sdk.call("get", key="color")["content"], "whole")
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_snapshots(self):
         """Orbit 完全不可用时，重启后的应用用快照启动，恢复后更新。删除和失去权限后快照作废。"""

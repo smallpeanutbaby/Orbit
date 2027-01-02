@@ -29,8 +29,11 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
         new((cluster, items, cancel) => store.Read(cluster, db => Load(db, items, cache), cancel), ReadLimit, ReadLanes, IsDamaged);
 
     private readonly MergedCalls<(string Cluster, string NamespaceId), ConfigWrite, ConfigVersion> _writes =
-        new((target, writes, cancel) => store.Write<IReadOnlyList<Outcome<ConfigVersion>>>(target.Cluster, target.NamespaceId,
-            async db => await ConfigWriter.Apply(db, writes), cancel), BatchLimit, separable: IsDamaged);
+        new(async (target, writes, cancel) =>
+        {
+            var keys = ConfigWriter.Keys(writes);
+            return await store.Write(target.Cluster, target.NamespaceId, db => ConfigWriter.Apply(db, writes, keys), cancel, new(Configs: keys));
+        }, BatchLimit, separable: IsDamaged);
 
     // 正文被改动或缺少密钥时，只有这一项配置不能读取或改写。
     private static bool IsDamaged(Exception error) => error is InvalidDataException or CryptographicException or FormatException;
@@ -155,13 +158,15 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
         if (items.Length is < 1 or > BatchLimit) throw Fault.Invalid($"每批需包含 1 至 {BatchLimit} 项。");
         if (items.Any(item => item.Key.NamespaceId != ns)) throw Fault.Invalid("一批配置须属于同一个命名空间。");
         if (items.DistinctBy(item => item.Key).Count() != items.Length) throw Fault.Invalid("本批配置键重复。");
+        ConfigWrite[] writes = [.. items.Select(item => new ConfigWrite(scope.Actor, item))];
+        var keys = ConfigWriter.Keys(writes);
         return store.Write(scope.ClusterId, ns, async db =>
         {
-            var results = await ConfigWriter.Apply(db, [.. items.Select(item => new ConfigWrite(scope.Actor, item))]);
+            var results = await ConfigWriter.Apply(db, writes, keys);
             // 抛出后整个事务回滚。
             foreach (var result in results) result.Get();
             return items.Length;
-        }, ct);
+        }, ct, new(Configs: keys));
     }
 
     /// <summary>灰度以正式版为基线，正在灰度的键不能直接改写。在命名空间写锁内检查。</summary>

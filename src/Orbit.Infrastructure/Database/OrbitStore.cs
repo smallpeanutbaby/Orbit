@@ -97,17 +97,18 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
     /// 在同一事务中执行变更与审计。guard 为命名空间名时串行化该空间的写入，
     /// 空串用于节点管理，null 用于只需锁定目标实例的心跳。
     /// </summary>
-    public Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command, CancellationToken cancel) =>
-        Run(cluster, true, guard, command, cancel);
+    public Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command, CancellationToken cancel,
+        WriteTargets? targets = null) => Run(cluster, true, guard, command, cancel, targets);
 
     /// <summary>按数据库能力选择隔离方式。回调异常或取消时，释放未提交的事务并向上抛出错误。</summary>
-    private async Task<T> Run<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work, CancellationToken cancel)
+    private async Task<T> Run<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work, CancellationToken cancel,
+        WriteTargets? targets = null)
     {
         using var span = RuntimeMetrics.Activities.StartActivity(write ? "store.write" : "store.read");
         var started = Stopwatch.GetTimestamp();
         try
         {
-            return await Execute(cluster, write, guard, work, cancel);
+            return await Execute(cluster, write, guard, work, targets, cancel);
         }
         catch (Exception)
         {
@@ -119,7 +120,7 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
 
     // 连接、锁和 SQL 的生命周期统一限定在该方法内，包括取消和异常路径。
     private async Task<T> Execute<T>(string cluster, bool write, string? guard, Func<SqlSession, Task<T>> work,
-        CancellationToken cancel)
+        WriteTargets? targets, CancellationToken cancel)
     {
         // SqlClient 建立连接和开始事务时会同步等待网络。先让出调用方的线程，调用方设置的等待时限才有效。
         if (_dialect.Engine == Engine.SqlServer) await Task.Yield();
@@ -137,22 +138,31 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
             : await db.BeginTransactionAsync(write ? IsolationLevel.ReadCommitted : options.ReadIsolation, cancel));
 
         var context = new SqlSessionContext(db, tx.Current, _dialect, cluster, write, cancel, protection);
-        // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
-        long? now = null;
-        if (guard is not null)
-        {
-            (var policy, now) = await context.Enter(guard);
-            ClusterProfile.VerifyWrite(policy, server, protection);
-        }
         var own = cluster == server.ClusterId;
         // 续约时刻须早于本次读取的快照，否则会漏掉快照中还没有顺延的租约。
         var renewed = Interlocked.Read(ref _renewed);
-        var session = await SqlSession.Open(context, server, now ?? await context.Scalar<long>(_dialect.Clock), () => own &&
+        // 在取得作用域锁之后取数据库时间，避免将等锁前的旧时间写入租约。
+        var (policy, now) = await context.Enter(guard, targets switch
+        {
+            { Instances: { Length: > 0 } instances } => InstanceRepository.Early(context, instances),
+            { FreeInstances: { Length: > 0 } instances } => InstanceRepository.Early(context, instances, free: true),
+            { Configs: { Length: > 0 } configs } => ConfigRepository.Early(context, guard!, configs),
+            _ => null
+        });
+        if (guard is not null) ClusterProfile.VerifyWrite(policy, server, protection);
+        var session = await SqlSession.Open(context, server, now, () => own &&
             (renewed == 0 || Stopwatch.GetElapsedTime(renewed).TotalMilliseconds >= server.OutageAfterMs));
         var result = await work(session);
-        if (write) await ConsensusRepository.Confirm(context, consensus, cancel, ready: ready);
-        await context.Flush();
-        try { await tx.CommitAsync(cancel); }
+        try
+        {
+            if (write && await ConsensusRepository.TryCommit(context, consensus)) tx.MarkCommitted();
+            else
+            {
+                if (write) await ConsensusRepository.Confirm(context, consensus, cancel, ready: ready);
+                await context.Flush();
+                await tx.CommitAsync(cancel);
+            }
+        }
         catch (Exception) when (write)
         {
             // 没有收到确认的提交可能已经生效，内存中的旧内容同样不能继续使用。
