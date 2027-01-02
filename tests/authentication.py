@@ -39,10 +39,12 @@ class Server:
         deadline = time.monotonic() + 30
         while self.proc.poll() is None and time.monotonic() < deadline:
             try:
-                self.call("GET", "/health")
-                return self
+                # 503 表示节点尚未就绪，应继续等待。
+                if self.call("GET", "/health", status=None) == 200:
+                    return self
             except (URLError, OSError):
-                time.sleep(0.05)
+                pass
+            time.sleep(0.05)
         raise AssertionError("服务未就绪\n" + self.output())
 
     def call(self, method, path, values=None, **options):
