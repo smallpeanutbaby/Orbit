@@ -18,6 +18,7 @@ internal sealed class NamespaceRepository(SqlSessionContext context)
             UNION SELECT ns FROM orbit_releases WHERE cluster_id=@cluster AND state IN ('pending','canary')
             UNION SELECT ns FROM orbit_quotas WHERE cluster_id=@cluster
             UNION SELECT ns FROM orbit_services WHERE cluster_id=@cluster
+            UNION SELECT ns FROM orbit_overrides WHERE cluster_id=@cluster
             UNION SELECT ns FROM orbit_hosts WHERE cluster_id=@cluster AND (ephemeral=0 OR last_beat>@cutoff)
             """, new { cluster = context.Cluster, cutoff });
         return spaces.Concat(used.Select(id => new Space(id, ""))).DistinctBy(s => s.NamespaceId)
@@ -33,7 +34,7 @@ internal sealed class NamespaceRepository(SqlSessionContext context)
             new { cluster = context.Cluster, ns = space.NamespaceId, description = space.Description });
     }
 
-    /// <summary>删除命名空间条目，连同服务设置、配置历史、删除标记和已结束的申请，只保留审计。调用方须先在同一作用域锁下检查是否为空。</summary>
+    /// <summary>删除命名空间条目，连同服务设置、运维设置、配置历史、删除标记和已结束的申请，只保留审计。调用方须先在同一作用域锁下检查是否为空。</summary>
     public async Task Drop(string ns)
     {
         // 历史正文按空间名授权。若保留，重建同名空间后新成员能读到前一个团队的配置。
@@ -42,6 +43,7 @@ internal sealed class NamespaceRepository(SqlSessionContext context)
         await context.Execute("DELETE FROM orbit_descriptions WHERE cluster_id=@cluster AND ns=@ns", args);
         await context.Execute("DELETE FROM orbit_releases WHERE cluster_id=@cluster AND ns=@ns", args);
         await context.Execute("DELETE FROM orbit_services WHERE cluster_id=@cluster AND ns=@ns", args);
+        await context.Execute("DELETE FROM orbit_overrides WHERE cluster_id=@cluster AND ns=@ns", args);
         await context.Execute("DELETE FROM orbit_spaces WHERE cluster_id=@cluster AND ns=@ns", args);
     }
 

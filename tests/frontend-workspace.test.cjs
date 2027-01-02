@@ -7,7 +7,7 @@ const {createOrbitApi} = require('../src/Orbit/wwwroot/api.js');
 const {applicationNeighbors,matchingApplications} = require('../src/Orbit/wwwroot/applications.js');
 const {distinctResources} = require('../src/Orbit/wwwroot/relations.js');
 const {pageVisible,cloneTargets,canaryScope,describeTargets} = require('../src/Orbit/wwwroot/access.js');
-const {groupServices,batchItems} = require('../src/Orbit/wwwroot/services.js');
+const {groupServices,batchItems,attachOverrides,overridePatch} = require('../src/Orbit/wwwroot/services.js');
 const {quotaValue} = require('../src/Orbit/wwwroot/config-tools.js');
 
 function capture() {
@@ -165,6 +165,25 @@ test('没有实例但保存过设置的服务也会列出，健康占比低于�
   assert.deepEqual([billing.hosts.length,billing.protected,billing.saved],[0,false,true]);
   assert.equal(groupServices([host(1,true),host(2,false),host(3,false)],[settings])[0].protected,true);
   assert.equal(groupServices([host(1,false)])[0].protected,false);
+});
+
+test('运维设置附在实例上，没有注册的地址单独列出，编辑时只提交与应用不同的部分', () => {
+  const host = {group:'shop',service:'orders',zone:'east',ip:'10.0.0.1',port:80,healthy:true,weight:0,enabled:true,
+    metadata:{version:'1',note:'排空','orbit.registration':'g'}};
+  const own = {weight:5,enabled:true,metadata:{version:'1','orbit.registration':'g'}};
+  const item = {group:'shop',service:'orders',zone:'east',ip:'10.0.0.1',port:80,weight:0,metadata:{note:'排空'},own,actor:'ops',updatedAt:1};
+  const absent = attachOverrides([host],[item,{...item,ip:'10.0.0.9'}]);
+  assert.equal(host.override,item);
+  const [service] = groupServices([host],[],absent);
+  assert.deepEqual([service.hosts.length,service.absent.map(h => h.ip)],[1,['10.0.0.9']]);
+
+  const same = {weight:0,enabled:true,metadata:{version:'1',note:'排空'}};
+  assert.deepEqual(overridePatch(host,same),{});
+  assert.deepEqual(overridePatch(host,{...same,enabled:false,metadata:{version:'2'}}),{enabled:false,metadata:{version:'2'}});
+  assert.deepEqual(overridePatch({...host,override:undefined},{...same,weight:3}),{weight:3});
+  globalThis.tr = (text,...args) => text + args;
+  assert.throws(() => overridePatch(host,{...same,metadata:{}}),/version/);
+  delete globalThis.tr;
 });
 
 test('批量操作为每个实例携带读取时的设置标记，设置按完整的服务标识保存', async () => {

@@ -13,4 +13,5 @@ public sealed record Snapshot(
     List<ConfigMetadata> Configs,
     NodeView[] Nodes,
     List<AuditEntry> Events,
-    List<ServiceSettings> Services);
+    List<ServiceSettings> Services,
+    List<InstanceOverride> Overrides);

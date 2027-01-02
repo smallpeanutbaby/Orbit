@@ -42,6 +42,7 @@ internal sealed class SqlSession : IWriteSession
     private readonly SqlSessionContext _context;
     private readonly InstanceRepository _instances;
     private readonly ServiceRepository _services;
+    private readonly OverrideRepository _overrides;
     private readonly ConfigRepository _configs;
     private readonly DescriptionRepository _descriptions;
     private readonly QuotaRepository _quotas;
@@ -79,6 +80,7 @@ internal sealed class SqlSession : IWriteSession
         _healthySince = healthySince;
         _instances = new(context);
         _services = new(context);
+        _overrides = new(context);
         _configs = new(context);
         _descriptions = new(context);
         _quotas = new(context);
@@ -122,6 +124,19 @@ internal sealed class SqlSession : IWriteSession
 
     /// <inheritdoc />
     public Task<bool> RemoveServiceSettings(ServiceKey service) => _services.Remove(service);
+
+    /// <inheritdoc />
+    public Task<List<InstanceOverride>> Overrides(string ns, ServiceKey? service = null) => _overrides.List(ns, service);
+
+    /// <inheritdoc />
+    public Task<List<InstanceOverride>> Overrides(IReadOnlyCollection<InstanceKey> keys) =>
+        _instances.TakeOverrides(keys) is { } rows ? Task.FromResult(rows) : _overrides.List(keys);
+
+    /// <inheritdoc />
+    public Task SaveOverride(InstanceOverride item) => _overrides.Save(item);
+
+    /// <inheritdoc />
+    public Task RemoveOverrides(IReadOnlyCollection<InstanceKey> keys) => _overrides.Remove(keys);
 
     /// <inheritdoc />
     public async Task<Instance?> Host(InstanceKey key) => await _instances.Find(key) is { } host ? Resume(host) : null;

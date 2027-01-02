@@ -15,6 +15,12 @@ public interface IInstanceQueries
     /// <param name="services">分组内的服务名，省略时不限。</param>
     Task<List<ServiceSettings>> ServiceSettings(string ns, string? group = null, string[]? services = null);
 
+    /// <summary>读取命名空间内的运维设置，可以限定到一个服务。</summary>
+    Task<List<InstanceOverride>> Overrides(string ns, ServiceKey? service = null);
+
+    /// <summary>读取指定实例的运维设置，没有保存过的实例不出现在结果中。</summary>
+    Task<List<InstanceOverride>> Overrides(IReadOnlyCollection<InstanceKey> keys);
+
     /// <summary>按完整键查询单个端点，写事务还要防止并发修改同一实例。</summary>
     Task<Instance?> Host(InstanceKey key);
 

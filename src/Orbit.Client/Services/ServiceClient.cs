@@ -130,6 +130,32 @@ public sealed class ServiceClient
     public async Task<int> UnregisterAllAsync(IEnumerable<InstanceChange> items, CancellationToken ct = default) =>
         (await BatchAsync("remove", items, ct).ConfigureAwait(false)).Count;
 
+    /// <summary>
+    /// 为一批实例地址保存长期有效的设置，优先于应用自己提交的值。应用重启并重新注册后仍然有效，直到调用 RestoreAllAsync。
+    /// </summary>
+    /// <remarks>
+    /// 只能设置权重、启用状态和元数据，没有提供的字段保留之前的覆盖。实例还没有注册时也可以保存。
+    /// 每批最多 100 个，任何一个失败时全部不生效。需要服务端 0.0.7 或更高版本。
+    /// </remarks>
+    /// <returns>生效后的实例，不含目前没有注册的地址。</returns>
+    public Task<IReadOnlyList<ServiceInstance>> OverrideAllAsync(IEnumerable<InstanceChange> items, CancellationToken ct = default) =>
+        SaveAllAsync("override", items, ct);
+
+    /// <summary>撤销一批实例地址的长期设置，恢复为应用自己提交的值。没有设置过的地址直接跳过。</summary>
+    /// <returns>恢复后的实例，不含目前没有注册的地址。</returns>
+    public Task<IReadOnlyList<ServiceInstance>> RestoreAllAsync(IEnumerable<InstanceChange> items, CancellationToken ct = default) =>
+        SaveAllAsync("restore", items, ct);
+
+    /// <summary>列出长期有效的设置，包括目前没有注册的地址。</summary>
+    /// <param name="namespaceId">命名空间。</param>
+    /// <param name="service">服务名，省略时列出整个命名空间。</param>
+    /// <param name="group">服务分组，只在指定服务名时使用。</param>
+    /// <param name="ct">取消请求的令牌。</param>
+    public async Task<IReadOnlyList<InstanceOverride>> ListOverridesAsync(string namespaceId = "public", string? service = null,
+        string group = "DEFAULT_GROUP", CancellationToken ct = default) =>
+        (await _transport.GetAsync<ItemList<InstanceOverride>>(ApiRoute.Query(ApiRoute.Instances + "/overrides",
+            ("namespaceId", namespaceId), ("service", service), ("group", service is null ? null : group)), ct).ConfigureAwait(false)).Items;
+
     private async Task<IReadOnlyList<ServiceInstance>> SaveAllAsync(string action, IEnumerable<InstanceChange> items, CancellationToken ct) =>
         (await BatchAsync(action, items, ct).ConfigureAwait(false)).Items;
 

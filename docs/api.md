@@ -92,6 +92,25 @@ curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"update
 
 `update` 只修改每一项中明确给出的字段。`remove` 会跳过已经不存在的实例，`count` 是实际移除的数量。各项都可以带 `expectedState`，防止覆盖别人刚做的修改。
 
+### 运维设置
+
+应用每次启动都会重新注册，并提交自己的权重、启用状态和元数据。要让管理员的修改在应用重启后仍然有效，用 `override` 保存为运维设置，它优先于应用提交的值，直到用 `restore` 撤销。
+
+```bash
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"override\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"weight\":0}]}"
+curl -fsS -u "$auth" "$base/instances/overrides?namespaceId=$ns&service=orders"
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"restore\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080}]}"
+```
+
+- 只能设置 `weight`、`enabled` 和 `metadata`。再次保存时，没有填写的字段保留之前的设置。元数据与应用的合并，同名的键以运维设置为准，最大 4 KiB。
+- 保存和撤销都立即生效并通知订阅者，不影响续约。应用自己调用 PATCH 时，只更新撤销后要恢复的值。
+- 设置按空间、分组、服务、可用区、IP 和端口保存，实例注销或过期后仍然保留，也可以在实例注册之前保存。IP 会重新分配给其他应用的环境（例如 Kubernetes）不适合长期保留，用完请撤销。
+- 列表中的 `own` 是应用自己提交的值，实例从未注册过时为 `null`。省略 `service` 时列出整个空间。
+- 保存和撤销需要服务的写权限，审计分别记录 `instance.override` 和 `instance.restore`。
+- 集群滚动升级期间，旧版本节点不认识运维设置，请在全部节点升级到 0.0.7 后再使用。
+
 ### 保护阈值
 
 大量实例同时变得不健康，往往是网络或注册中心一侧的问题，应用本身仍能工作。这时如果只返回剩下的少数健康实例，全部流量会把它们压垮。为服务设置保护阈值后，健康实例的占比一旦低于阈值，`availableOnly=true` 的查询和订阅会同时返回不健康的实例，并给出 `protected: true`。

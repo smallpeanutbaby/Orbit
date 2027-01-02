@@ -50,6 +50,7 @@ class Recovery(unittest.TestCase):
         source.call("POST", INSTANCES, dict(host, ephemeral=False, weight=2.5), status=201)
         source.call("POST", INSTANCES, dict(host, port=9021), status=201)
         source.call("PUT", SERVICES + "/settings", dict(service="shipping", protectThreshold=0.4))
+        source.call("POST", INSTANCES + "/batch", dict(action="override", items=[dict(host, port=9021, weight=0)]))
         role = source.call("POST", API + "/roles", dict(name="auditor", description="只读审计",
                            grants=[dict(namespaceId="public", group="*", resource="config", name="*", access="read")]), status=201)
         source.call("POST", API + "/accounts", dict(username="audit", kind="service", roles=["auditor"]), status=201)
@@ -84,6 +85,8 @@ class Recovery(unittest.TestCase):
         self.assertEqual(replica.get(INSTANCES, host)["weight"], 2.5)
         replica.get(INSTANCES, dict(host, port=9021), status=404)
         self.assertEqual(replica.get(SERVICES + "/settings", dict(service="shipping"))["protectThreshold"], 0.4)
+        # 临时实例不进入备份，它的运维设置会保留，切换后重新注册时生效。
+        self.assertEqual(replica.call("POST", INSTANCES, dict(host, port=9021), status=201)["weight"], 0)
         self.assertEqual(len(replica.get(OVERVIEW)["nodes"]), 1)
         restored = replica.get(API + "/accounts")["items"][0]
         self.assertEqual((restored["username"], restored["roles"], restored["roleGrants"]), ("audit", ["auditor"], role["grants"]))

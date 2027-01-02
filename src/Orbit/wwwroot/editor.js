@@ -144,15 +144,16 @@ function editHost(h) {
     field(tr('业务元数据 · JSON 字符串字典'),'metadata',JSON.stringify(business,null,2),
           {tag:'textarea',attrs:{rows:5}}),
     ...(registration ? [hint(tr('托管标识由服务端保留，清空业务元数据不会影响标识。'))] : []),
-    h.ephemeral ? hint(tr('临时实例的健康状态由心跳决定。')) : check(tr('标记为健康'),'healthy',h.healthy)
+    ...(h.ephemeral ? [hint(tr('临时实例的健康状态由心跳决定。')),...lastingNote([h])] : [check(tr('标记为健康'),'healthy',h.healthy)])
   ], tr('保存修改'), async values => {
-    const patch = {
+    const next = {
       enabled:!!values.enabled, weight:Number(values.weight), metadata:parseMetadata(values.metadata)
     };
-    // 临时实例的健康状态由心跳决定，只有持久实例才提交健康标记。
-    if (!h.ephemeral) patch.healthy = !!values.healthy;
-    // 请求模块从原始快照提取实例键和 expectedState，避免覆盖刚被改动的设置。
-    await api.updateInstance(h, patch);
+    // 临时实例的修改另存为运维设置，只提交改动的部分。健康状态由心跳决定，只有持久实例才能标记。
+    if (h.ephemeral) {
+      const patch = overridePatch(h,next);
+      if (Object.keys(patch).length) await api.batchInstances('override',batchItems([h],patch));
+    } else await api.updateInstance(h,{...next,healthy:!!values.healthy});
     return tr('实例已更新');
   });
 }
@@ -163,6 +164,7 @@ function hostDetails(h) {
     hint(tr('分组 ') + h.group + tr(' · 可用区 ') + h.zone + tr(' · 权重 ') + h.weight),
     hint((h.enabled ? tr('已启用') : tr('已禁用')) + ' · ' + (h.healthy ? tr('健康') : tr('不健康')) + ' · ' +
       (h.ephemeral ? tr('最近心跳 ') + time(h.lastBeat) : tr('持久实例'))),
+    ...(h.override ? [hint(tr('运维设置') + '：' + overrideFacts(h.override).join(' · '))] : []),
     field(tr('元数据'),'metadata',JSON.stringify(h.metadata,null,2),{tag:'textarea',attrs:{readOnly:true,rows:6}})
   ]);
 }

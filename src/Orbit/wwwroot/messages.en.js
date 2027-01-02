@@ -676,6 +676,19 @@ const englishMessages = Object.freeze({
   "移除服务设置": "Service settings reset",
   "设置": "Settings",
   "保护中": "Protected",
+  "运维设置": "Operator settings",
+  "保存运维设置": "Save operator settings",
+  "恢复应用的设置": "Restore application values",
+  "恢复应用的设置？": "Restore application values?",
+  "恢复": "Restore",
+  "撤销运维设置，权重、启用状态和元数据恢复为应用自己提交的值。": "Removes the operator settings. Weight, enabled state, and metadata return to the values the application submitted.",
+  "保存为运维设置，应用重启后仍然有效，直到选择“恢复应用的设置”。": "Saved as operator settings. They stay in effect after the application restarts, until you choose Restore application values.",
+  "不能删除应用提交的元数据：{0}": "Metadata submitted by the application cannot be removed: {0}",
+  "权重 {0}（应用 {1}）": "Weight {0} (application: {1})",
+  "{0}（应用 {1}）": "{0} (application: {1})",
+  "{0} 于 {1} 保存": "Saved by {0} at {1}",
+  "未注册": "Not registered",
+  "{0} 个未注册的地址留有运维设置": "Operator settings for unregistered addresses · {0}",
 });
 
 if (typeof module !== 'undefined' && module.exports) module.exports = englishMessages;

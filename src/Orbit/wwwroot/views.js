@@ -104,6 +104,7 @@ const eventTitles = localized(() => (new Map(Object.entries({
   'account.revoke':tr('撤销密码'), 'role.create':tr('新建角色'), 'role.update':tr('编辑角色'), 'role.delete':tr('删除角色'),
   'node.retire':tr('退役节点'),
   'instance.register':tr('注册实例'), 'instance.update':tr('更新实例'), 'instance.delete':tr('注销实例'),
+  'instance.override':tr('保存运维设置'), 'instance.restore':tr('恢复应用的设置'),
   'instance.deregister':tr('注销实例'), 'instance.expire':tr('实例过期'),
   'service.update':tr('保存服务设置'), 'service.delete':tr('移除服务设置'),
   'namespace.create':tr('创建命名空间'), 'namespace.update':tr('编辑命名空间'), 'namespace.delete':tr('删除命名空间')
@@ -269,12 +270,18 @@ function serviceRow(s) {
   return article;
 }
 // 显示实例的地址、健康标记和启用状态，写入角色可以编辑或注销。
+function overrideTag(item) {
+  const tag = el('span','tag',tr('运维设置'));
+  tag.title = overrideFacts(item).join('\n');
+  return tag;
+}
 function hostRow(host) {
   const actions = el('div','actions',button(tr('详情'),() => hostDetails(host)));
   if (writable('service',host)) actions.append(button(tr('编辑'),() => editHost(host)),button(tr('注销'),() => removeHost(host),'link danger'));
   return el('div','host',
     el('span','address',address(host)),
     el('span','status ' + (host.healthy ? 'ok' : 'bad'),host.healthy ? tr('健康') : tr('不健康')),
+    ...(host.override ? [overrideTag(host.override)] : []),
     el('span','cluster',tr('可用区 ') + host.zone),
     el('span','muted',host.enabled ? tr('权重 ') + host.weight : tr('已禁用')),
     el('span','muted',host.ephemeral ? tr('临时') : tr('持久')),actions);

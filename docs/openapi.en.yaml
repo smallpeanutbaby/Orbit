@@ -232,7 +232,7 @@ paths:
       operationId: changeInstances
       tags: ["Instances"]
       summary: "Manage up to 100 instances at once"
-      description: "Registers, updates, or removes 1 to 100 instances in one transaction. All instances must belong to the same namespace. If any item fails, nothing is saved, and the message names the failing item. Removing an instance that no longer exists is not an error."
+      description: "Processes 1 to 100 instances in one transaction. All instances must belong to the same namespace. If any item fails, nothing is saved, and the message names the failing item. Removing an instance that no longer exists is not an error. override saves lasting operator settings that take precedence over the values the application submits. restore removes those settings."
       parameters:
         - {$ref: '#/components/parameters/Console'}
       requestBody:
@@ -251,6 +251,37 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/TooLarge'}
         '415': {$ref: '#/components/responses/Unsupported'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/instances/overrides:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: listInstanceOverrides
+      tags: ["Instances"]
+      summary: "List operator settings"
+      description: "Returns the settings operators saved for instance addresses, including addresses that are not registered now. Omit service to list the whole namespace. The result contains only services the account can read."
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - name: service
+          in: query
+          required: false
+          schema: {type: string, minLength: 1, maxLength: 200}
+      responses:
+        '200':
+          description: "Operator settings returned."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/InstanceOverride'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/services:
@@ -1688,14 +1719,39 @@ components:
       required: [action, items]
       additionalProperties: false
       properties:
-        action: {type: string, enum: [register, update, remove], description: "register requires that the instances do not exist. update changes only the properties you send. remove uses only the identifying fields and expectedState."}
+        action: {type: string, enum: [register, update, remove, override, restore], description: "register requires that the instances do not exist. update changes only the properties you send. remove and restore use only the identifying fields and expectedState. override accepts only weight, enabled, and metadata, and works before the instance registers."}
         items: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/InstancePatch'}}
     InstanceBatchResult:
       type: object
       required: [count, items]
       properties:
-        count: {type: integer, minimum: 0, description: "Number of instances written or actually removed."}
-        items: {type: array, description: "Instances in the order submitted. Empty for remove.", items: {$ref: '#/components/schemas/Instance'}}
+        count: {type: integer, minimum: 0, description: "Number of instances written or actually removed. For override and restore, the number of items submitted."}
+        items: {type: array, description: "Instances in the order submitted, without addresses that are not registered now. Empty for remove.", items: {$ref: '#/components/schemas/Instance'}}
+    OwnSettings:
+      type: object
+      required: [weight, enabled, metadata]
+      properties:
+        weight: {type: number, format: double, minimum: 0, maximum: 10000}
+        enabled: {type: boolean}
+        metadata: {type: object, additionalProperties: {type: string}}
+      description: "Values the application submitted. They return after you remove the operator settings. null if the instance has never registered."
+    InstanceOverride:
+      type: object
+      required: [namespaceId, group, service, zone, ip, port, weight, enabled, metadata, own, actor, updatedAt]
+      description: "Fields that are not overridden are null."
+      properties:
+        namespaceId: {type: string, minLength: 1, maxLength: 200}
+        group: {type: string, minLength: 1, maxLength: 200}
+        service: {type: string, minLength: 1, maxLength: 200}
+        zone: {type: string, minLength: 1, maxLength: 200}
+        ip: {type: string}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        weight: {type: number, format: double, minimum: 0, maximum: 10000, nullable: true}
+        enabled: {type: boolean, nullable: true}
+        metadata: {type: object, nullable: true, additionalProperties: {type: string}, description: "Merged with the metadata of the application. These values win for keys that appear in both."}
+        own: {allOf: [{$ref: '#/components/schemas/OwnSettings'}], nullable: true}
+        actor: {type: string, description: "Account that last saved the settings."}
+        updatedAt: {type: integer, format: int64, description: "Time of the last save in Unix milliseconds."}
     ServiceSettings:
       type: object
       required: [service, protectThreshold]
@@ -1927,7 +1983,7 @@ components:
         nodeId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
     Overview:
       type: object
-      required: [clusterId, nodeId, provider, version, nodes, namespaceId, namespaces, namespaceDetails, instances, services, configs, events, role, username, grants,
+      required: [clusterId, nodeId, provider, version, nodes, namespaceId, namespaces, namespaceDetails, instances, services, overrides, configs, events, role, username, grants,
         authEnabled]
       properties:
         clusterId: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
@@ -1941,6 +1997,7 @@ components:
           items: {type: string, minLength: 1, maxLength: 200}
         namespaceDetails: {type: array, items: {$ref: '#/components/schemas/Namespace'}}
         services: {type: array, description: "Services with saved settings.", items: {$ref: '#/components/schemas/ServiceSettings'}}
+        overrides: {type: array, description: "Operator settings saved for instance addresses.", items: {$ref: '#/components/schemas/InstanceOverride'}}
         instances: {type: array, items: {$ref: '#/components/schemas/Instance'}}
         configs: {type: array, items: {$ref: '#/components/schemas/ConfigMetadata'}}
         events: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}, maxItems: 100}

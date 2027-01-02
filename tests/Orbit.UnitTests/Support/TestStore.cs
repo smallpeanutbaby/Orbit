@@ -149,6 +149,26 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         Task.FromResult(Instances.Values.Where(h => h.NamespaceId == ns && h.GroupName == group &&
             h.ServiceName.StartsWith(prefix, StringComparison.Ordinal)).ToList());
 
+    public Dictionary<InstanceKey, InstanceOverride> Covers { get; } = [];
+    public Task<List<InstanceOverride>> Overrides(string ns, ServiceKey? service = null) =>
+        Task.FromResult(Covers.Values.Where(item => item.Key.Service.NamespaceId == ns &&
+            (service is null || item.Key.Service == service)).ToList());
+
+    public Task<List<InstanceOverride>> Overrides(IReadOnlyCollection<InstanceKey> keys) =>
+        Task.FromResult(keys.Where(Covers.ContainsKey).Select(key => Covers[key]).ToList());
+
+    public Task SaveOverride(InstanceOverride item)
+    {
+        Covers[item.Key] = item;
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveOverrides(IReadOnlyCollection<InstanceKey> keys)
+    {
+        foreach (var key in keys) Covers.Remove(key);
+        return Task.CompletedTask;
+    }
+
     public Dictionary<ServiceKey, ServiceSettings> Settings { get; } = [];
     public Task<List<ServiceSettings>> ServiceSettings(string ns, string? group = null, string[]? services = null) =>
         Task.FromResult(Settings.Values.Where(s => s.Service.NamespaceId == ns && (group is null || s.Service.GroupName == group) &&

@@ -13,8 +13,9 @@ public sealed record InstancePatch(
     bool? Ephemeral,
     Dictionary<string, string>? Metadata)
 {
-    private const string RegistrationKey = "orbit.registration";
-    private static readonly JsonSerializerOptions SizeOptions = new()
+    /// <summary>保存注册代次的元数据键，由服务端签发。</summary>
+    public const string RegistrationKey = "orbit.registration";
+    internal static readonly JsonSerializerOptions SizeOptions = new()
     {
         Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
     };

@@ -131,6 +131,44 @@ class ServiceTests(unittest.TestCase):
         self.first.call("DELETE", NAMESPACES, dict(namespaceId=self.service["namespaceId"]), token=ADMIN, status=204)
         self.assertEqual(self.second.get(SERVICES, listed, token=READER)["total"], 0)
 
+    def test_operator_settings_outlive_the_application(self):
+        """应用重启并重新注册后，管理员停用和调权仍然有效，撤销后恢复应用自己的值。"""
+        app = dict(self.host(1), weight=5, metadata={"version": "1"}, ephemeral=True)
+        self.first.call("POST", INSTANCES, app, token=WRITER, status=201)
+        edit = dict(self.service, zone="east", ip="10.0.0.1", port=8080)
+        waiting = dict(edit, ip="10.0.0.2", enabled=False)
+        saved = self.batch("override", [dict(edit, weight=0, metadata={"note": "排空"}), waiting])
+        self.assertEqual((saved["count"], [row["weight"] for row in saved["items"]]), (2, [0]))
+        self.assertEqual(self.ips(), [])
+        self.batch("override", [dict(edit, weight=1)], token=READER, status=403)
+        self.batch("override", [dict(edit, healthy=False)], status=400)
+
+        for restart in range(2):
+            self.second.call("DELETE", INSTANCES, edit, token=WRITER, status=204)
+            self.second.call("POST", INSTANCES, dict(app, weight=6 + restart), token=WRITER, status=201)
+            row = self.first.get(INSTANCES, edit, token=READER)
+            self.assertEqual((row["weight"], row["metadata"]), (0, {"version": "1", "note": "排空"}))
+        self.second.call("POST", INSTANCES, dict(app, ip="10.0.0.2"), token=WRITER, status=201)
+        self.assertEqual(self.ips(), [])
+
+        listed = self.second.get(INSTANCES + "/overrides", self.service, token=READER)["items"]
+        self.assertEqual([(row["ip"], row.get("weight"), row.get("enabled"), row["own"]["weight"]) for row in listed],
+                         [("10.0.0.1", 0, None, 7), ("10.0.0.2", None, False, 5)])
+        space = dict(namespaceId=self.service["namespaceId"])
+        self.assertEqual(self.second.get(INSTANCES + "/overrides", space, token=READER)["items"], listed)
+        self.assertEqual(self.second.get(API + "/overview", space, token=ADMIN)["overrides"], listed)
+        restored = self.batch("restore", [edit, dict(edit, ip="10.0.0.2")])["items"]
+        self.assertEqual([(row["weight"], row["enabled"], row["metadata"]) for row in restored],
+                         [(7, True, {"version": "1"}), (5, True, {"version": "1"})])
+        self.assertEqual(self.ips(), ["10.0.0.1", "10.0.0.2"])
+
+        # 空间还保存着运维设置时，同样算有业务数据。
+        self.batch("override", [waiting])
+        self.batch("remove", [edit, dict(edit, ip="10.0.0.2")])
+        self.assertIn(space["namespaceId"], self.second.get(API + "/overview", token=ADMIN)["namespaces"])
+        self.first.call("DELETE", NAMESPACES, space, token=ADMIN, status=204)
+        self.assertEqual(self.second.get(INSTANCES + "/overrides", space, token=READER)["items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

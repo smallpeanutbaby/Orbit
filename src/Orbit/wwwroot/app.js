@@ -208,7 +208,7 @@ async function refresh(force = false) {
     cluster.title = tr('服务端集群 · ') + cluster.value;
     choose(ns, choices, next.namespaceId);
     ns.title = tr('命名空间 · ') + ns.value;
-    services = groupServices(data.instances,data.services);
+    services = groupServices(data.instances,data.services,attachOverrides(data.instances,data.overrides));
     applyProfile();
     if (!pageVisible(data, page)) {
       history.replaceState(null, '', '#overview');

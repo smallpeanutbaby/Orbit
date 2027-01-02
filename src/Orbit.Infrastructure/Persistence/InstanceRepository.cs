@@ -57,15 +57,34 @@ internal sealed class InstanceRepository(SqlSessionContext context)
     /// </summary>
     public async Task<List<Instance>> Lock(IReadOnlyCollection<InstanceKey> keys, bool free = false)
     {
-        if (context.Take<List<HostRow>>(keys) is { } rows) return rows.ConvertAll(row => row.Map());
+        if (context.Take<Locked>(keys) is { } locked)
+        {
+            if (locked.Overrides is not null) _overrides = (keys, locked.Overrides);
+            return locked.Hosts.ConvertAll(row => row.Map());
+        }
         var ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray();
         return ids.Length == 0 ? [] : (await Lock(ids, free)).ConvertAll(row => row.Map());
     }
 
     /// <summary>与事务的开头一起锁定并读取实例，由 <see cref="Lock(IReadOnlyCollection{InstanceKey}, bool)"/> 取得结果。</summary>
-    internal static EarlyQuery Early(SqlSessionContext context, InstanceKey[] keys, bool free = false) => new(keys, LockSql(context, free),
+    /// <remarks>续约不需要运维设置，其余写入把它们一起读出，不增加往返。</remarks>
+    internal static EarlyQuery Early(SqlSessionContext context, InstanceKey[] keys, bool free = false) => new(keys,
+        LockSql(context, free) + (free ? "" : "; " + OverrideRepository.ByKeys(context)),
         new { ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray() },
-        async results => (await results.ReadAsync<HostRow>()).AsList());
+        async results => new Locked((await results.ReadAsync<HostRow>()).AsList(),
+            free ? null : [.. (await results.ReadAsync<OverrideRow>()).Select(row => row.Map())]));
+
+    private sealed record Locked(List<HostRow> Hosts, List<InstanceOverride>? Overrides);
+
+    private (object Keys, List<InstanceOverride> Items)? _overrides;
+
+    /// <summary>取得与实例一起读出的运维设置，没有时返回空。</summary>
+    internal List<InstanceOverride>? TakeOverrides(IReadOnlyCollection<InstanceKey> keys)
+    {
+        if (_overrides is not { } found || !ReferenceEquals(found.Keys, keys)) return null;
+        _overrides = null;
+        return found.Items;
+    }
 
     // 主键已经包含集群。条件只含主键，避免数据库改用集群或到期时间的索引，锁住无关的行。
     private static string LockSql(SqlSessionContext context, bool free) =>

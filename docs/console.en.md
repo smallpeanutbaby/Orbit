@@ -87,6 +87,8 @@ Manual registration creates a persistent instance by default. The operator maint
 
 Expand a service and select instances, or use **Select all**. Then choose **Enable**, **Disable**, **Change weight**, or **Deregister**. Each operation covers up to 100 instances, and if one fails, none of them change. A common use is to disable a group of machines before a deployment and enable them again afterwards.
 
+Changes to the weight, enabled state, and metadata of ephemeral instances are saved as [operator settings](api.en.md#operator-settings), so they stay in effect after the application restarts. Such an instance carries an **Operator settings** label. Hover over it to compare with the values of the application. Select **Restore application values** to remove the settings. Addresses that are no longer registered but still have settings appear at the top of the expanded service. Select **Restore** there when you no longer need them.
+
 ### Set the protection threshold
 
 Select **Settings** next to a service and enter a protection threshold and a description. When the share of healthy instances falls below the threshold, **Protected** appears next to the service name and callers also receive unhealthy instances, so the few remaining healthy ones do not get all the traffic. If you are not sure what to choose, start with 50%. See [protection threshold](api.en.md#protection-threshold) for the exact rules.

@@ -59,12 +59,16 @@ public sealed record Instance(
     {
         var ephemeral = patch.Ephemeral ?? prior?.Ephemeral ?? true;
         var weight = patch.Weight ?? prior?.Weight ?? 1;
-        if (!double.IsFinite(weight) || weight is < 0 or > 10000)
-            throw Fault.Invalid("权重必须在 0 到 10000 之间。");
+        CheckWeight(weight);
         return new(key.Service.NamespaceId, key.Service.GroupName, key.Service.ServiceName,
             key.ClusterName, key.Ip, key.Port, weight, patch.Enabled ?? prior?.Enabled ?? true,
             patch.Healthy ?? prior?.Healthy ?? true, ephemeral, patch.ResolveMetadata(prior, ephemeral),
             // 普通编辑不能替代心跳，只有首次注册或切换持久性时才重新开始计时。
             prior?.Ephemeral == ephemeral ? prior.LastBeat : now);
+    }
+
+    internal static void CheckWeight(double weight)
+    {
+        if (!double.IsFinite(weight) || weight is < 0 or > 10000) throw Fault.Invalid("权重必须在 0 到 10000 之间。");
     }
 }

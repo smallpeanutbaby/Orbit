@@ -198,6 +198,16 @@ await orbit.Services.SaveSettingsAsync(new("orders", ProtectThreshold: 0.6, Desc
 await orbit.Services.UnregisterAllAsync([new(first), new(second)], ct);
 ```
 
+An application registers again with its own settings after a restart, which undoes changes made with `UpdateAllAsync`. To keep a change, save it as an [operator setting](api.en.md#operator-settings). It stays in effect until you remove it:
+
+```csharp
+var host = new InstanceKey("orders", "10.0.0.1", 8080);
+await orbit.Services.OverrideAllAsync([new(host, new() { Weight = 0 })], ct);
+foreach (var item in await orbit.Services.ListOverridesAsync(service: "orders", ct: ct))
+    Console.WriteLine($"{item.Ip}:{item.Port} weight {item.Weight}, application weight {item.Own?.Weight}");
+await orbit.Services.RestoreAllAsync([new(host)], ct);
+```
+
 ### Choose one instance by weight
 
 ```csharp

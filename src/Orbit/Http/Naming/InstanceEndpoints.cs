@@ -1,4 +1,5 @@
 using Orbit.Application.Naming;
+using Orbit.Domain.Naming;
 
 namespace Orbit.Http.Naming;
 
@@ -14,6 +15,7 @@ internal static class InstanceEndpoints
         instances.MapDelete("", Delete);
         instances.MapPost("/heartbeat", Heartbeat);
         instances.MapPost("/batch", Batch);
+        instances.MapGet("/overrides", Overrides);
     }
 
     private static async Task<IResult> Get(HttpRequest request, Registry registry, CancellationToken ct)
@@ -50,9 +52,28 @@ internal static class InstanceEndpoints
         foreach (var service in changes.Select(change => change.Key.Service).Distinct()) request.Demand(service, true);
         if (body.Action == "remove")
             return Results.Ok(new { count = await registry.RemoveAll(request.Scope(), changes, ct), items = Array.Empty<InstanceView>() });
-        if (body.Action is not ("register" or "update")) throw Fault.Invalid("action 须为 register、update 或 remove。");
-        var hosts = await registry.RegisterAll(request.Scope(), changes, body.Action == "update", ct);
-        return Results.Ok(new { count = hosts.Count, items = hosts.Select(InstanceView.From) });
+        var hosts = body.Action switch
+        {
+            "register" or "update" => await registry.RegisterAll(request.Scope(), changes, body.Action == "update", ct),
+            "override" => (IEnumerable<Instance?>)await registry.Override(request.Scope(), changes, ct),
+            "restore" => await registry.Restore(request.Scope(), changes, ct),
+            _ => throw Fault.Invalid("action 须为 register、update、remove、override 或 restore。")
+        };
+        // 运维设置可以在实例注册之前保存，返回的列表只包含目前存在的实例。
+        return Results.Ok(new { count = changes.Length, items = hosts.OfType<Instance>().Select(InstanceView.From) });
+    }
+
+    // 省略服务名时列出整个命名空间，只返回账号有权读取的服务。
+    private static async Task<IResult> Overrides(HttpRequest request, Registry registry, CancellationToken ct)
+    {
+        var permissions = request.Permissions();
+        ServiceKey? service = request.Field("service") is null ? null
+            : InstanceAddress.ForService(request.Field("namespaceId"), request.Field("group"), request.Field("service"));
+        var ns = service?.NamespaceId ?? ApiInput.Namespace(request.Field("namespaceId"));
+        if (service is { } target) request.Demand(target);
+        else request.DemandNamespace(ns);
+        var items = await registry.Overrides(request.Scope(), ns, service, ct);
+        return Results.Ok(new { items = items.Where(item => permissions.Allows(item.Key.Service)).Select(OverrideView.From) });
     }
 
     // 续约与间隔都取自同一事务的租约策略，失效实例必须重新注册。

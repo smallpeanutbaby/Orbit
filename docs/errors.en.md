@@ -80,7 +80,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `instance_exists` | 409 | An instance is already registered at this address. Edit it or wait for the old lease to expire |
 | `instance_changed` | 409 | `expectedState` is out of date. Read the instance again |
 | `instance_registration_locked` | 409 | `orbit.registration` cannot be changed on an instance managed by the SDK |
-| `metadata_too_large` | 413 | Instance metadata exceeds 16 KiB |
+| `metadata_too_large` | 413 | Instance metadata exceeds 16 KiB, or metadata in operator settings exceeds 4 KiB |
 
 ## Applications
 

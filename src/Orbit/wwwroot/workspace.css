@@ -204,6 +204,9 @@
 .host-tools+.host{border-radius:0}
 .host>input[type=checkbox]{flex:none}
 .muted+.host:not(:last-child){border-radius:9px 9px 0 0}
+.absent{margin:0 0 10px;font-size:13px}
+.absent summary{cursor:pointer;color:var(--muted);padding:4px 0}
+.override-facts{flex:2;color:var(--muted)}
 .batch-targets{display:flex;flex-wrap:wrap;gap:6px;max-height:132px;overflow:auto;margin:4px 0 12px}
 .row.services>div:first-child{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
 @media(max-width:700px){

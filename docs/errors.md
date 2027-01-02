@@ -80,7 +80,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `instance_exists` | 409 | 同一地址已有注册的实例。编辑现有实例，或等待旧租约到期 |
 | `instance_changed` | 409 | `expectedState` 已过期。重新读取实例 |
 | `instance_registration_locked` | 409 | 不能改写 SDK 托管实例的 `orbit.registration` |
-| `metadata_too_large` | 413 | 实例元数据超过 16 KiB |
+| `metadata_too_large` | 413 | 实例元数据超过 16 KiB，或运维设置的元数据超过 4 KiB |
 
 ## 应用
 

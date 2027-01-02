@@ -92,6 +92,25 @@ curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"update
 
 `update` changes only the fields you supply for each entry. `remove` skips instances that no longer exist, and `count` is the number actually removed. Every entry accepts `expectedState`, which prevents overwriting a change someone else has just made.
 
+### Operator settings
+
+An application registers again every time it starts and submits its own weight, enabled state, and metadata. To keep an operator's change in effect after a restart, save it with `override`. These settings take precedence over the values the application submits until you remove them with `restore`.
+
+```bash
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"override\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080,\"weight\":0}]}"
+curl -fsS -u "$auth" "$base/instances/overrides?namespaceId=$ns&service=orders"
+curl -fsS -u "$auth" "$base/instances/batch" -H "$json" -d "{\"action\":\"restore\",\"items\":[
+  {\"namespaceId\":\"$ns\",\"service\":\"orders\",\"ip\":\"10.0.0.1\",\"port\":8080}]}"
+```
+
+- You can set only `weight`, `enabled`, and `metadata`. When you save again, fields you leave out keep their earlier settings. Metadata is merged with the metadata of the application, and the operator's value wins for a key that appears in both. The limit is 4 KiB.
+- Saving and restoring take effect at once and notify subscribers. Renewals are not affected. When the application itself calls PATCH, it changes only the values that come back after a restore.
+- Settings are stored by namespace, group, service, zone, IP, and port. They remain after the instance deregisters or expires, and you can save them before the instance registers. Where an IP address can be assigned to another application, as in Kubernetes, do not keep them for long. Restore them when you are done.
+- In the list, `own` holds the values the application submitted. It is `null` if the instance has never registered. Omit `service` to list the whole namespace.
+- Saving and restoring require write access to the service. The audit log records `instance.override` and `instance.restore`.
+- During a rolling upgrade, nodes on the old version do not know about operator settings. Use them only after every node runs 0.0.7.
+
 ### Protection threshold
 
 When many instances turn unhealthy at once, the cause is often the network or the registry, and the applications still work. Returning only the few healthy instances would send them all the traffic and overload them. Set a protection threshold for the service to avoid this. When the share of healthy instances falls below the threshold, queries and subscriptions with `availableOnly=true` also return unhealthy instances and set `protected: true`.

@@ -35,6 +35,12 @@ public interface IWriteSession : IReadSession
     /// <summary>仅移除指定服务集群和端点的记录。</summary>
     Task RemoveInstances(IReadOnlyCollection<InstanceKey> keys);
 
+    /// <summary>保存或替换一个实例的运维设置，不改动实例本身。</summary>
+    Task SaveOverride(InstanceOverride item);
+
+    /// <summary>移除运维设置，不改动实例本身。</summary>
+    Task RemoveOverrides(IReadOnlyCollection<InstanceKey> keys);
+
     /// <summary>保存或替换一个服务的设置。</summary>
     Task SaveServiceSettings(ServiceSettings settings);
 

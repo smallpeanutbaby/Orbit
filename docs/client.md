@@ -198,6 +198,16 @@ await orbit.Services.SaveSettingsAsync(new("orders", ProtectThreshold: 0.6, Desc
 await orbit.Services.UnregisterAllAsync([new(first), new(second)], ct);
 ```
 
+应用重启后会用自己的设置重新注册，`UpdateAllAsync` 的修改随之失效。需要长期保留时，改用[运维设置](api.md#运维设置)，它一直有效，直到撤销：
+
+```csharp
+var host = new InstanceKey("orders", "10.0.0.1", 8080);
+await orbit.Services.OverrideAllAsync([new(host, new() { Weight = 0 })], ct);
+foreach (var item in await orbit.Services.ListOverridesAsync(service: "orders", ct: ct))
+    Console.WriteLine($"{item.Ip}:{item.Port} 权重 {item.Weight}，应用自己的权重 {item.Own?.Weight}");
+await orbit.Services.RestoreAllAsync([new(host)], ct);
+```
+
 ### 按权重选择一个实例
 
 ```csharp

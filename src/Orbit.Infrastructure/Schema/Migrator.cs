@@ -141,6 +141,14 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             record_key CHAR(64) PRIMARY KEY, {cluster}, {ns}, grp VARCHAR(200) NOT NULL, service_name VARCHAR(200) NOT NULL,
             protect_threshold DOUBLE PRECISION NOT NULL, description VARCHAR(400) NOT NULL
             """, ("ix_services_lookup","cluster_id,ns,grp,service_name"));
+        // 只新增表时不提高步骤号，滚动升级期间旧版本节点可以继续运行和重启。
+        // 管理员为实例地址保存的覆盖，主键与 orbit_hosts 相同。实例的记录移除后仍然保留。
+        await Table("orbit_overrides", $"""
+            record_key CHAR(64) PRIMARY KEY, {cluster}, {ns}, grp VARCHAR(200) NOT NULL,
+            service_name VARCHAR(200) NOT NULL, zone_name VARCHAR(200) NOT NULL,
+            ip VARCHAR(100) NOT NULL, port INTEGER NOT NULL, profile {sql.Body} NOT NULL,
+            actor VARCHAR(100) NOT NULL, updated_at BIGINT NOT NULL
+            """, ("ix_overrides_lookup","cluster_id,ns,grp,service_name"));
         // revision 是全表唯一的修订号，record_key 标识逻辑配置，live 标记当前可读取的版本。
         await Table("orbit_versions", $"""
             revision {sql.Identity}, record_key CHAR(64) NOT NULL, {cluster}, {ns}, grp VARCHAR(200) NOT NULL,

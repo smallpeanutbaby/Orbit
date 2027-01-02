@@ -28,7 +28,7 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
 
     private static readonly InstancePatch Nothing = new(null, null, null, null, null);
 
-    private enum Operation { Register, Update, Remove }
+    private enum Operation { Register, Update, Remove, Override, Restore }
 
     private sealed record Write(Operation Operation, string Actor, InstanceChange Change, CancellationToken Cancel);
 
@@ -62,6 +62,29 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
     public async Task<int> RemoveAll(UserScope scope, IReadOnlyList<InstanceChange> changes, CancellationToken cancel) =>
         (await Batch(scope, changes, Operation.Remove, cancel)).Count(removed => removed is not null);
 
+    /// <summary>
+    /// 保存一批运维设置并立即生效。实例不存在时只保存设置，等它注册后生效。没有填写的字段保留原来的覆盖。
+    /// </summary>
+    /// <returns>按提交顺序返回生效后的实例，不存在的实例为空。</returns>
+    public Task<List<Instance?>> Override(UserScope scope, IReadOnlyList<InstanceChange> changes, CancellationToken cancel) =>
+        Batch(scope, changes, Operation.Override, cancel);
+
+    /// <summary>撤销一批运维设置，实例恢复为应用自己提交的值。没有运维设置的实例不变。</summary>
+    /// <returns>按提交顺序返回恢复后的实例，不存在的实例为空。</returns>
+    public Task<List<Instance?>> Restore(UserScope scope, IReadOnlyList<InstanceChange> changes, CancellationToken cancel) =>
+        Batch(scope, changes, Operation.Restore, cancel);
+
+    /// <summary>列出命名空间或一个服务的运维设置，包括目前没有注册的实例。</summary>
+    public Task<List<InstanceOverride>> Overrides(UserScope scope, string ns, ServiceKey? service, CancellationToken cancel) =>
+        store.Read(scope.ClusterId, async db => Sorted(await db.Overrides(ns, service)), cancel);
+
+    /// <summary>各数据库的返回顺序不同，展示前按服务和地址排列。</summary>
+    internal static List<InstanceOverride> Sorted(IEnumerable<InstanceOverride> items) =>
+    [
+        .. items.OrderBy(item => item.Key.Service.GroupName, StringComparer.Ordinal).ThenBy(item => item.Key.Service.ServiceName, StringComparer.Ordinal)
+            .ThenBy(item => item.Key.Ip, StringComparer.Ordinal).ThenBy(item => item.Key.Port).ThenBy(item => item.Key.ClusterName, StringComparer.Ordinal)
+    ];
+
     private Task<List<Instance?>> Batch(UserScope scope, IReadOnlyList<InstanceChange> changes, Operation operation,
         CancellationToken cancel)
     {
@@ -90,8 +113,10 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
     {
         var stored = (await db.LockInstances(keys))
             .ToDictionary(host => host.Identity());
+        var covers = (await db.Overrides(keys)).ToDictionary(item => item.Key);
         // 同一实例可能在一批中出现多次，后面的操作须看到前面的结果。空值表示已经移除。
         var changed = new Dictionary<InstanceKey, Instance?>();
+        var covered = new Dictionary<InstanceKey, InstanceOverride?>();
         var audit = new List<AuditItem>(writes.Count);
         var results = new Outcome<Instance>[writes.Count];
         for (var i = 0; i < writes.Count; i++)
@@ -100,13 +125,21 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
             // 等待写锁期间，调用方可能已经超时断开。此时再写入会留下没有人续约的实例。
             if (cancel.IsCancellationRequested) continue;
             var old = changed.TryGetValue(change.Key, out var latest) ? latest : stored.GetValueOrDefault(change.Key);
+            var cover = covered.TryGetValue(change.Key, out var edited) ? edited : covers.GetValueOrDefault(change.Key);
             try
             {
-                var (name, host) = operation == Operation.Remove
-                    ? Remove(old, change, db) : Save(old, change, operation == Operation.Update, db);
+                var (name, host, next) = operation switch
+                {
+                    Operation.Remove => Remove(old, change, cover, db),
+                    Operation.Override => Cover(old, change, cover, actor, db),
+                    Operation.Restore => Reveal(old, change, cover, db),
+                    _ => Save(old, change, operation == Operation.Update, cover, db)
+                };
                 if (name is not null)
                 {
-                    changed[change.Key] = operation == Operation.Remove ? null : host;
+                    if (operation == Operation.Remove) changed[change.Key] = null;
+                    else if (host is not null) changed[change.Key] = host;
+                    if (!ReferenceEquals(next, cover)) covered[change.Key] = next;
                     audit.Add(new(name, Target(change.Key), actor));
                 }
                 results[i] = new(host, null);
@@ -117,25 +150,51 @@ public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
         foreach (var host in changed.Values.OfType<Instance>().Where(host => stored.ContainsKey(host.Identity())))
             await db.SaveInstance(host);
         await db.RemoveInstances([.. changed.Where(pair => pair.Value is null && stored.ContainsKey(pair.Key)).Select(pair => pair.Key)]);
+        foreach (var item in covered.Values.OfType<InstanceOverride>()) await db.SaveOverride(item);
+        await db.RemoveOverrides([.. covered.Where(pair => pair.Value is null).Select(pair => pair.Key)]);
         await db.Audit(writes[0].Change.Key.Service.NamespaceId, audit);
         return results;
     }
 
-    private static (string? Audit, Instance Host) Save(Instance? stored, InstanceChange change, bool update, IReadSession db)
+    // 运维设置优先于应用提交的值。应用的值另外保存，撤销运维设置时恢复。
+    private static (string? Audit, Instance? Host, InstanceOverride? Cover) Save(Instance? stored, InstanceChange change, bool update,
+        InstanceOverride? cover, IReadSession db)
     {
         // 先排除尚未被后台移除的过期记录，以免旧实例挡住重新注册。
         var old = stored?.At(db.Now, db.Lease);
         if (update && old is null) throw new Fault(ErrorCode.InstanceNotFound, "实例不存在。");
         if (!update && old is not null) throw new Fault(ErrorCode.InstanceExists, "该实例已存在，请直接编辑。");
         CheckState(old, change.ExpectedState);
-        return (old is null ? "instance.register" : "instance.update",
-            Instance.Apply(change.Key, old, change.Patch, db.Now));
+        var name = old is null ? "instance.register" : "instance.update";
+        var host = Instance.Apply(change.Key, old is null || cover is null ? old : cover.Reveal(old), change.Patch, db.Now);
+        return cover is null ? (name, host, null) : (name, cover.Cover(host), cover with { Own = OwnSettings.Of(host) });
     }
 
-    private static (string? Audit, Instance? Host) Remove(Instance? stored, InstanceChange change, IReadSession db)
+    // 注销不影响运维设置，实例以后重新注册时仍然有效。
+    private static (string? Audit, Instance? Host, InstanceOverride? Cover) Remove(Instance? stored, InstanceChange change,
+        InstanceOverride? cover, IReadSession db)
     {
         CheckState(stored?.At(db.Now, db.Lease), change.ExpectedState);
-        return (stored is null ? null : "instance.delete", stored);
+        return (stored is null ? null : "instance.delete", stored, cover);
+    }
+
+    private static (string? Audit, Instance? Host, InstanceOverride? Cover) Cover(Instance? stored, InstanceChange change,
+        InstanceOverride? cover, string actor, IReadSession db)
+    {
+        var old = stored?.At(db.Now, db.Lease);
+        CheckState(old, change.ExpectedState);
+        var next = InstanceOverride.Merge(change.Key, cover, change.Patch, actor, db.Now);
+        if (old is null) return ("instance.override", null, next);
+        var own = cover?.Reveal(stored!) ?? stored!;
+        return ("instance.override", next.Cover(own), next with { Own = OwnSettings.Of(own) });
+    }
+
+    private static (string? Audit, Instance? Host, InstanceOverride? Cover) Reveal(Instance? stored, InstanceChange change,
+        InstanceOverride? cover, IReadSession db)
+    {
+        var old = stored?.At(db.Now, db.Lease);
+        CheckState(old, change.ExpectedState);
+        return cover is null ? (null, old, null) : ("instance.restore", old is null ? null : cover.Reveal(stored!), null);
     }
 
     /// <summary>临时实例续约后恢复健康。持久实例只确认存在，过期或缺失时由客户端重新注册。</summary>
