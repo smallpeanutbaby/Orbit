@@ -765,7 +765,7 @@ class SdkTests(unittest.TestCase):
         sdk = self.driver(nodes=[first.url, second.url])
         started = time.monotonic()
         sdk.call("watch", "color", key="color")
-        sdk.until("color", lambda value: value, "没有收到配置")
+        sdk.wait(lambda: any(sdk.seen("color")), "没有收到配置")
         sdk.until("color", lambda value: value is None, "没有改连另一个节点", timeout=3)
         self.assertLess(time.monotonic() - started, 1.5)
         self.assertEqual((first.opened, second.opened), (1, 1))

@@ -44,7 +44,7 @@ node --test tests/*.test.cjs
 
 ## 额外环境验证
 
-- [SQL Server](sqlserver.md) 在 Windows 上执行 `pwsh -File tests/sqlserver.ps1`，使用临时 LocalDB，先验证 SQLite 恢复和提升，再运行多进程套件。
+- [SQL Server](sqlserver.md) 在 Windows 上执行 `pwsh -File tests/sqlserver.ps1`，使用临时 LocalDB，先验证 SQLite 恢复和提升，再运行多进程套件。LocalDB 只接受本机管道连接，数据库中断的用例须设置 `ORBIT_TEST_CONNECTION_STRING`，连接正式版本的 SQL Server 运行。
 - [etcd](consensus.md) 设置 `ORBIT_ETCD` 指向本地 etcd 服务端程序，运行 `python3 tests/consensus.py`。设置 `ORBIT_TEST_PROVIDER` 后改用外部数据库，只运行共用数据库的用例。默认 SQLite 验证不依赖 etcd。
 
 ## PostgreSQL 与 MySQL

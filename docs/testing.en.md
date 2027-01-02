@@ -44,7 +44,7 @@ Before running a suite on its own, build with `dotnet build Orbit.slnx -c Releas
 
 ## Additional environments
 
-- [SQL Server](sqlserver.en.md). On Windows, run `pwsh -File tests/sqlserver.ps1`. It uses temporary LocalDB to verify a restore from SQLite and promotion before running the multi-process suites.
+- [SQL Server](sqlserver.en.md). On Windows, run `pwsh -File tests/sqlserver.ps1`. It uses temporary LocalDB to verify a restore from SQLite and promotion before running the multi-process suites. LocalDB accepts only local pipe connections. To run the tests that interrupt the database, set `ORBIT_TEST_CONNECTION_STRING` to a full SQL Server.
 - [etcd](consensus.en.md). Set `ORBIT_ETCD` to the local etcd server executable and run `python3 tests/consensus.py`. With `ORBIT_TEST_PROVIDER` set, it uses the external database and runs only the shared-database case. The default SQLite checks run without etcd.
 
 ## PostgreSQL and MySQL

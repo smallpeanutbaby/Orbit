@@ -179,7 +179,9 @@ class Connections(unittest.TestCase):
                 time.sleep(3)
                 first.start(first.base, **self.settings)
 
-    @unittest.skipUnless(os.environ.get("ORBIT_TEST_PROVIDER"), "需要外部数据库")
+    # LocalDB 只接受本机管道连接，无法在中间切断。SQL Server 的这个场景用容器中的正式版本验证。
+    @unittest.skipUnless(os.environ.get("ORBIT_TEST_PROVIDER") and "(localdb)" not in os.environ["ORBIT_TEST_CONNECTION_STRING"].lower(),
+                         "需要通过 TCP 连接的外部数据库")
     def test_keeps_instances_while_the_database_is_down(self):
         """数据库中断期间无法确认实例是否还在续约，不提前移除，也不接受新的连接。"""
         target, rewrite = through(os.environ["ORBIT_TEST_CONNECTION_STRING"], os.environ["ORBIT_TEST_PROVIDER"].lower())
