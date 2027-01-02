@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Orbit.Application.Caching;
 using Orbit.Application.Operations;
 using Orbit.Application.Outage;
@@ -9,7 +10,8 @@ namespace Orbit.Http.Management;
 /// <summary>输出 Prometheus 文本格式。指标不使用 URL、用户或资源名作标签。</summary>
 internal static class Prometheus
 {
-    internal static IResult Render(RuntimeMetrics metrics, NodeWorker worker, OutageMirror mirror, ReadCache cache)
+    internal static IResult Render(RuntimeMetrics metrics, NodeWorker worker, OutageMirror mirror, ReadCache cache,
+        TrafficControl traffic)
     {
         var text = new StringBuilder();
         void Metric(string name, string type, long value) =>
@@ -51,6 +53,14 @@ internal static class Prometheus
             Metric("outage_copy_age_seconds", "gauge", (long)age.TotalSeconds);
             Metric("outage_copy_configs", "gauge", held);
             Metric("outage_copy_omitted", "gauge", omitted);
+        }
+        text.Append("# TYPE orbit_limited_total counter\n");
+        foreach (var kind in Enum.GetValues<TrafficKind>())
+        {
+            var (observed, rejected) = traffic.Total(kind);
+            var label = JsonNamingPolicy.SnakeCaseLower.ConvertName(kind.ToString());
+            text.Append($"orbit_limited_total{{kind=\"{label}\",action=\"observed\"}} {observed}\n");
+            text.Append($"orbit_limited_total{{kind=\"{label}\",action=\"rejected\"}} {rejected}\n");
         }
         var (items, bytes) = cache.Measure();
         Metric("read_cache_hits_total", "counter", cache.Hits);

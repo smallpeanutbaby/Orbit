@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Orbit.Http;
 using Orbit.Http.Configuration;
 using Orbit.Http.Applications;
 using Orbit.Http.Streaming;
@@ -81,6 +82,7 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
+app.UseMiddleware<TrafficMiddleware>();
 app.UseAuthentication();
 app.UseMiddleware<ScopeMiddleware>();
 
@@ -88,7 +90,8 @@ app.MapGet("/health", Readiness.Check).WithMetadata(new PublicOperation());
 app.MapGet("/health/live", Readiness.Live).WithMetadata(new PublicOperation());
 app.MapGet("/health/read", Readiness.CheckReads).WithMetadata(new PublicOperation());
 // 所有业务路由在一个版本前缀下注册，健康检查保持独立。
-var api = app.MapGroup("/api/v1");
+// 没有单独标记的接口都计入管理类流量。
+var api = app.MapGroup("/api/v1").WithMetadata(TrafficClass.Management);
 api.MapAccounts(settings.Access);
 api.MapInstances();
 api.MapApplications();

@@ -112,9 +112,9 @@ public sealed class ManagedServiceTests
         Assert.Equal(5, handler.Calls.Count);
     }
 
-    /// <summary>单次限流或服务端错误只让路由暂停一轮。下一轮换节点恢复，不能永久结束轮询。</summary>
+    /// <summary>单次停机或服务端错误只让路由暂停一轮。下一轮换节点恢复，不能永久结束轮询。</summary>
     [Theory]
-    [InlineData(429)]
+    [InlineData(499)]
     [InlineData(500)]
     public async Task PollingRecoversOnAnotherNodeAfterServerErrors(int status)
     {

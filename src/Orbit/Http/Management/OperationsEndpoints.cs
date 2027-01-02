@@ -10,7 +10,7 @@ internal static class OperationsEndpoints
     internal static void MapOperations(this RouteGroupBuilder api)
     {
         api.MapGet("/identity", (Deployment server, ReleasePolicy policy) =>
-            Results.Ok(new { server.ClusterId, server.NodeId, server.Version, policy.RequireApproval })).WithMetadata(new OutageOperation());
+            Results.Ok(new { server.ClusterId, server.NodeId, server.Version, policy.RequireApproval })).WithMetadata(new OutageOperation(), TrafficClass.Exempt);
         api.MapGet("/consensus", Consensus).WithMetadata(new AdminOnly());
         api.MapDelete("/nodes", Retire).WithMetadata(new AdminOnly());
         api.MapGet("/audit", Audit).WithMetadata(new AdminOnly());

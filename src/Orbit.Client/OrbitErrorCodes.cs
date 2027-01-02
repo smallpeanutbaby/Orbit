@@ -159,7 +159,7 @@ public static class OrbitErrorCodes
     /// <summary>HTTP 415。请求正文不是 JSON。</summary>
     public const string UnsupportedMediaType = "unsupported_media_type";
 
-    /// <summary>HTTP 429。登录请求过于频繁。</summary>
+    /// <summary>HTTP 429。登录请求过于频繁，或节点的请求和长连接超出流量上限。</summary>
     public const string RateLimited = "rate_limited";
 
     /// <summary>HTTP 500。未预期的服务端错误。</summary>

@@ -230,6 +230,22 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 | `promote` | 隔离原主库后显式提升备库。要求已应用快照且其时间在允许范围内 |
 | `lease` | 在无在线成员时修改 Cluster 模式的业务实例租约，保留持久实例 |
 
+## 流量上限
+
+默认不限。每个节点分别计算，为 0 表示不限。如何选择数值见[限制节点的流量](operations.md#限制节点的流量)。
+
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `Orbit__Limits__Mode` | `Off` | `Observe` 只统计超出的次数，`Enforce` 拒绝超出的请求并返回 429 |
+| `Orbit__Limits__Connections` | 0 | 同时保持的推送连接和长轮询总数 |
+| `Orbit__Limits__ConnectionsPerIp` | 0 | 同一来源 IP 同时保持的推送连接和长轮询数量 |
+| `Orbit__Limits__ReadsPerSecond` | 0 | 每秒读取单条配置和查询实例的次数 |
+| `Orbit__Limits__RegistrationsPerSecond` | 0 | 每秒注册和修改实例的次数 |
+| `Orbit__Limits__ManagementPerSecond` | 0 | 每秒的其他请求数，例如发布配置、查询列表和控制台操作 |
+| `Orbit__Limits__RequestsPerIpPerSecond` | 0 | 同一来源 IP 每秒的请求数，包含以上三类 |
+
+心跳、注销、登录、节点身份、健康检查和指标不受这些上限影响。
+
 ## 固定限制与排查
 
 下列值由代码限定，没有对应的启动开关。请求字段和分页参数见 [HTTP API](api.md)。

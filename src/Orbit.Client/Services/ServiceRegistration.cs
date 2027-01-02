@@ -76,7 +76,7 @@ public sealed class ServiceRegistration : IAsyncDisposable
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRetryable(ex))
                 {
-                    // 传输层只为网络故障切换节点。节点持续返回 500 或 429 时，下一轮改用其他入口。
+                    // 传输层只为网络故障和限流切换节点。节点持续返回 500 时，下一轮改用其他入口。
                     if (!OrbitTransport.IsTransient(ex)) _services.PreferNext();
                     // 即使重注册的响应丢失，也先用同一状态尝试续约，禁止直接重发创建请求。
                     delay = Random.Shared.Next(retry / 2, retry + 1);

@@ -99,7 +99,7 @@ class Driver:
 
 
 class Stub:
-    """返回固定配置的节点，模拟连不上数据库时用副本响应。stall 为真时只发送一半正文，然后停住。"""
+    """返回固定配置的节点，模拟连不上数据库时用副本响应。status 为 429 时拒绝全部请求。stall 为真时只发送一半正文，然后停住。"""
 
     def __init__(self, content, captured=None, status=200, stall=False):
         self.done = threading.Event()
@@ -108,7 +108,7 @@ class Stub:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 if "/stream" in self.path or status != 200:
-                    self.send_error(503)
+                    self.send_error(429 if status == 429 else 503)
                     return
                 body = content and json.dumps(dict(namespaceId="n", group="g", key="k", format="text", content=content,
                                        revision=3, modifiedAt=1)).encode()
@@ -125,6 +125,9 @@ class Stub:
                     done.wait(60)
                     return
                 self.wfile.write(body)
+
+            def do_PUT(self):
+                self.send_error(429)
 
             def log_message(self, *_):
                 pass
@@ -472,6 +475,24 @@ class SdkTests(unittest.TestCase):
             self.assertEqual([len(items) for items in sdk.seen("one")], expected)
             self.assertEqual([len(items) for _, items in sdk.seen("all")], expected)
             self.assertEqual(sdk.call("discover", service="x"), [])
+
+    def test_limited_node(self):
+        """一个节点限流时，读取、写入和订阅都改用其他节点。全部限流时报告 429，启用快照后使用快照。"""
+        def limited():
+            node = Stub(None, status=429)
+            self.addCleanup(node.stop)
+            return node
+
+        full = limited()
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        sdk = self.driver(nodes=[full.url, self.nodes[0].base], snapshotDir=data.name)
+        self.assertEqual(sdk.call("put", key="a", content="1")["content"], "1")
+        other = self.driver(nodes=[full.url, self.nodes[0].base])
+        other.call("watch", "a", key="a")
+        other.until("a", lambda value: value and value["content"] == "1", "没有改用其他节点订阅", timeout=5)
+        self.assertEqual(sdk.call("get", key="a")["content"], "1")
+        self.assertEqual(self.driver(nodes=[full.url]).call("get", key="a")["status"], 429)
 
     def test_large_service(self):
         """完整列表以压缩方式接收，内容和之后的变化都正确。"""

@@ -168,6 +168,28 @@ sum by (kind) (rate(orbit_push_failures_total[5m])) / sum by (kind) (rate(orbit_
 
 请求支持 W3C `traceparent`，响应返回 `X-Trace-Id`。将 `Logging__LogLevel__Orbit.Http.RequestBoundary` 设为 `Debug` 可记录跟踪号、路由模板、状态和耗时。需要数据库子跨度时，在部署的 .NET 跟踪采集器中订阅名为 `Orbit` 的 ActivitySource。仓库不内置跟踪存储。
 
+## 限制节点的流量
+
+某个应用循环查询，或大量客户端同时重连时，一个节点可能被请求占满，影响其他应用。可以为每个节点设置[流量上限](settings.md#流量上限)，默认不限。
+
+1. **先统计。** 设置 `Orbit__Limits__Mode=Observe` 和各项上限，此时不会拒绝请求。上限可以从高峰期实际值的 2 倍开始。推送连接数看 `orbit_push_connections`，单机能承受的数值见[性能测试](performance.md)。
+2. **观察。** 运行几天，包含一次发布和一次节点重启。`orbit_limited_total{action="observed"}` 在正常情况下应当不增加，增加时调高对应的上限。
+3. **再拒绝。** 改为 `Orbit__Limits__Mode=Enforce`，逐个重启节点。
+
+超出上限的请求返回 429 和错误码 `rate_limited`，响应头 `Retry-After` 给出建议等待的秒数。请求没有执行，各语言的 SDK 会立即改用其他节点。全部节点都限流时，订阅和续约在后台重试，单次调用向应用报告 429。
+
+- **心跳和注销不受限制。** 因此节点繁忙时不会误删实例，应用也能正常下线。
+- **留出余量。** 一个节点停机后，它的连接和请求会转到其他节点。三个节点时，每个节点的上限至少为平时的 1.5 倍。
+- **来源 IP。** 请求经过负载均衡时，请先[登记可信代理](#通过-https-反向代理访问)，否则所有应用会算作同一个来源。容器经过地址转换访问时也会共用一个来源 IP。
+
+`orbit_limited_total` 的 `kind` 标签说明触发了哪一项上限，`action` 为 `observed`（只统计）或 `rejected`（已拒绝）。节点每 30 秒把超出的次数和最主要的来源写入一条警告日志，拒绝请求期间控制台显示入口告警。
+
+| `kind` | 对应的上限 |
+| --- | --- |
+| `reads`、`registrations`、`management` | 三类请求的每秒次数 |
+| `ip_requests` | `RequestsPerIpPerSecond` |
+| `connections`、`ip_connections` | `Connections` 和 `ConnectionsPerIp` |
+
 ## 设置数据库连接池
 
 PostgreSQL 和 MySQL 的驱动默认允许每个 Orbit 节点最多打开 100 个连接。PostgreSQL 默认总共只接受 100 个，MySQL 默认 151 个。节点增多或请求集中到来时，数据库会拒绝新连接，请求返回 503 和 `storage_unavailable`。心跳持续失败超过实例的过期时间后，实例会被移除。

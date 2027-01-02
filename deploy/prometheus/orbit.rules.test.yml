@@ -38,3 +38,14 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, instance: a, kind: config }
             exp_annotations: { summary: "a 的 config 变更从提交到推送的 P95 持续超过 2.5 秒" }
+  # 只统计时不告警，拒绝请求后告警。
+  - interval: 30s
+    input_series:
+      - { series: 'orbit_limited_total{job="orbit",instance="a",kind="reads",action="observed"}', values: '0+10x20' }
+      - { series: 'orbit_limited_total{job="orbit",instance="b",kind="connections",action="rejected"}', values: '0+1x20' }
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OrbitRequestsRejected
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: b, kind: connections }
+            exp_annotations: { summary: "b 的 connections 超出流量上限，部分请求被拒绝，核对来源和上限" }

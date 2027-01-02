@@ -187,10 +187,21 @@ public sealed class StreamClientTests
         await Assert.ThrowsAsync<InvalidDataException>(() => iter.MoveNextAsync().AsTask());
     }
 
-    /// <summary>限流、停机或服务端内部错误只中断一次连接。换节点重连，服务订阅期间先停止分配流量。</summary>
+    /// <summary>节点的长连接数量达到上限时，立即改用其他节点，不经过断线。</summary>
+    [Fact]
+    public async Task ConnectsToAnotherNodeWhenOneIsFull()
+    {
+        var frames = new Frames(_ => "event: service\ndata: {\"items\":[]}\n\n") { Status = i => i == 1 ? 429 : 200 };
+        using var http = new HttpClient(frames);
+        await using var routes = new OrbitClient(http, Nodes).Services.StreamAsync("orders").GetAsyncEnumerator();
+        Assert.True(await routes.MoveNextAsync());
+        Assert.False(routes.Current.IsStale);
+        Assert.Equal(new[] { "one.local", "two.local" }, frames.Calls.Select(c => c.Uri.Host));
+    }
+
+    /// <summary>停机或服务端内部错误只中断一次连接。换节点重连，服务订阅期间先停止分配流量。</summary>
     [Theory]
     [InlineData(408)]
-    [InlineData(429)]
     [InlineData(499)]
     [InlineData(500)]
     public async Task ReconnectsOnAnotherNodeAfterServerErrors(int status)

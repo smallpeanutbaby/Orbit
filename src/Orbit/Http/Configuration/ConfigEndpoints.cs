@@ -15,12 +15,12 @@ internal static class ConfigEndpoints
     internal static void MapConfigs(this RouteGroupBuilder api)
     {
         var configs = api.MapGroup("/configs");
-        configs.MapGet("", Get).WithMetadata(new OutageOperation());
+        configs.MapGet("", Get).WithMetadata(new OutageOperation(), TrafficClass.Reads);
         configs.MapPut("", Publish);
         configs.MapDelete("", Delete);
         configs.MapGet("/history", History);
         configs.MapPost("/restore", Restore);
-        configs.MapPost("/watch", WatchChanges).WithMetadata(new ReadOperation());
+        configs.MapPost("/watch", WatchChanges).WithMetadata(new ReadOperation(), TrafficClass.Connections);
         configs.MapCatalog();
         configs.MapReleases();
     }

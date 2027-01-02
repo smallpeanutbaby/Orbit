@@ -34,7 +34,7 @@ import javax.crypto.spec.SecretKeySpec;
  */
 final class Snapshots {
     private static final System.Logger LOG = System.getLogger(Snapshots.class.getName());
-    private static final Set<Integer> OUTAGE = Set.of(0, 502, 503, 504);
+    private static final Set<Integer> OUTAGE = Set.of(0, 429, 502, 503, 504);
     private static final Set<Integer> REVOKED = Set.of(401, 403, 404);
     // 内容没有变化时，每分钟最多更新一次快照的时间。
     private static final long REFRESH_NANOS = 60_000_000_000L;

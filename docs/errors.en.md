@@ -53,7 +53,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `request_timeout` | 408 | The request body did not arrive in time |
 | `request_too_large` | 413 | The request body exceeds the server limit. Split it into batches |
 | `unsupported_media_type` | 415 | Writes require `application/json` encoded as UTF-8 |
-| `rate_limited` | 429 | Too many sign-in attempts. Wait a minute and try again |
+| `rate_limited` | 429 | For sign-in, wait a minute and try again. On other endpoints, the node exceeded its [traffic limits](operations.en.md#limit-the-traffic-of-a-node). The request was not executed, so use another node or retry later |
 
 ## Configuration and releases
 

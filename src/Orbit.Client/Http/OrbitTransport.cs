@@ -210,7 +210,8 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
                 Volatile.Write(ref _preferred, index);
                 return response;
             }
-            catch (Exception ex) when (canRetry && attempt + 1 < _nodes.Length &&
+            // 被限流的请求没有执行，写入也可以换一个节点。
+            catch (Exception ex) when ((canRetry || ex is OrbitException { StatusCode: HttpStatusCode.TooManyRequests }) && attempt + 1 < _nodes.Length &&
                                        !ct.IsCancellationRequested && IsTransient(ex))
             {
                 outage = ExceptionDispatchInfo.Capture(ex);
@@ -262,8 +263,8 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
     internal static bool IsTransient(Exception error) => error switch
     {
         OperationCanceledException or TimeoutException => true,
-        HttpRequestException { StatusCode: HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable
-            or HttpStatusCode.GatewayTimeout } => true,
+        HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests or HttpStatusCode.BadGateway
+            or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout } => true,
         HttpRequestException { StatusCode: null } e => e.HttpRequestError is HttpRequestError.Unknown
             or HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.ResponseEnded,
         _ => false

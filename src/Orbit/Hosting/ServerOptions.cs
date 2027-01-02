@@ -3,6 +3,7 @@ using Orbit.Infrastructure.Database;
 using Orbit.Application.Clusters;
 using Orbit.Application.Outage;
 using Orbit.Application.Caching;
+using Orbit.Application.Operations;
 using Orbit.Domain.Naming;
 
 namespace Orbit.Hosting;
@@ -33,6 +34,9 @@ public sealed class ServerOptions
 
     /// <summary>最近读过的配置和实例列表最多占用的内存。</summary>
     public CachePolicy Cache { get; init; } = CachePolicy.Disabled;
+
+    /// <summary>节点的流量上限，默认不限。</summary>
+    public TrafficLimits Limits { get; init; } = new();
 
     /// <summary>可选的登录票据保护密钥目录。未指定时密钥生命周期与当前进程一致。</summary>
     public string? KeyDirectory { get; init; }
@@ -91,6 +95,7 @@ public sealed class ServerOptions
         {
             Outage = db.Engine == Engine.SQLite ? OutagePolicy.Disabled : ReadOutage(section),
             Cache = ReadCachePolicy(section),
+            Limits = ReadLimits(section.GetSection("Limits")),
             Database = db, Urls = urls, Access = access, AllowRemote = remote, TrustedProxies = proxies,
             KeyDirectory = section["KeyDirectory"] is { Length: > 0 } path ? SafeDirectory(path) : null,
             Server = new(cluster, node, address, version, db.Engine.ToString(), mode == "standalone", lease, beat, timeout)
@@ -113,6 +118,17 @@ public sealed class ServerOptions
         if (megabytes is < 0 or > 4096) throw new InvalidOperationException("Orbit__ReadCacheMb 须为 0 到 4096。");
         return new(megabytes * 1024L * 1024);
     }
+
+    private static TrafficLimits ReadLimits(IConfigurationSection section) => new TrafficLimits
+    {
+        Mode = section.GetValue("Mode", TrafficMode.Off),
+        Connections = section.GetValue("Connections", 0),
+        ConnectionsPerIp = section.GetValue("ConnectionsPerIp", 0),
+        ReadsPerSecond = section.GetValue("ReadsPerSecond", 0),
+        RegistrationsPerSecond = section.GetValue("RegistrationsPerSecond", 0),
+        ManagementPerSecond = section.GetValue("ManagementPerSecond", 0),
+        RequestsPerIpPerSecond = section.GetValue("RequestsPerIpPerSecond", 0)
+    }.Check();
 
     // 拒绝全网段、10.1 一类的缩写地址和 10.0.0.5/8 一类的主机地址，避免信任范围超出管理员的本意。
     private static IPNetwork[] ReadProxies(string? value) => (value ?? "")

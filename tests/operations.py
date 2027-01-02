@@ -1,12 +1,16 @@
 """用真实节点和本机健康端点验证退役、审计游标、跟踪、主动检查和告警。"""
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import secrets
 import tempfile
 import threading
 import unittest
+from urllib.error import HTTPError
 from urllib.request import Request, ProxyHandler, build_opener
 
 from cluster import ADMIN, READER, RUN, Node, eventually
+from load import scrape
 from orbit_http import API, CONFIGS, INSTANCES, WATCH
 
 
@@ -30,6 +34,31 @@ class Operations(unittest.TestCase):
         self.node = Node(data.name, "op-" + secrets.token_hex(8), "operations")
         self.addCleanup(self.node.stop)
 
+    def stream(self, node, path):
+        request = Request(node.base + API + path, headers={"Authorization": "Bearer " + ADMIN})
+        response = build_opener(ProxyHandler({})).open(request, timeout=10)
+        self.addCleanup(response.close)
+        response.readline()
+        return response
+
+    def reopened(self, node):
+        try:
+            self.stream(node, "/services/stream?service=billing").close()
+            return True
+        except HTTPError:
+            return False
+
+    def limited(self, node, path):
+        """重复请求直到被拒绝，返回错误内容。"""
+        for _ in range(50):
+            try:
+                build_opener(ProxyHandler({})).open(Request(node.base + path, headers={"Authorization": "Bearer " + ADMIN}), timeout=10).close()
+            except HTTPError as error:
+                self.assertEqual(error.code, 429)
+                self.assertGreaterEqual(int(error.headers["Retry-After"]), 1)
+                return json.load(error)
+        self.fail("没有被限流")
+
     def test_compact_overview_preserves_scope_without_resource_arrays(self):
         """完整和精简概览使用同一身份。精简模式不返回实例、配置或审计，非管理员也不返回节点。"""
         n = self.node
@@ -48,6 +77,46 @@ class Operations(unittest.TestCase):
             self.assertEqual(small[key], [])
         self.assertEqual(n.get(path, dict(ns, compact="true"), token=READER)["nodes"], [])
         n.get(path, dict(ns, compact="1"), status=400)
+
+    def test_traffic_limits(self):
+        """超出上限的请求返回 429，续约、注销和登录不受影响。只统计时照常处理。"""
+        n = self.node
+        n.start(Orbit__Limits__Mode="Enforce", Orbit__Limits__ReadsPerSecond="5", Orbit__Limits__RegistrationsPerSecond="2",
+                Orbit__Limits__ManagementPerSecond="200", Orbit__Limits__ConnectionsPerIp="2")
+        host = dict(service="billing", ip="10.0.0.1", port=9100)
+        n.call("POST", INSTANCES, host, status=201)
+
+        def statuses(count, method, path, values):
+            with ThreadPoolExecutor(8) as pool:
+                return list(pool.map(lambda _: n.call(method, path, values, status=None), range(count)))
+
+        # 执行期间会恢复少量额度，只核对大部分请求被拒绝。
+        reads = statuses(60, "GET", API + "/services/instances", dict(service="billing"))
+        self.assertGreaterEqual(reads.count(200), 5)
+        self.assertGreater(reads.count(429), 30)
+        self.assertEqual(set(reads), {200, 429})
+        self.assertEqual(set(statuses(30, "POST", INSTANCES + "/heartbeat", host)), {200})
+        statuses(20, "PATCH", INSTANCES, dict(host, weight=2))
+        n.call("DELETE", INSTANCES, host, status=204)
+        error = self.limited(n, API + "/services/instances?service=billing")
+        self.assertEqual(error["code"], "rate_limited")
+
+        streams = [self.stream(n, "/services/stream?service=billing") for _ in range(2)]
+        self.assertEqual(self.limited(n, API + "/services/stream?service=billing")["code"], "rate_limited")
+        n.call("POST", WATCH, dict(items=[dict(key="a", revision=0)], timeoutMs=1000), status=429)
+        streams.pop().close()
+        eventually(lambda: self.reopened(n), "断开后名额没有释放")
+        for stream in streams:
+            stream.close()
+        rows = scrape(n)
+        self.assertGreater(rows['orbit_limited_total{kind="reads",action="rejected"}'], 30)
+        self.assertGreater(rows['orbit_limited_total{kind="ip_connections",action="rejected"}'], 1)
+        self.assertEqual(rows['orbit_limited_total{kind="reads",action="observed"}'], 0)
+
+        n.stop()
+        n.start(Orbit__Limits__Mode="Observe", Orbit__Limits__ReadsPerSecond="5")
+        self.assertEqual(set(statuses(60, "GET", API + "/services/instances", dict(service="billing"))), {200})
+        self.assertGreater(scrape(n)['orbit_limited_total{kind="reads",action="observed"}'], 30)
 
     def test_cross_cluster_policy_is_not_inherited_from_entry(self):
         """即使是共库管理员，也不能借由另一集群的直发入口跳过目标审批。"""

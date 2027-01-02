@@ -89,7 +89,7 @@ func (s *snapshots) read(ctx context.Context, kind string, query url.Values, val
 	if err != nil {
 		s.dropIfRevoked(kind, query, err)
 		switch status(err) {
-		case 0, 502, 503, 504:
+		case 0, 429, 502, 503, 504:
 			if ctx.Err() == nil {
 				if saved, ok := s.load(kind, query, value); ok {
 					return saved, nil

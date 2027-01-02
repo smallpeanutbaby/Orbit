@@ -42,7 +42,7 @@ public sealed class ApiErrorCode
     /// <summary>请求正文不是 JSON。</summary>
     public static readonly ApiErrorCode UnsupportedMediaType = new("unsupported_media_type", 415);
 
-    /// <summary>登录请求过于频繁。</summary>
+    /// <summary>登录请求过于频繁，或节点的请求和长连接超出流量上限。</summary>
     public static readonly ApiErrorCode RateLimited = new("rate_limited", 429);
 
     /// <summary>未预期的服务端错误。</summary>

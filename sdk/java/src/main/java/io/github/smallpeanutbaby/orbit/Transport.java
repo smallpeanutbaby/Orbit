@@ -166,7 +166,8 @@ final class Transport {
                 preferred.set(index);
                 return result;
             } catch (OrbitException error) {
-                if (!repeat || !OUTAGE.contains(error.status())) throw error;
+                // 被限流的请求没有执行，写入也可以换一个节点。
+                if (error.status() != 429 && (!repeat || !OUTAGE.contains(error.status()))) throw error;
                 failure = error;
             } catch (IOException | TimeoutException | JsonParseException | NumberFormatException error) {
                 // 代理可能用 200 返回登录页，内容不是 JSON 时同样换一个节点。

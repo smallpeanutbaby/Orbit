@@ -168,6 +168,28 @@ The sample rules cover scrape failures, renewal problems, persistent alerts, dat
 
 Requests support W3C `traceparent`. Responses include `X-Trace-Id`. Set `Logging__LogLevel__Orbit.Http.RequestBoundary` to `Debug` to log trace IDs, route templates, status codes, and duration. For database child spans, subscribe your .NET tracing collector to the `Orbit` ActivitySource. Provide your own trace storage.
 
+## Limit the traffic of a node
+
+When one application queries in a loop, or many clients reconnect at once, requests can fill a node and affect other applications. Each node can have [traffic limits](settings.en.md#traffic-limits). By default, there are none.
+
+1. **Count first.** Set `Orbit__Limits__Mode=Observe` together with the limits. Nothing is rejected yet. Twice the actual peak is a reasonable starting point. `orbit_push_connections` shows the number of push connections, and the [performance tests](performance.en.md) show what one machine can handle.
+2. **Watch.** Run for a few days, including a release and a node restart. `orbit_limited_total{action="observed"}` should not grow during normal operation. If it does, raise the matching limit.
+3. **Then reject.** Change to `Orbit__Limits__Mode=Enforce` and restart the nodes one by one.
+
+Requests over a limit return 429 with the code `rate_limited`, and the `Retry-After` header suggests how many seconds to wait. They are not executed, so every SDK switches to another node at once. If all nodes reject, subscriptions and renewals retry in the background, and a single call reports 429 to the application.
+
+- **Heartbeats and deregistration are never limited.** A busy node therefore does not lose instances by mistake, and applications can still shut down cleanly.
+- **Leave headroom.** When a node stops, its connections and requests move to the others. With three nodes, set each limit to at least 1.5 times the normal value.
+- **Source IP.** Behind a load balancer, first [register the trusted proxy](#access-through-an-https-reverse-proxy). Otherwise all applications count as one source. Containers that use address translation also share one source IP.
+
+The `kind` label of `orbit_limited_total` names the limit that was exceeded, and `action` is `observed` (counted only) or `rejected`. Every 30 seconds, the node writes one warning with the number of requests over a limit and the main source. The console shows a node alert while requests are being rejected.
+
+| `kind` | Limit |
+| --- | --- |
+| `reads`, `registrations`, `management` | Requests per second of the three kinds |
+| `ip_requests` | `RequestsPerIpPerSecond` |
+| `connections`, `ip_connections` | `Connections` and `ConnectionsPerIp` |
+
 ## Set the database connection pool
 
 By default, the PostgreSQL and MySQL drivers let each Orbit node open up to 100 connections. PostgreSQL accepts only 100 in total by default, and MySQL accepts 151. With more nodes or a burst of requests, the database rejects new connections and requests return 503 with `storage_unavailable`. If heartbeats keep failing for longer than the instance expiry time, the instances are removed.

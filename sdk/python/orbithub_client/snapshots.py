@@ -47,7 +47,7 @@ class Snapshots:
         except OrbitError as error:
             if error.status in (401, 403, 404):
                 self.drop(kind, query)
-            saved = self.load(kind, query) if error.status in (0, 502, 503, 504) else None
+            saved = self.load(kind, query) if error.status in (0, 429, 502, 503, 504) else None
             if saved is None:
                 raise
             return saved

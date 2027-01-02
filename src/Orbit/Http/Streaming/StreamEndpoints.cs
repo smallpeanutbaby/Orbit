@@ -12,8 +12,8 @@ internal static class StreamEndpoints
 {
     internal static void MapStreams(this RouteGroupBuilder api)
     {
-        api.MapGet("/configs/stream", Config);
-        api.MapGet("/services/stream", Service);
+        api.MapGet("/configs/stream", Config).WithMetadata(TrafficClass.Connections);
+        api.MapGet("/services/stream", Service).WithMetadata(TrafficClass.Connections);
         api.MapGet("/subscriptions", List).WithMetadata(new AdminOnly());
     }
 

@@ -5,7 +5,7 @@ import {join, resolve} from 'node:path';
 
 // 内容没有变化时，每分钟最多更新一次快照的时间。
 const refreshMs = 60_000;
-const outage = new Set([0,502,503,504]);
+const outage = new Set([0,429,502,503,504]);
 const revoked = new Set([401,403,404]);
 
 /** 加密的本地快照。每个查询保存为一个文件，文件名和内容都不能看出配置键、服务名和值。 */

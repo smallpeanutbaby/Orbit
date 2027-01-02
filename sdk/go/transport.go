@@ -224,5 +224,7 @@ func (t *transport) try(ctx context.Context, method, target string, payload []by
 		problem.Detail = "请求未完成"
 	}
 	outage := response.StatusCode == 502 || response.StatusCode == 503 || response.StatusCode == 504
-	return !repeat || !outage, &Error{Status: response.StatusCode, Code: problem.Code, Message: problem.Detail}
+	// 被限流的请求没有执行，写入也可以换一个节点。
+	limited := response.StatusCode == http.StatusTooManyRequests
+	return !limited && (!repeat || !outage), &Error{Status: response.StatusCode, Code: problem.Code, Message: problem.Detail}
 }

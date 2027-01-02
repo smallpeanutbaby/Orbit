@@ -9,11 +9,11 @@ internal static class InstanceEndpoints
     internal static void MapInstances(this RouteGroupBuilder api)
     {
         var instances = api.MapGroup("/instances");
-        instances.MapGet("", Get);
-        instances.MapPost("", Save);
-        instances.MapPatch("", Save);
-        instances.MapDelete("", Delete);
-        instances.MapPost("/heartbeat", Heartbeat);
+        instances.MapGet("", Get).WithMetadata(TrafficClass.Reads);
+        instances.MapPost("", Save).WithMetadata(TrafficClass.Registrations);
+        instances.MapPatch("", Save).WithMetadata(TrafficClass.Registrations);
+        instances.MapDelete("", Delete).WithMetadata(TrafficClass.Exempt);
+        instances.MapPost("/heartbeat", Heartbeat).WithMetadata(TrafficClass.Exempt);
         instances.MapPost("/batch", Batch);
         instances.MapGet("/overrides", Overrides);
     }

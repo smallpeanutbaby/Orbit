@@ -137,7 +137,8 @@ class Transport:
                 return result
             except HTTPError as error:
                 failure = _problem(error)
-                if not repeat or error.code not in (502, 503, 504):
+                # 被限流的请求没有执行，写入也可以换一个节点。
+                if error.code != 429 and (not repeat or error.code not in (502, 503, 504)):
                     raise failure from None
             except (OSError, http.client.HTTPException, ValueError) as error:
                 # 代理可能用 200 返回登录页，内容不是 JSON 时同样换一个节点。

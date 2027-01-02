@@ -232,9 +232,10 @@ To use another namespace or group, call `client.in("orders", "shop")` in Java. I
 
 | Situation | What the SDK does |
 | --- | --- |
+| A node exceeds its [traffic limits](operations.en.md#limit-the-traffic-of-a-node) and returns 429 | Uses the next node at once, also for writes, because the request was not executed. If all nodes reject, subscriptions and renewals retry in the background, and a single call reports 429 |
 | A node is unreachable or returns 502, 503 or 504 | Reads and heartbeats try the next node. Other writes change nodes only when the request certainly was not delivered, so nothing runs twice |
 | The configuration comes from a [copy kept during a database outage](operations.en.md#keep-reading-configuration-during-a-database-outage) | Asks the other nodes first. If none has the current content, returns the newest copy with its time in `capturedAt` |
-| Every node is unreachable or returns 502, 503 or 504 | With [offline snapshots](#offline-snapshots) on, returns the configuration and instances from the snapshot. Without a snapshot, reports the error |
+| Every node is unreachable or returns 429, 502, 503 or 504 | With [offline snapshots](#offline-snapshots) on, returns the configuration and instances from the snapshot. Without a snapshot, reports the error |
 | A subscription drops | Reconnects after a random wait of up to 2 seconds, or up to 10 seconds after repeated failures. The last configuration and instance list stay in place, and no empty list is reported |
 | The registry comes back after downtime | Removes a known instance only if it has not reappeared within 10 seconds. The time is adjustable |
 | The lease has expired | Registers again |
@@ -283,7 +284,7 @@ Python also needs a dependency for the encryption.
 pip install "orbithub-client[snapshots]"
 ```
 
-- **When it is used.** Only when every node is unreachable or returns 502, 503 or 504. The configuration then has a `capturedAt` value with the time it was read. Instance lists carry no such mark, so handle failed connections as usual.
+- **When it is used.** Only when every node is unreachable or returns 429, 502, 503 or 504. The configuration then has a `capturedAt` value with the time it was read. Instance lists carry no such mark, so handle failed connections as usual.
 - **Watching.** At start, the watch delivers the content of the snapshot first, then any change once the connection is back. Instances from the snapshot are treated like instances received before a disconnection: they stay for 10 seconds after recovery so that they can register again.
 - **When it is discarded.** The SDK deletes a snapshot as soon as a read shows that the configuration was deleted, the password is no longer valid, or the account lacks permission. Publishing or deleting a configuration with the same client also deletes its old snapshot, and the next read saves a new one. Snapshots do not expire. Your application decides from `capturedAt` whether old content is acceptable.
 - **Encryption.** Content is encrypted with AES-256-GCM. The key is derived from the account password, so there is no extra key to manage. After you change the password, username or node addresses, old snapshots no longer work. One successful read from Orbit creates them again.

@@ -53,7 +53,7 @@ catch (OrbitException ex) when (ex.Code == OrbitErrorCodes.ApprovalRequired)
 | `request_timeout` | 408 | 请求正文未能及时传完 |
 | `request_too_large` | 413 | 请求正文超过服务端上限。分批提交 |
 | `unsupported_media_type` | 415 | 写请求须使用 UTF-8 编码的 `application/json` |
-| `rate_limited` | 429 | 登录过于频繁。等待一分钟后再试 |
+| `rate_limited` | 429 | 登录过于频繁时，等待一分钟后再试。其他接口返回时，节点的请求或长连接超出了[流量上限](operations.md#限制节点的流量)，请求没有执行，可以换一个节点或稍后重试 |
 
 ## 配置与发布
 

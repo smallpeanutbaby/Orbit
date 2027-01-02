@@ -70,7 +70,7 @@ public static class AccountEndpoints
             ], Scheme));
             await ctx.SignInAsync(Scheme, principal);
             return Results.Ok(new { identity.Username, identity.Permissions.Role });
-        }).WithMetadata(new PublicOperation()).RequireRateLimiting("login");
+        }).WithMetadata(new PublicOperation(), TrafficClass.Exempt).RequireRateLimiting("login");
 
         api.MapDelete("/session", async (HttpContext ctx) =>
         {

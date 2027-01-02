@@ -230,6 +230,22 @@ Only `serve` provides HTTP service. Every action first reads the common deployme
 | `promote` | Explicitly promote the standby after isolating the old primary. Requires an applied snapshot within the allowed age |
 | `lease` | Change Cluster mode instance leases with no online members. Preserves persistent instances |
 
+## Traffic limits
+
+Unlimited by default. Each node counts on its own, and 0 means no limit. See [Limit the traffic of a node](operations.en.md#limit-the-traffic-of-a-node) for choosing values.
+
+| Environment variable | Default | Effect |
+| --- | --- | --- |
+| `Orbit__Limits__Mode` | `Off` | `Observe` only counts what exceeds a limit. `Enforce` rejects it with 429 |
+| `Orbit__Limits__Connections` | 0 | Total push connections and long polls held at the same time |
+| `Orbit__Limits__ConnectionsPerIp` | 0 | Push connections and long polls held by one source IP |
+| `Orbit__Limits__ReadsPerSecond` | 0 | Reads of single configurations and instance queries per second |
+| `Orbit__Limits__RegistrationsPerSecond` | 0 | Instance registrations and changes per second |
+| `Orbit__Limits__ManagementPerSecond` | 0 | Other requests per second, such as publishing configuration, listing, and console actions |
+| `Orbit__Limits__RequestsPerIpPerSecond` | 0 | Requests per second from one source IP, covering all three kinds above |
+
+Heartbeats, deregistration, sign-in, node identity, health checks, and metrics are never limited.
+
 ## Fixed limits and troubleshooting
 
 The following values are set in code and have no startup switches. For request fields and pagination parameters, see the [HTTP API](api.en.md).

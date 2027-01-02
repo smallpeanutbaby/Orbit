@@ -13,6 +13,7 @@ public sealed class OrbitClientTests
     /// <summary>网关类错误后，下一次独立调用也优先访问成功节点。令牌仅属于单次请求。</summary>
     [Theory]
     [InlineData(502)]
+    [InlineData(429)]
     [InlineData(503)]
     [InlineData(504)]
     public async Task GetFailsOverAndPrefersTheSuccessfulNode(int code)
@@ -30,11 +31,27 @@ public sealed class OrbitClientTests
         Assert.Null(http.DefaultRequestHeaders.Authorization);
     }
 
-    /// <summary>业务错误、限流和一般服务端错误直接交给调用方处理，并保留原始 HTTP 状态码。</summary>
+    /// <summary>被限流的写入没有执行，可以换一个节点。全部节点都限流时交给调用方处理。</summary>
+    [Fact]
+    public async Task SendsALimitedWriteToAnotherNode()
+    {
+        var handler = new RecordingHandler(i => i == 2 ? HttpStatusCode.OK : HttpStatusCode.TooManyRequests)
+        {
+            JsonBody = _ => """{"namespaceId":"public","group":"DEFAULT_GROUP","key":"a","content":"1","format":"text","revision":1,"modifiedAt":1}"""
+        };
+        using var http = new HttpClient(handler);
+        var configs = new OrbitClient(http, [First, Second]).Configs;
+        await configs.PutAsync(new("a"), "1");
+        Assert.Equal(new[] { First.Host, Second.Host }, handler.Calls.Select(c => c.Uri.Host));
+        var error = await Assert.ThrowsAsync<OrbitException>(() => configs.PutAsync(new("a"), "1"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, error.StatusCode);
+        Assert.Equal(4, handler.Calls.Count);
+    }
+
+    /// <summary>业务错误和一般服务端错误直接交给调用方处理，并保留原始 HTTP 状态码。</summary>
     [Theory]
     [InlineData(401)]
     [InlineData(404)]
-    [InlineData(429)]
     [InlineData(500)]
     public async Task PreservesNonRetryableStatus(int code)
     {

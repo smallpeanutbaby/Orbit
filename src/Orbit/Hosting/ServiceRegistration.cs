@@ -17,6 +17,8 @@ internal static class ServiceRegistration
         services.AddSingleton(settings.Server);
         services.AddSingleton<IOrbitStore>(store);
         services.AddSingleton(store.Streams);
+        services.AddSingleton(new Orbit.Application.Operations.TrafficControl(settings.Limits));
+        services.AddHostedService<TrafficWorker>();
         services.AddSingleton(settings.Cache);
         services.AddSingleton<Orbit.Application.Caching.ReadCache>();
         if (settings.Cache.Enabled) services.AddHostedService<CacheWorker>();

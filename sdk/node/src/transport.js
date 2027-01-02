@@ -106,7 +106,8 @@ export class Transport {
         return result;
       } catch (error) {
         if (error instanceof OrbitError) {
-          if (!repeat || ![502,503,504].includes(error.status)) throw error;
+          // 被限流的请求没有执行，写入也可以换一个节点。
+          if (error.status !== 429 && (!repeat || ![502,503,504].includes(error.status))) throw error;
           failure = error;
         } else {
           failure = new OrbitError(0,null,`节点 ${this.nodes[index]} 没有返回有效响应：${error.cause?.message ?? error.message}`,error);

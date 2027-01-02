@@ -170,6 +170,10 @@ const orbitEnglishProblems = Object.freeze({
 
   // 命名空间、集群与节点告警
   "节点续约失败，请检查数据库连接": "Node lease renewal failed. Check the database connection.",
+  "部分请求超出流量上限，已被拒绝": "Some requests exceeded the traffic limits and were rejected.",
+  "当前节点的请求过多，请稍后重试。": "This node is receiving too many requests. Try again later.",
+  "当前节点的长连接数量已达上限，请稍后重试。": "This node has reached its limit of long-lived connections. Try again later.",
+  "限流方式须为 Off、Observe 或 Enforce，各项上限须为 0 到 1000000。": "The limit mode must be Off, Observe, or Enforce. Each limit must be 0 to 1000000.",
   "数据库暂不可用，配置读取使用内存副本": "The database is unavailable. Configuration reads are served from the in-memory copy.",
   "数据库暂不可用，没有可用的内存副本": "The database is unavailable and there is no in-memory copy to serve.",
   "备份失败，保留上次完整快照": "Backup failed. The last complete snapshot is still available.",
