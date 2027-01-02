@@ -12,7 +12,7 @@ from .transport import API, HEARTBEAT
 
 INSTANCES = API + "/instances"
 OWNER = "orbit.registration"
-log = logging.getLogger("orbit_client")
+log = logging.getLogger("orbithub_client")
 
 
 class Registration:

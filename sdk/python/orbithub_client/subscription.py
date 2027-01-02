@@ -8,7 +8,7 @@ from typing import Callable, Optional
 
 from .models import OrbitError
 
-log = logging.getLogger("orbit_client")
+log = logging.getLogger("orbithub_client")
 
 # 节点重启时所有订阅者同时断开，首次重连就要在较长的范围内错开，避免同时取回完整列表。
 FIRST_DELAY, MAX_DELAY = 2.0, 10.0

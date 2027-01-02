@@ -35,3 +35,4 @@ site/dist/
 target/
 *.egg-info/
 sdk/python/build/
+sdk/python/dist/

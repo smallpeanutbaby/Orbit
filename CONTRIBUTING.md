@@ -73,6 +73,26 @@ ORBIT_ETCD=/path/to/etcd node screenshots.mjs
 
 nuget.org 返回 409 时不一定是版本重复，也可能是包名前缀已被其他人保留。`Orbit.` 开头的名字就因此无法使用。
 
+## 发布 Python 和 Node.js SDK
+
+两个 SDK 的包名都是 `orbithub-client`，版本号分别写在 [pyproject.toml](sdk/python/pyproject.toml) 和 [package.json](sdk/node/package.json) 中。已发布的版本不能覆盖，内容有变化时先提高版本号。两份 README 随包发布，格式要求与 NuGet 包的说明相同。
+
+Python 由 GitHub Actions 发布，仓库不保存密钥。
+
+1. 首次发布前，登录 PyPI，在[账号的发布设置](https://pypi.org/manage/account/publishing/)中添加 GitHub 发布者。项目名填 `orbithub-client`，所有者填 `smallpeanutbaby`，仓库填 `Orbit`，流程文件填 `publish-pypi.yml`，环境留空。
+2. 等待主分支最新提交的验证流程通过。
+3. 选择 [Publish Python package](.github/workflows/publish-pypi.yml)，从 `main` 运行，填写版本号。
+
+npm 要求包已经存在，才能为它设置自动发布，因此首个版本用 npm 账号手动发布。在主分支最新且通过验证的提交上执行以下命令，按提示在浏览器中登录并完成两步验证。
+
+```bash
+npm login
+```
+
+```bash
+npm publish ./sdk/node
+```
+
 ## 发布服务端镜像
 
 服务端镜像发布到 `ghcr.io/smallpeanutbaby/orbit`，版本号取自 [Directory.Build.props](Directory.Build.props) 的 `Version`，与 NuGet 包的版本无关。流程不会覆盖已发布的版本，内容有变化时先提高版本号。

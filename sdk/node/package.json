@@ -1,8 +1,11 @@
 {
-  "name": "orbit-client",
+  "name": "orbithub-client",
   "version": "0.0.1",
   "description": "Node.js client for the Orbit service registry and configuration center",
+  "keywords": ["orbit", "service-discovery", "service-registry", "configuration"],
   "license": "MIT",
+  "homepage": "https://smallpeanutbaby.github.io/Orbit/docs/sdks.html",
+  "repository": {"type": "git", "url": "git+https://github.com/smallpeanutbaby/Orbit.git", "directory": "sdk/node"},
   "type": "module",
   "engines": { "node": ">=18" },
   "exports": { "types": "./index.d.ts", "default": "./src/client.js" },
