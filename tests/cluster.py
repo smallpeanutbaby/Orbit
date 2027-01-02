@@ -340,6 +340,45 @@ class ClusterTests(unittest.TestCase):
             history = node.get(HISTORY, key)["items"]
             self.assertEqual([item["content"] for item in history], [winner, "initial"])
 
+    # 同时到达的发布会合并成一个事务。每次发布仍有自己的版本和结果，冲突只影响所在的一次，确认后立即能从另一个节点读到。
+    def test_concurrent_publishes_keep_their_own_results(self):
+        ns = dict(namespaceId="merged-" + RUN)
+        shared = dict(ns, key="shared")
+        self.a.call("PUT", CONFIGS + "/quota", dict(ns, maxKeys=0, maxBytes=10 ** 9))
+        rounds, workers = 12, 16
+
+        def write(worker):
+            node, reader = (self.a, self.peer) if worker % 2 else (self.peer, self.a)
+            own, revision, saved = dict(ns, key=f"own-{worker}"), 0, []
+            for turn in range(rounds):
+                content = f"{worker}-{turn}"
+                result = node.call("PUT", CONFIGS, dict(own, content=content, expectedRevision=revision), token=WRITER)
+                self.assertEqual(result["content"], content)
+                self.assertGreater(result["revision"], revision)
+                node.call("PUT", CONFIGS, dict(own, content="stale", expectedRevision=revision), status=409)
+                revision = result["revision"]
+                self.assertEqual(reader.get(CONFIGS, own)["revision"], revision)
+                saved.append((node.call("PUT", CONFIGS, dict(shared, content=content))["revision"], content))
+                if turn % 4 == 3:
+                    node.call("DELETE", CONFIGS, dict(own, expectedRevision=revision), status=204)
+                    reader.get(CONFIGS, own, status=404)
+                    revision = 0
+            final = node.call("PUT", CONFIGS, dict(own, content="final", expectedRevision=revision))
+            return saved, final["revision"]
+
+        with ThreadPoolExecutor(workers) as pool:
+            results = list(pool.map(write, range(workers)))
+        published = sorted(item for saved, _ in results for item in saved)
+        self.assertEqual(len({revision for revision, _ in published}), rounds * workers)
+        for node in (self.a, self.peer):
+            # 每个键只保留最近 30 个版本，并且每个版本的内容与当时的返回一致。
+            history = node.get(HISTORY, shared)["items"]
+            self.assertEqual([(row["revision"], row["content"]) for row in history], published[:-31:-1])
+            for worker, (_, revision) in enumerate(results):
+                self.assertEqual(node.get(CONFIGS, dict(ns, key=f"own-{worker}"))["revision"], revision)
+        quota = self.a.get(CONFIGS + "/quota", ns)
+        self.assertEqual((quota["usedKeys"], quota["usedBytes"]), (workers + 1, workers * 5 + len(published[-1][1])))
+
     @unittest.skipIf(os.environ.get("ORBIT_TEST_PROVIDER"), "直接检查数据行只使用临时 SQLite")
     def test_expired_instances_are_removed(self):
         """服务发现会隐藏过期实例，因此直接检查数据库，确认过期的临时实例被删除，持久实例保留。"""

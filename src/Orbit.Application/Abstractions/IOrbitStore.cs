@@ -10,5 +10,6 @@ public interface IOrbitStore
     bool IsUnavailable(Exception error);
 
     /// <summary>在同一事务内执行写操作及审计。guard 为 null 时不加作用域锁，为空串时锁集群操作，其他值锁命名空间。</summary>
-    Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command, CancellationToken cancel);
+    Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command, CancellationToken cancel,
+        WriteTargets? targets = null);
 }

@@ -22,14 +22,15 @@ The first command clears external application and test database environment vari
 | Configuration search, bulk deletion, and descriptions | [catalog.py](../tests/catalog.py) | Identical results for plain and encrypted storage, no leaks from unreadable content, batches deleted completely or not at all, and descriptions kept by exports and clones |
 | SSE subscriptions and watches | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | Cross-node events, pattern subscriptions, access revocation, disconnect cleanup, and SDK reconnection |
 | Service settings and bulk changes | [services.py](../tests/services.py) | Batches that succeed or roll back as a whole, the same protection result in queries and pushes, permissions, and namespace deletion |
+| Reads from node memory | [caching.py](../tests/caching.py) | Reads from two nodes while writing. The same node returns new content at once, and the other is never more than 1 second behind. No old content after a lease expires, during a canary, after access is revoked, after the process was paused, or during a database outage |
 | Database outage | [outage.py](../tests/outage.py) | Requires an external database. Reads from the copy while the database is disconnected or hangs, also under concurrent requests, 503 for missing keys, and current values after recovery. Leases pause when no node can renew and keep running while another node works |
 | Java, Go, Python, and Node.js SDKs | [sdks.py](../tests/sdks.py) | All four languages run the same commands. Checks reads and writes, canary labels, pattern subscriptions, renewal, failover, and copies |
 | Long runs | [soak.py](../tests/soak.py) | Repeatedly stops nodes and the database. Checks that configuration never goes back, no notification is lost, no instance is wrongly removed, and memory does not grow |
-| Write consensus | [consensus.py](../tests/consensus.py) | Supply etcd separately. Test actual elections, loss of quorum, recovery, and rejection of writes by the former primary after handoff |
+| Write consensus | [consensus.py](../tests/consensus.py) | Supply etcd separately. Test actual elections, loss of quorum, recovery, rejection of writes by the former primary after handoff, and rejection of writes to a bound cluster from nodes without consensus |
 | Migration and recovery | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | Incomplete legacy databases, deletions across batches, type drift, key mismatches, rollback on snapshot corruption, and writes after promotion |
 | Startup and database readiness | [startup.py](../tests/startup.py) | Retries while the database comes online, and an immediate exit on a wrong password. Also tests a real connection when an external database is configured |
-| Multi-process service registry | [cluster.py](../tests/cluster.py) | Cross-node renewal, concurrent writes against the same revision, cluster isolation, shutdown, and restart |
-| Access control and hostile input | [security.py](../tests/security.py) | Every documented operation needs a token, scoped accounts cannot reach other resources or release requests in other namespaces, bad encodings, repeated fields and hostile documents, static files stay inside their directory, sign-in failure records, data directory permissions |
+| Multi-process service registry | [cluster.py](../tests/cluster.py) | Cross-node renewal, concurrent writes against the same revision, individual results and history when many releases arrive together, cluster isolation, shutdown, and restart |
+| Access control and hostile input | [security.py](../tests/security.py) | Every documented operation needs a token, scoped accounts cannot reach other resources or release requests in other namespaces, merged requests keep their own accounts, bad encodings, repeated fields and hostile documents, static files stay inside their directory, sign-in failure records, data directory permissions |
 | Reverse proxy and sign-in origin | [proxy.py](../tests/proxy.py) | Same-origin checks, Secure cookies, per-client limits, forged forwarded headers, and invalid settings |
 | Default authentication | [authentication.py](../tests/authentication.py) | Generated administrator password, matching username and password, several processes starting for the first time together, and startup limits for external databases and anonymous access |
 | Identity and configuration controls | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | Session ticket revocation, grant-aware pagination, approval races, key rotation, and import rollback |
@@ -43,7 +44,7 @@ Before running a suite on its own, build with `dotnet build Orbit.slnx -c Releas
 ## Additional environments
 
 - [SQL Server](sqlserver.en.md). On Windows, run `pwsh -File tests/sqlserver.ps1`. It uses temporary LocalDB to verify a restore from SQLite and promotion before running the multi-process suites.
-- [etcd](consensus.en.md). Set `ORBIT_ETCD` to the local etcd server executable and run `python3 tests/consensus.py`. The default SQLite checks run without etcd.
+- [etcd](consensus.en.md). Set `ORBIT_ETCD` to the local etcd server executable and run `python3 tests/consensus.py`. With `ORBIT_TEST_PROVIDER` set, it uses the external database and runs only the shared-database case. The default SQLite checks run without etcd.
 
 ## PostgreSQL and MySQL
 
@@ -89,7 +90,7 @@ python3 tests/sdks.py python node
 
 ## Long runs
 
-[soak.py](../tests/soak.py) keeps two nodes busy with reads, writes, watches, and heartbeats while it kills nodes and disconnects the database in turn. It runs for 1 minute by default. Use `--minutes` for longer runs. Without an external database it uses SQLite and tests only node failures.
+[soak.py](../tests/soak.py) keeps two nodes busy with reads, writes, watches, and heartbeats while it kills nodes and disconnects the database in turn. Reads alternate between the two nodes, and a read that is more than 1 second behind a write on the other node counts as a failure. It runs for 1 minute by default. Use `--minutes` for longer runs. Without an external database it uses SQLite and tests only node failures.
 
 ```bash
 python3 tests/soak.py --minutes 60

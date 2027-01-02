@@ -173,6 +173,7 @@ public sealed class StandbyDatabase(DatabaseOptions database, Deployment server,
         var candidate = await context.Scalar<string>("SELECT candidate_id FROM orbit_candidate WHERE slot_id=1")
             ?? throw new InvalidDataException("缺少目标备库身份。");
         await ConsensusRepository.Confirm(context, consensus, ct, candidate);
+        await context.Flush();
         await tx.CommitAsync(ct);
         return stamp;
     }

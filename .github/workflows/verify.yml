@@ -51,7 +51,7 @@ jobs:
           if-no-files-found: error
   databases:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     # 两个临时数据库仅用于当前作业，运行结束后销毁。
     services:
       pg:
@@ -94,6 +94,17 @@ jobs:
           ORBIT_TEST_FRESH_POSTGRES: "Host=127.0.0.1;Port=${{ job.services.pg.ports[5432] }};Database=orbit;Username=orbit;Password=orbit_ci;SSL Mode=Disable"
           ORBIT_TEST_FRESH_MYSQL: "Server=127.0.0.1;Port=${{ job.services.mysql.ports[3306] }};Database=orbit;User ID=orbit;Password=orbit_ci;SSL Mode=Preferred"
         run: python3 tests/portable.py
+      # PostgreSQL 把绑定检查和提交合成一次发送，与其他数据库的做法不同，需要单独验证。
+      - name: Refuse PostgreSQL writes that bypass the quorum
+        env:
+          ORBIT_TEST_PROVIDER: PostgreSQL
+          ORBIT_TEST_CONNECTION_STRING: "Host=127.0.0.1;Port=${{ job.services.pg.ports[5432] }};Database=orbit;Username=orbit;Password=orbit_ci;SSL Mode=Disable"
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/etcd.deb" \
+            https://deb.debian.org/debian/pool/main/e/etcd/etcd-server_3.5.30-2_amd64.deb
+          echo "11a4f7e350c5020b83edff5160a6063d4e56ac9cd014d21ce8916378bf96de79  $RUNNER_TEMP/etcd.deb" | sha256sum -c -
+          dpkg-deb -x "$RUNNER_TEMP/etcd.deb" "$RUNNER_TEMP/etcd"
+          ORBIT_ETCD="$RUNNER_TEMP/etcd/usr/bin/etcd" python3 tests/consensus.py
       - name: PostgreSQL cluster
         env:
           ORBIT_TEST_PROVIDER: PostgreSQL
@@ -109,6 +120,7 @@ jobs:
           python3 tests/quota.py
           python3 tests/catalog.py
           python3 tests/streams.py
+          python3 tests/caching.py
           python3 tests/outage.py
           python3 tests/soak.py
       - name: MySQL cluster
@@ -127,6 +139,7 @@ jobs:
           python3 tests/quota.py
           python3 tests/catalog.py
           python3 tests/streams.py
+          python3 tests/caching.py
           python3 tests/outage.py
           python3 tests/soak.py
 

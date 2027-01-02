@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import socket
+import time
 from typing import Iterator, List, Optional, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
@@ -17,6 +18,10 @@ API = "/api/v1"
 HEARTBEAT = API + "/instances/heartbeat"
 # 服务端每隔几秒发送一次 ping，超过这个时间没有任何数据说明连接已经失效。
 STREAM_TIMEOUT = 18
+# 节点可以用内存中 1 秒内核对过的内容响应这些读取。刚写入或收到通知后，其他节点可能还没有发现这次变更，
+# 这段时间内要求当前内容，否则可能读到旧内容后不再收到通知。
+RECENT = (API + "/configs", API + "/services/instances")
+SETTLE = 2
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -66,6 +71,7 @@ class Transport:
             self._headers["Authorization"] = "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
         self._timeout = timeout
         self._preferred = 0
+        self._changed = -float("inf")
         self._opener = build_opener(_NoRedirect)
 
     def prefer_next(self) -> None:
@@ -79,7 +85,12 @@ class Transport:
                 captured = response.headers.get("X-Orbit-Captured-At")
                 return json.loads(data) if data else {}, int(captured) if captured and captured.isdigit() else None
 
-        return self._open(method, path, query, body, self._timeout, read)
+        try:
+            return self._open(method, path, query, body, self._timeout, read)
+        finally:
+            # 结果不明的写入也可能已经生效。
+            if method != "GET" and path != HEARTBEAT:
+                self._changed = time.monotonic()
 
     def events(self, path: str, query: dict) -> Iterator[Tuple[str, dict]]:
         """逐个返回事件，包括 ping。连接断开时抛出可以重试的错误。"""
@@ -102,6 +113,8 @@ class Transport:
                 elif not text and data:
                     if name == "denied":
                         raise OrbitError(403, "permission_denied", "订阅授权已失效。")
+                    if name != "ping":
+                        self._changed = time.monotonic()
                     yield name, _decode("\n".join(data))
                     name, data = "", []
 
@@ -109,6 +122,8 @@ class Transport:
         suffix = "?" + urlencode({k: v for k, v in query.items() if v is not None}) if query else ""
         payload = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = dict(self._headers, **({"Content-Type": "application/json"} if payload is not None else {}), **(extra or {}))
+        if method == "GET" and path in RECENT and time.monotonic() - self._changed >= SETTLE:
+            headers["Cache-Control"] = "max-age=1"
         # 只重发读取和续约。其他写入可能已经生效，由调用方核对后再决定。
         repeat = method == "GET" or path == HEARTBEAT
         start = self._preferred

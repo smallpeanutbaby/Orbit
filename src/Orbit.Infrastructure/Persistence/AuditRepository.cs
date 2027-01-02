@@ -53,6 +53,53 @@ internal sealed class AuditRepository(SqlSessionContext context, string sourceNo
         return times;
     }
 
+    /// <summary>读取各空间的最后一次变更。先从索引末端取得编号，再按主键读取时间。</summary>
+    public async Task<Dictionary<string, ChangeMark>> Last(string[] namespaces)
+    {
+        var last = new Dictionary<string, ChangeMark>(StringComparer.Ordinal);
+        foreach (var batch in namespaces.Chunk(100))
+        {
+            var args = new DynamicParameters(new { cluster = context.Cluster });
+            var query = string.Join(" UNION ALL ", batch.Select((ns, i) =>
+            {
+                args.Add($"ns{i}", ns);
+                return $"SELECT {i} AS Slot,event_id AS Id,created_at AS Time FROM orbit_events " +
+                    $"WHERE event_id=(SELECT MAX(event_id) FROM orbit_events WHERE cluster_id=@cluster AND ns=@ns{i})";
+            }));
+            foreach (var (slot, id, time) in await context.Query<(int Slot, long Id, long Time)>(query, args))
+                last[batch[slot]] = new(id, time);
+        }
+        return last;
+    }
+
+    /// <summary>
+    /// 读取各空间在指定变更之后的变更。编号在同一空间内按提交顺序递增，不会漏掉较晚提交的记录。
+    /// 一并读取指定的变更，它已经不存在或时间不同时，该空间对应空值。
+    /// </summary>
+    public async Task<Dictionary<string, List<CommittedChange>?>> Since(IReadOnlyDictionary<string, ChangeMark> marks)
+    {
+        var changes = new Dictionary<string, List<CommittedChange>?>(StringComparer.Ordinal);
+        foreach (var batch in marks.Chunk(100))
+        {
+            var args = new DynamicParameters(new { cluster = context.Cluster });
+            var query = string.Join(" UNION ALL ", batch.Select((item, i) =>
+            {
+                args.Add($"ns{i}", item.Key);
+                args.Add($"after{i}", item.Value.Id);
+                return $"SELECT {i} AS Slot,event_id AS Id,created_at AS Time,event_name AS Action,target AS Target FROM orbit_events " +
+                    $"WHERE cluster_id=@cluster AND ns=@ns{i} AND event_id>=@after{i}";
+            }));
+            var rows = (await context.Query<(int Slot, long Id, long Time, string Action, string Target)>(query, args)).ToLookup(row => row.Slot);
+            for (var i = 0; i < batch.Length; i++)
+            {
+                var (ns, mark) = batch[i];
+                changes[ns] = mark == ChangeMark.None || rows[i].Any(row => row.Id == mark.Id && row.Time == mark.Time)
+                    ? [.. rows[i].Where(row => row.Id > mark.Id).Select(row => new CommittedChange(ns, row.Action, row.Target))] : null;
+            }
+        }
+        return changes;
+    }
+
     /// <summary>按事件号倒序读取命名空间最近 100 条事件，供控制台概览使用。</summary>
     public Task<List<AuditEntry>> Recent(string ns) => Page(ns, null, 100);
 

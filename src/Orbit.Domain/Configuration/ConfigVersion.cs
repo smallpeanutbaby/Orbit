@@ -8,4 +8,8 @@ public sealed record ConfigVersion(
     string Format,
     string Content,
     long Revision,
-    long ModifiedAt);
+    long ModifiedAt)
+{
+    /// <summary>取得这个版本所属的配置标识。</summary>
+    public ConfigKey Identity() => new(NamespaceId, Group, Key);
+}

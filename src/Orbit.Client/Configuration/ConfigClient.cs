@@ -195,6 +195,7 @@ public sealed class ConfigClient
         if (cursors.Length == 0) throw new ArgumentException("至少需要一个监听项。", nameof(items));
         var result = await _transport.SendAsync<WatchResult>(HttpMethod.Post, ApiRoute.Configs + "/watch",
             new { items = cursors, timeoutMs, clientId = _clientId, appId = _appId, labels = _labels.Values }, ct).ConfigureAwait(false);
+        if (result.Changes.Length > 0) _transport.RequireCurrent();
         foreach (var change in result.Changes)
             await DiscardOutdatedAsync(new(change.Key, change.NamespaceId, change.Group), change.Revision)
                 .ConfigureAwait(false);

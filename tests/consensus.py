@@ -1,4 +1,7 @@
-"""在临时目录启动三台独立 etcd，实测领导者故障、丢失多数派和主库写入权交接。"""
+"""在临时目录启动三台独立 etcd，实测领导者故障、丢失多数派和主库写入权交接。
+
+设置 ORBIT_TEST_PROVIDER 和 ORBIT_TEST_CONNECTION_STRING 后，只运行共用数据库的用例。
+"""
 
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -82,9 +85,9 @@ class Voters:
             self.stop(i)
 
 
+@unittest.skipIf(os.getenv("ORBIT_TEST_PROVIDER"), "主备交接使用两个临时 SQLite 库")
 class Consensus(unittest.TestCase):
     def setUp(self):
-        self.assertFalse(os.getenv("ORBIT_TEST_PROVIDER"))
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         self.root = Path(root.name)
@@ -154,6 +157,43 @@ class Consensus(unittest.TestCase):
         n.call("POST", INSTANCES, dict(service="old", ip="127.0.0.1", port=8800), status=503, code="write_not_confirmed")
         self.assertEqual(n.get(CONFIGS, key)["content"], "第三版")
         self.assertEqual(self.standby.get(CONFIGS, key)["content"], "交接成功")
+
+
+class SharedDatabase(unittest.TestCase):
+    """几个集群共用数据库，只有其中一个绑定了共识组。"""
+
+    def test_entry_without_consensus(self):
+        """没有配置共识的节点可以管理其他集群，但不能向绑定了共识组的集群提交任何写入。"""
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        voters = Voters(Path(root.name))
+        self.addCleanup(voters.close)
+        bound, plain = (Node(root.name, f"{name}-{RUN}", name) for name in ("bound", "plain"))
+        for i in range(3):
+            voters.start(i)
+        eventually(voters.ready, "三成员 etcd 未就绪", 30)
+        for node, settings in ((bound, dict(Orbit__Consensus__Endpoints=",".join(voters.clients))), (plain, {})):
+            self.addCleanup(node.stop)
+            node.start(**settings)
+        key, host = dict(key="shared"), dict(service="shared", ip="127.0.0.1", port=8800)
+        saved = bound.call("PUT", CONFIGS, dict(key, content="第一版"))
+        bound.call("POST", INSTANCES, dict(host, ephemeral=False, weight=3), status=201)
+        other = dict(headers={"X-Orbit-Cluster": bound.cluster}, status=503, code="write_not_confirmed")
+        plain.call("PUT", CONFIGS, dict(key, content="绕过"), **other)
+        plain.call("PUT", CONFIGS, dict(key="new", content="绕过"), **other)
+        plain.call("DELETE", CONFIGS, key, **other)
+        plain.call("PATCH", INSTANCES, dict(host, weight=9), **other)
+        plain.call("POST", INSTANCES, dict(host, port=8801), **other)
+        plain.call("DELETE", INSTANCES, host, **other)
+        self.assertEqual(bound.get(CONFIGS, key), saved)
+        bound.get(CONFIGS, dict(key="new"), status=404)
+        self.assertEqual(bound.get(INSTANCES, host)["weight"], 3)
+        bound.get(INSTANCES, dict(host, port=8801), status=404)
+        # 拒绝之后连接仍可使用，本集群的写入不受影响。
+        for content in ("一", "二", "三"):
+            plain.call("PUT", CONFIGS, dict(key, content=content))
+        self.assertEqual(plain.get(CONFIGS, key)["content"], "三")
+        bound.call("PUT", CONFIGS, dict(key, content="第二版", expectedRevision=saved["revision"]))
 
 
 if __name__ == "__main__":

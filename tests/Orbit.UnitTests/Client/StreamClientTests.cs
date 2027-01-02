@@ -17,9 +17,13 @@ public sealed class StreamClientTests
     {
         internal List<RecordedRequest> Calls { get; } = [];
         internal Func<int, int> Status { get; init; } = _ => 200;
+        // 返回空时按事件流响应。
+        internal Func<HttpRequestMessage, string?> Reply { get; init; } = _ => null;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (Reply(request) is { } json)
+                return Task.FromResult(new HttpResponseMessage { Content = new StringContent(json, Encoding.UTF8, "application/json") });
             Calls.Add(new(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(), null,
                 request.Headers.Accept.Single().MediaType));
             return Task.FromResult(new HttpResponseMessage((HttpStatusCode)Status(Calls.Count))
@@ -365,5 +369,27 @@ public sealed class StreamClientTests
         await using var iter = client.Configs.StreamAsync(new("orders")).GetAsyncEnumerator();
         await Assert.ThrowsAsync<InvalidDataException>(() => iter.MoveNextAsync().AsTask());
         Assert.Single(handler.Calls);
+    }
+
+    /// <summary>通知和读取可能来自不同节点。收到通知后的读取要求当前内容，否则可能读到旧版本后不再收到通知。</summary>
+    [Fact]
+    public async Task ReadAfterANotificationAsksForCurrentContent()
+    {
+        var declared = new List<string?>();
+        using var http = new HttpClient(new Frames(_ => Change(3))
+        {
+            Reply = request =>
+            {
+                if (request.RequestUri!.AbsolutePath.EndsWith("/stream", StringComparison.Ordinal)) return null;
+                declared.Add(request.Headers.CacheControl?.ToString());
+                return """{"namespaceId":"public","group":"DEFAULT_GROUP","key":"orders","format":"text","content":"a","revision":3,"modifiedAt":1}""";
+            }
+        });
+        var client = new OrbitClient(http, Nodes);
+        await client.Configs.GetAsync(new("orders"));
+        await using var iter = client.Configs.StreamAsync(new("orders")).GetAsyncEnumerator();
+        Assert.True(await iter.MoveNextAsync());
+        await client.Configs.GetAsync(new("orders"));
+        Assert.Equal(["max-age=1", null], declared);
     }
 }

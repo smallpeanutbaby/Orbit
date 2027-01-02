@@ -290,6 +290,7 @@ paths:
       tags: ["Service discovery"]
       summary: "Discover service instances"
       parameters:
+        - {$ref: '#/components/parameters/Freshness'}
         - {$ref: '#/components/parameters/Namespace'}
         - {$ref: '#/components/parameters/Group'}
         - {$ref: '#/components/parameters/Service'}
@@ -384,6 +385,7 @@ paths:
       tags: ["Configuration"]
       summary: "Get the current configuration"
       parameters:
+        - {$ref: '#/components/parameters/Freshness'}
         - {$ref: '#/components/parameters/Namespace'}
         - {$ref: '#/components/parameters/Group'}
         - {$ref: '#/components/parameters/Key'}
@@ -1485,6 +1487,12 @@ components:
       name: orbit.default
       description: "The default cookie name is `orbit.default`. Other clusters use the prefix `orbit.` followed by the entry node's `ClusterId`."
   parameters:
+    Freshness:
+      name: Cache-Control
+      in: header
+      required: false
+      description: Send max-age=1 to accept content up to 1 second old, served from node memory. lastBeat of an instance can be up to 10 seconds old. Leave it out for 2 seconds after a write or a change notification. Without it, the response is always current.
+      schema: {type: string, example: max-age=1}
     Cluster:
       name: X-Orbit-Cluster
       in: header

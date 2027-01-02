@@ -47,7 +47,7 @@ public sealed class ReleaseService(IOrbitStore store)
                 {
                     if (action == "approve") await ConfigurationCenter.EnsureStable(db, change.Key);
                     else await EndOthers(db, decided, scope.Actor);
-                    await ConfigurationCenter.Apply(db, scope.Actor, change);
+                    await ConfigWriter.Apply(db, scope.Actor, change);
                 }
                 else
                 {

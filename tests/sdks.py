@@ -5,6 +5,7 @@ python3 tests/sdks.py [python] [node] [go] [java]
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -98,9 +99,12 @@ class Driver:
 
 
 class Stub:
-    """返回固定配置的节点，模拟连不上数据库时用副本响应。"""
+    """返回固定配置的节点，模拟连不上数据库时用副本响应。stall 为真时只发送一半正文，然后停住。"""
 
-    def __init__(self, content, captured=None, status=200):
+    def __init__(self, content, captured=None, status=200, stall=False):
+        self.done = threading.Event()
+        done = self.done
+
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 if "/stream" in self.path or status != 200:
@@ -115,16 +119,23 @@ class Stub:
                     self.send_header("X-Orbit-Captured-At", str(captured))
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
+                if stall:
+                    self.wfile.write(body[:len(body) // 2])
+                    self.wfile.flush()
+                    done.wait(60)
+                    return
                 self.wfile.write(body)
 
             def log_message(self, *_):
                 pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def stop(self):
+        self.done.set()
         self.server.shutdown()
         self.server.server_close()
 
@@ -134,6 +145,8 @@ class Script:
 
     def __init__(self, configs, *connections):
         self.configs, self.connections, self.opened, self.done = configs, connections, 0, threading.Event()
+        # 依次记录读取和写入，以及读取声明可以接受多久以前的内容。
+        self.calls = []
         script = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -142,12 +155,21 @@ class Script:
                 if path.path.endswith("/stream"):
                     self.stream()
                     return
+                script.calls.append((path.path, self.headers.get("Cache-Control")))
+                if path.path.endswith("/instances"):
+                    self.reply(200, dict(items=[], protected=False))
+                    return
                 key = parse_qs(path.query).get("key", [""])[0]
                 content = script.configs.get(key, 404)
                 if isinstance(content, int):
                     self.reply(content, dict(detail="失败", code="test"))
                 else:
                     self.reply(200, dict(namespaceId="n", group="g", key=key, format="text", content=content, revision=3, modifiedAt=1))
+
+            def do_PUT(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                script.calls.append(("PUT", self.headers.get("Cache-Control")))
+                self.reply(200, dict(body, revision=3, modifiedAt=1))
 
             def reply(self, status, value):
                 body = json.dumps(value).encode()
@@ -183,6 +205,44 @@ class Script:
 
     def stop(self):
         self.done.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Split:
+    """负载均衡。订阅固定转给第一个节点，其他请求固定转给第二个节点，后者总是稍晚才发现变更。"""
+
+    def __init__(self, first, second):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                target = urlsplit(first if urlsplit(self.path).path.endswith("/stream") else second)
+                link = HTTPConnection(target.hostname, target.port, timeout=20)
+                try:
+                    link.request("GET", self.path, headers={name: value for name, value in self.headers.items() if name.lower() not in ("host", "connection")})
+                    response = link.getresponse()
+                    self.send_response(response.status)
+                    for name, value in response.getheaders():
+                        if name.lower() not in ("transfer-encoding", "connection", "content-length"):
+                            self.send_header(name, value)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    while data := response.read1(65536):
+                        self.wfile.write(data)
+                        self.wfile.flush()
+                except OSError:
+                    pass
+                finally:
+                    link.close()
+
+            def log_message(self, *_):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
         self.server.shutdown()
         self.server.server_close()
 
@@ -431,6 +491,21 @@ class SdkTests(unittest.TestCase):
         counts = [len(items) for items in sdk.seen("orders")]
         self.assertNotIn(0, counts[counts.index(1):])
 
+    def test_stalled_response(self):
+        """节点只返回一半正文就停住时，到达请求超时后换一个节点，期间其他请求不受影响。"""
+        stalled, healthy = Stub("half", stall=True), Stub("whole")
+        for stub in (stalled, healthy):
+            self.addCleanup(stub.stop)
+        sdk = self.driver([stalled.url, healthy.url])
+        started = time.monotonic()
+        self.assertEqual(sdk.call("get", key="color")["content"], "whole")
+        # 驱动程序把请求超时设为 2 秒。
+        elapsed = time.monotonic() - started
+        self.assertTrue(1.5 < elapsed < 5, f"没有在请求超时后切换节点，用时 {elapsed:.1f} 秒")
+        started = time.monotonic()
+        self.assertEqual(sdk.call("get", key="color")["content"], "whole")
+        self.assertLess(time.monotonic() - started, 2)
+
     def test_snapshots(self):
         """Orbit 完全不可用时，重启后的应用用快照启动，恢复后更新。删除和失去权限后快照作废。"""
         folder = tempfile.TemporaryDirectory()
@@ -513,6 +588,53 @@ class SdkTests(unittest.TestCase):
         self.assertEqual(second.call("get", key="color")["status"], 401)
         self.assertEqual(second.call("discover", service="orders")["status"], 401)
         self.assertEqual(list(cache.iterdir()), [])
+
+    def test_freshness(self):
+        """读取平时可以由节点内存响应。写入或收到通知后的 2 秒内要求当前内容，其他节点可能还没有发现这次变更。"""
+        script = Script(dict(color="blue"), [("ping", {}), ("config", dict(namespaceId="n", group="g", key="color", revision=3)), 60])
+        self.addCleanup(script.stop)
+        sdk = self.driver([script.url])
+
+        def declared():
+            script.calls.clear()
+            sdk.call("get", key="color")
+            sdk.call("discover", service="orders")
+            return [value for _, value in script.calls]
+
+        recent, current = ["max-age=1"] * 2, [None] * 2
+        self.assertEqual(declared(), recent)
+        sdk.call("put", key="color", content="blue")
+        self.assertEqual(script.calls[-1], ("PUT", None))
+        self.assertEqual(declared(), current)
+        time.sleep(2.1)
+        self.assertEqual(declared(), recent)
+        script.calls.clear()
+        sdk.call("watch", "color", key="color")
+        sdk.until("color", lambda value: value and value["content"] == "blue", "没有收到通知")
+        self.assertEqual(script.calls, [(CONFIGS, None)])
+        self.assertEqual(declared(), current)
+        time.sleep(2.1)
+        self.assertEqual(declared(), recent)
+
+    def test_balancer(self):
+        """通知来自一个节点，读取由另一个节点响应。后者的内存中还是旧版本时，也必须得到通知的版本，否则会一直停在旧版本。"""
+        balancer = Split(*(node.base for node in self.nodes))
+        self.addCleanup(balancer.stop)
+        key = dict(self.scope, key="color")
+        self.nodes[0].call("PUT", CONFIGS, dict(key, content="v0"))
+        sdk = self.driver([balancer.url])
+        sdk.call("watch", "color", key="color")
+        sdk.until("color", lambda value: value and value["content"] == "v0", "没有收到配置")
+        for number in range(1, 9):
+            # 另一个应用一直在读取，第二个节点的内存中始终保留着这个配置。
+            deadline = time.monotonic() + (2.3 if number % 4 == 0 else 0.2)
+            while time.monotonic() < deadline:
+                self.nodes[1].get(CONFIGS, key, headers={"Cache-Control": "max-age=1"})
+                time.sleep(0.02)
+            self.nodes[0].call("PUT", CONFIGS, dict(key, content=f"v{number}"))
+            sdk.until("color", lambda value: value["content"] == f"v{number}", "停在了旧版本", 5)
+        self.assertEqual([value["content"] for value in sdk.seen("color")], [f"v{number}" for number in range(9)])
+        self.assertGreater(scrape(self.nodes[1])["orbit_read_cache_hits_total"], 20)
 
     def test_copies(self):
         """只有部分节点连不上数据库时使用当前内容，全部连不上时使用最新的副本。"""

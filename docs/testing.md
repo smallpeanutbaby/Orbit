@@ -22,14 +22,15 @@ node --test tests/*.test.cjs
 | 配置查找、批量删除和说明 | [catalog.py](../tests/catalog.py) | 明文和加密存储结果一致、无权读取的正文不泄露、整批删除或全部保留、说明随导出和克隆保留 |
 | SSE 订阅与监听 | [streams.py](../tests/streams.py) · [sdk.py](../tests/sdk.py) | 跨节点事件、按模式订阅、撤销权限、断连清理、SDK 重连 |
 | 服务设置与批量管理 | [services.py](../tests/services.py) | 整批成功或全部回滚、保护阈值在查询和推送中一致、权限与删除空间 |
+| 节点内存中的读取 | [caching.py](../tests/caching.py) | 一边写入一边从两个节点读取，同一节点立即得到新内容，另一个节点落后不超过 1 秒。租约到期、灰度、撤销权限、进程停顿和数据库中断时不返回旧内容 |
 | 数据库中断 | [outage.py](../tests/outage.py) | 需要外部数据库。断开和挂起时用副本读取，并发读取也不会超时，缺失的键返回 503，恢复后读到新值。所有节点都无法续约时租约暂停，仍有节点可用时照常计时 |
 | Java、Go、Python、Node.js SDK | [sdks.py](../tests/sdks.py) | 四种语言执行相同的命令，核对读写、灰度标签、按模式订阅、续约、节点切换和副本 |
 | 长时间运行 | [soak.py](../tests/soak.py) | 反复停止节点和数据库，核对配置不回退、通知不丢失、实例不误删、内存不增长 |
-| 写入共识 | [consensus.py](../tests/consensus.py) | 需单独提供 etcd，真实选举、失去多数、恢复、交接后旧主拒写 |
+| 写入共识 | [consensus.py](../tests/consensus.py) | 需单独提供 etcd，真实选举、失去多数、恢复、交接后旧主拒写，没有配置共识的节点不能写入已绑定的集群 |
 | 迁移与恢复 | [migration.py](../tests/migration.py) · [recovery.py](../tests/recovery.py) · [replication.py](../tests/replication.py) | 残缺旧库、跨批删除、类型漂移、密钥不符、快照损坏回滚、提升后写入 |
 | 启动与数据库就绪 | [startup.py](../tests/startup.py) | 数据库晚于服务就绪时等待重试，密码错误立即退出。指定外部数据库时另测真实连接 |
-| 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、集群隔离、停机和重启 |
-| 越权与攻击输入 | [security.py](../tests/security.py) | 文档中的每个接口都要求令牌、受限账号无法读写其他资源和其他空间的发布申请、异常编码、重复字段和恶意正文、静态文件不能越出目录、登录失败记录、数据目录权限 |
+| 多进程注册中心 | [cluster.py](../tests/cluster.py) | 跨节点续约、同版本并发写、同时发布时各自的结果和历史、集群隔离、停机和重启 |
+| 越权与攻击输入 | [security.py](../tests/security.py) | 文档中的每个接口都要求令牌、受限账号无法读写其他资源和其他空间的发布申请、合并后的请求不会串用账号、异常编码、重复字段和恶意正文、静态文件不能越出目录、登录失败记录、数据目录权限 |
 | 反向代理与登录来源 | [proxy.py](../tests/proxy.py) | 同源校验、Secure Cookie、按客户端限流、伪造转发头和错误配置 |
 | 默认认证 | [authentication.py](../tests/authentication.py) | 自动生成管理员密码、账号和密码须匹配、多进程同时首次启动、外部数据库与匿名访问的启动限制 |
 | 身份与配置治理 | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | 票据撤销、授权分页、审批竞态、加密轮换、导入回滚 |
@@ -43,7 +44,7 @@ node --test tests/*.test.cjs
 ## 额外环境验证
 
 - [SQL Server](sqlserver.md) 在 Windows 上执行 `pwsh -File tests/sqlserver.ps1`，使用临时 LocalDB，先验证 SQLite 恢复和提升，再运行多进程套件。
-- [etcd](consensus.md) 设置 `ORBIT_ETCD` 指向本地 etcd 服务端程序，运行 `python3 tests/consensus.py`。默认 SQLite 验证不依赖 etcd。
+- [etcd](consensus.md) 设置 `ORBIT_ETCD` 指向本地 etcd 服务端程序，运行 `python3 tests/consensus.py`。设置 `ORBIT_TEST_PROVIDER` 后改用外部数据库，只运行共用数据库的用例。默认 SQLite 验证不依赖 etcd。
 
 ## PostgreSQL 与 MySQL
 
@@ -89,7 +90,7 @@ python3 tests/sdks.py python node
 
 ## 长时间运行
 
-[soak.py](../tests/soak.py) 让两个节点持续承受读写、监听和心跳，同时轮流强制结束节点、断开数据库。默认运行 1 分钟，用 `--minutes` 延长。没有指定外部数据库时使用 SQLite，只测试节点故障。
+[soak.py](../tests/soak.py) 让两个节点持续承受读写、监听和心跳，同时轮流强制结束节点、断开数据库。读取轮流经过两个节点，落后其他节点的写入超过 1 秒就算失败。默认运行 1 分钟，用 `--minutes` 延长。没有指定外部数据库时使用 SQLite，只测试节点故障。
 
 ```bash
 python3 tests/soak.py --minutes 60

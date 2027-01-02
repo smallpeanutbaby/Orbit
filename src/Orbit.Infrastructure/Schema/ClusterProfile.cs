@@ -42,13 +42,11 @@ internal static class ClusterProfile
         await db.ExecuteAsync(statement, new { cluster, policy }, tx);
     }
 
-    // 取锁后再验证目标集群的策略，防止无审批的入口对开启审批的目标执行直接写入。
-    internal static async Task VerifyWrite(SqlSessionContext context, Deployment server)
+    // 策略须在取锁之后读取，防止无审批的入口对开启审批的目标执行直接写入。
+    internal static void VerifyWrite(string? policy, Deployment server, ConfigProtection protection)
     {
-        var signature = await context.Scalar<string>("SELECT release_policy FROM orbit_profiles WHERE cluster_id=@cluster",
-            new { cluster = context.Cluster });
-        if (signature is null) throw new Fault(ErrorCode.ClusterNotFound, "目标集群尚未登记发布策略。");
-        if (signature != Signature(server.RequireApproval, context.Protection))
+        if (policy is null) throw new Fault(ErrorCode.ClusterNotFound, "目标集群尚未登记发布策略。");
+        if (policy != Signature(server.RequireApproval, protection))
             throw new Fault(ErrorCode.ClusterMismatch, "目标集群的发布策略或活动密钥不同，请通过匹配的节点操作。");
     }
 }

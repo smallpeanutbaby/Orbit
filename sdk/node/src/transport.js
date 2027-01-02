@@ -4,6 +4,10 @@ export const api = '/api/v1';
 export const heartbeat = api + '/instances/heartbeat';
 // 服务端每隔几秒发送一次 ping，超过这个时间没有任何数据说明连接已经失效。
 const streamTimeout = 18000;
+// 节点可以用内存中 1 秒内核对过的内容响应这些读取。刚写入或收到通知后，其他节点可能还没有发现这次变更，
+// 这段时间内要求当前内容，否则可能读到旧内容后不再收到通知。
+const recent = new Set([api + '/configs',api + '/services/instances']);
+const settle = 2000;
 // 连接都没有建立时，写入一定没有生效，可以换一个节点。
 const neverSent = new Set(['ECONNREFUSED','ENOTFOUND','EAI_AGAIN','EHOSTUNREACH','ENETUNREACH','UND_ERR_CONNECT_TIMEOUT']);
 
@@ -21,17 +25,23 @@ export class Transport {
     this.headers = username ? {authorization:'Basic ' + Buffer.from(`${username}:${password}`).toString('base64')} : {};
     this.timeoutMs = timeoutMs;
     this.preferred = 0;
+    this.changed = -Infinity;
   }
 
   preferNext() { this.preferred = (this.preferred + 1) % this.nodes.length; }
 
   /** 返回响应正文和服务端副本的时间。 */
   async request(method, path, {query,body} = {}) {
-    return this.#open(method,path,query,body,() => AbortSignal.timeout(this.timeoutMs),async response => {
-      const text = await response.text();
-      const captured = response.headers.get('x-orbit-captured-at');
-      return {data:text ? JSON.parse(text) : {},capturedAt:captured ? Number(captured) : null};
-    });
+    try {
+      return await this.#open(method,path,query,body,() => AbortSignal.timeout(this.timeoutMs),async response => {
+        const text = await response.text();
+        const captured = response.headers.get('x-orbit-captured-at');
+        return {data:text ? JSON.parse(text) : {},capturedAt:captured ? Number(captured) : null};
+      });
+    } finally {
+      // 结果不明的写入也可能已经生效。
+      if (method !== 'GET' && path !== heartbeat) this.changed = performance.now();
+    }
   }
 
   /** 逐个返回事件，包括 ping。连接断开时抛出可以重试的错误，signal 用于主动停止。 */
@@ -55,6 +65,7 @@ export class Transport {
             if (name === 'denied') throw new OrbitError(403,'permission_denied','订阅授权已失效。');
             // 处理通知的时间不计入网络超时。
             clearTimeout(timer);
+            if (name !== 'ping') this.changed = performance.now();
             yield [name,JSON.parse(data.join('\n'))];
             timer = setTimeout(stop,streamTimeout);
             name = '';
@@ -76,7 +87,8 @@ export class Transport {
   async #open(method, path, query, body, limit, read) {
     const fields = Object.entries(query ?? {}).filter(([,value]) => value !== undefined && value !== null);
     const suffix = fields.length ? '?' + new URLSearchParams(fields.map(([name,value]) => [name,String(value)])) : '';
-    const headers = body ? {...this.headers,'content-type':'application/json'} : this.headers;
+    const headers = {...this.headers,...body && {'content-type':'application/json'},
+      ...method === 'GET' && recent.has(path) && performance.now() - this.changed >= settle && {'cache-control':'max-age=1'}};
     // 只重发读取和续约。其他写入可能已经生效，由调用方核对后再决定。
     const repeat = method === 'GET' || path === heartbeat;
     const start = this.preferred;

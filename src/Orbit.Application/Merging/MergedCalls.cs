@@ -6,15 +6,26 @@ namespace Orbit.Application.Merging;
 /// </summary>
 /// <param name="run">执行一批，按顺序返回每项的结果。抛出异常表示整批都没有生效。</param>
 /// <param name="limit">每批最多包含的调用数。</param>
+/// <param name="lanes">同一个键最多同时执行的批数。写入必须为 1，否则后到的写入可能先完成。</param>
+/// <param name="separable">
+/// 判断整批失败后能否逐个重做。某一项的数据损坏时，只有访问它的调用失败。连接中断时不能重做，因为提交可能已经生效。
+/// </param>
 public sealed class MergedCalls<TKey, TItem, TResult>(
-    Func<TKey, IReadOnlyList<TItem>, CancellationToken, Task<IReadOnlyList<Outcome<TResult>>>> run, int limit) where TKey : notnull
+    Func<TKey, IReadOnlyList<TItem>, CancellationToken, Task<IReadOnlyList<Outcome<TResult>>>> run, int limit,
+    int lanes = 1, Func<Exception, bool>? separable = null) where TKey : notnull
 {
     // 数据库没有响应时，一批可能要等很久。超过此时间就开始执行下一批，恢复后新到达的调用不必等旧的一批失败。
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(20);
     private readonly Lock _gate = new();
-    // 存在队列表示这个键正在执行，处理完后移除，不会随出现过的键增长。
-    private readonly Dictionary<TKey, Queue<Call>> _waiting = [];
+    // 只保留正在执行的键，处理完后移除，不会随出现过的键增长。
+    private readonly Dictionary<TKey, Line> _lines = [];
+
+    private sealed class Line
+    {
+        internal readonly Queue<Call> Waiting = [];
+        internal int Running;
+    }
 
     private sealed record Call(TItem Item, CancellationToken Cancel)
     {
@@ -28,9 +39,10 @@ public sealed class MergedCalls<TKey, TItem, TResult>(
         bool idle;
         lock (_gate)
         {
-            idle = !_waiting.TryGetValue(key, out var queue);
-            if (idle) _waiting[key] = new([call]);
-            else queue!.Enqueue(call);
+            if (!_lines.TryGetValue(key, out var line)) _lines[key] = line = new();
+            line.Waiting.Enqueue(call);
+            idle = line.Running < lanes;
+            if (idle) line.Running++;
         }
         // 空闲时直接在当前线程开始，省去一次线程切换。共享任务不继承第一个请求的上下文和身份。
         if (idle)
@@ -54,12 +66,12 @@ public sealed class MergedCalls<TKey, TItem, TResult>(
     {
         lock (_gate)
         {
-            var queue = _waiting[key];
-            var batch = new List<Call>(Math.Min(queue.Count, limit));
-            while (batch.Count < limit && queue.TryDequeue(out var call))
+            var line = _lines[key];
+            var batch = new List<Call>(Math.Min(line.Waiting.Count, limit));
+            while (batch.Count < limit && line.Waiting.TryDequeue(out var call))
                 if (!call.Cancel.IsCancellationRequested) batch.Add(call);
             if (batch.Count > 0) return batch;
-            _waiting.Remove(key);
+            if (--line.Running == 0) _lines.Remove(key);
             return null;
         }
     }
@@ -71,6 +83,10 @@ public sealed class MergedCalls<TKey, TItem, TResult>(
         {
             var results = await run(key, batch.ConvertAll(call => call.Item), deadline.Token);
             for (var i = 0; i < batch.Count; i++) Complete(batch, batch[i], results[i], null);
+        }
+        catch (Exception error) when (batch.Count > 1 && error is not OperationCanceledException && separable?.Invoke(error) == true)
+        {
+            foreach (var call in batch) await ExecuteAsync(key, [call]);
         }
         catch (Exception error)
         {

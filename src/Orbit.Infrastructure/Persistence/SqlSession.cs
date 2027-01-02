@@ -61,6 +61,11 @@ internal sealed class SqlSession : IWriteSession
     /// <summary>最后心跳等于此时刻的临时实例也已过期，列表、删除检查和清理使用同一边界。</summary>
     private long ExpiryCutoff => Math.Min(Now - Lease.ExpireAfterMs, _healthySince ?? long.MaxValue);
 
+    private readonly List<CommittedChange> _changes = [];
+
+    /// <summary>本次事务写入审计的变更，提交后用来通知本机。</summary>
+    internal IReadOnlyList<CommittedChange> Changes => _changes;
+
     /// <summary>本次会话更新过节点心跳。</summary>
     internal bool NodeSaved { get; private set; }
 
@@ -84,13 +89,13 @@ internal sealed class SqlSession : IWriteSession
         _audit = new(context, source);
     }
 
-    /// <summary>在已取得必要锁的事务中读取一次时钟。跨集群请求使用目标集群的租约，审计记录入口节点。</summary>
+    /// <summary>为一次事务建立会话。跨集群请求使用目标集群的租约，审计记录入口节点。</summary>
     /// <param name="context">本次事务。</param>
     /// <param name="server">入口节点的部署信息。</param>
-    /// <param name="overdue">判断本节点是否已经连续几轮没有续约成功，需要确认集群是否中断过。取得数据库时间后才调用。</param>
-    public static async Task<SqlSession> Open(SqlSessionContext context, Deployment server, Func<bool> overdue)
+    /// <param name="now">取得必要的锁之后读取的数据库时间。</param>
+    /// <param name="overdue">判断本节点是否已经连续几轮没有续约成功，需要确认集群是否中断过。</param>
+    public static async Task<SqlSession> Open(SqlSessionContext context, Deployment server, long now, Func<bool> overdue)
     {
-        var now = await context.Scalar<long>(context.Dialect.Clock);
         var nodes = new NodeRepository(context);
         var lease = context.Cluster == server.ClusterId && !context.ClusterLocked
             ? server.Lease : await nodes.ReadLease();
@@ -179,7 +184,11 @@ internal sealed class SqlSession : IWriteSession
         _configs.RevisionsByPrefix(ns, group, prefix);
 
     /// <inheritdoc />
-    public Task Append(Change change, int historyLimit) => _configs.Append(change, Now, historyLimit);
+    public Task<ConfigState> ConfigState(string ns, ConfigKey[] keys) => _configs.State(ns, keys);
+
+    /// <inheritdoc />
+    public Task<List<ConfigVersion>> Append(IReadOnlyCollection<Change> changes, int historyLimit) =>
+        _configs.Append(changes, Now, historyLimit);
 
     /// <inheritdoc />
     public Task<List<Member>> Nodes(bool allClusters = false) => _nodes.List(allClusters);
@@ -213,11 +222,14 @@ internal sealed class SqlSession : IWriteSession
     }
 
     /// <inheritdoc />
-    public Task Audit(string ns, string action, string target, string actor) =>
-        _audit.Append(ns, action, target, actor, Now);
+    public Task Audit(string ns, string action, string target, string actor) => Audit(ns, [new(action, target, actor)]);
 
     /// <inheritdoc />
-    public Task Audit(string ns, IReadOnlyCollection<AuditItem> items) => _audit.Append(ns, items, Now);
+    public Task Audit(string ns, IReadOnlyCollection<AuditItem> items)
+    {
+        _changes.AddRange(items.Select(item => new CommittedChange(ns, item.Action, item.Target)));
+        return _audit.Append(ns, items, Now);
+    }
 
     /// <inheritdoc />
     public Task<List<AuditEntry>> Events(string ns) => _audit.Recent(ns);
@@ -227,6 +239,12 @@ internal sealed class SqlSession : IWriteSession
 
     /// <inheritdoc />
     public Task<Dictionary<string, long>> FirstChanges(string[] namespaces, long after) => _audit.FirstTimes(namespaces, after);
+
+    /// <inheritdoc />
+    public Task<Dictionary<string, ChangeMark>> LastChanges(string[] namespaces) => _audit.Last(namespaces);
+
+    /// <inheritdoc />
+    public Task<Dictionary<string, List<CommittedChange>?>> ChangesSince(IReadOnlyDictionary<string, ChangeMark> marks) => _audit.Since(marks);
 
     /// <summary>单机重启时清除所有临时实例，集群节点只清除过期实例。审计保留 30 天。</summary>
     public async Task Sweep(bool resetEphemeral)

@@ -99,6 +99,60 @@ public sealed class MergedCallsTests
         Assert.Equal(10, await stuck);
     }
 
+    /// <summary>读取可以同时执行几批。达到上限后，新到达的调用仍会合并。</summary>
+    [Fact]
+    public async Task RunsSeveralBatchesOfOneKeyWhenAllowed()
+    {
+        var calls = new MergedCalls<string, int, int>(_recorder.Run, 3, lanes: 2);
+        var running = new[] { calls.Run("a", 1, default), calls.Run("a", 2, default) };
+        await _recorder.Started.WaitAsync(Limit);
+        await _recorder.Started.WaitAsync(Limit);
+        var waiting = new[] { calls.Run("a", 3, default), calls.Run("a", 4, default) };
+        _recorder.Release.Release(10);
+
+        int[] results = [.. await Task.WhenAll(running), .. await Task.WhenAll(waiting)];
+        Assert.Equal([10, 20, 30, 40], results);
+        Assert.Equal(["a:1", "a:2", "a:3,4"], _recorder.Batches);
+        Assert.Equal(50, await calls.Run("a", 5, default));
+    }
+
+    /// <summary>某一项的数据损坏时只有它失败。其他错误不能重做，因为前一次可能已经提交。</summary>
+    [Fact]
+    public async Task RepeatsABatchOneByOneOnlyForSeparableErrors()
+    {
+        var batches = new List<int>();
+        var release = new TaskCompletionSource();
+        Exception failure = new InvalidDataException("已损坏");
+        var calls = new MergedCalls<string, int, int>(async (_, items, _) =>
+        {
+            lock (batches) batches.Add(items.Count);
+            await release.Task;
+            return items.Contains(2) ? throw failure : [.. items.Select(item => new Outcome<int>(item, null))];
+        }, 10, separable: error => error is InvalidDataException);
+
+        async Task<Task<int>[]> Start()
+        {
+            release = new();
+            batches.Clear();
+            var tasks = new[] { 0, 1, 2, 3 }.Select(item => calls.Run("a", item, default)).ToArray();
+            release.SetResult();
+            await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(Limit));
+            return tasks;
+        }
+
+        var results = await Start();
+        int[] kept = [await results[0], await results[1], await results[3]];
+        Assert.Equal([0, 1, 3], kept);
+        await Assert.ThrowsAsync<InvalidDataException>(() => results[2]);
+        Assert.Equal([1, 3, 1, 1, 1], batches);
+
+        failure = new IOException("连接中断");
+        results = await Start();
+        Assert.Equal(0, await results[0]);
+        foreach (var lost in results.Skip(1)) await Assert.ThrowsAsync<IOException>(() => lost);
+        Assert.Equal([1, 3], batches);
+    }
+
     private sealed class Recorder
     {
         internal readonly SemaphoreSlim Started = new(0);

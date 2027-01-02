@@ -30,8 +30,9 @@ internal static class ConfigEndpoints
     {
         var key = ConfigAddress.FromQuery(request);
         request.Demand(key);
-        var (scope, reader) = (request.Scope(), request.Reader());
-        var result = await mirror.Config(scope, key, reader, limit => center.Get(scope, key, limit, reader), ct);
+        var (scope, reader, recent) = (request.Scope(), request.Reader(), request.AcceptsRecent());
+        if (recent && center.Recent(scope, key) is { } held) return Results.Ok(held);
+        var result = await mirror.Config(scope, key, reader, limit => center.Get(scope, key, limit, reader, recent), ct);
         if (result.CapturedAt is { } time)
         {
             // 告知客户端这是数据库中断前的内容，并说明截止时间。

@@ -17,6 +17,9 @@ internal static class ServiceRegistration
         services.AddSingleton(settings.Server);
         services.AddSingleton<IOrbitStore>(store);
         services.AddSingleton(store.Streams);
+        services.AddSingleton(settings.Cache);
+        services.AddSingleton<Orbit.Application.Caching.ReadCache>();
+        if (settings.Cache.Enabled) services.AddHostedService<CacheWorker>();
         services.AddSingleton<Orbit.Application.Streaming.IStreamStore>(
             new Orbit.Infrastructure.Streaming.StreamStore(settings.Database));
         services.AddSingleton<Orbit.Application.Streaming.Subscriptions>();

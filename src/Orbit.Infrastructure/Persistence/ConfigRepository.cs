@@ -30,7 +30,9 @@ internal sealed class ConfigRepository(SqlSessionContext context)
 
     // 按记录键查询和修改都使用这个索引。
     private const string KeyIndex = "ix_versions_key";
-    private readonly string _seek = context.Dialect.SeekRecord("orbit_versions", KeyIndex);
+    private readonly string _seek = Seek(context);
+
+    private static string Seek(SqlSessionContext context) => context.Dialect.SeekRecord("orbit_versions", KeyIndex);
 
     // 身份键与格式从数据库行重建，确保密文与配置对象匹配。
     internal ConfigVersion Read(VersionRow row)
@@ -145,12 +147,46 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         (await context.One<VersionRow>(Versions + $" AND record_key={context.Dialect.Key("@id")} AND live=1" + context.RowLock + _seek,
             new { cluster = context.Cluster, id = RecordKey.Config(context.Cluster, key) })) is { } row ? Read(row) : null;
 
-    /// <summary>批量读取生效的版本。只用于只读事务，不加行锁。</summary>
-    public async Task<List<ConfigVersion>> Current(ConfigKey[] keys)
+    /// <summary>批量读取生效的版本，不加行锁。写事务已经持有命名空间的写锁，其他事务不会修改这些行。</summary>
+    public async Task<List<ConfigVersion>> Current(ConfigKey[] keys) =>
+        (await context.Query<VersionRow>(CurrentSql(context), new { cluster = context.Cluster, ids = Ids(context, keys) })).ConvertAll(Read);
+
+    private static string CurrentSql(SqlSessionContext context) => context.Dialect.Engine == Engine.PostgreSQL
+        ? Versions.Replace("FROM orbit_versions", "FROM " + Newest) + " AND live=1"
+        : Versions + " AND live=1 AND record_key" + context.Dialect.AnyKey("@ids") + Seek(context);
+
+    // 生效的版本一定是修订号最大的一条。反复发布后，已经失效、尚未清理的旧行远多于有效的行，
+    // PostgreSQL 按键扫描时要逐一跳过。逐个键从索引末端读取一行，耗时与旧行的数量无关。
+    private const string Newest = """
+        unnest(CAST(@ids AS CHAR(64)[])) AS wanted(id)
+            CROSS JOIN LATERAL (SELECT * FROM orbit_versions WHERE record_key=wanted.id ORDER BY revision DESC LIMIT 1) newest
+        """;
+
+    private static string[] Ids(SqlSessionContext context, ConfigKey[] keys) => [.. keys.Distinct().Select(key => RecordKey.Config(context.Cluster, key))];
+
+    /// <summary>用一次往返取得写入之前需要核对的生效版本、灰度和配额。</summary>
+    public async Task<ConfigState> State(string ns, ConfigKey[] keys)
     {
-        var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
-        return (await context.Query<VersionRow>(Versions + " AND live=1 AND record_key" + context.Dialect.AnyKey("@ids") + _seek,
-            new { cluster = context.Cluster, ids })).Select(Read).ToList();
+        var rows = context.Take<StateRows>(keys);
+        if (rows is null)
+        {
+            await using var results = await context.QueryMany(StateSql(context), new { cluster = context.Cluster, ids = Ids(context, keys), ns });
+            rows = await StateRows.Read(results);
+        }
+        return new(rows.Versions.ConvertAll(Read), rows.Canaries.Select(row => row.Identity()).ToHashSet(), rows.Quota);
+    }
+
+    /// <summary>与写事务的开头一起读取需要核对的内容，由 <see cref="State"/> 取得结果。</summary>
+    internal static EarlyQuery Early(SqlSessionContext context, string ns, ConfigKey[] keys) =>
+        new(keys, StateSql(context), new { ids = Ids(context, keys), ns }, async results => await StateRows.Read(results));
+
+    private static string StateSql(SqlSessionContext context) =>
+        $"{CurrentSql(context)}; {ReleaseRepository.CanariesByKey(context.Dialect)}; {QuotaRepository.Select}";
+
+    private sealed record StateRows(List<VersionRow> Versions, List<ReleaseRow> Canaries, ConfigQuota? Quota)
+    {
+        internal static async Task<StateRows> Read(SqlMapper.GridReader results) => new((await results.ReadAsync<VersionRow>()).AsList(),
+            (await results.ReadAsync<ReleaseRow>()).AsList(), await results.ReadSingleOrDefaultAsync<ConfigQuota>());
     }
 
     /// <summary>列出仍有生效版本的命名空间。</summary>
@@ -167,11 +203,11 @@ internal sealed class ConfigRepository(SqlSessionContext context)
     /// <summary>批量获取生效版本的修订号，长轮询无需传输正文。不存在或已删除的键不会出现在结果中。</summary>
     public async Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys)
     {
-        var ids = keys.Select(key => RecordKey.Config(context.Cluster, key)).ToArray();
-        var rows = await context.Query<VersionRow>("""
-            SELECT ns AS NamespaceId, grp AS GroupName, data_id AS DataId, revision FROM orbit_versions
-            WHERE cluster_id=@cluster AND live=1 AND record_key
-            """ + context.Dialect.AnyKey("@ids") + _seek, new { cluster = context.Cluster, ids });
+        const string columns = "SELECT ns AS NamespaceId, grp AS GroupName, data_id AS DataId, revision FROM ";
+        const string live = " WHERE cluster_id=@cluster AND live=1";
+        var sql = context.Dialect.Engine == Engine.PostgreSQL ? columns + Newest + live
+            : columns + "orbit_versions" + live + " AND record_key" + context.Dialect.AnyKey("@ids") + _seek;
+        var rows = await context.Query<VersionRow>(sql, new { cluster = context.Cluster, ids = Ids(context, keys) });
         return rows.ToDictionary(r => new ConfigKey(r.NamespaceId, r.GroupName, r.DataId), r => r.Revision);
     }
 
@@ -185,32 +221,47 @@ internal sealed class ConfigRepository(SqlSessionContext context)
         return rows.ToDictionary(row => new ConfigKey(ns, group, row.Name), row => row.Revision);
     }
 
-    /// <summary>在同一写事务内撤销旧版本的生效状态、追加新修订并裁剪超出条数限制的历史。</summary>
-    public async Task Append(Change change, long now, int historyLimit)
+    /// <summary>在同一写事务内撤销旧版本的生效状态、追加新修订并裁剪超出条数限制的历史，数据库往返次数不随数量增长。</summary>
+    public async Task<List<ConfigVersion>> Append(IReadOnlyCollection<Change> changes, long now, int historyLimit)
     {
-        var key = change.Key;
-        var id = RecordKey.Config(context.Cluster, key);
-        var match = context.Dialect.Key("@id");
-        await context.Execute(context.Dialect.Update("orbit_versions", "live=0", KeyIndex) +
-            $" WHERE cluster_id=@cluster AND record_key={match} AND live=1",
-            new { cluster = context.Cluster, id });
-        var binding = ConfigProtection.Binding(id, change.Format, now);
-        var body = context.Protection.Protect(change.Content, binding);
+        var items = changes.ToDictionary(change => RecordKey.Config(context.Cluster, change.Key));
+        var ids = items.Keys.ToArray();
+        var postgres = context.Dialect.Engine == Engine.PostgreSQL;
+        await context.Post(postgres
+            ? $"UPDATE orbit_versions v SET live=0 FROM {Newest} WHERE v.revision=newest.revision AND v.live=1"
+            : context.Dialect.Update("orbit_versions", "live=0", KeyIndex) + " WHERE record_key" + context.Dialect.AnyKey("@ids") + " AND live=1",
+            ("ids", ids));
         // 删除也占一个修订号，但正文为 NULL 且 live 为 0。空字符串仍是有效正文。
-        await context.Execute("""
-            INSERT INTO orbit_versions(record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live)
-            VALUES(@id,@cluster,@ns,@grp,@DataId,@Type,@body,@now,@digest,@live)
-            """, new { id, cluster = context.Cluster, ns = key.NamespaceId, grp = key.Group, DataId = key.Name,
-                Type = change.Format, body, now, digest = context.Protection.Marker, live = change.Content is null ? 0 : 1 });
+        await context.Insert("orbit_versions(record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live)",
+            items.Select(item =>
+            {
+                var (id, (key, format, content, _, _)) = item;
+                var body = context.Protection.Protect(content, ConfigProtection.Binding(id, format, now));
+                return new object?[] { id, context.Cluster, key.NamespaceId, key.Group, key.Name, format, body, now,
+                    context.Protection.Marker, content is null ? 0 : 1 };
+            }));
 
-        // 修订号在全表分配，同一键的编号可能不连续。按行数定位首个应删除的版本，删除标记也计入上限。
-        var obsolete = await context.Scalar<long?>($"""
-            SELECT revision FROM orbit_versions WHERE record_key={match} AND cluster_id=@cluster
-            ORDER BY revision DESC
-            """ + context.Dialect.Page("1", "@historyLimit") + _seek, new { id, cluster = context.Cluster, historyLimit });
-        if (obsolete.HasValue)
-            await context.Execute(
-                context.Dialect.Delete("orbit_versions", KeyIndex) + $" WHERE record_key={match} AND cluster_id=@cluster AND revision<=@obsolete",
-                new { id, cluster = context.Cluster, obsolete });
+        // 修订号在全表分配，同一键的编号可能不连续，所以按行数定位应删除的版本，删除标记也计入上限。
+        // 记录键已经包含集群，只用索引即可得到结果。
+        var ranked = postgres
+            ? """
+              SELECT wanted.id AS record_key,revision,position FROM unnest(CAST(@ids AS CHAR(64)[])) AS wanted(id)
+              CROSS JOIN LATERAL (SELECT revision,ROW_NUMBER() OVER (ORDER BY revision DESC) AS position
+                  FROM orbit_versions WHERE record_key=wanted.id) versions
+              """
+            : $"""
+              SELECT record_key,revision,ROW_NUMBER() OVER (PARTITION BY record_key ORDER BY revision DESC) AS position
+              FROM orbit_versions{context.Dialect.WithIndex(KeyIndex)} WHERE record_key{context.Dialect.AnyKey("@ids")}
+              """;
+        // 估计的行数变化后，PostgreSQL 可能改用位图扫描，它不会跳过已经确认失效的旧行，耗时增加数倍。
+        var found = await context.Query<PositionRow>((postgres ? "SET LOCAL enable_bitmapscan=off; " : "") +
+            $"SELECT record_key AS Id,revision,position FROM ({ranked}) ranked WHERE position=1 OR position>@historyLimit",
+            new { ids, historyLimit });
+        foreach (var obsolete in found.Where(row => row.Position > historyLimit).Select(row => row.Revision).Chunk(500))
+            await context.Post(context.Dialect.Delete("orbit_versions") + " WHERE revision" + context.Dialect.AnyText("@obsolete"),
+                ("obsolete", obsolete));
+        return [.. from row in found where row.Position == 1
+            let change = items[row.Id] let key = change.Key where change.Content is not null
+            select new ConfigVersion(key.NamespaceId, key.Group, key.Name, change.Format, change.Content!, row.Revision, now)];
     }
 }

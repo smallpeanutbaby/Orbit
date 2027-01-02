@@ -41,8 +41,11 @@ public interface IWriteSession : IReadSession
     /// <summary>移除服务设置，不影响实例。没有保存过时返回 false。</summary>
     Task<bool> RemoveServiceSettings(ServiceKey service);
 
-    /// <summary>追加发布或删除记录，并按键裁剪超过保留上限的历史。</summary>
-    Task Append(Change change, int historyLimit);
+    /// <summary>一次取得写入一批配置之前需要核对的状态。调用方须持有命名空间的写锁。</summary>
+    Task<ConfigState> ConfigState(string ns, ConfigKey[] keys);
+
+    /// <summary>成批追加发布或删除记录，并按键裁剪超过保留上限的历史。同一批的键不能重复，返回发布后的版本，不含删除的键。</summary>
+    Task<List<ConfigVersion>> Append(IReadOnlyCollection<Change> changes, int historyLimit);
 
     /// <summary>保存配置的说明，空字符串表示移除。</summary>
     Task SaveConfigDescription(ConfigKey key, string description);

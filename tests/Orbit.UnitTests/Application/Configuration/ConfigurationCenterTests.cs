@@ -138,4 +138,120 @@ public sealed class ConfigurationCenterTests
         // 说明不影响应用读到的内容，可以直接修改。
         Assert.Equal("说明", await center.Describe(Scope, Key, "说明", default));
     }
+
+    /// <summary>同时到达的发布和删除共用一个事务。各自检查版本、配额和灰度，同一个键的每次变更都有自己的版本。</summary>
+    [Fact]
+    public async Task MergedPublishesKeepIndividualResultsAndOrder()
+    {
+        ConfigKey Name(string name) => Key with { Name = name };
+        Change New(string name, string? content, long? expected = null) => new(Name(name), "text", content, expected);
+        _store.Versions[Name("frozen")] = new("team", "shop", "frozen", "text", "old", 9, 1);
+        var releases = new ReleaseService(_store);
+        var canary = await releases.Submit(Scope, New("frozen", "next", 9), 50, null, default);
+        await releases.Decide(new("alpha", "reviewer"), "team", canary.Id, "approve", default);
+        await _store.SaveQuota(new("team", 4, 30, 2, 7));
+        _store.AuditLog.Clear();
+        await _store.Entered.WaitAsync();
+        await _store.Entered.WaitAsync();
+        var writes = _store.Writes;
+
+        var gate = new TaskCompletionSource();
+        _store.Gate = gate.Task;
+        using var caller = new CancellationTokenSource();
+        var first = _center.Publish(Scope, New("first", "1"), default);
+        await _store.Entered.WaitAsync(TimeSpan.FromSeconds(10));
+        var twice = new[] { _center.Publish(Scope, New("a", "one"), default), _center.Publish(Scope with { Actor = "other" }, New("a", "two"), default) };
+        var stale = _center.Publish(Scope, New("theme", "green", 6), default);
+        var large = _center.Publish(Scope, New("theme", new string('x', 31), 7), default);
+        var frozen = _center.Publish(Scope, New("frozen", "direct", 9), default);
+        var excess = _center.Publish(Scope, New("b", "3"), default);
+        var deleted = _center.Publish(Scope, New("theme", null, 7), default);
+        // 前面的删除腾出了一个名额。
+        var fits = _center.Publish(Scope, New("c", "4"), default);
+        var abandoned = _center.Publish(Scope, New("first", "lost"), caller.Token);
+        await caller.CancelAsync();
+        gate.SetResult();
+
+        await first;
+        var versions = await Task.WhenAll(twice);
+        Assert.Equal(["one", "two"], versions.Select(version => version!.Content));
+        Assert.True(versions[0]!.Revision < versions[1]!.Revision);
+        Assert.Equal(ErrorCode.ConfigChanged, (await Assert.ThrowsAsync<Fault>(() => stale)).Code);
+        Assert.Equal(ErrorCode.QuotaExceeded, (await Assert.ThrowsAsync<Fault>(() => large)).Code);
+        Assert.Equal(ErrorCode.ConfigCanaryActive, (await Assert.ThrowsAsync<Fault>(() => frozen)).Code);
+        Assert.Equal(ErrorCode.QuotaExceeded, (await Assert.ThrowsAsync<Fault>(() => excess)).Code);
+        Assert.Null(await deleted);
+        Assert.Equal("4", (await fits)!.Content);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+
+        Assert.Equal(2, _store.Writes - writes);
+        Assert.Equal(["1", "one", "two", null, "4"], _store.Changes.Select(change => change.Content));
+        Assert.Equal("1", _store.Versions[Name("first")].Content);
+        Assert.Equal(new ConfigQuota("team", 4, 30, 4, 8), await _store.Quota("team"));
+        Assert.Equal(["publish first maintainer", "publish a maintainer", "publish a other", "delete theme maintainer", "publish c maintainer"],
+            _store.AuditLog.Select(e => $"{e.Action["config.".Length..]} {e.Target["shop/".Length..]} {e.Actor}"));
+    }
+
+    /// <summary>同时到达的读取共用一个事务，正式版、灰度版和不存在的配置互不混淆。</summary>
+    [Fact]
+    public async Task MergedReadsKeepIndividualResults()
+    {
+        var releases = new ReleaseService(_store);
+        var canary = await releases.Submit(Scope, new(Key, "text", "green", 7), 0, 
+            CanaryTargets.Create(null, new Dictionary<string, string?[]?> { ["role"] = ["tester"] }), default);
+        await releases.Decide(new("alpha", "reviewer"), "team", canary.Id, "approve", default);
+        var other = Key with { Name = "other" };
+        _store.Versions[other] = new("team", "shop", "other", "text", "red", 12, 1);
+        var gate = new TaskCompletionSource();
+        _store.ReadGate = gate.Task;
+        var busy = new List<Task<ConfigVersion>>();
+        // 占满同时执行的批数，之后的读取才会合并。
+        while (busy.Count < 2)
+        {
+            busy.Add(_center.Get(Scope, other, default));
+            await _store.Reading.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        ConfigReader Client(string role) => new("device", null, ClientLabels.Parse("role=" + role));
+        var plain = _center.Get(Scope, Key, default);
+        var tester = _center.Get(Scope, Key, default, Client("tester"));
+        var visitor = _center.Get(Scope, Key, default, Client("visitor"));
+        var missing = _center.Get(Scope, Key with { Name = "none" }, default);
+        var beside = _center.Get(Scope, other, default, Client("tester"));
+        gate.SetResult();
+
+        Assert.Equal(["red", "red"], (await Task.WhenAll(busy)).Select(version => version.Content));
+        Assert.Equal(["blue", "green", "blue", "red"],
+            (await Task.WhenAll(plain, tester, visitor, beside)).Select(version => version.Content));
+        Assert.Equal(ErrorCode.ConfigNotFound, (await Assert.ThrowsAsync<Fault>(() => missing)).Code);
+        Assert.Equal(3, _store.Reads);
+    }
+
+    /// <summary>无法解密的配置只影响访问它的请求，同一批的其他读取和发布照常完成。</summary>
+    [Fact]
+    public async Task ADamagedConfigDoesNotAffectOthers()
+    {
+        var damaged = Key with { Name = "damaged" };
+        _store.Versions[damaged] = new("team", "shop", "damaged", "text", "?", 3, 1);
+        _store.Damaged.Add(damaged);
+        var gate = new TaskCompletionSource();
+        _store.Gate = _store.ReadGate = gate.Task;
+        ConfigKey[] keys = [Key, Key, Key, damaged, Key];
+        var reads = keys.Select(key => _center.Get(Scope, key, default)).ToArray();
+        var writes = keys.Select((key, i) => _center.Publish(Scope,
+            new(key == damaged ? key : Key with { Name = $"n{i}" }, "text", "v", null), default)).ToArray();
+        gate.SetResult();
+
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if (keys[i] != damaged)
+            {
+                Assert.Equal("blue", (await reads[i]).Content);
+                Assert.Equal("v", (await writes[i])!.Content);
+                continue;
+            }
+            await Assert.ThrowsAsync<InvalidDataException>(() => reads[i]);
+            await Assert.ThrowsAsync<InvalidDataException>(() => writes[i]);
+        }
+        Assert.Equal(4, _store.AuditLog.Count);
+    }
 }

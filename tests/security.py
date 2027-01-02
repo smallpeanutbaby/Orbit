@@ -1,6 +1,7 @@
 """构建 Release 后运行 python3 tests/security.py。用例扮演攻击者，检查越权、异常输入、登录记录和本机文件权限。"""
 
 from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ import unittest
 from urllib.parse import urlsplit
 
 from cluster import ADMIN, Node, PROJECT, READER, RUN, WRITER
-from orbit_http import API, CONFIGS, SERVICES, SESSION
+from orbit_http import API, CONFIGS, DISCOVERY, INSTANCES, OVERVIEW, SERVICES, SESSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -120,6 +121,40 @@ class SecurityTests(unittest.TestCase):
                 status, body = raw(self.node, "GET", API + path, Authorization="Bearer " + token)
                 self.assertEqual(status, 200)
                 self.assertNotRegex(body, rb"secret-(Mine|other)|\"(Mine|other)\"")
+
+    def test_merged_requests_keep_every_account_apart(self):
+        """同时到达的请求会合并成一个事务。各账号仍只能访问自己的资源，审计也记在各自名下。"""
+        accounts = {}
+        for index in range(6):
+            name = f"tenant{index}"
+            grants = [grant("config", name), grant("service", name)]
+            accounts[name] = self.node.call("POST", API + "/accounts", dict(username=name, kind="service", grants=grants),
+                                            status=201)["token"]
+            self.node.call("PUT", CONFIGS, dict(group="team", key=name, content="secret of " + name))
+            self.node.call("POST", INSTANCES, dict(group="team", service=name, ip="127.0.0.1", port=9000 + index,
+                                                   ephemeral=False), status=201)
+        names = list(accounts)
+
+        def use(turn):
+            index = turn % len(names)
+            name, other, token = names[index], names[(index + 1 + turn // 6 % 5) % 6], accounts[names[index]]
+            mine, theirs = dict(group="team", key=name), dict(group="team", key=other)
+            self.assertTrue(self.node.get(CONFIGS, mine, token=token)["content"].startswith("secret of " + name))
+            hosts = self.node.get(DISCOVERY, dict(group="team", service=name), token=token)["items"]
+            self.assertEqual([(host["service"], host["port"]) for host in hosts], [(name, 9000 + index)])
+            self.node.get(CONFIGS, theirs, token=token, status=403)
+            self.node.get(DISCOVERY, dict(group="team", service=other), token=token, status=403)
+            self.node.call("PUT", CONFIGS, dict(theirs, content="stolen"), token=token, status=403)
+            saved = self.node.call("PUT", CONFIGS, dict(mine, content=f"secret of {name} {turn}"), token=token)
+            self.assertEqual(saved["content"], f"secret of {name} {turn}")
+
+        with ThreadPoolExecutor(24) as pool:
+            list(pool.map(use, range(240)))
+        events = [event for event in self.node.get(OVERVIEW)["events"] if event["action"] == "config.publish"]
+        self.assertTrue(events)
+        for event in events:
+            if event["target"].startswith("team/tenant"):
+                self.assertIn(event["actor"], (event["target"].removeprefix("team/"), "admin"))
 
     def test_unsupported_encodings_are_client_errors(self):
         for charset in ("utf-7", "nope", "utf-16", '"'):

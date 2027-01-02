@@ -23,20 +23,25 @@ from orbithub_client import OrbitClient, OrbitError
 from outage import Forwarder, through
 
 KEYS, WATCHERS, CLIENTS, INSTANCES = 8, 2, 3, 30
+# SDK 声明可以接受多少秒内的内容。其他节点确认的写入，超过这个时间后必须能读到。
+RECENT = 1
 
 
 class Soak:
     def __init__(self, nodes):
         self.nodes, self.stop, self.lock = nodes, threading.Event(), threading.Lock()
         self.problems, self.counts, self.delays = [], dict.fromkeys(("reads", "copies", "writes", "rejected", "notices"), 0), []
-        # 各键已经确认写入的最大值，以及每个值开始提交的时间。
-        self.confirmed, self.sent = [0] * KEYS, [{} for _ in range(KEYS)]
+        # 各键已经确认写入的最大值，以及每个值开始提交和得到确认的时间。
+        self.confirmed, self.sent, self.acknowledged = [0] * KEYS, [{} for _ in range(KEYS)], [{} for _ in range(KEYS)]
+        self.behind = 0
         self.seen = [[0] * WATCHERS for _ in range(KEYS)]
         self.smallest, self.listed = None, []
         self.registrations, self.watches = [], []
 
-    def client(self):
-        return OrbitClient([node.base for node in self.nodes], "admin", ADMIN, namespace="soak-" + RUN)
+    def client(self, first=0):
+        """first 是优先使用的节点序号。"""
+        nodes = self.nodes[first:] + self.nodes[:first]
+        return OrbitClient([node.base for node in nodes], "admin", ADMIN, namespace="soak-" + RUN)
 
     def fail(self, text):
         with self.lock:
@@ -60,16 +65,20 @@ class Soak:
                     return
                 self.stop.wait(0.3)
                 continue
+            self.acknowledged[index][value] = time.monotonic()
             self.confirmed[index] = value
             self.count("writes")
             value += 1
             self.stop.wait(0.1)
 
     def read(self, index):
-        """读取不能失败，也不能返回比已确认更旧的内容。副本可以较旧，但须带有时间。"""
-        client = self.client()
-        while not self.stop.is_set():
-            expected = self.confirmed[index]
+        """读取不能失败，也不能比已确认的内容落后超过 1 秒。副本可以较旧，但须带有时间。"""
+        for turn in itertools.count():
+            if self.stop.is_set():
+                return
+            # 轮流从两个节点读取，使一半的读取与写入不在同一个节点。
+            client = self.client(turn % 2)
+            started, expected = time.monotonic(), self.confirmed[index]
             try:
                 config = client.get_config(f"key-{index}")
             except OrbitError as error:
@@ -79,8 +88,13 @@ class Soak:
             self.count("reads")
             if config.captured_at:
                 self.count("copies")
-            elif int(config.content) < expected:
-                self.fail(f"key-{index} 读到 {config.content}，已确认 {expected}")
+            elif (value := int(config.content)) < expected:
+                # 从下一个值得到确认算起，到这次读取开始为止。
+                behind = started - self.acknowledged[index][value + 1]
+                with self.lock:
+                    self.behind = max(self.behind, behind)
+                if behind > RECENT:
+                    self.fail(f"key-{index} 读到 {value}，已确认 {expected}，落后 {behind:.2f} 秒")
             self.stop.wait(0.05)
 
     def notice(self, index, watcher, config):
@@ -196,6 +210,7 @@ def main():
             delays = sorted(soak.delays)
             print(json.dumps(dict(provider=provider or "SQLite", minutes=minutes, faults=faults, **soak.counts,
                                   noticeMsP50=round(statistics.median(delays) * 1000), noticeSecondsMax=round(delays[-1], 1),
+                                  behindMsMax=round(soak.behind * 1000),
                                   memoryMb=[round(size) for size in memory], handles=handles), ensure_ascii=False))
         finally:
             for node in nodes:

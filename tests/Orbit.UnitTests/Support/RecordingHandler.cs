@@ -19,7 +19,7 @@ internal sealed class RecordingHandler(Func<int, HttpStatusCode> reply) : HttpMe
     {
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
         Calls.Add(new(request.Method, request.RequestUri!, request.Headers.Authorization?.ToString(), body,
-            request.Content?.Headers.ContentType?.MediaType));
+            request.Content?.Headers.ContentType?.MediaType, request.Headers.CacheControl?.ToString()));
         var status = reply(Calls.Count);
         var response = new HttpResponseMessage(status);
         if (status != HttpStatusCode.NoContent)

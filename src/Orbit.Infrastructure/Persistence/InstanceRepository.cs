@@ -1,3 +1,4 @@
+using Dapper;
 using Orbit.Application.Naming;
 using System.Text.Json;
 using Orbit.Domain.Naming;
@@ -56,14 +57,22 @@ internal sealed class InstanceRepository(SqlSessionContext context)
     /// </summary>
     public async Task<List<Instance>> Lock(IReadOnlyCollection<InstanceKey> keys, bool free = false)
     {
+        if (context.Take<List<HostRow>>(keys) is { } rows) return rows.ConvertAll(row => row.Map());
         var ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray();
         return ids.Length == 0 ? [] : (await Lock(ids, free)).ConvertAll(row => row.Map());
     }
 
+    /// <summary>与事务的开头一起锁定并读取实例，由 <see cref="Lock(IReadOnlyCollection{InstanceKey}, bool)"/> 取得结果。</summary>
+    internal static EarlyQuery Early(SqlSessionContext context, InstanceKey[] keys, bool free = false) => new(keys, LockSql(context, free),
+        new { ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray() },
+        async results => (await results.ReadAsync<HostRow>()).AsList());
+
     // 主键已经包含集群。条件只含主键，避免数据库改用集群或到期时间的索引，锁住无关的行。
-    private Task<List<HostRow>> Lock(string[] ids, bool free = false) => context.Query<HostRow>(
+    private static string LockSql(SqlSessionContext context, bool free) =>
         HostSql + (free ? context.Dialect.FreeHint : context.UpdateHint) + " WHERE host_key" + context.Dialect.AnyKey("@ids") +
-        " ORDER BY host_key" + (free ? context.Dialect.ForUpdateFree : context.RowLock), new { ids });
+        " ORDER BY host_key" + (free ? context.Dialect.ForUpdateFree : context.RowLock);
+
+    private Task<List<HostRow>> Lock(string[] ids, bool free = false) => context.Query<HostRow>(LockSql(context, free), new { ids });
 
     /// <summary>读取命名空间中的候选实例。指定服务时额外限定分组和服务名，保留尚未清理的过期行供上层判断。</summary>
     public async Task<List<Instance>> List(string ns, ServiceKey? service)
@@ -107,14 +116,6 @@ internal sealed class InstanceRepository(SqlSessionContext context)
     /// <summary>按实例键插入或更新。身份字段固定，只替换可变属性、元数据和心跳时间。</summary>
     public async Task Save(Instance host)
     {
-        var values = new
-        {
-            id = RecordKey.Host(context.Cluster, host.Identity()), cluster = context.Cluster,
-            ns = host.NamespaceId, grp = host.GroupName,
-            host.ServiceName, host.ClusterName, host.Ip, host.Port, host.Weight,
-            enabled = host.Enabled ? 1 : 0, healthy = host.Healthy ? 1 : 0, ephemeral = host.Ephemeral ? 1 : 0,
-            metadata = JsonSerializer.Serialize(host.Metadata), host.LastBeat
-        };
         // MySQL 的 affected rows 选项可将未改变的 UPDATE 报为 0，使用原生冲突处理。
         const string update = "weight=@Weight,enabled=@enabled,healthy=@healthy,ephemeral=@ephemeral,metadata=@metadata,last_beat=@LastBeat";
         var sql = context.Dialect.Upsert("""
@@ -123,7 +124,11 @@ internal sealed class InstanceRepository(SqlSessionContext context)
             VALUES(@id,@cluster,@ns,@grp,@ServiceName,@ClusterName,@Ip,@Port,
                 @Weight,@enabled,@healthy,@ephemeral,@metadata,@LastBeat)
             """, "orbit_hosts", "host_key", "host_key=@id", update);
-        await context.Execute(sql, values);
+        await context.Post(sql, ("id", RecordKey.Host(context.Cluster, host.Identity())), ("cluster", context.Cluster),
+            ("ns", host.NamespaceId), ("grp", host.GroupName), ("ServiceName", host.ServiceName), ("ClusterName", host.ClusterName),
+            ("Ip", host.Ip), ("Port", host.Port), ("Weight", host.Weight), ("enabled", host.Enabled ? 1 : 0),
+            ("healthy", host.Healthy ? 1 : 0), ("ephemeral", host.Ephemeral ? 1 : 0),
+            ("metadata", JsonSerializer.Serialize(host.Metadata)), ("LastBeat", host.LastBeat));
     }
 
     /// <summary>删除当前服务端集群中的指定实例。注销审计由调用方在同一事务内写入。</summary>
@@ -141,11 +146,11 @@ internal sealed class InstanceRepository(SqlSessionContext context)
     }
 
     // 批量更新和删除只能访问已经锁定的行，否则会与其他事务互相等待。
-    private Task Update(string[] ids, string set, long now) => context.Execute(
-        context.Dialect.Update("orbit_hosts", set) + " WHERE host_key" + context.Dialect.AnyKey("@ids"), new { ids, now });
+    private Task Update(string[] ids, string set, long now) => context.Post(
+        context.Dialect.Update("orbit_hosts", set) + " WHERE host_key" + context.Dialect.AnyKey("@ids"), ("ids", ids), ("now", now));
 
-    private Task Delete(string[] ids) => context.Execute(
-        context.Dialect.Delete("orbit_hosts") + " WHERE host_key" + context.Dialect.AnyKey("@ids"), new { ids });
+    private Task Delete(string[] ids) => context.Post(
+        context.Dialect.Delete("orbit_hosts") + " WHERE host_key" + context.Dialect.AnyKey("@ids"), ("ids", ids));
 
     private const string Beat = "last_beat=CASE WHEN last_beat<@now THEN @now ELSE last_beat END";
 

@@ -134,6 +134,7 @@ scrape_configs:
 | Are node renewals, probes, or snapshots failing? | Check `orbit_renewal_failures_total`, `orbit_probe_failure_total`, `orbit_backup_failure_total`, and `orbit_alerts` |
 | Is someone repeatedly trying to sign in? | Apply `rate` to `orbit_login_failures_total`. The `登录失败` log entry records the source address. It omits the username, because a password may have been typed there by mistake |
 | Are configuration reads being served from the copy? | Check `orbit_outage_reads_total` and the `outage` alert. `orbit_outage_copy_age_seconds` is the time since the last check and is normally only a few seconds |
+| How many reads are served from node memory? | Compare the `rate` of `orbit_read_cache_hits_total` with `orbit_read_cache_misses_total`. `orbit_read_cache_items` and `orbit_read_cache_bytes` show how many items are kept and roughly how much memory they use |
 | Are pushes timely? | Compute quantiles from the `orbit_push_seconds` histogram. See [Push monitoring](#push-monitoring) |
 | Do pushes arrive? | Compare the `rate` of `orbit_push_failures_total` with `orbit_pushes_total` |
 | How many clients are connected? | `orbit_push_connections`. Check load balancing when nodes differ widely |
@@ -258,7 +259,7 @@ Orbit was [tested](performance.en.md#mysql-and-sql-server-failover) with Pacemak
 
 ### Distance between Orbit nodes and the database
 
-One heartbeat takes about 6 round trips between Orbit and the database, so keep the nodes in the same region as the primary. Registrations and releases in one namespace run one after another and suffer most from distance. With a 30-millisecond round trip, a namespace can register only about 4 instances per second. The [measurements](performance.en.md#distance-between-nodes-and-the-database) list the results for different distances. If your cities are far apart, a separate cluster in each city works better.
+On PostgreSQL, a heartbeat or registration takes 2 round trips between Orbit and the database, and a release takes 3. Other databases need more. Keep the nodes in the same region as the primary. With a 31-millisecond round trip, a heartbeat takes 0.1 to 0.2 seconds, and registering 100 instances at once takes about 0.5 seconds. The [measurements](performance.en.md#distance-between-nodes-and-the-database) list the results for different distances. If your cities are far apart, a separate cluster in each city works better.
 
 ## Retire nodes and adjust leases
 

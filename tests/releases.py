@@ -378,6 +378,20 @@ class ReleaseTests(unittest.TestCase):
             db.execute("UPDATE orbit_versions SET content=? WHERE data_id='color' AND live=1", (modified,))
             db.commit()
         self.primary.get(CONFIGS, self.key, status=500)
+        # 同时到达的请求会合并读取和写入。只有访问损坏配置的请求失败，其他请求照常完成。
+        others = [dict(self.ns, group="team", key=f"extra-{i}") for i in range(20)]
+
+        def use(index):
+            if index % 5 == 0:
+                self.primary.get(CONFIGS, self.key, status=500)
+                self.primary.call("PUT", CONFIGS, dict(self.key, content="overwrite"), status=500)
+            else:
+                self.assertEqual(self.primary.get(CONFIGS, others[index % 20])["content"], "sensitive")
+                saved = self.primary.call("PUT", CONFIGS, dict(self.ns, key=f"beside-{index}", content="new"))
+                self.assertEqual(saved["content"], "new")
+
+        with ThreadPoolExecutor(20) as pool:
+            list(pool.map(use, range(100)))
 
 
 if __name__ == "__main__":

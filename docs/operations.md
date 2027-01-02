@@ -134,6 +134,7 @@ scrape_configs:
 | 节点续约、探活或快照异常 | 查看 `orbit_renewal_failures_total`、`orbit_probe_failure_total`、`orbit_backup_failure_total` 和 `orbit_alerts` |
 | 是否有人反复尝试登录 | 对 `orbit_login_failures_total` 使用 `rate`，日志中的“登录失败”记录来源地址。密码可能被误填为用户名，因此不记录用户名 |
 | 是否正在用副本响应配置读取 | 查看 `orbit_outage_reads_total` 和告警 `outage`。`orbit_outage_copy_age_seconds` 是距上次核对的秒数，正常时只有几秒 |
+| 有多少读取由节点内存响应 | 比较 `orbit_read_cache_hits_total` 与 `orbit_read_cache_misses_total` 的 `rate`。`orbit_read_cache_items` 和 `orbit_read_cache_bytes` 是当前保留的项数和估算的占用 |
 | 推送是否及时 | 用 `orbit_push_seconds` 直方图计算分位数，见[推送监控](#推送监控) |
 | 推送是否送达 | 比较 `orbit_push_failures_total` 与 `orbit_pushes_total` 的 `rate` |
 | 有多少客户端在线 | `orbit_push_connections`，节点之间差距很大时检查负载均衡 |
@@ -258,7 +259,7 @@ Server=127.0.0.1;Port=6446;Database=orbit;User ID=orbit;Password=...;Maximum Poo
 
 ### Orbit 节点与数据库的距离
 
-Orbit 处理一次心跳要与数据库往返约 6 次，所以节点应与主库在同一地区。同一空间的注册和发布依次执行，受距离影响最大。往返 30 毫秒时，一个空间每秒只能注册约 4 个实例，[实测数据](performance.md#节点与数据库的距离)列出了不同距离的结果。各城市相距较远时，每个城市部署独立的集群更合适。
+使用 PostgreSQL 时，Orbit 处理一次心跳或注册要与数据库往返 2 次，发布一个配置往返 3 次，其他数据库更多，所以节点应与主库在同一地区。往返 31 毫秒时，一次心跳需要 0.1 到 0.2 秒，100 个实例同时注册约需 0.5 秒，[实测数据](performance.md#节点与数据库的距离)列出了不同距离的结果。各城市相距较远时，每个城市部署独立的集群更合适。
 
 ## 退役和调整租约
 

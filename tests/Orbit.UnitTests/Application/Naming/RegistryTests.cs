@@ -75,7 +75,7 @@ public sealed class RegistryTests
         _store.Instances[zero] = Instance.Apply(zero, null, Defaults with { Weight = 0 }, _store.Now);
 
         var visible = await _registry.Discover(Scope, Key.Service, new(["east"], true), default);
-        Assert.Equal(Key, Assert.Single(visible.Items).Identity());
+        Assert.Equal(Key, Assert.Single(visible.Items).Host.Identity());
         Assert.False(visible.Protected);
     }
 
@@ -89,7 +89,7 @@ public sealed class RegistryTests
         _store.Instances[stopped.Identity()] = stopped;
         Task<Discovery> Find() => _registry.Discover(Scope, Key.Service, new([], true), default);
 
-        Assert.Equal([8080], (await Find()).Items.Select(host => host.Port));
+        Assert.Equal([8080], (await Find()).Items.Select(item => item.Host.Port));
         await _registry.Configure(Scope, ServiceSettings.Create(Key.Service with { ServiceName = "other" }, 1, null), default);
         Assert.False((await Find()).Protected);
         // 恰好达到阈值时不保护。
@@ -99,12 +99,12 @@ public sealed class RegistryTests
         await _registry.Configure(Scope, ServiceSettings.Create(Key.Service, 0.6, "订单"), default);
         var guarded = await Find();
         Assert.True(guarded.Protected);
-        Assert.Equal([8080, 8081], guarded.Items.Select(host => host.Port));
+        Assert.Equal([8080, 8081], guarded.Items.Select(item => item.Host.Port));
 
         Assert.True(await _registry.Reset(Scope, Key.Service, default));
         Assert.False(await _registry.Reset(Scope, Key.Service, default));
         Assert.Equal(0, (await _registry.Settings(Scope, Key.Service, default)).ProtectThreshold);
-        Assert.Equal([8080], (await Find()).Items.Select(host => host.Port));
+        Assert.Equal([8080], (await Find()).Items.Select(item => item.Host.Port));
         Assert.Equal("service.delete", _store.AuditLog[^1].Action);
     }
 
@@ -210,6 +210,37 @@ public sealed class RegistryTests
         Assert.Equal(kept, (await second).Identity());
         Assert.False(_store.Instances.ContainsKey(abandoned));
         Assert.Single(_store.AuditLog);
+    }
+
+    /// <summary>同时到达的查询共用一个事务。不同服务和筛选条件各得到自己的列表，不同分组不合并。</summary>
+    [Fact]
+    public async Task MergedQueriesKeepServicesAndFiltersApart()
+    {
+        var payments = new ServiceKey("team", "shop", "payments");
+        var ill = Key with { ClusterName = "west", Port = 1 };
+        _store.Instances[ill] = Instance.Apply(ill, null, Defaults with { Healthy = false, Ephemeral = false }, _store.Now);
+        foreach (var key in new[] { new InstanceKey(payments, "east", "127.0.0.2", 2), new(payments, "east", "127.0.0.1", 3) })
+            _store.Instances[key] = Instance.Apply(key, null, Defaults, _store.Now);
+        var gate = new TaskCompletionSource();
+        _store.ReadGate = gate.Task;
+        var busy = new List<Task<Discovery>>();
+        while (busy.Count < 2)
+        {
+            busy.Add(_registry.Discover(Scope, Key.Service, new([], false), default));
+            await _store.Reading.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        var all = _registry.Discover(Scope, Key.Service, new([], false), default);
+        var available = _registry.Discover(Scope, Key.Service, new([], true), default);
+        var west = _registry.Discover(Scope, Key.Service, new(["west"], false), default);
+        var second = _registry.Discover(Scope, payments, new([], true), default);
+        var unknown = _registry.Discover(Scope, payments with { ServiceName = "none" }, new([], false), default);
+        var elsewhere = _registry.Discover(Scope, payments with { GroupName = "other" }, new([], false), default);
+        gate.SetResult();
+
+        (Task<Discovery> Query, int[] Ports)[] expected =
+            [(busy[0], [1, 8080]), (all, [1, 8080]), (available, [8080]), (west, [1]), (second, [3, 2]), (unknown, []), (elsewhere, [])];
+        foreach (var (query, ports) in expected) Assert.Equal(ports, (await query).Items.Select(item => item.Host.Port));
+        Assert.Equal(4, _store.Reads);
     }
 
     private Instance InstancePort(int port) => Instance.Apply(Key with { Port = port }, null, Defaults, _store.Now);

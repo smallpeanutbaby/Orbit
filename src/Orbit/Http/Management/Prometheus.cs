@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Orbit.Application.Caching;
 using Orbit.Application.Operations;
 using Orbit.Application.Outage;
 
@@ -8,7 +9,7 @@ namespace Orbit.Http.Management;
 /// <summary>输出 Prometheus 文本格式。指标不使用 URL、用户或资源名作标签。</summary>
 internal static class Prometheus
 {
-    internal static IResult Render(RuntimeMetrics metrics, NodeWorker worker, OutageMirror mirror)
+    internal static IResult Render(RuntimeMetrics metrics, NodeWorker worker, OutageMirror mirror, ReadCache cache)
     {
         var text = new StringBuilder();
         void Metric(string name, string type, long value) =>
@@ -51,6 +52,11 @@ internal static class Prometheus
             Metric("outage_copy_configs", "gauge", held);
             Metric("outage_copy_omitted", "gauge", omitted);
         }
+        var (items, bytes) = cache.Measure();
+        Metric("read_cache_hits_total", "counter", cache.Hits);
+        Metric("read_cache_misses_total", "counter", cache.Misses);
+        Metric("read_cache_items", "gauge", items);
+        Metric("read_cache_bytes", "gauge", bytes);
         Histogram("database", metrics.Database);
         Histogram("connection", metrics.Connect);
         Histogram("watch", metrics.Watch);

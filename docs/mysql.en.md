@@ -62,7 +62,7 @@ The second command should print `MySQL shop ['shop-1']`. To start another node, 
 | --- | --- |
 | Table creation and upgrades | When several nodes start together, a named lock lets only one of them create tables. MySQL commits each table immediately. After a failure, start again and Orbit creates the missing ones |
 | Table format | Uses InnoDB and `utf8mb4_bin` regardless of the database defaults. Service names and configuration keys are case-sensitive |
-| Concurrent writes | Uses read committed isolation and row locks. Configuration writes in one namespace run one after another. Different namespaces do not affect each other |
+| Concurrent writes | Uses read committed isolation and row locks. Configuration writes in one namespace run one after another, and writes that arrive together [share one transaction](architecture.en.md#rules-for-merged-requests). Different namespaces do not affect each other |
 | Reads | Uses repeatable read, so all queries in one request see the same data |
 | Deadlocks | Reads are retried automatically. Writes are rolled back and return 503. The SDK retries heartbeats. Submit other operations, such as publishing, again |
 | Database restarts and failovers | Nodes reconnect within seconds. During the outage, they [read configuration from memory](operations.en.md#keep-reading-configuration-during-a-database-outage) |

@@ -73,12 +73,29 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
     public List<bool> Sweeps { get; } = [];
 
     /// <summary>记录读取范围，供节点列表区分当前集群和跨集群查询。</summary>
-    public Task<T> Read<T>(string cluster, Func<IReadSession, Task<T>> query, CancellationToken cancel)
+    public async Task<T> Read<T>(string cluster, Func<IReadSession, Task<T>> query, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref _reads);
+        Reading.Release();
+        if (ReadGate is { } gate) await gate;
         Cluster = cluster;
-        return query(this);
+        return await query(this);
     }
+
+    /// <summary>设置后，只读事务开始时先等它完成，让测试控制哪些请求进入同一批。</summary>
+    public Task? ReadGate { get; set; }
+
+    /// <summary>每个只读事务开始时释放一次。</summary>
+    public SemaphoreSlim Reading { get; } = new(0);
+
+    /// <summary>只读事务的总数。</summary>
+    public int Reads => _reads;
+
+    private int _reads;
+
+    /// <summary>正文损坏、无法解密的配置。读取涉及它们的整条查询都会失败。</summary>
+    public HashSet<ConfigKey> Damaged { get; } = [];
 
     /// <summary>设置后，写事务开始时先等它完成，让测试控制哪些请求进入同一批。</summary>
     public Task? Gate { get; set; }
@@ -94,7 +111,7 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
 
     /// <summary>记录应用请求的保护范围，直接执行回调。测试替身不模拟数据库锁。</summary>
     public async Task<T> Write<T>(string cluster, string? guard, Func<IWriteSession, Task<T>> command,
-        CancellationToken cancel)
+        CancellationToken cancel, WriteTargets? targets = null)
     {
         cancel.ThrowIfCancellationRequested();
         Interlocked.Increment(ref _writes);
@@ -184,8 +201,9 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         Task.WhenAll(items.Select(item => Audit(ns, item.Action, item.Target, item.Actor)));
 
     public Task<ConfigVersion?> Config(ConfigKey key) => Task.FromResult(Versions.GetValueOrDefault(key));
-    public Task<List<ConfigVersion>> Configs(ConfigKey[] keys) =>
-        Task.FromResult(keys.Where(Versions.ContainsKey).Select(key => Versions[key]).ToList());
+    public Task<List<ConfigVersion>> Configs(ConfigKey[] keys) => keys.Any(Damaged.Contains)
+        ? throw new InvalidDataException("正文无法解密。")
+        : Task.FromResult(keys.Where(Versions.ContainsKey).Select(key => Versions[key]).ToList());
     public Task<List<string>> ConfigNamespaces() => Task.FromResult(Versions.Keys.Select(key => key.NamespaceId).Distinct().ToList());
     public bool IsUnavailable(Exception error) => false;
     public Task<Dictionary<ConfigKey, long>> RevisionsByPrefix(string ns, string group, string prefix) =>
@@ -195,16 +213,26 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
     public Task<Dictionary<ConfigKey, long>> Revisions(ConfigKey[] keys) =>
         Task.FromResult(keys.Where(Versions.ContainsKey).ToDictionary(k => k, k => Versions[k].Revision));
 
+    public async Task<ConfigState> ConfigState(string ns, ConfigKey[] keys) => new(await Configs(keys),
+        (await Releases.Canaries(keys)).Select(canary => canary.Key).ToHashSet(), await Quota(ns));
+
     /// <summary>模拟发布后在同一事务内读回新版本。真实自增和历史裁剪由数据库测试验证。</summary>
-    public Task Append(Change change, int historyLimit)
+    public Task<List<ConfigVersion>> Append(IReadOnlyCollection<Change> changes, int historyLimit)
     {
-        Changes.Add(change);
-        var key = change.Key;
-        if (change.Content is null) Versions.Remove(key);
-        else Versions[key] = new(key.NamespaceId, key.Group, key.Name, change.Format, change.Content,
-            Versions.Values.Select(v => v.Revision).DefaultIfEmpty(0).Max() + 1, Now);
-        return Task.CompletedTask;
+        Appends++;
+        foreach (var change in changes)
+        {
+            Changes.Add(change);
+            var key = change.Key;
+            if (change.Content is null) Versions.Remove(key);
+            else Versions[key] = new(key.NamespaceId, key.Group, key.Name, change.Format, change.Content,
+                Versions.Values.Select(v => v.Revision).DefaultIfEmpty(0).Max() + 1, Now);
+        }
+        return Task.FromResult(changes.Where(change => change.Content is not null).Select(change => Versions[change.Key]).ToList());
     }
+
+    /// <summary>成批写入配置的次数。</summary>
+    public int Appends { get; private set; }
 
     // 每个配置键最多预置一个版本，不生成数据库修订号或模拟删除标记。
     public Task<List<ConfigVersion>> History(ConfigKey key) =>
@@ -238,6 +266,20 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
     public Task<Dictionary<string, long>> FirstChanges(string[] namespaces, long after) =>
         Task.FromResult(AuditLog.Where(e => e.Id > after && namespaces.Contains(e.NamespaceId))
             .GroupBy(e => e.NamespaceId).ToDictionary(g => g.Key, g => g.Min(e => e.CreatedAt)));
+
+    public Task<Dictionary<string, ChangeMark>> LastChanges(string[] namespaces) =>
+        Task.FromResult(AuditLog.Where(e => namespaces.Contains(e.NamespaceId)).GroupBy(e => e.NamespaceId)
+            .ToDictionary(g => g.Key, g => Mark(g.MaxBy(e => e.Id)!)));
+
+    public Task<Dictionary<string, List<CommittedChange>?>> ChangesSince(IReadOnlyDictionary<string, ChangeMark> marks) =>
+        Task.FromResult(marks.ToDictionary(item => item.Key, item =>
+        {
+            var events = AuditLog.Where(e => e.NamespaceId == item.Key).ToArray();
+            return item.Value == ChangeMark.None || events.Any(e => Mark(e) == item.Value)
+                ? events.Where(e => e.Id > item.Value.Id).Select(e => new CommittedChange(e.NamespaceId, e.Action, e.Target)).ToList() : null;
+        }));
+
+    private static ChangeMark Mark(AuditEntry entry) => new(entry.Id, entry.CreatedAt);
 
     /// <summary>按发生顺序记录操作，便于检查事件、操作者和目标之间的对应关系。</summary>
     public Task Audit(string ns, string action, string target, string actor)
