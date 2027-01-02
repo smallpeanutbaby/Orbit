@@ -1,4 +1,4 @@
-# Orbit 0.0.6 architecture and code guide
+# Orbit 0.0.7 architecture and code guide
 
 [简体中文](architecture.md) · **English**
 

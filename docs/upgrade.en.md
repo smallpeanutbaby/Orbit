@@ -26,18 +26,28 @@ Version 0.0.1 is the first public release. For a new deployment, follow the [qui
 
 ## Version notes
 
-### After 0.0.6
+### 0.0.7
 
 **The database structure is unchanged. You can restart the nodes one at a time, and you can go back to the 0.0.6 program directly.** Old and new nodes can run together. Existing API behavior is unchanged, so clients keep working without an upgrade.
 
 - **Publishing configurations is faster.** Releases and deletions that arrive together in one namespace are written together. Nothing needs to be set. Each release still affects only its own result.
 - **Reading configurations and querying services is faster.** Requests that arrive together share one query. Nothing needs to be set.
-- **Nodes can serve reads from memory.** After an application upgrades its SDK, configuration reads and service queries are served from [node memory](architecture.en.md#reads-from-node-memory), with content at most 1 second old. Older SDKs and programs that call the API directly still read the database every time. They never get old content, and they gain no speed from this. Set [`Orbit__ReadCacheMb`](settings.en.md#reads-from-node-memory) to 0 to turn it off.
+- **Nodes can serve reads from memory.** After an application upgrades its [SDK](#sdks-for-007), configuration reads and service queries are served from [node memory](architecture.en.md#reads-from-node-memory), with content at most 1 second old. Older SDKs and programs that call the API directly still read the database every time. They never get old content, and they gain no speed from this. Set [`Orbit__ReadCacheMb`](settings.en.md#reads-from-node-memory) to 0 to turn it off.
 - **Nodes far from the database are faster.** Each release, registration, and renewal needs fewer round trips to the database, with the largest reduction on PostgreSQL.
 - **Reads through the Java SDK are faster.** This takes effect after you upgrade the SDK, without code changes. The request timeout now covers the whole reply. Waiting for the headers and receiving the body used to be timed separately.
 - **Releases fail sooner when the database does not respond.** They wait up to 20 seconds, then return 503. The commit may still have taken effect, so read the current version before you retry.
 
 For measurements, see [merged reads and releases](performance.en.md#merged-reads-and-releases), [reads served from node memory](performance.en.md#reads-served-from-node-memory), and [fewer write round trips](performance.en.md#fewer-write-round-trips) in the performance guide. For the rules, see the [architecture guide](architecture.en.md#rules-for-merged-requests).
+
+#### SDKs for 0.0.7
+
+Upgrade the SDKs in your applications after every server node has been upgraded. The new SDKs also work with server 0.0.6, but reads do not get faster.
+
+| Language | How to upgrade |
+| --- | --- |
+| .NET | Upgrade the OrbitHub packages to 0.0.3 |
+| Python | Upgrade `orbithub-client` to 0.0.2 |
+| Java, Go, Node.js | Get the current code from the repository again, as described in the [installation steps](sdks.en.md#install) |
 
 ### 0.0.6
 

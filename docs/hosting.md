@@ -11,7 +11,7 @@
 在自己的 .NET 10 项目中安装。
 
 ```bash
-dotnet add package OrbitHub.Extensions --version 0.0.2
+dotnet add package OrbitHub.Extensions --version 0.0.3
 ```
 
 ## 最小接入

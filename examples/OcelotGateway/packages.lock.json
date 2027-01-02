@@ -51,7 +51,7 @@
         "dependencies": {
           "Microsoft.AspNetCore.Mvc.NewtonsoftJson": "[10.0.16, )",
           "Ocelot": "[25.0.3, )",
-          "OrbitHub.Client": "[0.0.2, )"
+          "OrbitHub.Client": "[0.0.3, )"
         }
       },
       "Microsoft.AspNetCore.Mvc.NewtonsoftJson": {

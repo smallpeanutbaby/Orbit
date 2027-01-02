@@ -150,13 +150,13 @@
         "dependencies": {
           "Microsoft.AspNetCore.Mvc.NewtonsoftJson": "[10.0.16, )",
           "Ocelot": "[25.0.3, )",
-          "OrbitHub.Client": "[0.0.2, )"
+          "OrbitHub.Client": "[0.0.3, )"
         }
       },
       "OrbitHub.Yarp": {
         "type": "Project",
         "dependencies": {
-          "OrbitHub.Client": "[0.0.2, )",
+          "OrbitHub.Client": "[0.0.3, )",
           "Yarp.ReverseProxy": "[2.3.0, )"
         }
       },

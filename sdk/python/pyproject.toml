@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 # 名称与导入名 orbithub_client 保持一致。PyPI 上的 orbit-client 属于其他项目。
 name = "orbithub-client"
-version = "0.0.1"
+version = "0.0.2"
 description = "Python client for the Orbit service registry and configuration center"
 readme = "README.md"
 requires-python = ">=3.9"

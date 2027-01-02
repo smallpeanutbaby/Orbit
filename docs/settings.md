@@ -1,4 +1,4 @@
-# Orbit 0.0.6 服务端参数
+# Orbit 0.0.7 服务端参数
 
 **简体中文** · [English](settings.en.md)
 

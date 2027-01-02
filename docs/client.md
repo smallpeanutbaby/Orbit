@@ -13,7 +13,7 @@ ASP.NET Core 和 Worker 应用推荐从 [OrbitHub.Extensions](hosting.md) 开始
 业务应用只需引用 `OrbitHub.Client`，服务端单独部署。在自己的 .NET 10 应用目录中执行以下命令。
 
 ```bash
-dotnet add package OrbitHub.Client --version 0.0.2
+dotnet add package OrbitHub.Client --version 0.0.3
 ```
 
 包名以 `OrbitHub` 开头，代码中仍引用 `Orbit`，例如 `using Orbit.Client;`。同一解决方案内也可直接添加项目引用，见 [DemoClient](../examples/DemoClient/DemoClient.csproj)。两种引用方式选一种即可。

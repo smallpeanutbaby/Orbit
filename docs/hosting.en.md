@@ -11,7 +11,7 @@ Use `OrbitHub.Extensions` in ASP.NET Core and Worker applications. It merges Orb
 Install the package in your .NET 10 project.
 
 ```bash
-dotnet add package OrbitHub.Extensions --version 0.0.2
+dotnet add package OrbitHub.Extensions --version 0.0.3
 ```
 
 ## Minimal setup
