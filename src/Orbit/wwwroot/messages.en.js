@@ -595,6 +595,7 @@ const englishMessages = Object.freeze({
   "更新实例": "Update instance",
   "注销实例": "Deregister instance",
   "实例过期": "Instance expired",
+  "断线后移除实例": "Instance removed after disconnect",
   "创建命名空间": "Create namespace",
   "删除命名空间": "Delete namespace",
   "实例数": "Instances",

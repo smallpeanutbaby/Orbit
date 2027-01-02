@@ -36,6 +36,9 @@ internal static class ServiceRegistration
         services.AddSingleton<Orbit.Application.Applications.ApplicationCatalog>();
         services.AddSingleton<ConfigManagement>();
         services.AddSingleton<Registry>();
+        services.AddSingleton(new DisconnectPolicy(settings.DisconnectGrace));
+        services.AddSingleton<InstanceConnections>();
+        services.AddSingleton<Orbit.Http.Streaming.LostInstances>();
         services.AddSingleton<ReleaseService>();
         var approval = settings.Server.RequireApproval;
         if (approval && !settings.Access.Enabled)

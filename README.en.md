@@ -219,7 +219,7 @@ Each request picks an instance by the weights set in the console. If a connectio
 | Someone publishes content the application can’t read, such as JSON with an array at the root, or text where a number belongs | Keeps the current values and logs an error. The server rejects content with syntax errors at publication |
 | A required configuration is deleted while the application is running | Keeps the current values and logs a warning. The next startup fails |
 | It can’t connect to an instance | Tries another one and avoids the failed instance for 10 seconds |
-| It crashes before it can deregister | The instance is removed when its lease expires, 30 seconds by default |
+| It crashes before it can deregister | The instance is removed when its lease expires, 30 seconds by default, or within seconds with [removal on disconnect](docs/discovery.en.md#remove-an-instance-right-after-a-crash) |
 
 For formats, precedence, multiple registrations, and typed clients, see the [hosting guide](docs/hosting.en.md).
 
@@ -358,7 +358,7 @@ Without an explicit `ip`, the application registers the local address it uses to
 <details>
 <summary>After a crash, the application takes a while to reappear in the service list</summary>
 
-The previous lease hasn’t expired yet. The SDK waits for it, about 30 seconds at most by default, so it never replaces a process that is still running. A normal exit deregisters the instance and avoids the wait.
+The previous lease hasn’t expired yet. The SDK waits for it, about 30 seconds at most by default, so it never replaces a process that is still running. A normal exit deregisters the instance and avoids the wait. With [removal on disconnect](docs/discovery.en.md#remove-an-instance-right-after-a-crash), a crashed instance is removed within seconds and a restart does not have to wait either.
 
 </details>
 

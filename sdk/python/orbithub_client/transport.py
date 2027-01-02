@@ -7,7 +7,7 @@ import json
 import random
 import socket
 import time
-from typing import Iterator, List, Optional, Tuple
+from typing import Callable, Iterator, List, Optional, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -106,12 +106,14 @@ class Transport:
             if method != "GET" and path != HEARTBEAT:
                 self._changed = time.monotonic()
 
-    def events(self, path: str, query: dict) -> Iterator[Tuple[str, dict]]:
-        """逐个返回事件，包括 ping。连接断开时抛出可以重试的错误。"""
+    def events(self, path: str, query: dict, opened: Optional[Callable[[Callable[[], None]], None]] = None) -> Iterator[Tuple[str, dict]]:
+        """逐个返回事件，包括 ping。连接断开时抛出可以重试的错误。opened 收到可以从其他线程断开连接的函数。"""
         with self._open("GET", path, query, None, STREAM_TIMEOUT, lambda opened: opened, {"Accept-Encoding": "gzip"}) as response:
             packed = response.headers.get("Content-Encoding", "").lower() == "gzip"
             lines = io.BufferedReader(_Unpacked(response), 65536) if packed else response
             used, move = self._preferred, None
+            if opened:
+                opened(lambda: _disconnect(response))
             name, data = "", []
             while True:
                 try:
@@ -166,6 +168,14 @@ class Transport:
                 if not repeat and not _never_sent(error):
                     raise failure from error
         raise failure
+
+
+def _disconnect(response) -> None:
+    """断开正在被其他线程读取的连接。直接关闭响应会一直等到读取结束。"""
+    try:
+        response.fp.raw._sock.shutdown(socket.SHUT_RDWR)
+    except (AttributeError, OSError):
+        pass  # 连接已经断开。
 
 
 def _decode(text: str) -> dict:

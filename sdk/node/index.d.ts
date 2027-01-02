@@ -65,6 +65,8 @@ export interface Subscription {
 export interface Registration {
   readonly instance: Instance;
   readonly error: OrbitError | null;
+  /** 设置 removeOnDisconnect 后，代表实例的连接目前是否正常。没有连接时实例按租约过期。 */
+  readonly connected: boolean;
   /** 停止续约并注销。实例已被其他进程占用时不会误删。 */
   close(): Promise<void>;
 }
@@ -126,6 +128,11 @@ export class OrbitClient {
     weight?: number;
     metadata?: Record<string, string>;
     takeoverTimeoutMs?: number;
+    /**
+     * 多保持一条连接，进程崩溃后注册中心在几秒内移除实例，不必等到租约过期。默认关闭，需要服务端 0.0.7 或更高版本。
+     * 机器断电或网络中断时没有断开信号，仍按租约过期。
+     */
+    removeOnDisconnect?: boolean;
     /** 地址被其他进程占用、权限失效等原因使续约停止时调用。 */
     onError?: (error: Error) => void;
   }): Promise<Registration>;

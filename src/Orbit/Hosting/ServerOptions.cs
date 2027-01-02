@@ -41,6 +41,9 @@ public sealed class ServerOptions
     /// <summary>收到停止信号后继续服务的时长，用于把长连接迁到其他节点。为零时立即停止。</summary>
     public TimeSpan DrainTime { get; init; }
 
+    /// <summary>实例的连接断开后，等待多久没有重新连接才移除实例。为零时不提前移除。</summary>
+    public TimeSpan DisconnectGrace { get; init; }
+
     /// <summary>可选的登录票据保护密钥目录。未指定时密钥生命周期与当前进程一致。</summary>
     public string? KeyDirectory { get; init; }
 
@@ -99,6 +102,7 @@ public sealed class ServerOptions
             Cache = ReadCachePolicy(section),
             Limits = ReadLimits(section.GetSection("Limits")),
             DrainTime = ReadDrainTime(section),
+            DisconnectGrace = ReadDisconnectGrace(section),
             Database = db, Urls = urls, Access = access, AllowRemote = remote, TrustedProxies = proxies,
             KeyDirectory = section["KeyDirectory"] is { Length: > 0 } path ? SafeDirectory(path) : null,
             Server = new(cluster, node, address, version, db.Engine.ToString(), mode == "standalone", lease, beat, timeout)
@@ -128,6 +132,15 @@ public sealed class ServerOptions
         var seconds = section.GetValue("DrainSeconds", 0);
         if (seconds is < 0 or > 300) throw new InvalidOperationException("Orbit__DrainSeconds 须为 0 到 300。");
         return TimeSpan.FromSeconds(seconds);
+    }
+
+    // 客户端会在半秒内重新连接，时间太短会误删仍在运行的实例。
+    private static TimeSpan ReadDisconnectGrace(IConfigurationSection section)
+    {
+        var milliseconds = section.GetValue("DisconnectGraceMs", 2000);
+        if (milliseconds is not (0 or >= 1000 and <= 60_000))
+            throw new InvalidOperationException("Orbit__DisconnectGraceMs 须为 1000 到 60000，或者为 0 表示不提前移除。");
+        return TimeSpan.FromMilliseconds(milliseconds);
     }
 
     private static CachePolicy ReadCachePolicy(IConfigurationSection section)

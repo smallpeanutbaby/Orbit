@@ -61,6 +61,7 @@ type command struct {
 	Expected                                *int64
 	Port, Times                             int
 	Weight, Grace, Takeover                 float64
+	Linked                                  bool
 	Metadata                                map[string]string
 	Zones                                   []string
 }
@@ -145,7 +146,7 @@ func main() {
 				takeover = -1
 			}
 			registration, err := client.Register(ctx, orbit.InstanceOptions{Service: c.Service, IP: c.IP, Port: c.Port, Zone: c.Zone,
-				Weight: c.Weight, Metadata: c.Metadata, TakeoverTimeout: takeover})
+				Weight: c.Weight, Metadata: c.Metadata, TakeoverTimeout: takeover, RemoveOnDisconnect: c.Linked})
 			if err != nil {
 				return nil, err
 			}

@@ -61,6 +61,15 @@ internal static class EventStream
         }
     }
 
+    /// <summary>保持一条只有心跳的连接直到断开，由调用方决定何时重连。</summary>
+    /// <returns>服务端要求改连其他节点时，返回应在多久之内重连。</returns>
+    internal static async Task<TimeSpan?> HoldAsync(OrbitTransport transport, string path, Action opened, CancellationToken ct)
+    {
+        var move = new Move();
+        await foreach (var _ in Connection<object>(transport, path, static (_, _) => null, move, ct, opened).ConfigureAwait(false)) { }
+        return move.Within;
+    }
+
     private sealed class Move
     {
         /// <summary>服务端要求改连时，应在这段时间内重新连接。</summary>
@@ -68,12 +77,13 @@ internal static class EventStream
     }
 
     private static async IAsyncEnumerable<T> Connection<T>(OrbitTransport transport, string path,
-        Func<string, byte[], T?> decode, Move move, [EnumeratorCancellation] CancellationToken ct) where T : class
+        Func<string, byte[], T?> decode, Move move, [EnumeratorCancellation] CancellationToken ct, Action? opened = null) where T : class
     {
         using var response = await transport.ConnectAsync(path, ct).ConfigureAwait(false);
         var type = response.Content.Headers.ContentType?.MediaType;
         if (!string.Equals(type, "text/event-stream", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("服务端未返回 SSE 事件流。");
+        opened?.Invoke();
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var timeout = TimeSpan.FromSeconds(18);
         idle.CancelAfter(timeout);

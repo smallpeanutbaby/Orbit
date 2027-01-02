@@ -30,7 +30,7 @@ const operations = {
   followAll: a => { handles.set(a.name,client.watchServices(a.service,(service,items) => write({event:'service',name:a.name,value:[service,instances(items)]}),
     {reconnectGraceMs:(a.grace ?? 10) * 1000,onError:report(a)})); },
   register: async a => { handles.set(a.name,await client.register({service:a.service,ip:a.ip,port:a.port,zone:a.zone,weight:a.weight,
-    metadata:a.metadata,takeoverTimeoutMs:(a.takeover ?? 0) * 1000,onError:report(a)})); },
+    metadata:a.metadata,takeoverTimeoutMs:(a.takeover ?? 0) * 1000,onError:report(a),removeOnDisconnect:a.linked})); },
   check: a => {
     try { new OrbitClient({nodes:'http://127.0.0.1',overrideFile:a.path}); }
     catch (error) { return error.message; }

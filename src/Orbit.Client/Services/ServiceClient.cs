@@ -25,6 +25,9 @@ public sealed class ServiceClient
     public Task<ServiceInstance> RegisterAsync(InstanceKey key, InstanceSettings? settings = null,
         CancellationToken ct = default) => WriteAsync(HttpMethod.Post, key, settings ?? new(), null, ct);
 
+    internal Task<TimeSpan?> HoldAsync(InstanceKey key, string generation, Action opened, CancellationToken ct) =>
+        EventStream.HoldAsync(_transport, key.Query(ApiRoute.InstanceConnection, ("registration", generation)), opened, ct);
+
     internal void PreferNext() => _transport.PreferNext();
 
     /// <summary>注册并托管临时租约，地址已被占用时立即返回 409。调用方负责异步释放返回的会话，并检查其 Completion。</summary>
@@ -50,14 +53,14 @@ public sealed class ServiceClient
         var metadata = new Dictionary<string, string>(settings.Metadata ?? new Dictionary<string, string>());
         if (!metadata.TryAdd(ServiceRegistration.OwnerKey, Guid.NewGuid().ToString("N")))
             throw new ArgumentException("orbit.registration 是托管实例的保留字段。", nameof(settings));
-        var owned = settings with { Metadata = metadata, Ephemeral = true };
+        var owned = settings with { Metadata = metadata, Ephemeral = true, RemoveOnDisconnect = false };
         var started = Stopwatch.GetTimestamp();
         for (var failed = 1; ;)
         {
             try
             {
                 var initial = await RegisterAsync(key, owned, ct).ConfigureAwait(false);
-                return new(this, key, owned, initial, ct);
+                return new(this, key, owned, initial, settings.RemoveOnDisconnect, ct);
             }
             // 单个节点可能断开了数据库，换一个节点再试。上次注册其实已经生效时会返回 409，随后按等待时限处理。
             catch (Exception ex) when (!ct.IsCancellationRequested && OrbitTransport.IsRetryable(ex))
@@ -112,6 +115,8 @@ public sealed class ServiceClient
         string? expectedState, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(key);
+        if (settings.RemoveOnDisconnect)
+            throw new ArgumentException("RemoveOnDisconnect 只能用于托管的实例，请使用 MaintainAsync 或 AddRegistration。", nameof(settings));
         return _transport.SendAsync<ServiceInstance>(method, ApiRoute.Instances, Payload(key, settings, expectedState), ct);
     }
 

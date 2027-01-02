@@ -172,15 +172,28 @@ internal sealed class InstanceRepository(SqlSessionContext context)
     }
 
     /// <summary>更新已经锁定的实例的心跳。等待行锁时其他节点可能已经续约，不能把较新的时间改早。</summary>
-    public async Task Renew(IReadOnlyCollection<InstanceKey> keys, long now)
+    public async Task Renew(IReadOnlyCollection<InstanceKey> keys, long now, string? connection)
     {
         var ids = keys.Select(key => RecordKey.Host(context.Cluster, key)).ToArray();
-        if (ids.Length > 0) await Update(ids, Beat + ",healthy=1", now);
+        if (ids.Length == 0) return;
+        if (connection is null) await Update(ids, Beat + ",healthy=1", now);
+        else await Update(ids, Beat + ",healthy=1,connection_id=@connection", now, ("connection", connection));
+    }
+
+    /// <summary>读取实例正在使用的连接。没有保持过连接的实例不返回。</summary>
+    public async Task<Dictionary<InstanceKey, string>> Connections(IReadOnlyCollection<InstanceKey> keys)
+    {
+        var ids = keys.ToDictionary(key => RecordKey.Host(context.Cluster, key));
+        if (ids.Count == 0) return [];
+        return (await context.Query<(string Id, string Connection)>(
+                "SELECT host_key AS Id,connection_id AS Connection FROM orbit_hosts WHERE connection_id IS NOT NULL AND host_key" +
+                context.Dialect.AnyKey("@ids"), new { ids = ids.Keys.ToArray() }))
+            .ToDictionary(row => ids[row.Id.Trim()], row => row.Connection);
     }
 
     // 批量更新和删除只能访问已经锁定的行，否则会与其他事务互相等待。
-    private Task Update(string[] ids, string set, long now) => context.Post(
-        context.Dialect.Update("orbit_hosts", set) + " WHERE host_key" + context.Dialect.AnyKey("@ids"), ("ids", ids), ("now", now));
+    private Task Update(string[] ids, string set, long now, params (string, object?)[] values) => context.Post(
+        context.Dialect.Update("orbit_hosts", set) + " WHERE host_key" + context.Dialect.AnyKey("@ids"), [("ids", ids), ("now", now), .. values]);
 
     private Task Delete(string[] ids) => context.Post(
         context.Dialect.Delete("orbit_hosts") + " WHERE host_key" + context.Dialect.AnyKey("@ids"), ("ids", ids));

@@ -30,7 +30,12 @@ public interface IWriteSession : IReadSession
     Task SaveInstance(Instance host);
 
     /// <summary>把已经锁定的临时实例标为健康并从现在开始重新计时，不会把较新的心跳时间改早。</summary>
-    Task RenewInstances(IReadOnlyCollection<InstanceKey> keys);
+    /// <param name="keys">实例。</param>
+    /// <param name="connection">不为空时同时记录实例正在使用的连接。</param>
+    Task RenewInstances(IReadOnlyCollection<InstanceKey> keys, string? connection = null);
+
+    /// <summary>读取实例正在使用的连接，没有保持过连接的实例不出现在结果中。</summary>
+    Task<Dictionary<InstanceKey, string>> InstanceConnections(IReadOnlyCollection<InstanceKey> keys);
 
     /// <summary>仅移除指定服务集群和端点的记录。</summary>
     Task RemoveInstances(IReadOnlyCollection<InstanceKey> keys);

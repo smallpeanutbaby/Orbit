@@ -120,6 +120,7 @@ jobs:
           python3 tests/quota.py
           python3 tests/catalog.py
           python3 tests/streams.py
+          python3 tests/connections.py
           python3 tests/caching.py
           python3 tests/outage.py
           python3 tests/soak.py
@@ -139,6 +140,7 @@ jobs:
           python3 tests/quota.py
           python3 tests/catalog.py
           python3 tests/streams.py
+          python3 tests/connections.py
           python3 tests/caching.py
           python3 tests/outage.py
           python3 tests/soak.py

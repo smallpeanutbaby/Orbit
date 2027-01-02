@@ -46,12 +46,42 @@ stateDiagram-v2
   Unhealthy --> Healthy: renew again
   Unhealthy --> Removed: no renewal for 30 s
   Healthy --> Removed: deregister on normal exit
+  Healthy --> Removed: process crashed, connection closed
   Removed --> [*]
 ```
 
-These are the default times for ephemeral instances. Change them for [the whole cluster](settings.en.md#two-types-of-leases) with `Orbit__UnhealthyAfterMs` and `Orbit__ExpireAfterMs`. Shorter times detect failures sooner but are more likely to misjudge a brief network problem.
+These are the default times for ephemeral instances. Early removal after a crash has to be [enabled separately](#remove-an-instance-right-after-a-crash). Change the two times for [the whole cluster](settings.en.md#two-types-of-leases) with `Orbit__UnhealthyAfterMs` and `Orbit__ExpireAfterMs`. Shorter times detect failures sooner but are more likely to misjudge a brief network problem.
 
 While the database is down, nodes [register and look up instances in memory](operations.en.md#keep-working-during-a-database-outage). If they cannot do that either, applications cannot renew. That time does not count against leases, so the service list does not suddenly become empty after recovery.
+
+## Remove an instance right after a crash
+
+A killed application cannot deregister. By default it stays in the list until its lease expires after 30 seconds, and callers may still send requests to it. With removal on disconnect, the SDK keeps one extra connection that represents the instance. The operating system closes it when the process ends. If the instance has not connected again after 2 seconds, the server removes it and notifies subscribers. Available from 0.0.7.
+
+| Language | How to enable it | How to check the connection |
+| --- | --- | --- |
+| ASP.NET Core | `AddRegistration("orders", 8080, settings: new() { RemoveOnDisconnect = true })` | One warning in the log after 30 seconds without a connection |
+| C# | `MaintainAsync(key, new() { RemoveOnDisconnect = true })` | `lease.IsConnected` |
+| Java | `InstanceOptions.of("orders", ip, 8080).withRemoveOnDisconnect(true)` | `registration.connected()` |
+| Go | `orbit.InstanceOptions{..., RemoveOnDisconnect: true}` | `registration.Connected()` |
+| Python | `client.register("orders", ip, 8080, remove_on_disconnect=True)` | `registration.connected` |
+| Node.js | `client.register({service: 'orders', ip, port: 8080, removeOnDisconnect: true})` | `registration.connected` |
+
+A closed connection does not always mean that the process has ended. The instance is kept in these cases:
+
+- **The application is running and only the connection broke.** The SDK renews and connects again within half a second, to another node if necessary. An instance that renews after the break is always kept.
+- **An Orbit node stops, restarts, or [moves its connections](operations.en.md#move-long-lived-connections).** The application connects to another node. A connection closed by the node itself is not taken as a sign.
+- **Many connections close at once.** If at least 3 connections of a node close within a short time and they outnumber the remaining ones, a network or load balancer failure is more likely. These instances stay until their leases expire, and the node writes one warning.
+- **The database is down.** Heartbeats cannot be checked, so nothing is removed early and no new connection is accepted. Leases follow the [rules for an outage](operations.en.md#keep-working-during-a-database-outage).
+
+Before you enable it:
+
+- **A power failure or an unplugged cable gives no signal**, so the lease still has to expire. This feature covers crashed and killed processes and deleted containers.
+- An application that loses contact with all Orbit nodes for more than 2 seconds is removed, and registers again when the network is back. On an unstable network, extend the wait with [`Orbit__DisconnectGraceMs`](settings.en.md#two-types-of-leases).
+- Each instance uses one more connection. It counts towards the [connection limits](operations.en.md#limit-the-traffic-of-a-node) and is not shown in the list of subscribers.
+- Callers still need timeouts and retries. It takes 2 to 3 seconds from the crash until callers are notified.
+
+Every removal is recorded in the audit log as `instance.disconnect`.
 
 ## Query and subscribe
 

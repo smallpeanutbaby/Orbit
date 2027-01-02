@@ -121,7 +121,7 @@ const eventTitles = localized(() => (new Map(Object.entries({
   'node.retire':tr('退役节点'), 'node.drain':tr('迁出节点连接'), 'node.resume':tr('恢复节点接收'), 'node.balance':tr('平衡节点连接'),
   'instance.register':tr('注册实例'), 'instance.update':tr('更新实例'), 'instance.delete':tr('注销实例'),
   'instance.override':tr('保存运维设置'), 'instance.restore':tr('恢复应用的设置'),
-  'instance.deregister':tr('注销实例'), 'instance.expire':tr('实例过期'),
+  'instance.deregister':tr('注销实例'), 'instance.expire':tr('实例过期'), 'instance.disconnect':tr('断线后移除实例'),
   'service.update':tr('保存服务设置'), 'service.delete':tr('移除服务设置'),
   'namespace.create':tr('创建命名空间'), 'namespace.update':tr('编辑命名空间'), 'namespace.delete':tr('删除命名空间')
 }))));

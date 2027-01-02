@@ -220,13 +220,16 @@ class OrbitClient:
 
     def register(self, service: str, ip: str, port: int, *, zone: str = "DEFAULT", weight: float = 1,
                  metadata: Optional[Dict[str, str]] = None, group: Optional[str] = None, namespace: Optional[str] = None,
-                 takeover_timeout: float = 60.0, on_error: Optional[Callable[[Exception], None]] = None) -> Registration:
+                 takeover_timeout: float = 60.0, on_error: Optional[Callable[[Exception], None]] = None,
+                 remove_on_disconnect: bool = False) -> Registration:
         """
         注册实例并在后台续约。进程崩溃后马上重启时，最多等待 takeover_timeout 秒，直到旧租约过期。
         地址被其他进程占用、权限失效时停止续约，并通过 on_error 报告。
+        remove_on_disconnect 为真时多保持一条连接，进程崩溃后注册中心在几秒内移除实例，不必等到租约过期。需要服务端 0.0.7 或更高版本。
         """
         address = dict(self._scope(group, namespace), service=service, zone=zone, ip=ip, port=port)
-        return Registration(self._transport, address, {"weight": weight, "metadata": metadata or {}}, takeover_timeout, on_error)
+        return Registration(self._transport, address, {"weight": weight, "metadata": metadata or {}}, takeover_timeout, on_error,
+                            remove_on_disconnect)
 
     def discover(self, service: str, *, zones: Optional[Iterable[str]] = None, available_only: bool = True,
                  group: Optional[str] = None, namespace: Optional[str] = None) -> List[Instance]:

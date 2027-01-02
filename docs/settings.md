@@ -149,6 +149,7 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 | `Orbit__DrainSeconds` | 0 | 收到停止信号后继续服务的秒数，0 到 300。期间把长连接[迁到其他节点](operations.md#迁移长连接)，就绪检查返回 503。为 0 时立即停止 |
 | `Orbit__UnhealthyAfterMs` | 15000 | 至少 300。临时实例失联达到阈值后标记为不健康 |
 | `Orbit__ExpireAfterMs` | 30000 | 必须大于不健康阈值。达到阈值后临时实例不再出现在发现结果中 |
+| `Orbit__DisconnectGraceMs` | 2000 | 1000 到 60000，或为 0。应用[开启断线移除](discovery.md#进程崩溃后立即移除)后，代表实例的连接断开多久才移除实例。为 0 时不提前移除。集群中所有节点使用相同的值 |
 
 推荐的业务心跳间隔为 `min(5000, UnhealthyAfterMs / 3)`，整数除法向下取整。客户端以续约响应的 `intervalMs` 为准。每三轮节点续约清理过期实例及超过 30 天的审计，读取实例时会直接核对有效期。
 

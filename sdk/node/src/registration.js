@@ -4,13 +4,18 @@ import {OrbitError} from './errors.js';
 import {api, heartbeat} from './transport.js';
 
 const path = api + '/instances';
+const connection = path + '/connection';
 const owner = 'orbit.registration';
+// 服务端默认在断开 2 秒后移除实例，首次重连必须在此之前完成。
+const firstDelay = 500, maxDelay = 10_000;
+// 服务端版本较旧时不必频繁尝试，升级后会自动连上。
+const unsupportedDelay = 30_000;
 
 export function parseInstance({namespaceId,lastBeat,...row}) {
   return Object.freeze({namespace:namespaceId,...row,address:row.ip.includes(':') ? `[${row.ip}]:${row.port}` : `${row.ip}:${row.port}`});
 }
 
-/** 托管一个临时实例：心跳、断线恢复和注销。 */
+/** 托管一个临时实例：心跳、断线恢复、代表实例的连接和注销。 */
 export class Registration {
   error = null;
   instance;
@@ -20,8 +25,14 @@ export class Registration {
   #onError;
   #stop = new AbortController();
   #running;
+  #linked;
+  #connected = false;
+  // 提前结束心跳的等待，以及换用新的代次重新连接。
+  #wake = new AbortController();
+  #change = new AbortController();
 
-  constructor(transport, address, {weight = 1,metadata = {}}, onError) {
+  constructor(transport, address, {weight = 1,metadata = {},removeOnDisconnect = false}, onError) {
+    this.#linked = removeOnDisconnect;
     this.#transport = transport;
     this.#address = address;
     if (owner in metadata) throw new TypeError(owner + ' 是托管实例的保留字段。');
@@ -48,8 +59,12 @@ export class Registration {
       }
     }
     this.#running = this.#run();
+    if (this.#linked) void this.#link();
     return this;
   }
+
+  /** 设置 removeOnDisconnect 后，代表实例的连接目前是否正常。没有连接时实例按租约过期。 */
+  get connected() { return this.#connected; }
 
   async #register() {
     this.instance = parseInstance((await this.#transport.request('POST',path,{body:this.#payload})).data);
@@ -75,7 +90,8 @@ export class Registration {
     // 租约较短时，恢复后也要赶在失联之前续约，因此重试间隔不超过正常的续约间隔。
     let delay = 0,retry = 250,longest = 5000;
     while (!this.#stop.signal.aborted) {
-      try { await sleep(delay,undefined,{signal:this.#stop.signal}); } catch { return; }
+      try { await sleep(delay,undefined,{signal:this.#wake.signal}); } catch { if (this.#stop.signal.aborted) return; }
+      this.#wake = new AbortController();
       try {
         delay = await this.#renew();
         retry = 250;
@@ -84,6 +100,7 @@ export class Registration {
         if (!(error instanceof OrbitError) || !error.retryable) {
           this.error = error;
           this.#onError(error);
+          this.#change.abort();
           return;
         }
         this.#transport.preferNext();
@@ -101,10 +118,46 @@ export class Registration {
       if (error.status === 404) {
         // 租约确实不存在时才重新注册。地址已被其他进程占用时返回 409，续约随之停止。
         await this.#register();
+        // 重新注册后代次已经改变，之前的连接不再有效。
+        this.#change.abort();
         return 100;
       }
       if (error.status === 409 && await this.#refresh()) return 50;
       throw error;
+    }
+  }
+
+  // 保持一条代表实例的连接，让注册中心尽快发现进程退出。连接断开只是提示，续约是否继续仍由心跳决定。
+  async #link() {
+    let delay = firstDelay,warned = false;
+    while (!this.#stop.signal.aborted && !this.error) {
+      const {signal} = this.#change = new AbortController();
+      let pause,moved = false;
+      try {
+        for await (const _ of this.#transport.events(connection,{...this.#address,registration:this.instance.metadata[owner]},signal)) {
+          this.#connected = true;
+          warned = false;
+          delay = firstDelay;
+        }
+      } catch (error) {
+        moved = error.moveWithin !== undefined;
+        const unsupported = error.status === 404 && error.code !== 'instance_not_found';
+        if (moved) pause = Math.random() * Math.min(maxDelay,error.moveWithin);
+        else if (this.#connected) pause = Math.random() * firstDelay;
+        else if (!signal.aborted) {
+          // 权限错误和地址冲突由心跳报告，这里只需隔一段时间再试。
+          this.#transport.preferNext();
+          pause = unsupported ? unsupportedDelay : Math.random() * delay;
+          delay = Math.min(maxDelay,delay * 2);
+          if (unsupported && !warned) console.warn('服务端版本较旧，不支持连接断开后立即移除实例，进程崩溃后仍按租约过期。');
+          warned ||= unsupported;
+        }
+      }
+      this.#connected = false;
+      if (signal.aborted) continue;
+      try { await sleep(pause,undefined,{signal}); } catch { continue; }
+      // 连接一时建立不起来时，先续约一次表明进程仍在运行。
+      if (!moved) this.#wake.abort();
     }
   }
 
@@ -119,7 +172,7 @@ export class Registration {
   /** 停止续约并注销。注销失败时，实例在租约到期后自动移除。 */
   async close() {
     if (this.#stop.signal.aborted) return;
-    this.#stop.abort();
+    for (const controller of [this.#stop,this.#wake,this.#change]) controller.abort();
     await this.#running;
     try {
       if (!await this.#remove() && await this.#refresh()) await this.#remove();

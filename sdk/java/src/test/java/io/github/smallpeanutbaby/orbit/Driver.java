@@ -30,7 +30,7 @@ final class Driver {
 
     private record Command(int id, String op, String name, String key, String content, String format, Long expected, String service,
                            String[] zones, String ip, int port, String zone, Double weight, Map<String, String> metadata,
-                           double grace, double takeover, int times, String path) {
+                           double grace, double takeover, int times, String path, boolean linked) {
     }
 
     private static synchronized void write(Map<String, Object> row) {
@@ -102,7 +102,7 @@ final class Driver {
                 return null;
             case "register":
                 var options = InstanceOptions.of(c.service, c.ip, c.port).withOnError(report(c.name))
-                    .withTakeoverTimeout(Duration.ofMillis((long) (c.takeover * 1000)));
+                    .withTakeoverTimeout(Duration.ofMillis((long) (c.takeover * 1000))).withRemoveOnDisconnect(c.linked);
                 if (c.zone != null) options = options.withZone(c.zone);
                 if (c.weight != null) options = options.withWeight(c.weight);
                 if (c.metadata != null) options = options.withMetadata(c.metadata);

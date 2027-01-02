@@ -40,6 +40,7 @@ final class Transport {
     static final String API = "/api/v1";
     static final String INSTANCES = API + "/instances";
     static final String HEARTBEAT = INSTANCES + "/heartbeat";
+    static final String CONNECTION = INSTANCES + "/connection";
     static final Gson JSON = new Gson();
 
     // 服务端每隔几秒发送一次 ping，超过这个时间没有任何数据说明连接已经失效。

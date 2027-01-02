@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Orbit.Application.Caching;
+using Orbit.Application.Naming;
 using Orbit.Application.Operations;
 using Orbit.Application.Outage;
 using Orbit.Application.Streaming;
@@ -12,7 +13,7 @@ namespace Orbit.Http.Management;
 internal static class Prometheus
 {
     internal static IResult Render(RuntimeMetrics metrics, NodeWorker worker, OutageMirror mirror, ReadCache cache,
-        TrafficControl traffic, OpenStreams streams, RegistryOutage outage)
+        TrafficControl traffic, OpenStreams streams, RegistryOutage outage, InstanceConnections connections)
     {
         var text = new StringBuilder();
         void Metric(string name, string type, long value) =>
@@ -45,9 +46,10 @@ internal static class Prometheus
         Metric("ready", "gauge", worker.Ready ? 1 : 0);
         Metric("draining", "gauge", streams.IsDraining ? 1 : 0);
         Metric("alerts", "gauge", metrics.Alerts.Length);
+        Metric("instance_connections", "gauge", connections.Count);
         Metric("memory_bytes", "gauge", Environment.WorkingSet);
         foreach (var name in new[] { "requests", "server_errors", "conflicts", "login_failures", "renewal_failures",
-            "probe_success", "probe_failure", "backup_success", "backup_failure", "outage_reads" })
+            "probe_success", "probe_failure", "backup_success", "backup_failure", "outage_reads", "instance_disconnects" })
             Metric(name + "_total", "counter", metrics.Total(name));
         if (mirror.Age is { } age)
         {

@@ -18,8 +18,6 @@ internal static class EventWriter
     private const int BytesPerMs = 100 * 1024;
     private const int MaxPauseMs = 5000;
     private static readonly TimeSpan LeaveTime = TimeSpan.FromSeconds(1);
-    private static readonly byte[] Ping = EventFrame.Encode("ping", new { });
-    private static readonly byte[] Denied = EventFrame.Encode("denied", new { });
 
     internal static async Task Run(HttpRequest request, StreamTarget target, StreamClient client, Func<Permissions, bool> allows,
         Func<StreamSnapshot, Permissions, IReadOnlyList<byte[]>> select,
@@ -38,9 +36,7 @@ internal static class EventWriter
         var metrics = services.GetRequiredService<RuntimeMetrics>().Push(target.Kind);
         await using var connection = await ActiveConnection.Open(request, services.GetRequiredService<Subscriptions>(),
             client, "sse", [target], ct);
-        context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
-        response.Headers["X-Accel-Buffering"] = "no";
-        response.ContentType = "text/event-stream; charset=utf-8";
+        Prepare(response);
         if (compressible) response.Headers.Vary = "Accept-Encoding";
         var compressed = compressible && AcceptsGzip(request);
         ReadOnlyMemory<byte> Pack(byte[] frame) => compressed ? EventFrame.Compress(frame) : frame;
@@ -53,10 +49,7 @@ internal static class EventWriter
         catch (OperationCanceledException) when (ticket.Leaving.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             if (!response.HasStarted) throw new ApiError(ApiErrorCode.NodeNotReady, "节点正在迁出连接，请改用其他节点。");
-            await Send(response, [Pack(EventFrame.Move)], ct);
-            // 客户端收到后主动断开。旧版客户端不会断开，由服务端中断。
-            await Task.Delay(LeaveTime, ct);
-            context.Abort();
+            await Move(context, Pack(EventFrame.Move), ct);
         }
         return;
 
@@ -93,7 +86,7 @@ internal static class EventWriter
                 if (!allowed)
                 {
                     if (!response.HasStarted) throw new ApiError(ApiErrorCode.PermissionDenied, "订阅授权已失效。");
-                    await Send(response, [Pack(Denied)], ct);
+                    await Send(response, [Pack(EventFrame.Denied)], ct);
                     return;
                 }
                 // 授权改变后，即使内容没有变化，能看到的名称也可能不同。
@@ -108,7 +101,7 @@ internal static class EventWriter
                 }
                 if (frames.Length == 0)
                 {
-                    await Send(response, [Pack(Ping)], ct);
+                    await Send(response, [Pack(EventFrame.Ping)], ct);
                     continue;
                 }
                 var size = frames.Sum(frame => (long)frame.Length);
@@ -126,6 +119,24 @@ internal static class EventWriter
             }
         }
     }
+
+    /// <summary>事件流不能被本机或反向代理缓冲。</summary>
+    internal static void Prepare(HttpResponse response)
+    {
+        response.HttpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+        response.Headers["X-Accel-Buffering"] = "no";
+        response.ContentType = "text/event-stream; charset=utf-8";
+    }
+
+    /// <summary>请客户端改连其他节点。客户端收到后主动断开，旧版客户端不会断开，由服务端中断。</summary>
+    internal static async Task Move(HttpContext context, ReadOnlyMemory<byte> frame, CancellationToken ct)
+    {
+        await Send(context.Response, frame, ct);
+        await Task.Delay(LeaveTime, ct);
+        context.Abort();
+    }
+
+    internal static Task Send(HttpResponse response, ReadOnlyMemory<byte> frame, CancellationToken ct) => Send(response, [frame], ct);
 
     private static bool AcceptsGzip(HttpRequest request) => request.GetTypedHeaders().AcceptEncoding
         .Any(item => item.Value.Equals("gzip", StringComparison.OrdinalIgnoreCase) && item.Quality is not 0);

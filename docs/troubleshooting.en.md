@@ -89,7 +89,9 @@ curl -sS -u "$auth" "$base/api/v1/services/instances?service=orders&availableOnl
 
 **The registered address is `127.0.0.1`.** Without an explicit IP, the SDK registers the address that the machine uses to reach Orbit. Change `Endpoints` to an address that other machines can reach, or set `ip` when you register. The application must also listen on an external interface, not only on `localhost`.
 
-**An application takes a while to appear after a restart.** It was killed and could not deregister. The SDK waits for the old lease to expire before it registers again, for up to about 30 seconds. A normal exit has no such delay.
+**An application takes a while to appear after a restart.** It was killed and could not deregister. The SDK waits for the old lease to expire before it registers again, for up to about 30 seconds. A normal exit has no such delay, and [removal on disconnect](discovery.en.md#remove-an-instance-right-after-a-crash) shortens it to a few seconds.
+
+**An instance is not removed right after a crash.** Check that the application enables removal on disconnect, and look for a warning about the connection of the instance in its log. The instance stays until its lease expires after a power or network failure, or when many connections of the same node close at once.
 
 ## Configuration
 

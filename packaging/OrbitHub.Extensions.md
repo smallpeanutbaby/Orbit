@@ -118,6 +118,7 @@ public sealed class OrderSettings
 - 应用开始监听后才注册，正常退出时先注销再关闭端口。异常退出后由服务端按租约回收，默认 30 秒。
 - 注册在后台进行。Orbit 不可用时应用照常启动，之后每 5 秒重试一次。
 - 异常退出后用相同地址重启，会等旧租约到期再注册，不会覆盖仍在运行的进程。
+- 传入 `settings: new() { RemoveOnDisconnect = true }` 后多保持一条连接，进程崩溃后几秒内移除实例，重启时也不用等。需要服务端 0.0.7 或更高版本，机器断电或断网时仍按租约移除。
 - 省略 `ip` 时使用本机连接 Orbit 的地址，适合容器网络和 Kubernetes Pod。`Endpoints` 写成 `127.0.0.1` 时，注册的也是 `127.0.0.1`，其他机器无法访问。经过 NAT 或端口映射时，须指定其他服务能访问的 `ip` 和 `port`。
 - 同一进程可以多次调用 `AddRegistration`，例如分别公布 HTTP 和 gRPC 端口。
 
@@ -292,6 +293,7 @@ Logs contain the key, revision and error type, never the content.
 - The instance registers once the app is listening, and deregisters before the port closes on a normal exit. After a crash the server removes it when its lease expires, 30 seconds by default.
 - Registration runs in the background. The app starts even if Orbit is down and retries every 5 seconds.
 - After a crash, a restart on the same address waits for the old lease to expire. It never replaces a process that is still running.
+- With `settings: new() { RemoveOnDisconnect = true }`, one extra connection lets the registry remove the instance within seconds after a crash, and a restart does not have to wait. Requires server 0.0.7 or later. After a power or network failure the lease still applies.
 - Without `ip`, the instance uses the local address that reaches Orbit, which suits container networks and Kubernetes pods. If `Endpoints` is `127.0.0.1`, the instance also registers as `127.0.0.1` and other machines cannot reach it. Behind NAT or port mapping, set the `ip` and `port` that other services can reach.
 - Call `AddRegistration` more than once to publish several ports, such as HTTP and gRPC.
 

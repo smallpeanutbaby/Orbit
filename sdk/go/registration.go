@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	random "math/rand"
 	"net/url"
 	"strconv"
@@ -28,6 +29,9 @@ type InstanceOptions struct {
 	Metadata map[string]string
 	// TakeoverTimeout 是进程崩溃后马上重启时，等待旧租约过期的最长时间，默认 60 秒，负数表示不等待。
 	TakeoverTimeout time.Duration
+	// RemoveOnDisconnect 多保持一条连接，进程崩溃后注册中心在几秒内移除实例，不必等到租约过期。默认关闭，
+	// 需要服务端 0.0.7 或更高版本。机器断电或网络中断时没有断开信号，仍按租约过期。
+	RemoveOnDisconnect bool
 }
 
 // Registration 是已注册的实例，在后台续约。退出前调用 Close 注销。
@@ -41,6 +45,11 @@ type Registration struct {
 	lock      sync.Mutex
 	current   Instance
 	err       error
+	// 提前结束心跳的等待。
+	wake chan struct{}
+	// 断开代表实例的连接，换用新的代次重新连接。没有启用时为空。
+	relink    context.CancelFunc
+	connected bool
 }
 
 // Register 注册实例并在后台续约。ctx 只用于首次注册。
@@ -72,7 +81,7 @@ func (c *Client) Register(ctx context.Context, options InstanceOptions) (*Regist
 		metadata[name] = value
 	}
 	metadata[ownerKey] = hex.EncodeToString(id)
-	r := &Registration{transport: c.transport, address: address, done: make(chan struct{})}
+	r := &Registration{transport: c.transport, address: address, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	r.payload = r.body(map[string]any{"weight": options.Weight, "ephemeral": true, "metadata": metadata})
 	deadline := time.Now().Add(options.TakeoverTimeout)
 	for failed := 1; ; {
@@ -103,7 +112,17 @@ func (c *Client) Register(ctx context.Context, options InstanceOptions) (*Regist
 	background, stop := context.WithCancel(context.Background())
 	r.stop = stop
 	go r.run(background)
+	if options.RemoveOnDisconnect {
+		go r.link(background)
+	}
 	return r, nil
+}
+
+// Connected 表示设置 RemoveOnDisconnect 后，代表实例的连接目前是否正常。没有连接时实例按租约过期。
+func (r *Registration) Connected() bool {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	return r.connected
 }
 
 // Instance 返回最近一次注册或核对时的实例。
@@ -176,7 +195,7 @@ func (r *Registration) run(ctx context.Context) {
 	defer close(r.done)
 	// 租约较短时，恢复后也要赶在失联之前续约，因此重试间隔不超过正常的续约间隔。
 	delay, retry, longest := time.Duration(0), 250*time.Millisecond, 5*time.Second
-	for sleep(ctx, delay) == nil {
+	for r.wait(ctx, delay) {
 		next, err := r.renew(ctx)
 		if ctx.Err() != nil {
 			return
@@ -198,6 +217,91 @@ func (r *Registration) run(ctx context.Context) {
 	}
 }
 
+// wait 等到应当续约的时刻，停止时返回 false。
+func (r *Registration) wait(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-r.wake:
+	case <-timer.C:
+	}
+	return ctx.Err() == nil
+}
+
+// link 保持一条代表实例的连接，让注册中心尽快发现进程退出。连接断开只是提示，续约是否继续仍由心跳决定。
+func (r *Registration) link(ctx context.Context) {
+	// 服务端默认在断开 2 秒后移除实例，首次重连必须在此之前完成。服务端版本较旧时不必频繁尝试，升级后会自动连上。
+	const first, limit, unsupported = 500 * time.Millisecond, 10 * time.Second, 30 * time.Second
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		// 续约停止后不再保持连接。
+		<-r.done
+		cancel()
+	}()
+	delay, warned := first, false
+	for ctx.Err() == nil {
+		attempt, stop := context.WithCancel(ctx)
+		r.lock.Lock()
+		r.relink = stop
+		generation := r.current.Metadata[ownerKey]
+		r.lock.Unlock()
+		query := url.Values{"registration": {generation}}
+		for name, values := range r.address {
+			query[name] = values
+		}
+		opened := false
+		err := r.transport.events(attempt, connectionPath, query, func(string, []byte) error {
+			if !opened {
+				opened, warned, delay = true, false, first
+				r.setConnected(true)
+			}
+			return nil
+		})
+		r.setConnected(false)
+		var pause time.Duration
+		move := moved{}
+		planned := errors.As(err, &move)
+		switch {
+		case planned:
+			pause = time.Duration(random.Int63n(int64(min(limit, move.within)) + 1))
+		case opened:
+			pause = time.Duration(random.Int63n(int64(first)))
+		default:
+			// 权限错误和地址冲突由心跳报告，这里只需隔一段时间再试。
+			pause = time.Duration(random.Int63n(int64(delay)))
+			delay = min(limit, delay*2)
+			var failure *Error
+			if attempt.Err() == nil {
+				r.transport.preferNext()
+				if errors.As(err, &failure) && failure.Status == 404 && failure.Code != "instance_not_found" {
+					pause = unsupported
+					if !warned {
+						slog.Warn("服务端版本较旧，不支持连接断开后立即移除实例，进程崩溃后仍按租约过期")
+					}
+					warned = true
+				}
+			}
+		}
+		// 重新注册后代次已经改变，立即重新连接。其他情况先续约一次，表明进程仍在运行。
+		if sleep(attempt, pause) == nil && !planned {
+			select {
+			case r.wake <- struct{}{}:
+			default:
+			}
+		}
+		stop()
+	}
+}
+
+func (r *Registration) setConnected(value bool) {
+	r.lock.Lock()
+	r.connected = value
+	r.lock.Unlock()
+}
+
 func (r *Registration) renew(ctx context.Context) (time.Duration, error) {
 	var reply struct{ IntervalMs int64 }
 	body := r.body(map[string]any{"expectedState": r.Instance().StateTag})
@@ -205,7 +309,15 @@ func (r *Registration) renew(ctx context.Context) (time.Duration, error) {
 	switch status(err) {
 	case 404:
 		// 租约确实不存在时才重新注册。地址已被其他进程占用时返回 409，续约随之停止。
-		return 100 * time.Millisecond, r.register(ctx)
+		err := r.register(ctx)
+		if err == nil {
+			r.lock.Lock()
+			if r.relink != nil {
+				r.relink()
+			}
+			r.lock.Unlock()
+		}
+		return 100 * time.Millisecond, err
 	case 409:
 		if refreshed, failure := r.refresh(ctx); refreshed || failure != nil {
 			return 50 * time.Millisecond, failure

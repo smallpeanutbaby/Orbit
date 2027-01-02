@@ -165,9 +165,9 @@ export class OrbitClient {
     return subscription;
   }
 
-  register({service,ip,port,zone = 'DEFAULT',weight,metadata,takeoverTimeoutMs = 60000,onError,...scope}) {
+  register({service,ip,port,zone = 'DEFAULT',weight,metadata,takeoverTimeoutMs = 60000,onError,removeOnDisconnect,...scope}) {
     const address = {...this.#scope(scope),service,zone,ip,port};
-    return new Registration(this.#transport,address,{weight,metadata},onError).start(takeoverTimeoutMs);
+    return new Registration(this.#transport,address,{weight,metadata,removeOnDisconnect},onError).start(takeoverTimeoutMs);
   }
 
   async discover(service, options) {

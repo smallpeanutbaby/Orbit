@@ -130,24 +130,25 @@ public sealed class MergedCallsTests
             return items.Contains(2) ? throw failure : [.. items.Select(item => new Outcome<int>(item, null))];
         }, 10, separable: error => error is InvalidDataException);
 
-        async Task<Task<int>[]> Start()
+        // 每次使用不同的目标，前一次的循环可能还没有退出，会改变合并的方式。
+        async Task<Task<int>[]> Start(string target)
         {
             release = new();
             batches.Clear();
-            var tasks = new[] { 0, 1, 2, 3 }.Select(item => calls.Run("a", item, default)).ToArray();
+            var tasks = new[] { 0, 1, 2, 3 }.Select(item => calls.Run(target, item, default)).ToArray();
             release.SetResult();
             await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(Limit));
             return tasks;
         }
 
-        var results = await Start();
+        var results = await Start("a");
         int[] kept = [await results[0], await results[1], await results[3]];
         Assert.Equal([0, 1, 3], kept);
         await Assert.ThrowsAsync<InvalidDataException>(() => results[2]);
         Assert.Equal([1, 3, 1, 1, 1], batches);
 
         failure = new IOException("连接中断");
-        results = await Start();
+        results = await Start("b");
         Assert.Equal(0, await results[0]);
         foreach (var lost in results.Skip(1)) await Assert.ThrowsAsync<IOException>(() => lost);
         Assert.Equal([1, 3], batches);

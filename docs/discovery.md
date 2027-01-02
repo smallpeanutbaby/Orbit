@@ -46,12 +46,42 @@ stateDiagram-v2
   不健康 --> 健康: 重新续约
   不健康 --> 移除: 30 秒没有续约
   健康 --> 移除: 正常退出时注销
+  健康 --> 移除: 进程崩溃，连接断开
   移除 --> [*]
 ```
 
-以上是临时实例的默认时间，用 `Orbit__UnhealthyAfterMs` 和 `Orbit__ExpireAfterMs` [统一调整](settings.md#两种租约)。改短能更快发现故障，但短暂的网络抖动也更容易误判。
+以上是临时实例的默认时间。进程崩溃时提前移除需要[单独开启](#进程崩溃后立即移除)。两个时间用 `Orbit__UnhealthyAfterMs` 和 `Orbit__ExpireAfterMs` [统一调整](settings.md#两种租约)。改短能更快发现故障，但短暂的网络抖动也更容易误判。
 
 数据库中断时，节点[用内存继续登记和查询实例](operations.md#数据库中断时继续工作)。节点也无法使用内存时，应用不能续约，这段时间不计入租约，恢复后服务列表不会突然变空。
+
+## 进程崩溃后立即移除
+
+应用被强制结束时来不及注销，默认要等 30 秒租约到期才会移除，期间调用方仍可能访问它。开启断线移除后，SDK 多保持一条代表实例的连接。进程结束时操作系统会断开这条连接，服务端等 2 秒没有重新连上，就移除实例并通知订阅者。从 0.0.7 起可用。
+
+| 语言 | 启用方式 | 查看连接是否正常 |
+| --- | --- | --- |
+| ASP.NET Core | `AddRegistration("orders", 8080, settings: new() { RemoveOnDisconnect = true })` | 超过 30 秒没有连上时写一条警告日志 |
+| C# | `MaintainAsync(key, new() { RemoveOnDisconnect = true })` | `lease.IsConnected` |
+| Java | `InstanceOptions.of("orders", ip, 8080).withRemoveOnDisconnect(true)` | `registration.connected()` |
+| Go | `orbit.InstanceOptions{..., RemoveOnDisconnect: true}` | `registration.Connected()` |
+| Python | `client.register("orders", ip, 8080, remove_on_disconnect=True)` | `registration.connected` |
+| Node.js | `client.register({service: 'orders', ip, port: 8080, removeOnDisconnect: true})` | `registration.connected` |
+
+连接断开不一定是进程退出，以下情况不会移除实例：
+
+- **应用还在运行，只是连接断了。** SDK 在半秒内续约并重新连接，也可以改用其他节点。断开之后又有心跳的实例都会保留。
+- **Orbit 节点停机、重启或[迁移连接](operations.md#迁移长连接)。** 应用改连其他节点，由节点自己断开的连接不作为依据。
+- **大量连接同时断开。** 一个节点上短时间内断开至少 3 条连接，并且比剩下的还多，更像是网络或负载均衡的故障。这些实例保留到租约到期，节点写一条警告日志。
+- **数据库中断。** 无法确认心跳，不提前移除，也不接受新的连接，租约按[中断期间的规则](operations.md#数据库中断时继续工作)处理。
+
+使用前请了解：
+
+- **机器断电或网线断开时没有断开信号**，仍要等租约到期。这项功能解决的是进程崩溃、被强制结束和容器被删除。
+- 应用与所有 Orbit 节点的网络都断开超过 2 秒时，实例会被移除，网络恢复后自动重新注册。网络经常抖动时，用 [`Orbit__DisconnectGraceMs`](settings.md#两种租约) 延长等待时间。
+- 每个实例多占用一条连接，计入[连接数上限](operations.md#限制节点的流量)，不显示在订阅列表中。
+- 调用方仍应设置超时和重试。从进程崩溃到调用方收到通知有 2 到 3 秒。
+
+审计中的 `instance.disconnect` 记录了每次移除。
 
 ## 查询和订阅
 

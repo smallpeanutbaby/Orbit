@@ -211,8 +211,15 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         return Task.CompletedTask;
     }
 
-    public Task RenewInstances(IReadOnlyCollection<InstanceKey> keys)
+    /// <summary>实例正在使用的连接。</summary>
+    public Dictionary<InstanceKey, string> Connections { get; } = [];
+
+    public Task<Dictionary<InstanceKey, string>> InstanceConnections(IReadOnlyCollection<InstanceKey> keys) =>
+        Task.FromResult(Connections.Where(item => keys.Contains(item.Key)).ToDictionary());
+
+    public Task RenewInstances(IReadOnlyCollection<InstanceKey> keys, string? connection = null)
     {
+        foreach (var key in keys) if (connection is not null) Connections[key] = connection;
         foreach (var key in keys)
             Instances[key] = Instances[key] with { LastBeat = Math.Max(Instances[key].LastBeat, Now), Healthy = true };
         return Task.CompletedTask;

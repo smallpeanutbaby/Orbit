@@ -22,10 +22,12 @@ public sealed record InstanceKey(string Service, string Ip, int Port,
         if (Port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(Port));
     }
 
-    internal string Query(string? expectedState = null)
+    internal string Query(string? expectedState = null) => Query(ApiRoute.Instances, ("expectedState", expectedState));
+
+    internal string Query(string route, (string, object?) field)
     {
         Validate();
-        return ApiRoute.Query(ApiRoute.Instances, ("namespaceId", NamespaceId), ("group", Group),
-            ("service", Service), ("zone", Zone), ("ip", Ip), ("port", Port), ("expectedState", expectedState));
+        return ApiRoute.Query(route, ("namespaceId", NamespaceId), ("group", Group),
+            ("service", Service), ("zone", Zone), ("ip", Ip), ("port", Port), field);
     }
 }

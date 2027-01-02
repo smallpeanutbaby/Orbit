@@ -228,6 +228,41 @@ paths:
         '415': {$ref: '#/components/responses/Unsupported'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/instances/connection:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: holdInstance
+      tags: [实例]
+      summary: 保持代表实例的连接
+      description: 建立连接时续约一次，之后仍要照常续约。连接意外断开后，默认 2 秒内没有新的续约和新的连接就移除实例。节点停机或请客户端改连时不会移除。只支持临时实例。
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - {$ref: '#/components/parameters/Zone'}
+        - {$ref: '#/components/parameters/Ip'}
+        - {$ref: '#/components/parameters/Port'}
+        - name: registration
+          in: query
+          required: true
+          description: 注册响应中 metadata 的 orbit.registration，与当前注册不符时返回 409。
+          schema: {type: string, minLength: 1, maxLength: 200}
+      responses:
+        '200':
+          description: 只发送 ping 事件作为心跳。denied 表示授权已失效。
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: "event: ping\ndata: {}\n\n"
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/instances/batch:
     parameters:
       - {$ref: '#/components/parameters/Cluster'}

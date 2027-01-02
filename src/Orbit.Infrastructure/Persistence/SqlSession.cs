@@ -175,7 +175,10 @@ internal sealed class SqlSession : IWriteSession
     public Task SaveInstance(Instance host) => _instances.Save(host);
 
     /// <inheritdoc />
-    public Task RenewInstances(IReadOnlyCollection<InstanceKey> keys) => _instances.Renew(keys, Now);
+    public Task RenewInstances(IReadOnlyCollection<InstanceKey> keys, string? connection = null) => _instances.Renew(keys, Now, connection);
+
+    /// <inheritdoc />
+    public Task<Dictionary<InstanceKey, string>> InstanceConnections(IReadOnlyCollection<InstanceKey> keys) => _instances.Connections(keys);
 
     /// <inheritdoc />
     public Task RemoveInstances(IReadOnlyCollection<InstanceKey> keys) => _instances.Remove(keys);

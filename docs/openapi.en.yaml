@@ -228,6 +228,41 @@ paths:
         '415': {$ref: '#/components/responses/Unsupported'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/instances/connection:
+    parameters:
+      - {$ref: '#/components/parameters/Cluster'}
+    get:
+      operationId: holdInstance
+      tags: ["Instances"]
+      summary: "Keep the connection that represents an instance"
+      description: "Opening the connection renews the lease once. Renew as usual afterwards. If the connection breaks and neither a renewal nor a new connection arrives within 2 seconds by default, the instance is removed. Nothing is removed when a node stops or asks clients to move. Ephemeral instances only."
+      parameters:
+        - {$ref: '#/components/parameters/Namespace'}
+        - {$ref: '#/components/parameters/Group'}
+        - {$ref: '#/components/parameters/Service'}
+        - {$ref: '#/components/parameters/Zone'}
+        - {$ref: '#/components/parameters/Ip'}
+        - {$ref: '#/components/parameters/Port'}
+        - name: registration
+          in: query
+          required: true
+          description: "The orbit.registration value in the metadata of the registration response. A value that does not match the current registration returns 409."
+          schema: {type: string, minLength: 1, maxLength: 200}
+      responses:
+        '200':
+          description: "Only ping events are sent as heartbeats. A denied event indicates that authorization is no longer valid."
+          content:
+            text/event-stream:
+              schema: {type: string}
+              example: "event: ping\ndata: {}\n\n"
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/instances/batch:
     parameters:
       - {$ref: '#/components/parameters/Cluster'}

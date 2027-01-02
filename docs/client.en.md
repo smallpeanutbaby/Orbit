@@ -126,6 +126,14 @@ await using var lease = await orbit.Services.MaintainAsync(key, settings: null,
 
 The SDK checks about once per second with a read-only request. It registers again only after the old instance expires or is deregistered, and never overwrites a process that is still renewing. If the address is still occupied when the wait ends, the original 409 is thrown. A persistent instance never expires, so the 409 is thrown immediately. Set the limit above `ExpireAfterMs`. The instance stays out of the service list while waiting.
 
+**Removal right after a crash.** With `RemoveOnDisconnect`, the SDK keeps one extra connection that represents the instance, and the registry removes the instance within seconds after a crash. Available from 0.0.7 with OrbitHub.Client 0.0.3 or later. See the rules and limits in [Remove an instance right after a crash](discovery.en.md#remove-an-instance-right-after-a-crash).
+
+```csharp
+await using var lease = await orbit.Services.MaintainAsync(key, new() { RemoveOnDisconnect = true }, ct);
+```
+
+`IsConnected` tells whether this connection is open, and `ConnectionError` is the reason for the last failure. A failed connection does not affect renewal. The instance then expires with its lease as usual.
+
 **Changing weights and deregistering instances.** The server assigns an `orbit.registration` ID in ephemeral instance metadata to identify the current registration. This public ID grants no permissions. Leave the reserved key out of your application metadata.
 
 - Changing weight, disabling an instance, or replacing application metadata changes the state tag. After a 409, the new SDK fetches the instance again. It uses the latest `stateTag` for renewal only if the instance key, ephemeral type, and original registration ID still match. Administrator edits persist for the current lease. After expiration the SDK registers again using the original settings.

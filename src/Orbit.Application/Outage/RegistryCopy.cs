@@ -134,7 +134,7 @@ internal sealed class RegistryCopy(LeasePolicy lease, TimeProvider clock)
 
         _recent.RemoveAll(item => head.Now - item.Change.Time > RecentTime.TotalMilliseconds);
         foreach (var change in head.Changes.Values.OfType<List<CommittedChange>>().SelectMany(changes => changes))
-            if (change.Action is "instance.register" or "instance.update" or "instance.delete" &&
+            if (change.Action is "instance.register" or "instance.update" or "instance.delete" or "instance.disconnect" &&
                 head.Now - change.Time <= RecentTime.TotalMilliseconds && Parse(change) is { } key) _recent.Add((key, change));
     }
 

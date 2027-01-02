@@ -87,7 +87,10 @@ internal sealed class RegistryCopySession(RegistryCopy copy) : IWriteSession
         return Task.CompletedTask;
     }
 
-    public Task RenewInstances(IReadOnlyCollection<InstanceKey> keys)
+    // 中断期间不接受新的连接。
+    public Task<Dictionary<InstanceKey, string>> InstanceConnections(IReadOnlyCollection<InstanceKey> keys) => throw Refused();
+
+    public Task RenewInstances(IReadOnlyCollection<InstanceKey> keys, string? connection = null)
     {
         Beats.UnionWith(keys);
         return Task.CompletedTask;

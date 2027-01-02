@@ -12,6 +12,9 @@ public sealed class ServiceRegistration : IAsyncDisposable
     private readonly InstanceSettings _settings;
     private readonly CancellationTokenSource _stop;
     private readonly Lazy<Task> _dispose;
+    private readonly SemaphoreSlim _wake = new(0, 1);
+    private readonly RegistrationLink? _link;
+    private readonly Task _linking = Task.CompletedTask;
     private ServiceInstance _current;
     private string? _generation;
 
@@ -22,7 +25,7 @@ public sealed class ServiceRegistration : IAsyncDisposable
     public Task Completion { get; }
 
     internal ServiceRegistration(ServiceClient services, InstanceKey key, InstanceSettings settings,
-        ServiceInstance initial, CancellationToken ct)
+        ServiceInstance initial, bool connected, CancellationToken ct)
     {
         _services = services;
         _key = key;
@@ -32,6 +35,31 @@ public sealed class ServiceRegistration : IAsyncDisposable
         _stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _dispose = new(StopAsync);
         Completion = RunAsync(_stop.Token);
+        if (!connected) return;
+        _link = new((generation, opened, token) => services.HoldAsync(key, generation, opened, token), Wake, services.PreferNext);
+        _linking = LinkAsync(_link);
+    }
+
+    // 续约停止后不再保持连接，否则注册中心会一直等到租约过期。
+    private async Task LinkAsync(RegistrationLink link)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        var linking = link.RunAsync(() => Volatile.Read(ref _generation), stop.Token);
+        await Completion.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await stop.CancelAsync().ConfigureAwait(false);
+        await linking.ConfigureAwait(false);
+    }
+
+    /// <summary>设置 RemoveOnDisconnect 后，代表实例的连接目前是否正常。没有连接时实例按租约过期。</summary>
+    public bool IsConnected => _link?.IsConnected == true;
+
+    /// <summary>设置 RemoveOnDisconnect 后，最近一次连接失败的原因。连接正常时为空。</summary>
+    public Exception? ConnectionError => _link?.Error;
+
+    private void Wake()
+    {
+        try { _wake.Release(); }
+        catch (SemaphoreFullException) { }
     }
 
     // 旧服务端原样回显请求值，无法保证删除后重建会换代。此时维持遇到冲突立即停止的行为。
@@ -67,7 +95,7 @@ public sealed class ServiceRegistration : IAsyncDisposable
         {
             while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(delay, ct).ConfigureAwait(false);
+                await _wake.WaitAsync(delay, ct).ConfigureAwait(false);
                 try
                 {
                     delay = await RenewAsync(ct).ConfigureAwait(false);
@@ -97,8 +125,9 @@ public sealed class ServiceRegistration : IAsyncDisposable
         {
             // 仅在服务端确认租约缺失后重建。若已由其他进程占用，409 必须结束托管。
             var next = await _services.RegisterAsync(_key, _settings, ct).ConfigureAwait(false);
-            _generation = IssuedGeneration(next);
+            Volatile.Write(ref _generation, IssuedGeneration(next));
             Volatile.Write(ref _current, next);
+            _link?.Restart();
             return 100;
         }
         catch (OrbitException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
@@ -137,6 +166,10 @@ public sealed class ServiceRegistration : IAsyncDisposable
         {
             // 条件注销或冲突核对时实例已经过期。
         }
-        finally { _stop.Dispose(); }
+        finally
+        {
+            await _linking.ConfigureAwait(false);
+            _stop.Dispose();
+        }
     }
 }

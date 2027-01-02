@@ -64,7 +64,8 @@ def run(op, name, a):
                                               reconnect_grace=a.get("grace", 10), on_error=report)
     elif op == "register":
         handles[name] = client.register(a["service"], a["ip"], a["port"], zone=a.get("zone", "DEFAULT"), weight=a.get("weight", 1),
-                                        metadata=a.get("metadata"), takeover_timeout=a.get("takeover", 0), on_error=report)
+                                        metadata=a.get("metadata"), takeover_timeout=a.get("takeover", 0), on_error=report,
+                                        remove_on_disconnect=a.get("linked", False))
     elif op == "check":
         try:
             OrbitClient("http://127.0.0.1", override_file=a["path"])

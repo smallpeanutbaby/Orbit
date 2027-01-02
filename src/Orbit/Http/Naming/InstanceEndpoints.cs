@@ -1,5 +1,6 @@
 using Orbit.Application.Naming;
 using Orbit.Domain.Naming;
+using Orbit.Http.Streaming;
 
 namespace Orbit.Http.Naming;
 
@@ -14,6 +15,7 @@ internal static class InstanceEndpoints
         instances.MapPatch("", Save).WithMetadata(new OutageOperation(), TrafficClass.Registrations);
         instances.MapDelete("", Delete).WithMetadata(new OutageOperation(), TrafficClass.Exempt);
         instances.MapPost("/heartbeat", Heartbeat).WithMetadata(new OutageOperation(), TrafficClass.Exempt);
+        instances.MapGet("/connection", Connect).WithMetadata(TrafficClass.Connections);
         instances.MapPost("/batch", Batch).WithMetadata(new OutageOperation());
         instances.MapGet("/overrides", Overrides);
     }
@@ -42,6 +44,14 @@ internal static class InstanceEndpoints
         request.Demand(key.Service, true);
         await registry.Remove(request.Scope(), key, ct, request.Field("expectedState"));
         return Results.NoContent();
+    }
+
+    // 保持连接等同于续约，需要写权限。代次由服务端在注册时分配，其他进程无法得知。
+    private static Task Connect(HttpRequest request)
+    {
+        var key = InstanceAddress.FromQuery(request);
+        request.Demand(key.Service, true);
+        return InstanceStream.Run(request, key, ApiInput.Name(request.Field("registration"), "registration"));
     }
 
     // 先核对全部实例的权限，再开始写入，避免部分授权的请求泄露其他服务的状态。

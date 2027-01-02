@@ -126,6 +126,14 @@ await using var lease = await orbit.Services.MaintainAsync(key, settings: null,
 
 SDK 约每秒只读查询一次，确认旧实例过期或注销后才重新注册，不会覆盖仍在续约的进程。超过上限仍被占用时抛出原始 409，持久实例不会过期，立即抛出。上限应大于 `ExpireAfterMs`，等待期间本实例尚未进入服务列表。
 
+**崩溃后立即移除**　设置 `RemoveOnDisconnect` 后，SDK 多保持一条代表实例的连接，进程崩溃后注册中心在几秒内移除实例。从 0.0.7 起可用，需要 OrbitHub.Client 0.0.3 或更高版本。规则和限制见[进程崩溃后立即移除](discovery.md#进程崩溃后立即移除)。
+
+```csharp
+await using var lease = await orbit.Services.MaintainAsync(key, new() { RemoveOnDisconnect = true }, ct);
+```
+
+`IsConnected` 表示这条连接是否正常，`ConnectionError` 是最近一次失败的原因。连接失败不影响续约，实例照常按租约过期。
+
 **运维调权与注销**　Orbit 在临时实例的元数据中使用服务端分配的 `orbit.registration` 标识本次注册。标识公开可见，不提供授权能力。应用不要自行传入此键。
 
 - 调权、停用或替换业务元数据会改变状态标记。遇到 409 时，新 SDK 重新查询该实例。只有实例键、临时类型和原注册标识都匹配，才会用最新的 `stateTag` 续约。管理员的改动在当前租约有效期内保留。过期后重新注册使用最初传给 SDK 的设置。

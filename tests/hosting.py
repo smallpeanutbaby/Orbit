@@ -15,6 +15,7 @@ from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
 from cluster import Node, RUN, WRITER, eventually
+from load import scrape
 from orbit_http import API, CONFIGS, DISCOVERY, INSTANCES
 
 
@@ -54,12 +55,12 @@ class HostedApplication(unittest.TestCase):
         self.server.start(url, Orbit__UnhealthyAfterMs=str(int(expire) // 2), Orbit__ExpireAfterMs=expire,
                           Orbit__NodeTimeoutMs="30000")
 
-    def start(self):
+    def start(self, **settings):
         env = {k: v for k, v in os.environ.items()
                if not k.upper().startswith(("ORBIT", "ASPNETCORE_", "KESTREL__"))}
         env.update(Port=str(self.port), OrbitClient__Endpoints__0=self.server.base,
                    OrbitClient__Username="writer", OrbitClient__Password=WRITER,
-                   OrbitClient__ClusterId=self.server.cluster, OrbitClient__NamespaceId=self.scope["namespaceId"])
+                   OrbitClient__ClusterId=self.server.cluster, OrbitClient__NamespaceId=self.scope["namespaceId"], **settings)
         app = subprocess.Popen([os.environ.get("DOTNET", "dotnet"), str(APP)], cwd=APP.parent, env=env,
                                stdout=subprocess.DEVNULL)
         self.addCleanup(self.kill, app)
@@ -137,6 +138,28 @@ class HostedApplication(unittest.TestCase):
         self.start()
         self.expect(pageSize=10, notice=None)
         eventually(lambda: owner() and owner() != previous, "旧租约到期后没有重新注册", timeout=20)
+
+    def test_leaves_the_list_right_after_a_crash(self):
+        """开启断线移除后，强制结束的进程几秒内从列表中消失，在原地址重启也不用等待旧租约。"""
+        self.start_server()
+        for _ in range(2):
+            app = self.start(RemoveOnDisconnect="true")
+            eventually(lambda: len(self.instances()) == 1, "应用启动后没有注册", timeout=15)
+            eventually(lambda: scrape(self.server)["orbit_instance_connections"] == 1, "没有保持连接")
+            self.kill(app)
+            eventually(lambda: self.instances() == [], "崩溃后没有立即移除", timeout=6)
+
+        # 注册中心重启期间应用一直在运行，实例保留，恢复后重新建立连接。
+        self.start(RemoveOnDisconnect="true")
+        eventually(lambda: len(self.instances()) == 1, "应用启动后没有注册", timeout=15)
+        owner = self.instances()[0]["metadata"]
+        eventually(lambda: scrape(self.server)["orbit_instance_connections"] == 1, "没有保持连接")
+        self.server.stop(crash=True)
+        time.sleep(3)
+        self.start_server(self.server.base)
+        eventually(lambda: scrape(self.server)["orbit_instance_connections"] == 1, "重启后没有恢复连接", timeout=20)
+        time.sleep(3)
+        self.assertEqual([row["metadata"] for row in self.instances()], [owner])
 
     def test_calls_services_by_name(self):
         """按服务名调用时，流量跟随权重。实例崩溃或注册中心停机都不影响调用成功率。"""

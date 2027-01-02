@@ -243,6 +243,7 @@ To use another namespace or group, call `client.in("orders", "shop")` in Java. I
 | The lease has expired | Registers again |
 | An administrator changed the weight or metadata | Keeps the administrator's change and continues to renew |
 | The process restarts right after a crash | Waits for the old lease to expire before registering, up to 60 seconds. The time is adjustable |
+| The connection of an instance closes, with [removal on disconnect](discovery.en.md#remove-an-instance-right-after-a-crash) enabled | Renews and connects again within half a second. With an older server, logs one warning and retries every 30 seconds, and the instance expires with its lease |
 | Another process took the address, or the password is no longer valid or the account lacks permission | Stops renewing or watching and reports the error. Fix the cause, then call again |
 
 Errors carry the HTTP status and an [error code](errors.en.md). Status 0 means that no response arrived. Decide by the code and do not parse the message. Reading a missing configuration gives status 404, while a watch delivers an empty value.

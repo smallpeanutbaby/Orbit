@@ -5,12 +5,18 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /** 已注册的实例，在后台续约。用 try-with-resources 或 {@link #close()} 保证退出时注销。 */
 public final class Registration implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(Registration.class.getName());
     private static final String OWNER = "orbit.registration";
+    // 服务端默认在断开 2 秒后移除实例，首次重连必须在此之前完成。
+    private static final long FIRST_DELAY = 500;
+    private static final long MAX_DELAY = 10_000;
+    // 服务端版本较旧时不必频繁尝试，升级后会自动连上。
+    private static final long UNSUPPORTED_DELAY = 30_000;
 
     private final Transport transport;
     private final Map<String, Object> address;
@@ -19,7 +25,13 @@ public final class Registration implements AutoCloseable {
     private final Thread thread;
     private volatile Instance instance;
     private volatile Exception error;
+    private volatile boolean connected;
     private boolean closed;
+    // 提前结束心跳的等待。
+    private boolean woken;
+    // 代次已经改变，要重新连接。
+    private boolean outdated;
+    private AutoCloseable connection;
 
     Registration(Transport transport, Map<String, Object> scope, InstanceOptions options) {
         if (options.metadata().containsKey(OWNER)) throw new IllegalArgumentException(OWNER + " 是托管实例的保留字段。");
@@ -36,6 +48,15 @@ public final class Registration implements AutoCloseable {
         thread = new Thread(this::run, "orbit-heartbeat");
         thread.setDaemon(true);
         thread.start();
+        if (!options.removeOnDisconnect()) return;
+        var link = new Thread(this::link, "orbit-connection");
+        link.setDaemon(true);
+        link.start();
+    }
+
+    /** 设置 removeOnDisconnect 后，代表实例的连接目前是否正常。没有连接时实例按租约过期。 */
+    public boolean connected() {
+        return connected;
     }
 
     /** 最近一次注册或核对时的实例。 */
@@ -94,7 +115,7 @@ public final class Registration implements AutoCloseable {
         long retry = 250;
         // 租约较短时，恢复后也要赶在失联之前续约，因此重试间隔不超过正常的续约间隔。
         long longest = 5000;
-        while (pause(delay)) {
+        while (waitForBeat(delay)) {
             try {
                 delay = renew();
                 retry = 250;
@@ -104,6 +125,7 @@ public final class Registration implements AutoCloseable {
                     error = failure;
                     if (onError != null) onError.accept(failure);
                     else LOG.log(System.Logger.Level.ERROR, "Orbit 实例续约已停止", failure);
+                    relink();
                     return;
                 }
                 transport.preferNext();
@@ -122,11 +144,96 @@ public final class Registration implements AutoCloseable {
             if (failure.status() == 404) {
                 // 租约确实不存在时才重新注册。地址已被其他进程占用时返回 409，续约随之停止。
                 register();
+                relink();
                 return 100;
             }
             if (failure.status() == 409 && refresh()) return 50;
             throw failure;
         }
+    }
+
+    // 保持一条代表实例的连接，让注册中心尽快发现进程退出。连接断开只是提示，续约是否继续仍由心跳决定。
+    private void link() {
+        long delay = FIRST_DELAY;
+        var warned = false;
+        while (!stopped()) {
+            synchronized (this) {
+                outdated = false;
+            }
+            var query = new HashMap<>(address);
+            query.put("registration", instance.metadata().get(OWNER));
+            long pause;
+            var planned = false;
+            try {
+                transport.events(Transport.CONNECTION, query, this::connect, (name, data) -> connected = true);
+                pause = 0;
+            } catch (Transport.Moved moved) {
+                planned = true;
+                pause = ThreadLocalRandom.current().nextLong(Math.min(MAX_DELAY, moved.within) + 1);
+            } catch (RuntimeException failure) {
+                if (connected) {
+                    delay = FIRST_DELAY;
+                    warned = false;
+                    pause = ThreadLocalRandom.current().nextLong(FIRST_DELAY);
+                } else {
+                    // 权限错误和地址冲突由心跳报告，这里只需隔一段时间再试。
+                    transport.preferNext();
+                    var unsupported = failure instanceof OrbitException problem && problem.status() == 404
+                        && !"instance_not_found".equals(problem.code());
+                    pause = unsupported ? UNSUPPORTED_DELAY : ThreadLocalRandom.current().nextLong(delay);
+                    delay = Math.min(MAX_DELAY, delay * 2);
+                    if (unsupported && !warned)
+                        LOG.log(System.Logger.Level.WARNING, "服务端版本较旧，不支持连接断开后立即移除实例，进程崩溃后仍按租约过期。");
+                    warned |= unsupported;
+                }
+            }
+            connected = false;
+            // 连接一时建立不起来时，先续约一次表明进程仍在运行。
+            if (waitToConnect(pause) && !planned) wake();
+        }
+    }
+
+    private boolean stopped() {
+        synchronized (this) {
+            return closed || error != null;
+        }
+    }
+
+    private synchronized void connect(AutoCloseable opened) {
+        connection = opened;
+        if (closed || outdated || error != null) disconnect();
+    }
+
+    /** 重新注册后代次已经改变，之前的连接不再有效。停止续约时同样断开连接。 */
+    private synchronized void relink() {
+        outdated = true;
+        notifyAll();
+        disconnect();
+    }
+
+    private void disconnect() {
+        try {
+            if (connection != null) connection.close();
+        } catch (Exception ignored) {
+            // 连接本来就要断开。
+        }
+        connection = null;
+    }
+
+    private synchronized void wake() {
+        woken = true;
+        notifyAll();
+    }
+
+    /** 返回 false 表示应立即重新连接或者已经停止。 */
+    private synchronized boolean waitToConnect(long millis) {
+        return pause(millis, () -> outdated) && !outdated;
+    }
+
+    private synchronized boolean waitForBeat(long millis) {
+        var running = pause(millis, () -> woken);
+        woken = false;
+        return running;
     }
 
     /** 设置被管理员修改后换用新的状态标记。代次不同说明地址已被其他进程占用。 */
@@ -158,6 +265,7 @@ public final class Registration implements AutoCloseable {
             if (closed) return;
             closed = true;
             notifyAll();
+            disconnect();
         }
         try {
             thread.join();
@@ -170,10 +278,15 @@ public final class Registration implements AutoCloseable {
         }
     }
 
-    private synchronized boolean pause(long millis) {
+    private boolean pause(long millis) {
+        return pause(millis, () -> false);
+    }
+
+    /** 等待指定时间，提前满足条件时立即返回。已经关闭时返回 false。 */
+    private synchronized boolean pause(long millis, BooleanSupplier ready) {
         var deadline = System.nanoTime() + millis * 1_000_000;
         try {
-            for (long left; !closed && (left = (deadline - System.nanoTime()) / 1_000_000) > 0; ) wait(left);
+            for (long left; !closed && !ready.getAsBoolean() && (left = (deadline - System.nanoTime()) / 1_000_000) > 0; ) wait(left);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;

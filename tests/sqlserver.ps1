@@ -66,7 +66,7 @@ try {
     Remove-Item Env:ORBIT_TEST_FRESH_SQLSERVER
     $env:ORBIT_TEST_PROVIDER = 'SqlServer'
     $env:ORBIT_TEST_CONNECTION_STRING = $dsn
-    foreach ($suite in @('cluster', 'identity', 'releases', 'services', 'operations', 'quota', 'catalog', 'applications', 'streams', 'caching')) {
+    foreach ($suite in @('cluster', 'identity', 'releases', 'services', 'operations', 'quota', 'catalog', 'applications', 'streams', 'connections', 'caching')) {
         Invoke-OrbitSuite $suite
     }
     $verified = $true

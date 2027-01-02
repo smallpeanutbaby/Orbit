@@ -8,6 +8,7 @@ internal static class ApiRoute
     internal const string Applications = "/api/v1/applications";
     internal const string Instances = "/api/v1/instances";
     internal const string Heartbeat = Instances + "/heartbeat";
+    internal const string InstanceConnection = Instances + "/connection";
     internal const string Subscriptions = "/api/v1/subscriptions";
     internal const string Services = "/api/v1/services";
     internal const string ServiceSettings = Services + "/settings";

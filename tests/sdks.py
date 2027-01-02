@@ -373,6 +373,57 @@ class SdkTests(unittest.TestCase):
         lost = self.driver(nodes=[down.url, dead])
         self.assertIn(lost.call("register", "main", service="orders", ip="10.0.0.4", port=8080)["status"], (0, 503))
 
+    def test_remove_on_disconnect(self):
+        """进程崩溃后不必等到租约过期就移除实例。节点停机、被移除后重新注册和正常退出都不会误删。"""
+        for node in self.nodes:
+            node.stop()
+            # 租约时长记录在数据库中，换一个集群才能使用较长的租约。
+            node.cluster += "-long"
+            node.start(Orbit__UnhealthyAfterMs="15000", Orbit__ExpireAfterMs="30000", Orbit__DisconnectGraceMs="1000")
+
+        def ports():
+            items = self.nodes[1].get("/api/v1/services/instances", dict(self.scope, service="orders"))["items"]
+            return sorted(item["port"] for item in items)
+
+        def connected(count, nodes=self.nodes):
+            eventually(lambda: sum(scrape(node)["orbit_instance_connections"] for node in nodes) == count, f"连接数没有变为 {count}", 20)
+
+        def removed():
+            rows = self.nodes[1].get("/api/v1/audit", dict(namespaceId=self.scope["namespaceId"], limit=100), token=ADMIN)["items"]
+            return sorted(row["target"].rsplit(":", 1)[-1] for row in rows
+                          if (row["action"], row["actor"]) == ("instance.disconnect", "system:connection"))
+
+        sdks = {port: self.driver() for port in (8001, 8002, 8003, 8004)}
+        for port, sdk in sdks.items():
+            self.assertIsNone(sdk.call("register", "main", service="orders", ip="10.0.0.1", port=port, linked=port != 8004))
+        connected(3)
+        sdks[8001].stop(crash=True)
+        sdks[8004].stop(crash=True)
+        eventually(lambda: ports() == [8002, 8003, 8004], "崩溃的实例没有立即移除", 5)
+        self.assertEqual(removed(), ["8001"])
+
+        # 节点停机后改连另一个节点，实例一直保留。
+        self.nodes[0].stop(crash=True)
+        connected(2, self.nodes[1:])
+        time.sleep(2)
+        self.assertEqual(ports(), [8002, 8003, 8004])
+
+        # 重新注册后代次改变，连接随之更换。
+        self.nodes[1].call("DELETE", INSTANCES, dict(self.scope, service="orders", ip="10.0.0.1", port=8002), token=ADMIN, status=204)
+        eventually(lambda: ports() == [8002, 8003, 8004], "没有重新注册", 10)
+        connected(2, self.nodes[1:])
+        time.sleep(2)
+        self.assertEqual(ports(), [8002, 8003, 8004])
+        sdks[8002].stop(crash=True)
+        eventually(lambda: ports() == [8003, 8004], "重新注册的实例没有立即移除", 5)
+        self.assertEqual(removed(), ["8001", "8002"])
+
+        sdks[8003].call("close", "main")
+        connected(0, self.nodes[1:])
+        time.sleep(1.5)
+        self.assertEqual((ports(), removed()), ([8004], ["8001", "8002"]))
+        self.assertEqual([row for row in sdks[8003].events if row.get("event") == "error"], [])
+
     def test_patterns(self):
         """按模式订阅能发现新建的配置和服务。断线期间发生的删除在重连后补发，实例列表先保留一段时间。"""
         first, second = self.nodes

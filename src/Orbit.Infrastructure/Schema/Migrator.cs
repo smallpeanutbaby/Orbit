@@ -144,6 +144,8 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             enabled INTEGER NOT NULL, healthy INTEGER NOT NULL, ephemeral INTEGER NOT NULL,
             metadata {sql.Body} NOT NULL, last_beat BIGINT NOT NULL
             """, ("ix_hosts_lookup","cluster_id,ns,grp,service_name"), ("ix_hosts_expiry","cluster_id,ephemeral,last_beat"));
+        // 实例正在使用的连接，没有保持连接时为空。
+        await sql.AddColumn(db, tx, "orbit_hosts", "connection_id", "VARCHAR(32)");
         await Table("orbit_services", $"""
             record_key CHAR(64) PRIMARY KEY, {cluster}, {ns}, grp VARCHAR(200) NOT NULL, service_name VARCHAR(200) NOT NULL,
             protect_threshold DOUBLE PRECISION NOT NULL, description VARCHAR(400) NOT NULL

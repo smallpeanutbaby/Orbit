@@ -39,7 +39,7 @@ public sealed class OrbitBuilder
     /// <param name="ip">其他服务访问本进程的 IP。省略时取本机连接 Orbit 使用的地址，端口映射或 NAT 环境须明确指定。</param>
     /// <param name="zone">实例所在的可用区。</param>
     /// <param name="group">分组，省略时使用连接设置中的默认值。</param>
-    /// <param name="settings">权重、启用状态和业务元数据。只支持临时实例。</param>
+    /// <param name="settings">权重、启用状态、业务元数据，以及是否在连接断开后立即移除。只支持临时实例。</param>
     public OrbitBuilder AddRegistration(string service, int port, string? ip = null, string zone = "DEFAULT",
         string? group = null, InstanceSettings? settings = null)
     {

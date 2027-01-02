@@ -149,6 +149,7 @@ Server node renewals determine cluster membership. Application instance renewals
 | `Orbit__DrainSeconds` | 0 | Seconds to keep serving after a stop signal, from 0 to 300. Long-lived connections [move to other nodes](operations.en.md#move-long-lived-connections) during this time, and readiness checks return 503. With 0 the node stops at once |
 | `Orbit__UnhealthyAfterMs` | 15000 | At least 300. An ephemeral instance becomes unhealthy after this long without contact |
 | `Orbit__ExpireAfterMs` | 30000 | Must exceed the unhealthy threshold. Ephemeral instances disappear from discovery at this threshold |
+| `Orbit__DisconnectGraceMs` | 2000 | 1000 to 60000, or 0. How long the connection of an instance may stay closed before the instance is removed, for applications that [enable removal on disconnect](discovery.en.md#remove-an-instance-right-after-a-crash). With 0 nothing is removed early. Use the same value on all nodes |
 
 The recommended application heartbeat interval is `min(5000, UnhealthyAfterMs / 3)` with integer division rounded down. Clients should use `intervalMs` from the renewal response. Every third node renewal removes expired instances and audit records older than 30 days. Reads check instance expiration directly.
 

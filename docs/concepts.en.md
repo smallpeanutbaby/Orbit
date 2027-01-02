@@ -57,7 +57,7 @@ For renewal, unhealthy, and removal times, and how to take an instance out of se
 
 A registration expires unless the application keeps **renewing** it to show that it is still running. The SDK does this automatically, every 5 seconds by default. When an application crashes or loses its network, it is marked unhealthy after 15 seconds and removed after 30 seconds.
 
-An application that exits normally deregisters itself, so nobody has to wait for the lease to expire. Orbit nodes prove that they are online in the same way, with [separate settings](settings.en.md#two-types-of-leases).
+An application that exits normally deregisters itself, so nobody has to wait for the lease to expire. A crashed process can also be [removed within seconds](discovery.en.md#remove-an-instance-right-after-a-crash) if you enable it. Orbit nodes prove that they are online in the same way, with [separate settings](settings.en.md#two-types-of-leases).
 
 ## Configuration and revisions
 

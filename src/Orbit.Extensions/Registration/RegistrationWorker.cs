@@ -14,6 +14,7 @@ internal sealed class RegistrationWorker(OrbitClient client, IReadOnlyList<Uri> 
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
     // 覆盖服务端默认的 30 秒租期。租期更长时由外层循环继续等待。
     private static readonly TimeSpan TakeoverTimeout = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan ConnectionCheckInterval = TimeSpan.FromSeconds(30);
     private readonly CancellationTokenSource _stop = new();
     private Task _run = Task.CompletedTask;
 
@@ -51,6 +52,7 @@ internal sealed class RegistrationWorker(OrbitClient client, IReadOnlyList<Uri> 
                 await using var lease = await client.Services.MaintainAsync(target, settings, TakeoverTimeout, ct)
                     .ConfigureAwait(false);
                 logger.LogInformation("已注册服务 {Service}，地址 {Ip}:{Port}", target.Service, target.Ip, target.Port);
+                if (settings?.RemoveOnDisconnect == true) await WatchConnectionAsync(lease, ct).ConfigureAwait(false);
                 await lease.Completion.ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
@@ -62,6 +64,20 @@ internal sealed class RegistrationWorker(OrbitClient client, IReadOnlyList<Uri> 
                     (ex as OrbitException)?.Code);
             }
             await Task.Delay(RetryDelay, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    // 连接建立不起来时服务照常运行，只是退出后要等租约过期，因此只提示一次。
+    private async Task WatchConnectionAsync(ServiceRegistration lease, CancellationToken ct)
+    {
+        for (var reported = false; !reported;)
+        {
+            var check = Task.Delay(ConnectionCheckInterval, ct);
+            if (await Task.WhenAny(lease.Completion, check).ConfigureAwait(false) != check || ct.IsCancellationRequested) return;
+            if (lease.IsConnected || lease.ConnectionError is not { } error) continue;
+            logger.LogWarning("服务 {Service} 无法保持代表实例的连接，进程崩溃后要等租约过期才会移除。错误类型 {Error}，状态码 {Status}",
+                key.Service, error.GetType().Name, (int?)(error as HttpRequestException)?.StatusCode);
+            reported = true;
         }
     }
 

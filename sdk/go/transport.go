@@ -19,12 +19,13 @@ import (
 )
 
 const (
-	api           = "/api/v1"
-	configsPath   = api + "/configs"
-	servicesPath  = api + "/services"
-	instancesPath = api + "/instances"
-	heartbeatPath = instancesPath + "/heartbeat"
-	identityPath  = api + "/identity"
+	api            = "/api/v1"
+	configsPath    = api + "/configs"
+	servicesPath   = api + "/services"
+	instancesPath  = api + "/instances"
+	heartbeatPath  = instancesPath + "/heartbeat"
+	connectionPath = instancesPath + "/connection"
+	identityPath   = api + "/identity"
 	// 服务端每隔几秒发送一次 ping，超过这个时间没有任何数据说明连接已经失效。
 	streamTimeout = 18 * time.Second
 	// 节点可以用内存中 1 秒内核对过的内容响应读取。刚写入或收到通知后，其他节点可能还没有发现这次变更，

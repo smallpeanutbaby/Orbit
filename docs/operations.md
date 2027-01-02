@@ -155,6 +155,7 @@ scrape_configs:
 | 数据库中断时能否继续注册 | `orbit_unreachable_peers` 平时应为 0，大于 0 表示访问不了部分节点。中断期间 `orbit_outage_registry_serving` 为 1 表示正在用内存登记，`orbit_outage_registry_unsaved` 是等待写回的实例数。`orbit_outage_registry_rejected_total` 是无法写回的变更数，应用会重新注册 |
 | 是否正在用副本响应配置读取 | 查看 `orbit_outage_reads_total` 和告警 `outage`。`orbit_outage_copy_age_seconds` 是距上次核对的秒数，正常时只有几秒 |
 | 有多少读取由节点内存响应 | 比较 `orbit_read_cache_hits_total` 与 `orbit_read_cache_misses_total` 的 `rate`。`orbit_read_cache_items` 和 `orbit_read_cache_bytes` 是当前保留的项数和估算的占用 |
+| 有没有应用崩溃 | `orbit_instance_disconnects_total` 是[断线后移除](discovery.md#进程崩溃后立即移除)的实例数，`orbit_instance_connections` 是正在保持的实例连接数。只统计开启了断线移除的应用 |
 | 推送是否及时 | 用 `orbit_push_seconds` 直方图计算分位数，见[推送监控](#推送监控) |
 | 推送是否送达 | 比较 `orbit_push_failures_total` 与 `orbit_pushes_total` 的 `rate` |
 | 有多少客户端在线 | `orbit_push_connections`，节点之间差距很大时检查负载均衡 |

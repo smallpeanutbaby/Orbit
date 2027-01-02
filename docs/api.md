@@ -75,6 +75,8 @@ curl -fsS -u "$auth" -X DELETE "$base/instances?$target&expectedState=$tag"
 
 **续约。** 临时实例按响应的 `intervalMs` 安排下次续约。默认每 5 秒续约，失联满 15 秒变为不健康，满 30 秒过期。404 时先核对入口集群和实例键，再决定是否重新注册。持久实例设置 `ephemeral:false`，可由管理员配置[主动探活](settings.md)。心跳时间和临时健康变化不会改变 `stateTag`。手动注册删除后以完全相同的设置重建可能得到相同标记。
 
+**断线移除。** GET `/instances/connection` 保持一条代表临时实例的 SSE 连接，查询参数是实例键和 `registration`，后者为注册响应中 `metadata` 的 `orbit.registration`。建立连接时续约一次，之后服务端每 5 秒发送 `ping`，客户端仍要照常发送心跳。连接意外断开 2 秒后，没有新的心跳和新的连接就移除实例，[规则和限制](discovery.md#进程崩溃后立即移除)见服务发现。实例不存在返回 404，代次不符返回 409。
+
 **托管实例**使用 `metadata` 内的保留键 `orbit.registration`。临时注册请求带此键时服务端分配新的注册标识，客户端不能指定最终值。业务字段与保留键合计仍受 16 KiB 限制。PATCH 省略、清空或整体替换业务元数据时，保留同一临时实例的标识。修改该标识会返回 409，转为持久实例会移除标识。建议业务调用方直接使用 [MaintainAsync](client.md)，不要在自定义元数据中加入此键。
 
 ### 批量管理实例
