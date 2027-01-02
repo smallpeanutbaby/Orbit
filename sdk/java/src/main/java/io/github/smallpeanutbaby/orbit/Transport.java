@@ -43,6 +43,10 @@ final class Transport {
     // 服务端每隔几秒发送一次 ping，超过这个时间没有任何数据说明连接已经失效。
     private static final Duration STREAM_TIMEOUT = Duration.ofSeconds(18);
     private static final Set<Integer> OUTAGE = Set.of(502, 503, 504);
+    // 节点可以用内存中 1 秒内核对过的内容响应这些读取。刚写入或收到通知后，其他节点可能还没有发现这次变更，
+    // 这段时间内要求当前内容，否则可能读到旧内容后不再收到通知。
+    private static final Set<String> RECENT = Set.of(API + "/configs", API + "/services/instances");
+    private static final long SETTLE = TimeUnit.SECONDS.toNanos(2);
     private static final ScheduledExecutorService WATCHDOG = watchdog();
 
     final List<String> nodes;
@@ -50,6 +54,7 @@ final class Transport {
     private final Duration timeout;
     private final HttpClient http;
     private final AtomicInteger preferred = new AtomicInteger();
+    private volatile long changed = System.nanoTime() - SETTLE;
 
     Transport(List<String> nodes, String username, String password, Duration timeout) {
         this.nodes = nodes.stream().map(Transport::root).distinct().toList();
@@ -80,13 +85,18 @@ final class Transport {
     }
 
     Reply request(String method, String path, Map<String, ?> query, Object body) {
-        return open(method, path, query, body, timeout, response -> {
-            try (var stream = response.body()) {
-                var text = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-                var captured = response.headers().firstValue("X-Orbit-Captured-At").map(Long::valueOf).orElse(null);
-                return new Reply(text.isEmpty() ? new JsonObject() : JSON.fromJson(text, JsonObject.class), captured);
-            }
-        });
+        try {
+            return open(method, path, query, body, timeout, response -> {
+                try (var stream = response.body()) {
+                    var text = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+                    var captured = response.headers().firstValue("X-Orbit-Captured-At").map(Long::valueOf).orElse(null);
+                    return new Reply(text.isEmpty() ? new JsonObject() : JSON.fromJson(text, JsonObject.class), captured);
+                }
+            });
+        } finally {
+            // 结果不明的写入也可能已经生效。
+            if (!method.equals("GET") && !path.equals(HEARTBEAT)) changed = System.nanoTime();
+        }
     }
 
     /**
@@ -108,6 +118,7 @@ final class Transport {
                     if (name.equals("denied")) throw new OrbitException(403, "permission_denied", "订阅授权已失效。", null);
                     // 处理通知的时间不计入网络超时。
                     idle.cancel(false);
+                    if (!name.equals("ping")) changed = System.nanoTime();
                     receive.accept(name, JSON.fromJson(data.toString(), JsonObject.class));
                     idle = expire(response.body(), STREAM_TIMEOUT);
                     name = "";
@@ -144,6 +155,7 @@ final class Transport {
             var request = HttpRequest.newBuilder(URI.create(nodes.get(index) + target));
             if (authorization != null) request.header("Authorization", authorization);
             if (path.endsWith("/stream")) request.header("Accept-Encoding", "gzip");
+            if (method.equals("GET") && RECENT.contains(path) && System.nanoTime() - changed >= SETTLE) request.header("Cache-Control", "max-age=1");
             if (body == null) request.method(method, HttpRequest.BodyPublishers.noBody());
             else request.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(JSON.toJson(body)));
             try {

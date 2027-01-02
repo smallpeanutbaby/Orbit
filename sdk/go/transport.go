@@ -26,6 +26,9 @@ const (
 	identityPath  = api + "/identity"
 	// 服务端每隔几秒发送一次 ping，超过这个时间没有任何数据说明连接已经失效。
 	streamTimeout = 18 * time.Second
+	// 节点可以用内存中 1 秒内核对过的内容响应读取。刚写入或收到通知后，其他节点可能还没有发现这次变更，
+	// 这段时间内要求当前内容，否则可能读到旧内容后不再收到通知。
+	settle = 2 * time.Second
 )
 
 // transport 按顺序尝试各节点，并记住最近成功的一个。
@@ -36,6 +39,7 @@ type transport struct {
 	timeout   time.Duration
 	client    *http.Client
 	preferred atomic.Int64
+	changed   atomic.Pointer[time.Time]
 }
 
 func newTransport(nodes []string, username, password string, timeout time.Duration) (*transport, error) {
@@ -69,9 +73,25 @@ func (t *transport) preferNext() {
 	t.preferred.CompareAndSwap(index, (index+1)%int64(len(t.nodes)))
 }
 
+// requireCurrent 在得知服务端内容变化后调用，之后短时间内的读取都要求当前内容。
+func (t *transport) requireCurrent() {
+	now := time.Now()
+	t.changed.Store(&now)
+}
+
+func (t *transport) acceptsRecent(method, path string) bool {
+	changed := t.changed.Load()
+	return method == http.MethodGet && (path == configsPath || path == servicesPath+"/instances") &&
+		(changed == nil || time.Since(*changed) >= settle)
+}
+
 // request 把响应正文解析到 result，返回服务端副本的时间，取自数据库时为零。
 func (t *transport) request(ctx context.Context, method, path string, query url.Values, body, result any) (int64, error) {
 	var captured int64
+	// 结果不明的写入也可能已经生效。
+	if method != http.MethodGet && path != heartbeatPath {
+		defer t.requireCurrent()
+	}
 	err := t.open(ctx, method, path, query, body, t.timeout, func(response *http.Response) error {
 		data, err := io.ReadAll(response.Body)
 		if err != nil {
@@ -112,6 +132,9 @@ func (t *transport) events(ctx context.Context, path string, query url.Values, r
 				}
 				// 处理通知的时间不计入网络超时。
 				idle.Stop()
+				if name != "ping" {
+					t.requireCurrent()
+				}
 				if err := receive(name, []byte(strings.Join(data, "\n"))); err != nil {
 					return err
 				}
@@ -131,16 +154,17 @@ func (t *transport) open(ctx context.Context, method, path string, query url.Val
 			return err
 		}
 	}
+	// 只重发读取和续约。其他写入可能已经生效，由调用方核对后再决定。
+	repeat := method == http.MethodGet || path == heartbeatPath
+	recent := t.acceptsRecent(method, path)
 	if len(query) > 0 {
 		path += "?" + query.Encode()
 	}
-	// 只重发读取和续约。其他写入可能已经生效，由调用方核对后再决定。
-	repeat := method == http.MethodGet || path == heartbeatPath
 	start := t.preferred.Load()
 	var failure error
 	for attempt := range t.nodes {
 		index := (start + int64(attempt)) % int64(len(t.nodes))
-		done, err := t.try(ctx, method, t.nodes[index]+path, payload, timeout, repeat, read)
+		done, err := t.try(ctx, method, t.nodes[index]+path, payload, timeout, repeat, recent, read)
 		if err == nil {
 			t.preferred.Store(index)
 			return nil
@@ -154,7 +178,7 @@ func (t *transport) open(ctx context.Context, method, path string, query url.Val
 }
 
 // try 请求一个节点。返回 true 表示结果已经确定，不再尝试其他节点。
-func (t *transport) try(ctx context.Context, method, target string, payload []byte, timeout time.Duration, repeat bool,
+func (t *transport) try(ctx context.Context, method, target string, payload []byte, timeout time.Duration, repeat, recent bool,
 	read func(*http.Response) error) (bool, error) {
 	call := ctx
 	if timeout > 0 {
@@ -171,6 +195,9 @@ func (t *transport) try(ctx context.Context, method, target string, payload []by
 	}
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
+	}
+	if recent {
+		request.Header.Set("Cache-Control", "max-age=1")
 	}
 	response, err := t.client.Do(request)
 	if err != nil {

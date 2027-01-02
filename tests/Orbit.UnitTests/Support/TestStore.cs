@@ -267,6 +267,20 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
         Task.FromResult(AuditLog.Where(e => e.Id > after && namespaces.Contains(e.NamespaceId))
             .GroupBy(e => e.NamespaceId).ToDictionary(g => g.Key, g => g.Min(e => e.CreatedAt)));
 
+    public Task<Dictionary<string, ChangeMark>> LastChanges(string[] namespaces) =>
+        Task.FromResult(AuditLog.Where(e => namespaces.Contains(e.NamespaceId)).GroupBy(e => e.NamespaceId)
+            .ToDictionary(g => g.Key, g => Mark(g.MaxBy(e => e.Id)!)));
+
+    public Task<Dictionary<string, List<CommittedChange>?>> ChangesSince(IReadOnlyDictionary<string, ChangeMark> marks) =>
+        Task.FromResult(marks.ToDictionary(item => item.Key, item =>
+        {
+            var events = AuditLog.Where(e => e.NamespaceId == item.Key).ToArray();
+            return item.Value == ChangeMark.None || events.Any(e => Mark(e) == item.Value)
+                ? events.Where(e => e.Id > item.Value.Id).Select(e => new CommittedChange(e.NamespaceId, e.Action, e.Target)).ToList() : null;
+        }));
+
+    private static ChangeMark Mark(AuditEntry entry) => new(entry.Id, entry.CreatedAt);
+
     /// <summary>按发生顺序记录操作，便于检查事件、操作者和目标之间的对应关系。</summary>
     public Task Audit(string ns, string action, string target, string actor)
     {

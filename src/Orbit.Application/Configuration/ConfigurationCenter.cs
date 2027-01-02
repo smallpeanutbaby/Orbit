@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Orbit.Application.Abstractions;
+using Orbit.Application.Caching;
 using Orbit.Application.Merging;
 using Orbit.Application.Streaming;
 using Orbit.Domain.Common;
@@ -13,7 +14,7 @@ namespace Orbit.Application.Configuration;
 /// 管理配置的当前值、变更记录和跨节点的内容监听。同时到达的读取共用一个事务，
 /// 同一命名空间同时到达的发布和删除也共用一个事务，每次调用仍得到各自的结果。
 /// </summary>
-public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, ReleasePolicy? policy = null)
+public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, ReleasePolicy? policy = null, ReadCache? cache = null)
 {
     /// <summary>一个事务最多写入的配置数，也是批量接口的上限。</summary>
     public const int BatchLimit = 100;
@@ -24,8 +25,8 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
     // 同时执行的读取批数。再多只会让每批变小，数据库的开销随之增加。
     private const int ReadLanes = 2;
 
-    private readonly MergedCalls<string, (ConfigKey Key, ConfigReader Reader), ConfigVersion> _reads =
-        new((cluster, items, cancel) => store.Read(cluster, db => Load(db, items), cancel), ReadLimit, ReadLanes, IsDamaged);
+    private readonly MergedCalls<string, (ConfigKey Key, ConfigReader Reader, CacheTicket? Ticket), ConfigVersion> _reads =
+        new((cluster, items, cancel) => store.Read(cluster, db => Load(db, items, cache), cancel), ReadLimit, ReadLanes, IsDamaged);
 
     private readonly MergedCalls<(string Cluster, string NamespaceId), ConfigWrite, ConfigVersion> _writes =
         new((target, writes, cancel) => store.Write<IReadOnlyList<Outcome<ConfigVersion>>>(target.Cluster, target.NamespaceId,
@@ -35,27 +36,45 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
     private static bool IsDamaged(Exception error) => error is InvalidDataException or CryptographicException or FormatException;
 
     /// <summary>未声明身份的读取只见稳定版。其他客户端与监听共用灰度规则和事务快照。</summary>
-    public async Task<ConfigVersion> Get(UserScope scope, ConfigKey key, CancellationToken cancel, ConfigReader? reader = null) =>
-        (await _reads.Run(scope.ClusterId, (key, reader ?? ConfigReader.Anonymous), cancel))!;
+    /// <param name="scope">操作者和目标集群。</param>
+    /// <param name="key">配置键。</param>
+    /// <param name="cancel">随请求取消。</param>
+    /// <param name="reader">客户端身份，用于匹配灰度。</param>
+    /// <param name="keep">是否把结果留在内存中，供 <see cref="Recent"/> 使用。</param>
+    public async Task<ConfigVersion> Get(UserScope scope, ConfigKey key, CancellationToken cancel, ConfigReader? reader = null, bool keep = false)
+    {
+        using var ticket = keep ? cache?.Begin(scope.ClusterId, key) : null;
+        return (await _reads.Run(scope.ClusterId, (key, reader ?? ConfigReader.Anonymous, ticket), cancel))!;
+    }
+
+    /// <summary>返回内存中 1 秒内核对过的版本，没有时返回空。只用于声明可以接受的请求。</summary>
+    public ConfigVersion? Recent(UserScope scope, ConfigKey key) => cache?.Config(scope.ClusterId, key);
 
     // 一次取得涉及的正式版和灰度，再逐项选择客户端应得到的版本。
     private static async Task<IReadOnlyList<Outcome<ConfigVersion>>> Load(IReadSession db,
-        IReadOnlyList<(ConfigKey Key, ConfigReader Reader)> items)
+        IReadOnlyList<(ConfigKey Key, ConfigReader Reader, CacheTicket? Ticket)> items, ReadCache? cache)
     {
         var stable = (await db.Configs([.. items.Select(item => item.Key).Distinct()])).ToDictionary(version => version.Identity());
-        ConfigKey[] targeted = [.. items.Where(item => !item.Reader.IsAnonymous && stable.ContainsKey(item.Key))
+        ConfigKey[] targeted = [.. items.Where(item => (!item.Reader.IsAnonymous || item.Ticket is not null) && stable.ContainsKey(item.Key))
             .Select(item => item.Key).Distinct()];
         var canaries = targeted.Length == 0 ? [] : (await db.Releases.Canaries(targeted))
             .GroupBy(canary => canary.Key).ToDictionary(group => group.Key, CanarySet.Of);
         var candidates = new Dictionary<long, ConfigRelease>();
         var results = new Outcome<ConfigVersion>[items.Count];
+        var kept = new List<(CacheTicket, Action)>();
         for (var i = 0; i < items.Count; i++)
         {
-            var (key, reader) = items[i];
+            var (key, reader, ticket) = items[i];
             if (!stable.TryGetValue(key, out var version))
             {
                 results[i] = new(null, new Fault(ErrorCode.ConfigNotFound, "配置不存在。"));
                 continue;
+            }
+            // 灰度期间不同的客户端得到不同的版本，因此不放入内存。
+            if (ticket is not null && !canaries.ContainsKey(key))
+            {
+                var current = version;
+                kept.Add((ticket, () => cache!.Keep(ticket, current)));
             }
             if (canaries.GetValueOrDefault(key)?.Match(reader, version.Revision) is { } canary)
             {
@@ -66,6 +85,7 @@ public sealed class ConfigurationCenter(IOrbitStore store, ChangeFeed feed, Rele
             }
             results[i] = new(version, null);
         }
+        await ReadCache.Keep(db, kept);
         return results;
     }
 

@@ -61,6 +61,11 @@ internal sealed class SqlSession : IWriteSession
     /// <summary>最后心跳等于此时刻的临时实例也已过期，列表、删除检查和清理使用同一边界。</summary>
     private long ExpiryCutoff => Math.Min(Now - Lease.ExpireAfterMs, _healthySince ?? long.MaxValue);
 
+    private readonly List<CommittedChange> _changes = [];
+
+    /// <summary>本次事务写入审计的变更，提交后用来通知本机。</summary>
+    internal IReadOnlyList<CommittedChange> Changes => _changes;
+
     /// <summary>本次会话更新过节点心跳。</summary>
     internal bool NodeSaved { get; private set; }
 
@@ -217,11 +222,14 @@ internal sealed class SqlSession : IWriteSession
     }
 
     /// <inheritdoc />
-    public Task Audit(string ns, string action, string target, string actor) =>
-        _audit.Append(ns, action, target, actor, Now);
+    public Task Audit(string ns, string action, string target, string actor) => Audit(ns, [new(action, target, actor)]);
 
     /// <inheritdoc />
-    public Task Audit(string ns, IReadOnlyCollection<AuditItem> items) => _audit.Append(ns, items, Now);
+    public Task Audit(string ns, IReadOnlyCollection<AuditItem> items)
+    {
+        _changes.AddRange(items.Select(item => new CommittedChange(ns, item.Action, item.Target)));
+        return _audit.Append(ns, items, Now);
+    }
 
     /// <inheritdoc />
     public Task<List<AuditEntry>> Events(string ns) => _audit.Recent(ns);
@@ -231,6 +239,12 @@ internal sealed class SqlSession : IWriteSession
 
     /// <inheritdoc />
     public Task<Dictionary<string, long>> FirstChanges(string[] namespaces, long after) => _audit.FirstTimes(namespaces, after);
+
+    /// <inheritdoc />
+    public Task<Dictionary<string, ChangeMark>> LastChanges(string[] namespaces) => _audit.Last(namespaces);
+
+    /// <inheritdoc />
+    public Task<Dictionary<string, List<CommittedChange>?>> ChangesSince(IReadOnlyDictionary<string, ChangeMark> marks) => _audit.Since(marks);
 
     /// <summary>单机重启时清除所有临时实例，集群节点只清除过期实例。审计保留 30 天。</summary>
     public async Task Sweep(bool resetEphemeral)

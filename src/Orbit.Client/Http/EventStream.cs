@@ -38,6 +38,7 @@ internal static class EventStream
                         (OrbitTransport.IsRetryable(ex) || ex is IOException)) { break; }
                     ct.ThrowIfCancellationRequested();
                     delay = FirstDelay;
+                    transport.RequireCurrent();
                     yield return events.Current;
                 }
             }

@@ -137,4 +137,48 @@ public sealed class OrbitClientTests
         Assert.Throws<ArgumentException>("password", () => new OrbitClient(http, [First], "orders-api"));
         Assert.Throws<ArgumentException>("username", () => new OrbitClient(http, [First], password: "secret"));
     }
+
+    /// <summary>
+    /// 配置和实例的读取平时可以由节点内存响应。写入和收到变更通知后的 2 秒内要求当前内容，
+    /// 否则可能从还没有发现变更的节点读到旧内容。续约不改变内容，其他接口不声明。
+    /// </summary>
+    [Fact]
+    public async Task ReadsAcceptRecentContentExceptRightAfterAChange()
+    {
+        const string config = """{"namespaceId":"public","group":"DEFAULT_GROUP","key":"orders","format":"text","content":"a","revision":2,"modifiedAt":1}""";
+        var body = config;
+        var handler = new RecordingHandler(_ => HttpStatusCode.OK) { JsonBody = _ => body };
+        using var http = new HttpClient(handler);
+        var client = new OrbitClient(http, [First, Second]);
+
+        async Task<string?> Declared()
+        {
+            body = config;
+            await client.Configs.GetAsync(new("orders"));
+            body = """{"items":[],"protected":false}""";
+            await client.Services.DiscoverAsync("orders");
+            Assert.Equal(handler.Calls[^2].CacheControl, handler.Calls[^1].CacheControl);
+            return handler.Calls[^1].CacheControl;
+        }
+
+        Assert.Equal("max-age=1", await Declared());
+        body = """{"intervalMs":5000}""";
+        await client.Services.HeartbeatAsync(new("orders", "10.0.0.1", 80));
+        body = """{"changes":[]}""";
+        await client.Configs.WatchAsync([new(new("orders"), 2)], timeoutMs: 0);
+        await client.GetAsync("/api/v1/overview");
+        Assert.Null(handler.Calls[^1].CacheControl);
+        Assert.Equal("max-age=1", await Declared());
+
+        body = config;
+        await client.Configs.PutAsync(new("orders"), "a");
+        Assert.Null(handler.Calls[^1].CacheControl);
+        Assert.Null(await Declared());
+        await Task.Delay(2100);
+        Assert.Equal("max-age=1", await Declared());
+
+        body = """{"changes":[{"namespaceId":"public","group":"DEFAULT_GROUP","key":"orders","revision":3,"deleted":false}]}""";
+        await client.Configs.WatchAsync([new(new("orders"), 2)], timeoutMs: 0);
+        Assert.Null(await Declared());
+    }
 }

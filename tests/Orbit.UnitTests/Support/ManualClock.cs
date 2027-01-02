@@ -5,10 +5,18 @@ internal sealed class ManualClock : TimeProvider
 {
     private readonly List<ManualTimer> _timers = [];
     private DateTimeOffset _now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private TimeSpan _suspended;
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-    public override long GetTimestamp() => _now.Ticks;
+    public override long GetTimestamp() => (_now - _suspended).Ticks;
     public override DateTimeOffset GetUtcNow() => _now;
+
+    /// <summary>整机挂起期间单调时钟停止，恢复后只有系统时间前进。</summary>
+    internal void Suspend(TimeSpan time)
+    {
+        _now += time;
+        _suspended += time;
+    }
 
     internal void Advance(TimeSpan step)
     {

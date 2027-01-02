@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -20,6 +21,12 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
 
     // 并发调用共享最近成功的节点索引。每次调用在第一次尝试前读取一次。
     private int _preferred;
+
+    // 节点可以用内存中 1 秒内核对过的内容响应。刚写入或收到通知后，其他节点可能还没有发现这次变更，
+    // 这段时间内要求当前内容，否则可能读到旧内容后不再收到通知。
+    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2);
+    private static readonly CacheControlHeaderValue Recent = new() { MaxAge = TimeSpan.FromSeconds(1) };
+    private long _changedAt;
 
     private static AuthenticationHeaderValue? Credentials(string? username, string? password)
     {
@@ -90,6 +97,13 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
 
     internal void Invalidate(string path) => _snapshots?.Invalidate(path);
 
+    /// <summary>得知服务端内容已经变化，之后短时间内的读取都要求当前内容。</summary>
+    internal void RequireCurrent() => Interlocked.Exchange(ref _changedAt, Stopwatch.GetTimestamp());
+
+    private bool AcceptsRecent(HttpMethod method, string route) => method == HttpMethod.Get &&
+        route is ApiRoute.Configs or ApiRoute.Services + "/instances" &&
+        (Interlocked.Read(ref _changedAt) is var changed && (changed == 0 || Stopwatch.GetElapsedTime(changed) >= Settle));
+
     // 收到变更通知后调用。本地副本已是通知中的版本时保留，否则作废。
     internal Task InvalidateUnlessAsync<T>(string path, Func<T, bool> isCurrent) =>
         _snapshots?.InvalidateUnlessAsync(path, isCurrent) ?? Task.CompletedTask;
@@ -117,6 +131,16 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
     }
 
     private async Task<HttpResponseMessage> SendRequest(HttpMethod method, string path, byte[]? body, bool stream,
+        CancellationToken ct)
+    {
+        // 结果不明的写入也可能已经生效，无论是否成功都要求之后的读取取得当前内容。
+        if (method == HttpMethod.Get || path is ApiRoute.Heartbeat or ApiRoute.Configs + "/watch")
+            return await SendToNodes(method, path, body, stream, ct).ConfigureAwait(false);
+        try { return await SendToNodes(method, path, body, stream, ct).ConfigureAwait(false); }
+        finally { RequireCurrent(); }
+    }
+
+    private async Task<HttpResponseMessage> SendToNodes(HttpMethod method, string path, byte[]? body, bool stream,
         CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
@@ -164,6 +188,7 @@ internal sealed class OrbitTransport(HttpClient http, IEnumerable<Uri> endpoints
 
             using var request = new HttpRequestMessage(method, target);
             request.Headers.Authorization = _auth;
+            if (AcceptsRecent(method, route)) request.Headers.CacheControl = Recent;
             if (body is not null)
             {
                 request.Content = new ByteArrayContent(body);

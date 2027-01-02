@@ -1,4 +1,5 @@
 using Orbit.Application.Abstractions;
+using Orbit.Application.Caching;
 using Orbit.Application.Merging;
 using Orbit.Application.Streaming;
 using Orbit.Domain.Auditing;
@@ -12,7 +13,7 @@ namespace Orbit.Application.Naming;
 /// 同时到达的续约合并为一个事务，同一命名空间同时到达的注册、更新和注销也合并为一个事务，
 /// 同一分组同时到达的服务查询同样共用一个事务，每次调用仍得到各自的结果。
 /// </summary>
-public sealed class Registry(IOrbitStore store)
+public sealed class Registry(IOrbitStore store, ReadCache? cache = null)
 {
     /// <summary>一个事务最多写入的实例数，也是批量接口的上限。数量过多会长时间占用命名空间的写锁。</summary>
     public const int BatchLimit = 100;
@@ -38,8 +39,8 @@ public sealed class Registry(IOrbitStore store)
         new((target, writes, cancel) => store.Write<IReadOnlyList<Outcome<Instance>>>(target.Cluster, target.NamespaceId,
             async db => await Apply(db, writes), cancel), BatchLimit);
 
-    private readonly MergedCalls<(string Cluster, string NamespaceId, string Group), (ServiceKey Service, InstanceFilter Filter), Discovery> _queries =
-        new((target, items, cancel) => store.Read(target.Cluster, db => Discover(db, items), cancel), QueryLimit, QueryLanes);
+    private readonly MergedCalls<(string Cluster, string NamespaceId, string Group), (ServiceKey Service, InstanceFilter Filter, CacheTicket? Ticket), Discovery> _queries =
+        new((target, items, cancel) => store.Read(target.Cluster, db => Discover(db, items, cache), cancel), QueryLimit, QueryLanes);
 
     /// <summary>注册要求键尚未使用，局部更新要求实例仍然存在，成功时返回本次事务写入的状态。</summary>
     public async Task<Instance> Register(UserScope scope, InstanceKey key, InstancePatch patch,
@@ -176,30 +177,51 @@ public sealed class Registry(IOrbitStore store)
             ?? throw new Fault(ErrorCode.InstanceNotFound, "实例不存在或已过期。"), cancel);
 
     /// <summary>先剔除过期端点，再按可用区和可用性过滤，最终按地址和端口排序。</summary>
-    public async Task<Discovery> Discover(UserScope scope, ServiceKey key, InstanceFilter filter, CancellationToken cancel) =>
-        (await _queries.Run((scope.ClusterId, key.NamespaceId, key.GroupName), (key, filter), cancel))!;
+    /// <param name="scope">操作者和目标集群。</param>
+    /// <param name="key">服务。</param>
+    /// <param name="filter">可用区和可用状态的筛选条件。</param>
+    /// <param name="cancel">随请求取消。</param>
+    /// <param name="recent">是否可以使用内存中 1 秒内核对过的列表。</param>
+    public async Task<Discovery> Discover(UserScope scope, ServiceKey key, InstanceFilter filter, CancellationToken cancel, bool recent = false)
+    {
+        // 内存中的实例都是健康的，保护阈值不起作用。
+        if (recent && cache?.Hosts(scope.ClusterId, key) is { } hosts)
+            return new(filter.Select(hosts, item => item.Host, null).Items, false);
+        using var ticket = recent ? cache?.Begin(scope.ClusterId, key) : null;
+        return (await _queries.Run((scope.ClusterId, key.NamespaceId, key.GroupName), (key, filter, ticket), cancel))!;
+    }
 
     // 一次取得同一分组内涉及的全部服务，查询条件相同的调用共用一份结果。
     private static async Task<IReadOnlyList<Outcome<Discovery>>> Discover(IReadSession db,
-        IReadOnlyList<(ServiceKey Service, InstanceFilter Filter)> items)
+        IReadOnlyList<(ServiceKey Service, InstanceFilter Filter, CacheTicket? Ticket)> items, ReadCache? cache)
     {
         var (ns, group, _) = items[0].Service;
         string[] names = [.. items.Select(item => item.Service.ServiceName).Distinct()];
         var hosts = Active(await db.Hosts(ns, group, names), db).OrderBy(host => host.Ip).ThenBy(host => host.Port)
-            .ToLookup(host => host.ServiceName);
+            .GroupBy(host => host.ServiceName).ToDictionary(service => service.Key,
+                service => service.Select(host => new ServiceItem(host, host.StateTag)).ToArray());
         // 没有失联的实例时阈值不起作用，省去一次查询。
-        var settings = await Settings(db, ns, group, [.. names.Where(name => NeedsSettings(hosts[name]))]);
+        var settings = await Settings(db, ns, group,
+            [.. hosts.Where(service => NeedsSettings(service.Value.Select(item => item.Host))).Select(service => service.Key)]);
         var found = new Dictionary<(string, string), Discovery>();
-        return [.. items.Select(item =>
+        var kept = new Dictionary<string, (CacheTicket, Action)>(StringComparer.Ordinal);
+        Outcome<Discovery>[] results = [.. items.Select(item =>
         {
             var name = item.Service.ServiceName;
+            var all = hosts.GetValueOrDefault(name) ?? [];
+            // 失联的实例随时可能续约恢复，续约不留审计，恢复或过期之前每次都读取数据库。
+            if (item.Ticket is { } ticket && all.Length > 0 && !kept.ContainsKey(name) && all.All(entry => entry.Host.Healthy))
+                kept[name] = (ticket, () => cache!.Keep(ticket, all,
+                    FeedTopic.NextCheck([.. all.Select(entry => entry.Host)], db.Lease, db.Now) - db.Now));
             if (!found.TryGetValue((name, item.Filter.Key), out var result))
             {
-                var (selected, guarded) = item.Filter.Select(hosts[name], host => host, settings.GetValueOrDefault(name));
+                var (selected, guarded) = item.Filter.Select(all, entry => entry.Host, settings.GetValueOrDefault(name));
                 found[(name, item.Filter.Key)] = result = new(selected, guarded);
             }
             return new Outcome<Discovery>(result, null);
         })];
+        await ReadCache.Keep(db, kept.Values);
+        return results;
     }
 
     /// <summary>读取服务的设置，没有保存过时返回缺省值。</summary>
@@ -251,7 +273,7 @@ public sealed class Registry(IOrbitStore store)
     /// <summary>拼出便于阅读的审计目标。存储定位仍用结构化实例键。</summary>
     private static string Target(InstanceKey k) => $"{Target(k.Service)}/{k.ClusterName}/{k.Ip}:{k.Port}";
 
-    private static string Target(ServiceKey k) => $"{k.GroupName}/{k.ServiceName}";
+    internal static string Target(ServiceKey k) => $"{k.GroupName}/{k.ServiceName}";
 
     /// <summary>仅接收部署方配置的探活结果。重新取锁后校验实例代次，仅在状态发生变化时追加审计。</summary>
     public Task<bool> RecordHealth(string cluster, Instance observed, bool healthy, CancellationToken cancel) =>

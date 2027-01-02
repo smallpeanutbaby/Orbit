@@ -2,6 +2,7 @@ using System.Net;
 using Orbit.Infrastructure.Database;
 using Orbit.Application.Clusters;
 using Orbit.Application.Outage;
+using Orbit.Application.Caching;
 using Orbit.Domain.Naming;
 
 namespace Orbit.Hosting;
@@ -29,6 +30,9 @@ public sealed class ServerOptions
 
     /// <summary>数据库中断期间使用内存副本的限制。SQLite 与进程在同一台机器上，不需要副本。</summary>
     public OutagePolicy Outage { get; init; } = OutagePolicy.Disabled;
+
+    /// <summary>最近读过的配置和实例列表最多占用的内存。</summary>
+    public CachePolicy Cache { get; init; } = CachePolicy.Disabled;
 
     /// <summary>可选的登录票据保护密钥目录。未指定时密钥生命周期与当前进程一致。</summary>
     public string? KeyDirectory { get; init; }
@@ -86,6 +90,7 @@ public sealed class ServerOptions
         return new()
         {
             Outage = db.Engine == Engine.SQLite ? OutagePolicy.Disabled : ReadOutage(section),
+            Cache = ReadCachePolicy(section),
             Database = db, Urls = urls, Access = access, AllowRemote = remote, TrustedProxies = proxies,
             KeyDirectory = section["KeyDirectory"] is { Length: > 0 } path ? SafeDirectory(path) : null,
             Server = new(cluster, node, address, version, db.Engine.ToString(), mode == "standalone", lease, beat, timeout)
@@ -100,6 +105,13 @@ public sealed class ServerOptions
         if (minutes is < 0 or > 1440 || megabytes is < 1 or > 4096)
             throw new InvalidOperationException("Orbit__OutageReadMinutes 须为 0 到 1440，Orbit__OutageCacheMb 须为 1 到 4096。");
         return new(TimeSpan.FromMinutes(minutes), megabytes * 1024L * 1024);
+    }
+
+    private static CachePolicy ReadCachePolicy(IConfigurationSection section)
+    {
+        var megabytes = section.GetValue("ReadCacheMb", 64);
+        if (megabytes is < 0 or > 4096) throw new InvalidOperationException("Orbit__ReadCacheMb 须为 0 到 4096。");
+        return new(megabytes * 1024L * 1024);
     }
 
     // 拒绝全网段、10.1 一类的缩写地址和 10.0.0.5/8 一类的主机地址，避免信任范围超出管理员的本意。

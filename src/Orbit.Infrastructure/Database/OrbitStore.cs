@@ -152,9 +152,15 @@ public sealed class OrbitStore(DatabaseOptions options, Deployment server, Confi
         var result = await work(session);
         if (write) await ConsensusRepository.Confirm(context, consensus, cancel, ready: ready);
         await context.Flush();
-        await tx.CommitAsync(cancel);
+        try { await tx.CommitAsync(cancel); }
+        catch (Exception) when (write)
+        {
+            // 没有收到确认的提交可能已经生效，内存中的旧内容同样不能继续使用。
+            Streams.Notify(cluster, guard, session.Changes);
+            throw;
+        }
         if (own && session.NodeSaved) Interlocked.Exchange(ref _renewed, started);
-        if (write && !string.IsNullOrEmpty(guard)) Streams.Notify(cluster, guard);
+        if (write) Streams.Notify(cluster, guard, session.Changes);
         return result;
     }
 

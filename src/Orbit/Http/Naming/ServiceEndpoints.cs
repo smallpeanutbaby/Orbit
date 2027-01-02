@@ -22,8 +22,8 @@ internal static class ServiceEndpoints
         var zones = (request.Field("zones") ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (!bool.TryParse(request.Field("availableOnly") ?? "false", out var available))
             throw Fault.Invalid("availableOnly 只能为 true 或 false。");
-        var found = await registry.Discover(request.Scope(), key, new InstanceFilter(zones, available), ct);
-        return Results.Ok(new { items = found.Items.Select(InstanceView.From), found.Protected });
+        var found = await registry.Discover(request.Scope(), key, new InstanceFilter(zones, available), ct, request.AcceptsRecent());
+        return Results.Ok(new { items = found.Items.Select(item => InstanceView.From(item.Host, item.StateTag)), found.Protected });
     }
 
     private static async Task<IResult> Settings(HttpRequest request, Registry registry, CancellationToken ct)

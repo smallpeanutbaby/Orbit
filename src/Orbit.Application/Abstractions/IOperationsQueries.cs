@@ -28,6 +28,15 @@ public interface IOperationsQueries
     /// <summary>读取各命名空间中编号大于 after 的第一次提交时间，用来计算推送延迟。没有新提交的空间不出现在结果中。</summary>
     Task<Dictionary<string, long>> FirstChanges(string[] namespaces, long after);
 
+    /// <summary>读取各命名空间的最后一次变更。没有变更的空间不出现在结果中。</summary>
+    Task<Dictionary<string, ChangeMark>> LastChanges(string[] namespaces);
+
+    /// <summary>
+    /// 读取各命名空间在指定变更之后的变更，用来判断哪些内容需要重新读取。
+    /// 指定的变更已经不存在或内容不同时对应空值，说明数据库换成了另一份数据。
+    /// </summary>
+    Task<Dictionary<string, List<CommittedChange>?>> ChangesSince(IReadOnlyDictionary<string, ChangeMark> marks);
+
     /// <summary>检查应用、未过期实例、当前配置和活动申请，历史与审计不阻止删除空间。</summary>
     Task<bool> ContainsData(string ns);
 
