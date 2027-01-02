@@ -149,12 +149,14 @@ class Documentation(unittest.TestCase):
         node = json.loads((ROOT / "sdk/node/package.json").read_text(encoding="utf-8"))
         self.assertIn(f'\nname = "{node["name"]}"\n', python)
         guides = [(ROOT / "docs" / name).read_text(encoding="utf-8") for name in ("sdks.md", "sdks.en.md")]
-        for folder, language, install in (("python", "python", "pip"), ("node", "js", "npm")):
+        # Node.js 包尚未发布到 npm，说明中只能出现从源码安装的命令。
+        pack = f"npm pack ./Orbit/sdk/node && npm install ./{node['name']}-{node['version']}.tgz"
+        for folder, language, install in (("python", "python", f"pip install {node['name']}"), ("node", "js", pack)):
             source = (ROOT / "sdk" / folder / "README.md").read_text(encoding="utf-8")
             example = re.search(rf"^```{language}\n.*?^```$", source, re.M | re.S)[0]
-            self.assertIn(f"{install} install {node['name']}\n", source)
-            for guide in guides:
-                self.assertIn(example, guide)
+            for text in (source, *guides):
+                self.assertIn(example, text)
+                self.assertIn(install + "\n", text)
             self.assertEqual((ROOT / "sdk" / folder / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
 
 

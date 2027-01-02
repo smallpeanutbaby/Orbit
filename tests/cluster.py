@@ -65,10 +65,12 @@ class Node:
         deadline = time.monotonic() + 45
         while self.proc.poll() is None and time.monotonic() < deadline:
             try:
-                self.call("GET", "/health", token=None)
-                return
+                # 机器繁忙时节点可能还没续约成功，此时返回 503，应继续等待。
+                if self.call("GET", "/health", token=None, status=None) == 200:
+                    return
             except (URLError, OSError):
-                time.sleep(0.08)
+                pass
+            time.sleep(0.08)
         self.stop()
         raise RuntimeError(f"{self.name} 未就绪，检查 Release 构建和测试数据库")
 
