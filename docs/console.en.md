@@ -156,7 +156,7 @@ Use **Edit access** to change rules or disable an account. **Revoke password** i
 
 ## Verify write consensus
 
-As an administrator, open **Cluster nodes**. Check both the Orbit server nodes and the **Write consensus** panel. The panel shows the selected cluster and separately identifies the current entry node. With consensus enabled, it lists the confirmed database revision, etcd leader, term, quorum, member probe results, and write status returned by the server. The etcd and Orbit node lists represent separate memberships.
+As an administrator, open **Cluster nodes**. Check both the Orbit server nodes and the **Write consensus** panel. The panel shows the selected cluster and separately identifies the current entry node. With consensus enabled, it lists the confirmed database revision, etcd leader, term, quorum, member probe results, and write status returned by the server. The etcd and Orbit node lists represent separate memberships. **Runtime settings** above the node list [changes log levels, traffic limits, and some switches without a restart](operations.en.md#change-settings-without-a-restart).
 
 ## Troubleshooting
 

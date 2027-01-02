@@ -10,8 +10,15 @@ using Orbit.Infrastructure.Persistence;
 using Orbit.Application.Operations;
 
 var builder = WebApplication.CreateBuilder(args);
+// 框架的日志默认只输出警告。作为最先的来源，环境变量、设置文件和运行中的修改都可以覆盖。
+builder.Configuration.Sources.Insert(0, new Microsoft.Extensions.Configuration.Memory.MemoryConfigurationSource
+{
+    InitialData = [new("Logging:LogLevel:Microsoft.AspNetCore", "Warning")]
+});
+var logLevels = new RuntimeLogLevels();
+builder.Configuration.Sources.Add(logLevels);
+builder.Services.AddSingleton(logLevels);
 var settings = ServerOptions.Read(builder);
-builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 builder.WebHost.UseUrls(settings.Urls).ConfigureKestrel(server =>
 {
     server.AddServerHeader = false;
@@ -100,6 +107,7 @@ api.MapServices();
 api.MapConfigs();
 api.MapManagement();
 api.MapOperations();
+api.MapRuntime();
 app.MapPeers();
 app.MapGet("/metrics", Prometheus.Render).WithMetadata(new AdminOnly());
 app.Lifetime.ApplicationStarted.Register(() =>

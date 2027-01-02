@@ -1,7 +1,8 @@
-using Orbit.Domain.Auditing;
-using Orbit.Domain.Clusters;
 using Orbit.Application.Applications;
 using Orbit.Application.Configuration;
+using Orbit.Application.Runtime;
+using Orbit.Domain.Auditing;
+using Orbit.Domain.Clusters;
 using Orbit.Domain.Configuration;
 using Orbit.Domain.Namespaces;
 using Orbit.Domain.Naming;
@@ -82,7 +83,10 @@ public interface IWriteSession : IReadSession
     /// <summary>清理过期实例和旧审计。仅单机启动时将 resetEphemeral 设为 true，移除全部临时实例。</summary>
     Task Sweep(bool resetEphemeral);
 
-    /// <summary>移除已由应用层确认离线的成员。</summary>
+    /// <summary>保存集群或单个节点的运行设置。</summary>
+    Task SaveRuntimeRecord(RuntimeRecord record);
+
+    /// <summary>移除已由应用层确认离线的成员，以及只用于它的运行设置。</summary>
     Task DropNode(string nodeId);
 
     /// <summary>限额与用量一起更新。解除全部限制后不再维护持久化计数。</summary>

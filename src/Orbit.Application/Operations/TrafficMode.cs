@@ -1,6 +1,9 @@
+using System.Text.Json.Serialization;
+
 namespace Orbit.Application.Operations;
 
 /// <summary>超出流量上限时的处理。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<TrafficMode>))]
 public enum TrafficMode
 {
     /// <summary>不检查。</summary>

@@ -21,6 +21,7 @@ internal sealed record SnapshotTable(string Name, string Fields, string? Identit
         new("orbit_hosts", "host_key,cluster_id,ns,grp,service_name,zone_name,ip,port,weight,enabled,healthy,ephemeral,metadata,last_beat"),
         new("orbit_services", "record_key,cluster_id,ns,grp,service_name,protect_threshold,description", Since: 3),
         new("orbit_overrides", "record_key,cluster_id,ns,grp,service_name,zone_name,ip,port,profile,actor,updated_at", Since: 5),
+        new("orbit_runtime", "cluster_id,node_id,content,revision,updated_at,actor", Since: 5),
         new("orbit_versions", "revision,record_key,cluster_id,ns,grp,data_id,kind,content,modified,digest,live", "revision"),
         new("orbit_descriptions", "record_key,cluster_id,ns,grp,data_id,description", Since: 4),
         new("orbit_events", "event_id,cluster_id,ns,event_name,target,actor,created_at,node_id", "event_id"),

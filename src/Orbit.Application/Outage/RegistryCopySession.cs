@@ -1,3 +1,4 @@
+using Orbit.Application.Runtime;
 using Orbit.Application.Abstractions;
 using Orbit.Application.Applications;
 using Orbit.Application.Configuration;
@@ -152,6 +153,8 @@ internal sealed class RegistryCopySession(RegistryCopy copy) : IWriteSession
     public Task SaveNode(Member node) => throw Refused();
     public Task ReleaseNode(string nodeId, string sessionId) => throw Refused();
     public Task DropNode(string nodeId) => throw Refused();
+    public Task<List<RuntimeRecord>> RuntimeRecords(string? nodeId = null) => throw Refused();
+    public Task SaveRuntimeRecord(RuntimeRecord record) => throw Refused();
     public Task<List<Space>> Spaces() => throw Refused();
     public Task PutSpace(Space space) => throw Refused();
     public Task DropSpace(string ns) => throw Refused();

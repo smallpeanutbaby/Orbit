@@ -7,6 +7,7 @@ import secrets
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, ProxyHandler, build_opener
@@ -122,6 +123,101 @@ class Operations(unittest.TestCase):
         self.assertEqual(set(statuses(60, "GET", API + "/services/instances", dict(service="billing"))), {200})
         self.assertGreater(scrape(n)['orbit_limited_total{kind="reads",action="observed"}'], 30)
 
+    def test_runtime_settings(self):
+        """不重启就能修改日志级别、流量上限和开关。两个节点都生效，单个节点可以不同，重启后仍然有效。"""
+        path = API + "/runtime-settings"
+        logs = []
+        nodes = [self.node, Node(self.node.data, self.node.cluster, "second")]
+        self.addCleanup(nodes[1].stop)
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        target = dict(service="redis", ip="127.0.0.1", port=listener.getsockname()[1], Scheme="tcp", IntervalMs=500, TimeoutMs=400, Failures=2, Successes=2)
+        settings = {"Orbit__HealthChecks__0__" + name: str(value) for name, value in target.items()}
+        for index, node in enumerate(nodes):
+            logs.append(open(os.path.join(node.data, f"node-{index}.log"), "w+b"))
+            self.addCleanup(logs[index].close)
+            node.log = logs[index]
+            node.start(**(settings if index == 0 else {}))
+        first, second = nodes
+
+        def put(**values):
+            return first.call("PUT", path, values)["revision"]
+
+        def applied():
+            eventually(lambda: all(node["applied"] for node in second.get(path)["nodes"]), "设置没有生效", 20)
+
+        def traced(index):
+            """请求之后，节点的日志中是否出现这次请求的记录。"""
+            size = os.path.getsize(logs[index].name)
+            nodes[index].get(API + "/alerts")
+            time.sleep(0.3)
+            with open(logs[index].name, "rb") as stream:
+                stream.seek(size)
+                return b"/api/v1/alerts" in stream.read()
+
+        view = first.get(path)
+        self.assertEqual((view["cluster"], [(node["settings"], node["applied"]) for node in view["nodes"]]), (None, [(None, True)] * 2))
+        self.assertEqual((view["startup"]["healthChecks"], view["startup"]["disconnectGraceMs"], view["startup"]["limits"]["mode"]), (True, 2000, "Off"))
+        self.assertEqual((traced(0), traced(1)), (False, False))
+
+        # 只在一个节点上打开调试日志，说明账号和来源。
+        put(nodeId=second.name, logLevels={"Orbit": "debug"}, logMinutes=30)
+        applied()
+        self.assertEqual((traced(0), traced(1)), (False, True))
+        # Windows 按系统代码页写入日志，只核对其中的英文部分。
+        with open(logs[1].name, encoding="utf-8", errors="replace") as stream:
+            text = stream.read()
+        self.assertRegex(text, r"/api/v1/alerts 200 .* admin .* 127\.0\.0\.1")
+        self.assertIn(" Orbit=Debug", text)
+        own = next(node["settings"] for node in first.get(path)["nodes"] if node["nodeId"] == second.name)
+        self.assertEqual((own["logLevels"], own["actor"]), ({"Orbit": "Debug"}, "admin"))
+        self.assertAlmostEqual(own["logsUntil"] - own["updatedAt"], 30 * 60_000)
+
+        # 集群的流量上限对全部节点生效。上限很低时仍然能够修改。
+        address = self.address(target)
+        for host in (address, dict(service="steady", ip="10.0.0.1", port=80)):
+            first.call("POST", INSTANCES, dict(host, ephemeral=False), status=201)
+        healthy = lambda: first.get(INSTANCES, address)["healthy"]
+        put(limits=dict(mode="Enforce", managementPerSecond=1), healthChecks=False, disconnectGraceMs=0, readCache=False)
+        applied()
+        for node in nodes:
+            self.limited(node, API + "/alerts")
+        put(healthChecks=False, disconnectGraceMs=0, readCache=False)
+        applied()
+        for _ in range(20):
+            second.get(API + "/alerts")
+
+        # 暂停健康检查后，端口关闭也保持原来的状态。暂停使用内存后全部读取数据库。
+        listener.close()
+        read = lambda: first.get(API + "/services/instances", dict(service="steady"), headers={"Cache-Control": "max-age=1"})
+        before = scrape(first)
+        for _ in range(20):
+            read()
+            time.sleep(0.1)
+        after = scrape(first)
+        self.assertTrue(healthy())
+        for name in ("orbit_read_cache_hits_total", "orbit_probe_failure_total"):
+            self.assertEqual(before[name], after[name], name)
+
+        # 重启后在受理请求之前就已生效。
+        second.stop()
+        second.start(second.base)
+        self.assertTrue(traced(1))
+        first.call("DELETE", path, status=204)
+        first.call("DELETE", path + "?nodeId=" + second.name, status=204)
+        applied()
+        self.assertEqual((traced(0), traced(1)), (False, False))
+        eventually(lambda: not healthy(), "恢复后没有继续检查", 20)
+        eventually(lambda: read() and scrape(first)["orbit_read_cache_hits_total"] > before["orbit_read_cache_hits_total"], "恢复后没有使用内存")
+
+        first.get(path, token=READER, status=403)
+        first.call("PUT", path, dict(logLevels={"Orbit": "Trace"}), status=400)
+        first.call("PUT", path, dict(limits=dict(mode="Strict")), status=400)
+        first.call("PUT", path, dict(nodeId="missing", readCache=False), status=404)
+        actions = [(row["action"], row["target"]) for row in first.get(API + "/audit")["items"]]
+        self.assertEqual(actions.count(("runtime.change", "*")), 2)
+        self.assertIn(("runtime.reset", second.name), actions)
+
     def test_cross_cluster_policy_is_not_inherited_from_entry(self):
         """即使是共库管理员，也不能借由另一集群的直发入口跳过目标审批。"""
         self.node.start()
@@ -178,7 +274,9 @@ class Operations(unittest.TestCase):
         self.assertEqual((healthy(), self.problems()), (True, []))
         listener.close()
         eventually(lambda: not healthy(), "端口关闭后仍为健康", timeout=15)
-        eventually(lambda: self.problems() == [f"redis 127.0.0.1:{target['port']} · 无法连接"], "告警没有说明原因")
+        # Windows 会重试被拒绝的连接约 2 秒，因此先达到探测的超时时间。
+        reasons = [[f"redis 127.0.0.1:{target['port']} · {reason}"] for reason in ("无法连接", "超时")]
+        eventually(lambda: self.problems() in reasons, "告警没有说明原因")
         with socket.create_server(("127.0.0.1", target["port"])):
             eventually(healthy, "恢复监听后仍不健康", timeout=15)
             eventually(lambda: self.problems() == [], "恢复后告警仍存在")

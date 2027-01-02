@@ -49,7 +49,8 @@ internal static class ServiceRegistration
         if (probes.Length > 256 || probes.Select(t => t.Key).Distinct().Count() != probes.Length)
             throw new InvalidOperationException("每节点最多配置 256 个探活目标，实例键不可重复。");
         services.AddSingleton(probes);
-        services.AddHostedService<ProbeWorker>();
+        services.AddSingleton<ProbeWorker>();
+        services.AddHostedService(sp => sp.GetRequiredService<ProbeWorker>());
         services.AddSingleton<ConfigurationCenter>();
         services.AddSingleton(settings.Outage);
         services.AddSingleton<OutageMirror>();
@@ -62,6 +63,8 @@ internal static class ServiceRegistration
         services.AddSingleton<ConsoleService>();
         services.AddSingleton<NamespaceService>();
         services.AddSingleton<ClusterManager>();
+        services.AddSingleton<Orbit.Application.Runtime.RuntimeControl>();
+        services.AddSingleton<RuntimeApplier>();
 
         // 健康路由读取的启动和心跳时间必须来自正在运行的同一个后台任务。
         services.AddSingleton<NodeWorker>();

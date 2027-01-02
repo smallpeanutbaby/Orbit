@@ -1,3 +1,4 @@
+using Orbit.Application.Runtime;
 using Orbit.Application.Naming;
 using Orbit.Application.Applications;
 using Orbit.Application.Configuration;
@@ -68,6 +69,7 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
     public Dictionary<ConfigKey, ConfigVersion> Versions { get; } = [];
     public Dictionary<string, Space> Namespaces { get; } = [];
     public Dictionary<string, Member> Members { get; } = [];
+    public Dictionary<string, RuntimeRecord> RuntimeSettings { get; } = [];
     public List<AuditEntry> AuditLog { get; } = [];
     public List<Change> Changes { get; } = [];
     public List<bool> Sweeps { get; } = [];
@@ -352,9 +354,19 @@ internal sealed class TestStore : IOrbitStore, IWriteSession
 
     public Task<Member?> Node(string nodeId) => Task.FromResult(Members.GetValueOrDefault(nodeId));
 
+    public Task<List<RuntimeRecord>> RuntimeRecords(string? nodeId = null) => Task.FromResult(RuntimeSettings.Values
+        .Where(record => nodeId is null || record.NodeId == nodeId || record.NodeId == RuntimeRecord.Cluster).ToList());
+
+    public Task SaveRuntimeRecord(RuntimeRecord record)
+    {
+        RuntimeSettings[record.NodeId] = record;
+        return Task.CompletedTask;
+    }
+
     public Task DropNode(string nodeId)
     {
         Members.Remove(nodeId);
+        RuntimeSettings.Remove(nodeId);
         return Task.CompletedTask;
     }
 

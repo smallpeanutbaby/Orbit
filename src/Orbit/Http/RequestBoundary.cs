@@ -87,8 +87,9 @@ internal sealed class RequestBoundary(RequestDelegate next, ServerOptions settin
             {
                 var template = route.RoutePattern.RawText;
                 if (template == "/api/v1/configs/watch") metrics.Watch.Record(started);
-                log.LogDebug("Trace {TraceId} {Method} {Route} {Status} {DurationMs} ms",
-                    trace, req.Method, template, res.StatusCode, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                log.LogDebug("Trace {TraceId} {Method} {Route} {Status} {DurationMs} ms · 账号 {Account} · 来源 {Source}",
+                    trace, req.Method, template, res.StatusCode, Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                    (context.Items[typeof(UserScope)] as UserScope?)?.Actor ?? "-", context.Connection.RemoteIpAddress);
             }
         }
     }

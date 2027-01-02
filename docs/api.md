@@ -277,6 +277,8 @@ curl -fsS -X POST "$base/configs/releases/$cleanup/approve" -H "$admin"
 | GET `/audit` | 管理员按空间倒序查询审计。默认每页 50 条，`pageSize` 最大 200。下一页将上次的 `nextBefore` 传入 `before`，为 null 时结束 |
 | GET `/alerts` | 管理员读取本节点 `nodeId`、续约状态 `ready` 和当前告警 `items` |
 | DELETE `/nodes` | 管理员通过 `nodeId` 退役已离线节点。成功返回 204，仍在线时返回 409 |
+| POST `/nodes/drain`、`/nodes/balance` | 管理员[迁出一个节点的长连接，或平衡各节点的连接数](operations.md#迁移长连接) |
+| GET、PUT、DELETE `/runtime-settings` | 管理员[不重启修改日志级别、流量上限和部分开关](operations.md#不重启修改设置)。PUT 整体替换，DELETE 恢复启动设置，用 `nodeId` 指定单个节点 |
 
 ## 错误处理
 

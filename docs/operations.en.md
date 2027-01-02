@@ -187,7 +187,7 @@ sum by (kind) (rate(orbit_push_failures_total[5m])) / sum by (kind) (rate(orbit_
 
 The sample rules cover scrape failures, renewal problems, persistent alerts, database latency, push failures, and push latency. Adjust thresholds to your environment and configure receivers and routes in Alertmanager. Alerts and counters live in process memory and reset on restart. Use the monitoring system to retain long-term trends.
 
-Requests support W3C `traceparent`. Responses include `X-Trace-Id`. Set `Logging__LogLevel__Orbit.Http.RequestBoundary` to `Debug` to log trace IDs, route templates, status codes, and duration. For database child spans, subscribe your .NET tracing collector to the `Orbit` ActivitySource. Provide your own trace storage.
+Requests support W3C `traceparent`. Responses include `X-Trace-Id`. Set `Logging__LogLevel__Orbit.Http.RequestBoundary` to `Debug` to log trace IDs, route templates, status codes, duration, accounts, and source IPs. You can also [turn it on without a restart](#change-settings-without-a-restart). For database child spans, subscribe your .NET tracing collector to the `Orbit` ActivitySource. Provide your own trace storage.
 
 ## Limit the traffic of a node
 
@@ -195,7 +195,7 @@ When one application queries in a loop, or many clients reconnect at once, reque
 
 1. **Count first.** Set `Orbit__Limits__Mode=Observe` together with the limits. Nothing is rejected yet. Twice the actual peak is a reasonable starting point. `orbit_push_connections` shows the number of push connections, and the [performance tests](performance.en.md) show what one machine can handle.
 2. **Watch.** Run for a few days, including a release and a node restart. `orbit_limited_total{action="observed"}` should not grow during normal operation. If it does, raise the matching limit.
-3. **Then reject.** Change to `Orbit__Limits__Mode=Enforce` and restart the nodes one by one.
+3. **Then reject.** Change to `Orbit__Limits__Mode=Enforce` and restart the nodes one by one. All three steps also work [without a restart](#change-settings-without-a-restart).
 
 Requests over a limit return 429 with the code `rate_limited`, and the `Retry-After` header suggests how many seconds to wait. They are not executed, so every SDK switches to another node at once. If all nodes reject, subscriptions and renewals retry in the background, and a single call reports 429 to the application.
 
@@ -210,6 +210,53 @@ The `kind` label of `orbit_limited_total` names the limit that was exceeded, and
 | `reads`, `registrations`, `management` | Requests per second of the three kinds |
 | `ip_requests` | `RequestsPerIpPerSecond` |
 | `connections`, `ip_connections` | `Connections` and `ConnectionsPerIp` |
+
+## Change settings without a restart
+
+Turning on debug logs during an investigation, or limiting traffic during a spike, does not require a node restart. Available from 0.0.7, for administrators only. Open **Cluster nodes** in the console and click **Runtime settings**, or run the commands below.
+
+| Field | What you can change |
+| --- | --- |
+| `logLevels` | Level of each log category: `Debug`, `Information`, `Warning`, or `Error`. The category `Orbit` covers this program, `Default` covers everything |
+| `logMinutes` | Minutes until the log levels return to the startup setting. Recommended, because debug logs grow quickly |
+| `limits` | [Traffic limits](#limit-the-traffic-of-a-node). Replaces the startup limits as a whole |
+| `disconnectGraceMs` | Delay before [removing an instance after its connection drops](discovery.en.md#remove-an-instance-right-after-a-crash). 0 keeps such instances. Use the same value on all nodes |
+| `healthChecks` | `false` pauses the [health checks of persistent instances](#active-health-checks-for-persistent-instances). Instances keep their current state |
+| `readCache` | `false` stops answering reads from memory, so everything is read from the database |
+
+Turn on debug logs on one node for 30 minutes:
+
+```bash
+orbit_admin -X PUT -H 'Content-Type: application/json' \
+  -d '{"nodeId":"orders-02","logLevels":{"Orbit":"Debug"},"logMinutes":30}' "$base/api/v1/runtime-settings"
+```
+
+Debug logs contain one line per request with the trace ID, route, status, duration, account, and source IP. They never contain bodies, query parameters, or passwords.
+
+Limit the traffic of all nodes at once by leaving out `nodeId`:
+
+```bash
+orbit_admin -X PUT -H 'Content-Type: application/json' \
+  -d '{"limits":{"mode":"Enforce","readsPerSecond":2000,"connectionsPerIp":200}}' "$base/api/v1/runtime-settings"
+```
+
+Check whether each node applies the settings, and restore the startup settings:
+
+```bash
+orbit_admin "$base/api/v1/runtime-settings"
+orbit_admin -X DELETE "$base/api/v1/runtime-settings?nodeId=orders-02"
+orbit_admin -X DELETE "$base/api/v1/runtime-settings"
+```
+
+- **Takes effect within seconds.** A node receives the change on its next renewal, after about 2 seconds by default. `applied` is `true` once it is in effect, and empty if the node is offline or older than 0.0.7.
+- **Replaces everything in the same scope.** Each save replaces all settings of that scope, and everything you leave out returns to the startup setting. To change one item, read first and submit the others with it. The console does this for you.
+- **A single node takes precedence.** If the same item is set for all nodes and for one node, that node uses its own value.
+- **Survives a restart.** The settings are stored in the database, and a node reads them before it accepts requests. Put values you want to keep permanently into the startup settings.
+- **Mistakes can be undone.** Requests that change or restore runtime settings are exempt from the traffic limits.
+- **More specific log categories win.** If the startup settings contain a level for `Orbit.Http.RequestBoundary`, changing `Orbit` does not affect it.
+- **No changes during a database outage.** Settings already in effect stay in effect.
+
+Changes and resets are audited as `runtime.change` and `runtime.reset`. The `Trace` level may write raw data from connections, so it is only available as a startup setting. Other settings, such as the database connection, listening addresses, leases, and keys, still require a restart.
 
 ## Move long-lived connections
 

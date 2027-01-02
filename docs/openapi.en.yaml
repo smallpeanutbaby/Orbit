@@ -750,6 +750,68 @@ paths:
         '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/runtime-settings:
+    get:
+      operationId: getRuntimeSettings
+      tags: ["Operations"]
+      summary: Get runtime settings
+      description: "Administrators only. Returns the changed settings, whether each node applies them, and the startup settings of the responding node. Available from 0.0.7."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+      responses:
+        '200':
+          description: Runtime settings and their state on each node
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/RuntimeOverview'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: saveRuntimeSettings
+      tags: ["Operations"]
+      summary: Change runtime settings
+      description: "Administrators only. Replaces the settings of all nodes or of one node as a whole. Everything you leave out returns to the startup setting. A node applies the change on its next renewal and keeps it after a restart. Settings for one node take precedence over those for all nodes."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/RuntimeRequest'}}
+      responses:
+        '200':
+          description: The saved settings
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/RuntimeRecord'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: resetRuntimeSettings
+      tags: ["Operations"]
+      summary: Restore startup settings
+      description: "Administrators only. Clears the settings shared by all nodes, or the settings of one node."
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - name: nodeId
+          in: query
+          description: "Restore this node only. If omitted, the shared settings are cleared and the settings of single nodes stay"
+          schema: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/nodes/drain:
     post:
       operationId: drainNode
@@ -2231,6 +2293,85 @@ components:
         name: {$ref: '#/components/schemas/RoleName'}
         description: {$ref: '#/components/schemas/RoleDescription'}
         grants: {$ref: '#/components/schemas/Grants'}
+    TrafficLimits:
+      type: object
+      description: "Traffic limits. 0 means no limit"
+      properties:
+        mode: {type: string, enum: ['Off', Observe, Enforce], description: "Observe only counts, Enforce rejects requests over a limit"}
+        connections: {type: integer, minimum: 0, maximum: 1000000, description: Push connections and long polls per node}
+        connectionsPerIp: {type: integer, minimum: 0, maximum: 1000000, description: Push connections and long polls per source IP}
+        readsPerSecond: {type: integer, minimum: 0, maximum: 1000000, description: Configuration reads and instance queries per second}
+        registrationsPerSecond: {type: integer, minimum: 0, maximum: 1000000, description: Instance registrations and changes per second}
+        managementPerSecond: {type: integer, minimum: 0, maximum: 1000000, description: Other requests per second}
+        requestsPerIpPerSecond: {type: integer, minimum: 0, maximum: 1000000, description: Requests per second per source IP}
+    RuntimeRequest:
+      type: object
+      additionalProperties: false
+      description: Everything you leave out uses the startup setting of the node
+      properties:
+        nodeId: {type: string, nullable: true, pattern: '^[A-Za-z0-9_.-]{1,100}$', description: "Change this node only. If omitted, the change applies to all nodes"}
+        logLevels:
+          type: object
+          nullable: true
+          maxProperties: 50
+          description: "Log categories and levels. Default covers all categories, Orbit covers this program"
+          additionalProperties: {type: string, enum: [Debug, Information, Warning, Error]}
+        logMinutes: {type: integer, nullable: true, minimum: 1, maximum: 1440, description: "Minutes to keep the log levels before they return to the startup setting. If omitted, they stay in effect"}
+        limits:
+          nullable: true
+          allOf: [{$ref: '#/components/schemas/TrafficLimits'}]
+        disconnectGraceMs: {type: integer, nullable: true, minimum: 0, maximum: 60000, description: "Delay before an instance is removed after its connection drops. 0 keeps such instances, other values must be at least 1000"}
+        healthChecks: {type: boolean, nullable: true, description: false pauses the health checks of persistent instances}
+        readCache: {type: boolean, nullable: true, description: "false pauses the read cache, so everything is read from the database"}
+    RuntimeRecord:
+      type: object
+      required: [logLevels, logsUntil, limits, disconnectGraceMs, healthChecks, readCache, revision, updatedAt, actor]
+      properties:
+        logLevels:
+          type: object
+          nullable: true
+          additionalProperties: {type: string, enum: [Debug, Information, Warning, Error]}
+        logsUntil: {type: integer, format: int64, nullable: true, description: "When the log levels expire, UTC Unix milliseconds. Empty if they do not expire"}
+        limits:
+          nullable: true
+          allOf: [{$ref: '#/components/schemas/TrafficLimits'}]
+        disconnectGraceMs: {type: integer, nullable: true}
+        healthChecks: {type: boolean, nullable: true}
+        readCache: {type: boolean, nullable: true}
+        revision: {type: integer, format: int64, description: Increases with every change}
+        updatedAt: {type: integer, format: int64, description: "Time of the change, UTC Unix milliseconds"}
+        actor: {type: string}
+    RuntimeOverview:
+      type: object
+      required: [cluster, nodes, startup]
+      properties:
+        cluster:
+          nullable: true
+          description: "Settings shared by all nodes, empty if never changed"
+          allOf: [{$ref: '#/components/schemas/RuntimeRecord'}]
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [nodeId, online, applied, settings]
+            properties:
+              nodeId: {type: string}
+              online: {type: boolean}
+              applied: {type: boolean, nullable: true, description: "Whether the latest change is in effect. Empty if the node is offline or older than 0.0.7"}
+              settings:
+                nullable: true
+                description: "Settings of this node only, empty if never changed"
+                allOf: [{$ref: '#/components/schemas/RuntimeRecord'}]
+        startup:
+          type: object
+          description: Startup settings of the responding node
+          required: [nodeId, limits, disconnectGraceMs, healthChecks, readCache]
+          properties:
+            nodeId: {type: string}
+            limits: {$ref: '#/components/schemas/TrafficLimits'}
+            disconnectGraceMs: {type: integer}
+            healthChecks: {type: boolean, description: Whether health check targets are configured}
+            readCache: {type: boolean}
     DrainRequest:
       type: object
       additionalProperties: false

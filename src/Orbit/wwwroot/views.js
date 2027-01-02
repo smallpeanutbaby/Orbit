@@ -70,6 +70,7 @@ function nodeView(board) {
   // 连接数只有 0.0.7 起的节点上报，至少两个节点能迁移时才有平衡的意义。
   if (data.nodes.filter(n => n.online && n.streams != null && !n.draining).length > 1)
     detail.append(button(tr('平衡连接'),balanceDialog,'link'));
+  detail.append(button(tr('运行设置'),runtimeDialog,'link'));
   const nodes = panel(tr('节点列表'),detail,nodeTable(data.nodes,false));
   board.append(cards, nodes);
   renderConsensus(board);
@@ -119,6 +120,7 @@ const eventTitles = localized(() => (new Map(Object.entries({
   'account.create':tr('创建账号'), 'account.update':tr('更新账号'), 'account.rotate':tr('更换密码'),
   'account.revoke':tr('撤销密码'), 'role.create':tr('新建角色'), 'role.update':tr('编辑角色'), 'role.delete':tr('删除角色'),
   'node.retire':tr('退役节点'), 'node.drain':tr('迁出节点连接'), 'node.resume':tr('恢复节点接收'), 'node.balance':tr('平衡节点连接'),
+  'runtime.change':tr('修改运行设置'), 'runtime.reset':tr('恢复启动设置'),
   'instance.register':tr('注册实例'), 'instance.update':tr('更新实例'), 'instance.delete':tr('注销实例'),
   'instance.override':tr('保存运维设置'), 'instance.restore':tr('恢复应用的设置'),
   'instance.deregister':tr('注销实例'), 'instance.expire':tr('实例过期'), 'instance.disconnect':tr('断线后移除实例'),
@@ -128,7 +130,7 @@ const eventTitles = localized(() => (new Map(Object.entries({
 // 概览优先显示操作目标，完整审计页额外显示动作标识和处理节点。
 function eventRow(e, compact = false) {
   const kind = e.action.split('.')[0];
-  const glyph = {application:'apps',config:'config',instance:'network',service:'network',namespace:'layers',account:'shield',role:'shield',release:'publish',node:'servers'}[kind] || 'clock';
+  const glyph = {application:'apps',config:'config',instance:'network',service:'network',namespace:'layers',account:'shield',role:'shield',release:'publish',node:'servers',runtime:'servers'}[kind] || 'clock';
   const title = eventTitles().get(e.action) || e.action;
   const target = el('span','event-target',e.target);
   target.title = e.target;

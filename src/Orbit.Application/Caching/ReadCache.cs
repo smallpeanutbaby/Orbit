@@ -35,6 +35,7 @@ public sealed class ReadCache
     private readonly ConcurrentDictionary<string, CacheSpace> _spaces = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly Lock _trim = new();
+    private volatile bool _paused;
     private long _sweptAt;
     private long _hits;
     private long _misses;
@@ -44,6 +45,13 @@ public sealed class ReadCache
     {
         (_store, _cluster, _policy, _clock) = (store, server.ClusterId, policy, clock ?? TimeProvider.System);
         if (policy.Enabled) signals.Changed += Apply;
+    }
+
+    /// <summary>是否暂停使用内存，可以在运行中修改。暂停期间全部读取数据库，已有内容继续核对。</summary>
+    public bool Paused
+    {
+        get => _paused;
+        set => _paused = value;
     }
 
     /// <summary>由内存响应的读取次数。</summary>
@@ -68,7 +76,7 @@ public sealed class ReadCache
 
     private object? Find(string cluster, string ns, bool config, string target, object key)
     {
-        if (!_policy.Enabled || cluster != _cluster) return null;
+        if (!_policy.Enabled || _paused || cluster != _cluster) return null;
         var now = _clock.GetTimestamp();
         // 先取核对时刻再取内容。顺序相反时，可能把核对之前的旧内容当作刚核对过的。
         if (_spaces.TryGetValue(ns, out var space) && space.Checked is { } check &&
@@ -94,7 +102,7 @@ public sealed class ReadCache
 
     private CacheTicket? Begin(string cluster, string ns, bool config, string target, object key)
     {
-        if (!_policy.Enabled || cluster != _cluster) return null;
+        if (!_policy.Enabled || _paused || cluster != _cluster) return null;
         var now = _clock.GetTimestamp();
         if (!_spaces.TryGetValue(ns, out var space))
         {

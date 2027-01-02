@@ -1,4 +1,5 @@
 using Orbit.Application.Naming;
+using Orbit.Application.Runtime;
 using Orbit.Application.Applications;
 using Orbit.Infrastructure.Applications;
 using Orbit.Application.Configuration;
@@ -49,6 +50,7 @@ internal sealed class SqlSession : IWriteSession
     private readonly NodeRepository _nodes;
     private readonly NamespaceRepository _spaces;
     private readonly AuditRepository _audit;
+    private readonly RuntimeRepository _runtime;
 
     /// <inheritdoc />
     public long Now { get; }
@@ -89,6 +91,7 @@ internal sealed class SqlSession : IWriteSession
         _nodes = nodes;
         _spaces = new(context);
         _audit = new(context, source);
+        _runtime = new(context);
     }
 
     /// <summary>为一次事务建立会话。跨集群请求使用目标集群的租约，审计记录入口节点。</summary>
@@ -285,7 +288,17 @@ internal sealed class SqlSession : IWriteSession
     public Task<Member?> Node(string nodeId) => _nodes.Find(nodeId);
 
     /// <inheritdoc />
-    public Task DropNode(string nodeId) => _nodes.Drop(nodeId);
+    public async Task DropNode(string nodeId)
+    {
+        await _nodes.Drop(nodeId);
+        await _runtime.Remove(nodeId);
+    }
+
+    /// <inheritdoc />
+    public Task<List<RuntimeRecord>> RuntimeRecords(string? nodeId = null) => _runtime.List(nodeId);
+
+    /// <inheritdoc />
+    public Task SaveRuntimeRecord(RuntimeRecord record) => _runtime.Save(record);
 
     /// <inheritdoc />
     public Task<List<AuditEntry>> AuditPage(string ns, long? before, int limit) => _audit.Page(ns, before, limit);

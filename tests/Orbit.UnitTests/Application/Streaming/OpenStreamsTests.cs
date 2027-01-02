@@ -1,4 +1,5 @@
 using Orbit.Application.Clusters;
+using Orbit.Application.Runtime;
 using Orbit.Application.Streaming;
 
 namespace Orbit.UnitTests.Application.Streaming;
@@ -6,7 +7,8 @@ namespace Orbit.UnitTests.Application.Streaming;
 /// <summary>验证连接分批迁出，以及迁出期间的计数和接收状态。</summary>
 public sealed class OpenStreamsTests
 {
-    private static readonly NodeOrder Idle = new(false, 0), Drain = new(true, 0);
+    private static readonly RuntimeOrder Unset = new(RuntimeSettings.Empty, 0);
+    private static readonly NodeOrder Idle = new(false, 0, Unset), Drain = new(true, 0, Unset);
     private readonly OpenStreams _streams = new();
 
     private OpenStreams.Ticket[] Open(int count) => [.. Enumerable.Range(0, count).Select(_ => _streams.Enter()!)];
@@ -66,7 +68,7 @@ public sealed class OpenStreamsTests
     public async Task BalancingMovesOnlyTheSurplus()
     {
         var tickets = Open(100);
-        _streams.Follow(new(false, 70));
+        _streams.Follow(new(false, 70, Unset));
         Assert.Equal(30, _streams.Count);
         Assert.False(_streams.IsDraining);
         using var another = _streams.Enter();

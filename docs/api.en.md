@@ -277,6 +277,8 @@ Grants combine namespace, group, resource type, and name. Service accounts can o
 | GET `/audit` | Administrators page through audit entries for a namespace, newest first. Defaults to 50 entries per page, with a maximum `pageSize` of 200. Pass the previous `nextBefore` as `before` and stop when it is null |
 | GET `/alerts` | Administrators read the local `nodeId`, renewal status `ready`, and current alerts in `items` |
 | DELETE `/nodes` | Administrators retire an offline node by `nodeId`. Returns 204 on success or 409 if the node is still online |
+| POST `/nodes/drain`, `/nodes/balance` | Administrators [move the long-lived connections of a node, or balance them across nodes](operations.en.md#move-long-lived-connections) |
+| GET, PUT, DELETE `/runtime-settings` | Administrators [change log levels, traffic limits, and some switches without a restart](operations.en.md#change-settings-without-a-restart). PUT replaces the settings, DELETE restores the startup settings, and `nodeId` selects one node |
 
 ## Error handling
 

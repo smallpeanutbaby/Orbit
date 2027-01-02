@@ -9,6 +9,15 @@ namespace Orbit.Hosting;
 internal sealed class ProbeWorker(ProbeTarget[] targets, Deployment server, Registry registry, RuntimeMetrics metrics)
     : BackgroundService
 {
+    private volatile bool _paused;
+
+    /// <summary>是否暂停检查。暂停期间实例保持原来的健康状态，恢复后重新计算连续成功和失败的次数。</summary>
+    internal bool Paused
+    {
+        get => _paused;
+        set => _paused = value;
+    }
+
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         Task.WhenAll(targets.Select((t, i) => Monitor(t, i, stoppingToken)));
 
@@ -20,6 +29,12 @@ internal sealed class ProbeWorker(ProbeTarget[] targets, Deployment server, Regi
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(target.IntervalMs));
         while (await timer.WaitForNextTickAsync(cancel))
         {
+            if (_paused)
+            {
+                registration = null;
+                metrics.Alert(alert, null);
+                continue;
+            }
             try
             {
                 var host = await registry.Get(new(server.ClusterId, "system:health"), target.Key, cancel);
@@ -32,6 +47,8 @@ internal sealed class ProbeWorker(ProbeTarget[] targets, Deployment server, Regi
                 if (registration != host.LastBeat) window = new();
                 registration = host.LastBeat;
                 var problem = await Check(target, cancel);
+                // 检查期间可能已经暂停，此时的结果不再写回。
+                if (_paused) continue;
                 metrics.Count(problem is null ? "probe_success" : "probe_failure");
                 if (window.Observe(problem is null, target.Successes, target.Failures) is not { } healthy) continue;
                 if (healthy != host.Healthy) await registry.RecordHealth(server.ClusterId, host, healthy, cancel);

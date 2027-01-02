@@ -8,7 +8,8 @@ namespace Orbit.Hosting;
 
 /// <summary>维护本进程的节点租约，在正常关机时主动离开集群。</summary>
 internal sealed class NodeWorker(ClusterManager manager, Deployment server,
-    ILogger<NodeWorker> log, IHostApplicationLifetime lifetime, RuntimeMetrics metrics, OpenStreams streams, RegistryOutage outage) : BackgroundService
+    ILogger<NodeWorker> log, IHostApplicationLifetime lifetime, RuntimeMetrics metrics, OpenStreams streams, RegistryOutage outage,
+    RuntimeApplier runtime) : BackgroundService
 {
     private long _lastRenewal;
 
@@ -22,6 +23,7 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
         await manager.Join(timeout => log.LogWarning(
             "节点 {NodeId} 的记录尚未到期，可能是上次运行没有正常退出，最多等待 {Seconds} 秒后接管。", server.NodeId, timeout.TotalSeconds), cancellationToken);
         outage.Join(manager.SessionId);
+        runtime.Apply(await manager.Runtime(cancellationToken));
         Interlocked.Exchange(ref _lastRenewal, Stopwatch.GetTimestamp());
         await base.StartAsync(cancellationToken);
     }
@@ -36,7 +38,7 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
             try
             {
                 // 会话已被替换时必须结束旧进程，不能靠后续重试夺回同名节点。
-                if (await manager.Renew(++count % 3 == 0, streams.Count, stoppingToken) is not { } order)
+                if (await manager.Renew(++count % 3 == 0, streams.Count, runtime.Revision, stoppingToken) is not { } order)
                 {
                     log.LogError("节点租约已被替换，当前进程停止服务。");
                     lifetime.StopApplication();
@@ -45,6 +47,7 @@ internal sealed class NodeWorker(ClusterManager manager, Deployment server,
                 if (order.Draining != streams.IsDraining && !lifetime.ApplicationStopping.IsCancellationRequested)
                     log.LogInformation("{Action}，当前有 {Count} 条长连接。", order.Draining ? "开始迁出连接" : "恢复接收连接", streams.Count);
                 streams.Follow(order);
+                runtime.Apply(order.Runtime);
                 metrics.Alert("renewal", null);
                 outage.Written();
                 Interlocked.Exchange(ref _lastRenewal, Stopwatch.GetTimestamp());

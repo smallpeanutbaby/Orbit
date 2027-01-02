@@ -187,7 +187,7 @@ sum by (kind) (rate(orbit_push_failures_total[5m])) / sum by (kind) (rate(orbit_
 
 告警规则覆盖抓取失败、续约异常、持续告警、数据库延迟、推送失败和推送延迟。阈值是示例，通知接收人和路由由自己的 Alertmanager 配置。告警和计数保存在进程内，重启后从头统计，长期趋势由采集端保留。
 
-请求支持 W3C `traceparent`，响应返回 `X-Trace-Id`。将 `Logging__LogLevel__Orbit.Http.RequestBoundary` 设为 `Debug` 可记录跟踪号、路由模板、状态和耗时。需要数据库子跨度时，在部署的 .NET 跟踪采集器中订阅名为 `Orbit` 的 ActivitySource。仓库不内置跟踪存储。
+请求支持 W3C `traceparent`，响应返回 `X-Trace-Id`。将 `Logging__LogLevel__Orbit.Http.RequestBoundary` 设为 `Debug` 可记录跟踪号、路由模板、状态、耗时、账号和来源 IP，也可以[不重启就打开](#不重启修改设置)。需要数据库子跨度时，在部署的 .NET 跟踪采集器中订阅名为 `Orbit` 的 ActivitySource。仓库不内置跟踪存储。
 
 ## 限制节点的流量
 
@@ -195,7 +195,7 @@ sum by (kind) (rate(orbit_push_failures_total[5m])) / sum by (kind) (rate(orbit_
 
 1. **先统计。** 设置 `Orbit__Limits__Mode=Observe` 和各项上限，此时不会拒绝请求。上限可以从高峰期实际值的 2 倍开始。推送连接数看 `orbit_push_connections`，单机能承受的数值见[性能测试](performance.md)。
 2. **观察。** 运行几天，包含一次发布和一次节点重启。`orbit_limited_total{action="observed"}` 在正常情况下应当不增加，增加时调高对应的上限。
-3. **再拒绝。** 改为 `Orbit__Limits__Mode=Enforce`，逐个重启节点。
+3. **再拒绝。** 改为 `Orbit__Limits__Mode=Enforce`，逐个重启节点。以上三步也可以[不重启完成](#不重启修改设置)。
 
 超出上限的请求返回 429 和错误码 `rate_limited`，响应头 `Retry-After` 给出建议等待的秒数。请求没有执行，各语言的 SDK 会立即改用其他节点。全部节点都限流时，订阅和续约在后台重试，单次调用向应用报告 429。
 
@@ -210,6 +210,53 @@ sum by (kind) (rate(orbit_push_failures_total[5m])) / sum by (kind) (rate(orbit_
 | `reads`、`registrations`、`management` | 三类请求的每秒次数 |
 | `ip_requests` | `RequestsPerIpPerSecond` |
 | `connections`、`ip_connections` | `Connections` 和 `ConnectionsPerIp` |
+
+## 不重启修改设置
+
+排查问题时临时打开调试日志、流量突增时立即限流，都不需要重启节点。从 0.0.7 起可用，仅管理员可以操作。在控制台 **集群节点** 点击 **运行设置**，或运行下方命令。
+
+| 字段 | 可以修改的内容 |
+| --- | --- |
+| `logLevels` | 各日志类别的级别，可填 `Debug`、`Information`、`Warning`、`Error`。类别 `Orbit` 表示本程序，`Default` 表示全部 |
+| `logMinutes` | 日志级别保持多少分钟，到期后自动恢复。调试日志较多，建议填写 |
+| `limits` | [流量上限](#限制节点的流量)，整体替换启动时的上限 |
+| `disconnectGraceMs` | [连接断开后移除实例](discovery.md#进程崩溃后立即移除)的等待时间，0 表示不提前移除。请对全部节点设置相同的值 |
+| `healthChecks` | `false` 暂停[持久实例探活](#持久实例探活)，实例保持原来的状态 |
+| `readCache` | `false` 暂停用内存响应读取，全部读取数据库 |
+
+打开一个节点的调试日志，30 分钟后自动恢复：
+
+```bash
+orbit_admin -X PUT -H 'Content-Type: application/json' \
+  -d '{"nodeId":"orders-02","logLevels":{"Orbit":"Debug"},"logMinutes":30}' "$base/api/v1/runtime-settings"
+```
+
+调试日志为每个请求写一行，包含跟踪号、路由、状态、耗时、账号和来源 IP，不包含正文、查询参数和密码。
+
+对全部节点立即限流，不填写 `nodeId`：
+
+```bash
+orbit_admin -X PUT -H 'Content-Type: application/json' \
+  -d '{"limits":{"mode":"Enforce","readsPerSecond":2000,"connectionsPerIp":200}}' "$base/api/v1/runtime-settings"
+```
+
+查看各节点是否已经生效，以及恢复启动设置：
+
+```bash
+orbit_admin "$base/api/v1/runtime-settings"
+orbit_admin -X DELETE "$base/api/v1/runtime-settings?nodeId=orders-02"
+orbit_admin -X DELETE "$base/api/v1/runtime-settings"
+```
+
+- **几秒内生效。** 节点在下一次续约时取得修改，默认约 2 秒。`applied` 为 `true` 表示已经生效，节点离线或版本低于 0.0.7 时为空。
+- **整体替换。** 每次保存都替换同一范围的全部内容，没有填写的项恢复为启动设置。只想修改一项时，先读取再把其他项一起提交。控制台会自动处理。
+- **单个节点优先。** 同一项既对全部节点设置，又对单个节点设置时，使用单个节点的值。
+- **重启后仍然有效。** 设置保存在数据库中，节点在受理请求之前就会读取。长期使用的值仍建议写入启动设置。
+- **改错了能改回来。** 修改和恢复运行设置的请求不受流量上限影响。
+- **日志类别越具体越优先。** 启动时为 `Orbit.Http.RequestBoundary` 设置过级别时，修改 `Orbit` 不影响它。
+- **断库期间不能修改。** 已经生效的设置继续使用。
+
+修改和恢复都会写入审计，动作为 `runtime.change` 和 `runtime.reset`。`Trace` 级别可能写出连接中的原始数据，只能在启动设置中使用。数据库连接、监听地址、租约和密钥等其他设置仍然需要重启。
 
 ## 迁移长连接
 

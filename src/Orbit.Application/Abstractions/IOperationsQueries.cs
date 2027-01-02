@@ -1,3 +1,4 @@
+using Orbit.Application.Runtime;
 using Orbit.Domain.Auditing;
 using Orbit.Domain.Clusters;
 using Orbit.Domain.Namespaces;
@@ -45,6 +46,10 @@ public interface IOperationsQueries
 
     /// <summary>按主键查找成员，续约路径不扫描其他节点。</summary>
     Task<Member?> Node(string nodeId);
+
+    /// <summary>读取运行中修改的设置。</summary>
+    /// <param name="nodeId">只读取集群和此节点的设置，省略时读取全部。</param>
+    Task<List<RuntimeRecord>> RuntimeRecords(string? nodeId = null);
 
     /// <summary>取比游标更早的审计记录。没有游标时从最新事件开始。</summary>
     Task<List<AuditEntry>> AuditPage(string ns, long? before, int limit);

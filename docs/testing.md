@@ -35,7 +35,7 @@ node --test tests/*.test.cjs
 | 反向代理与登录来源 | [proxy.py](../tests/proxy.py) | 同源校验、Secure Cookie、按客户端限流、伪造转发头和错误配置 |
 | 默认认证 | [authentication.py](../tests/authentication.py) | 自动生成管理员密码、账号和密码须匹配、多进程同时首次启动、外部数据库与匿名访问的启动限制 |
 | 身份与配置治理 | [identity.py](../tests/identity.py) · [releases.py](../tests/releases.py) | 票据撤销、授权分页、审批竞态、加密轮换、导入回滚 |
-| 运行保障 | [operations.py](../tests/operations.py) | 精简概览、审计游标、HTTP、TCP 和 MySQL 探活切换、告警、退役、跨集群策略和跟踪 |
+| 运行保障 | [operations.py](../tests/operations.py) | 精简概览、审计游标、HTTP、TCP 和 MySQL 探活切换、流量上限、运行设置、告警、退役、跨集群策略和跟踪 |
 | C# 接入 | [failover.py](../tests/failover.py) · [sdk.py](../tests/sdk.py) | 冷启动、重连、实例重建和保留用户编辑。暂停进程的测试依赖 POSIX 信号 |
 | 宿主接入 | [Extensions](../tests/Orbit.UnitTests/Extensions) · [hosting.py](../tests/hosting.py) | 正文格式、热更新、删除与错误正文、断网启动、随宿主注册和注销、按服务名调用与故障切换 |
 | NuGet 与网关 | [packages.py](../tests/packages.py) · [Orbit.GatewayTests](../tests/Orbit.GatewayTests) · [gateways.py](../tests/gateways.py) | 在仓库外只使用 NuGet 包编译示例，检查服务范围、真实转发、权重比例和断线期间持续转发 |

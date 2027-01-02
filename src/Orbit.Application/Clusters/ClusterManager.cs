@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Orbit.Application.Abstractions;
+using Orbit.Application.Runtime;
 using Orbit.Domain.Clusters;
 using Orbit.Domain.Common;
 
@@ -51,11 +52,12 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
             return null;
         }, cancel);
 
-    /// <summary>只有本次启动仍持有节点记录时才续期，同时取回迁移连接的要求。返回空表示当前进程应停止服务。</summary>
+    /// <summary>只有本次启动仍持有节点记录时才续期，同时取回迁移连接的要求和运行设置。返回空表示当前进程应停止服务。</summary>
     /// <param name="sweep">是否顺便清理到期的临时实例。</param>
     /// <param name="streams">本节点当前的 SSE 连接数。</param>
+    /// <param name="settings">本节点已经生效的运行设置修订号。</param>
     /// <param name="cancel">进程停止时结束等待。</param>
-    public Task<NodeOrder?> Renew(bool sweep, long streams, CancellationToken cancel) =>
+    public Task<NodeOrder?> Renew(bool sweep, long streams, long settings, CancellationToken cancel) =>
         store.Write<NodeOrder?>(deployment.ClusterId, ClusterGuard, async db =>
         {
             var node = await db.Node(deployment.NodeId);
@@ -63,12 +65,18 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
             if (node?.SessionId != SessionId) return null;
             // 实例心跳先锁实例，再读取节点的续约时间。这里也要先处理实例，顺序相反时 SQL Server 会死锁。
             if (sweep) await db.Sweep(false);
-            await db.SaveNode(Self(db.Now) with { Streams = streams, DrainSession = node.DrainSession });
+            await db.SaveNode(Self(db.Now) with { Streams = streams, DrainSession = node.DrainSession, SettingsRevision = settings });
             // 其他节点都离线或也在迁出时，连接没有去处，先恢复接收。
             var draining = node.Draining &&
                 (await db.Nodes()).Any(other => other.NodeId != node.NodeId && CanReceive(other, db.Now));
-            return new(draining, (int)Math.Min(node.MoveCount ?? 0, int.MaxValue));
+            return new(draining, (int)Math.Min(node.MoveCount ?? 0, int.MaxValue), await ReadRuntime(db));
         }, cancel);
+
+    /// <summary>读取本节点应当使用的运行设置，启动时在受理请求之前生效。</summary>
+    public Task<RuntimeOrder> Runtime(CancellationToken cancel) => store.Read(deployment.ClusterId, ReadRuntime, cancel);
+
+    private async Task<RuntimeOrder> ReadRuntime(IReadSession db) =>
+        RuntimeOrder.From(await db.RuntimeRecords(deployment.NodeId), deployment.NodeId, db.Now);
 
     private static bool CanReceive(Member node, long now) => node.Alive(now) && !node.Draining;
 
@@ -94,7 +102,7 @@ public sealed class ClusterManager(IOrbitStore store, Deployment deployment)
     /// <summary>以数据库时间生成本节点记录，进程内多次续约使用相同的会话标识。</summary>
     private Member Self(long now) => new(deployment.ClusterId, deployment.NodeId, deployment.Address,
         deployment.Version, now, deployment.NodeTimeoutMs, SessionId, Streams: 0,
-        PeerAddress: deployment.PeerAddress);
+        PeerAddress: deployment.PeerAddress, SettingsRevision: 0);
 
     /// <summary>在同一把集群锁下判断和移除离线节点，禁止删除仍持有租约的成员。</summary>
     public Task Retire(UserScope scope, string nodeId, CancellationToken cancel) =>

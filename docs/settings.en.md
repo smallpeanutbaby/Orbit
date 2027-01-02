@@ -16,7 +16,7 @@ Running `dotnet run --project src/Orbit` starts a local-only SQLite node at `htt
 
 ## Configuration sources
 
-At startup the server reads [appsettings.json](../src/Orbit/appsettings.json), environment variables, and command-line settings. Command-line settings take precedence over environment variables, which take precedence over the application configuration file. Restart the process after changing these settings. Runtime operations such as updating grants through the account API and publishing application configuration take effect without a restart.
+At startup the server reads [appsettings.json](../src/Orbit/appsettings.json), environment variables, and command-line settings. Command-line settings take precedence over environment variables, which take precedence over the application configuration file. Restart the process after changing these settings. Log levels, traffic limits, and some switches can also be [changed without a restart](operations.en.md#change-settings-without-a-restart). Runtime operations such as updating grants through the account API and publishing application configuration take effect without a restart.
 
 All three examples below set the node name to `alpha-1`. In environment variables, double underscores separate configuration levels. Inject connection strings, passwords, and keys through the deployment environment. Keep them out of source control, command-line arguments, and logs.
 
@@ -274,7 +274,7 @@ Unlimited by default. Each node counts on its own, and 0 means no limit. See [Li
 | `Orbit__Limits__ManagementPerSecond` | 0 | Other requests per second, such as publishing configuration, listing, and console actions |
 | `Orbit__Limits__RequestsPerIpPerSecond` | 0 | Requests per second from one source IP, covering all three kinds above |
 
-Heartbeats, deregistration, sign-in, node identity, health checks, and metrics are never limited.
+Heartbeats, deregistration, sign-in, node identity, health checks, metrics, and runtime settings are never limited.
 
 ## Fixed limits and troubleshooting
 

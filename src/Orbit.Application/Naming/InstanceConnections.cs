@@ -96,6 +96,8 @@ public sealed class InstanceConnections(IOrbitStore store, DisconnectPolicy poli
         }
         if (policy.Grace <= TimeSpan.Zero) return DisconnectResult.Kept;
         await Task.Delay(policy.Grace, _clock);
+        // 等待期间管理员可能停用了提前移除。
+        if (policy.Grace <= TimeSpan.Zero) return DisconnectResult.Kept;
         return await _closing.Run((connection.Cluster, connection.Key.Service.NamespaceId),
             (connection, () => _clock.GetElapsedTime(started), Suspicious()), default) ?? DisconnectResult.Kept;
     }

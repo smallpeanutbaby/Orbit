@@ -16,7 +16,7 @@
 
 ## 配置来源
 
-服务端启动时读取 [appsettings.json](../src/Orbit/appsettings.json)、环境变量和命令行配置。同一参数按命令行、环境变量、应用配置文件的顺序优先取值。变更这些参数后需重启进程。通过账号 API 改权、发布业务配置等运行期操作无需重启。
+服务端启动时读取 [appsettings.json](../src/Orbit/appsettings.json)、环境变量和命令行配置。同一参数按命令行、环境变量、应用配置文件的顺序优先取值。变更这些参数后需重启进程，日志级别、流量上限和部分开关可以[不重启修改](operations.md#不重启修改设置)。通过账号 API 改权、发布业务配置等运行期操作无需重启。
 
 以下三种写法将节点名设置为 `alpha-1`。环境变量用两个下划线表示配置层级。连接字符串、密码和密钥应由部署环境注入，避免写入版本库、命令行参数或日志。
 
@@ -274,7 +274,7 @@ Orbit__Provider=MySQL Orbit__ConnectionString="${ORBIT_MYSQL_DSN:?未提供 MySQ
 | `Orbit__Limits__ManagementPerSecond` | 0 | 每秒的其他请求数，例如发布配置、查询列表和控制台操作 |
 | `Orbit__Limits__RequestsPerIpPerSecond` | 0 | 同一来源 IP 每秒的请求数，包含以上三类 |
 
-心跳、注销、登录、节点身份、健康检查和指标不受这些上限影响。
+心跳、注销、登录、节点身份、健康检查、指标和运行设置不受这些上限影响。
 
 ## 固定限制与排查
 

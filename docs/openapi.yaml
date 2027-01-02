@@ -750,6 +750,68 @@ paths:
         '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /api/v1/runtime-settings:
+    get:
+      operationId: getRuntimeSettings
+      tags: [运维]
+      summary: 查看运行设置
+      description: 仅管理员可用。返回修改过的设置、各节点是否已经生效，以及正在响应的节点的启动设置。从 0.0.7 起可用。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+      responses:
+        '200':
+          description: 运行设置和各节点的生效情况
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/RuntimeOverview'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: saveRuntimeSettings
+      tags: [运维]
+      summary: 修改运行设置
+      description: 仅管理员可用。整体替换全部节点或一个节点的设置，没有填写的项恢复为启动设置。节点在下一次续约时生效，重启后仍然有效。单个节点的设置优先于全部节点的设置。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/RuntimeRequest'}}
+      responses:
+        '200':
+          description: 保存后的设置
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/RuntimeRecord'}}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    delete:
+      operationId: resetRuntimeSettings
+      tags: [运维]
+      summary: 恢复启动设置
+      description: 仅管理员可用。清除全部节点共用的设置，或者一个节点的单独设置。
+      parameters:
+        - {$ref: '#/components/parameters/Cluster'}
+        - {$ref: '#/components/parameters/Console'}
+        - name: nodeId
+          in: query
+          description: 只恢复此节点。不填表示清除全部节点共用的设置，单个节点的设置保留
+          schema: {type: string, pattern: '^[A-Za-z0-9_.-]{1,100}$'}
+      responses:
+        '204': {$ref: '#/components/responses/NoContent'}
+        '400': {$ref: '#/components/responses/Invalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/Missing'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /api/v1/nodes/drain:
     post:
       operationId: drainNode
@@ -2231,6 +2293,85 @@ components:
         name: {$ref: '#/components/schemas/RoleName'}
         description: {$ref: '#/components/schemas/RoleDescription'}
         grants: {$ref: '#/components/schemas/Grants'}
+    TrafficLimits:
+      type: object
+      description: 流量上限，0 表示不限
+      properties:
+        mode: {type: string, enum: ['Off', Observe, Enforce], description: Observe 只统计，Enforce 拒绝超出的请求}
+        connections: {type: integer, minimum: 0, maximum: 1000000, description: 每个节点的推送连接和长轮询总数}
+        connectionsPerIp: {type: integer, minimum: 0, maximum: 1000000, description: 同一来源 IP 的推送连接和长轮询数量}
+        readsPerSecond: {type: integer, minimum: 0, maximum: 1000000, description: 每秒读取配置和查询实例的次数}
+        registrationsPerSecond: {type: integer, minimum: 0, maximum: 1000000, description: 每秒注册和修改实例的次数}
+        managementPerSecond: {type: integer, minimum: 0, maximum: 1000000, description: 每秒的其他请求数}
+        requestsPerIpPerSecond: {type: integer, minimum: 0, maximum: 1000000, description: 同一来源 IP 每秒的请求数}
+    RuntimeRequest:
+      type: object
+      additionalProperties: false
+      description: 没有填写的项使用节点的启动设置
+      properties:
+        nodeId: {type: string, nullable: true, pattern: '^[A-Za-z0-9_.-]{1,100}$', description: 只修改此节点。不填表示全部节点}
+        logLevels:
+          type: object
+          nullable: true
+          maxProperties: 50
+          description: 日志类别和级别。Default 表示全部类别，Orbit 表示本程序
+          additionalProperties: {type: string, enum: [Debug, Information, Warning, Error]}
+        logMinutes: {type: integer, nullable: true, minimum: 1, maximum: 1440, description: 日志级别保持的分钟数，到期后自动恢复。不填表示一直有效}
+        limits:
+          nullable: true
+          allOf: [{$ref: '#/components/schemas/TrafficLimits'}]
+        disconnectGraceMs: {type: integer, nullable: true, minimum: 0, maximum: 60000, description: 连接断开后移除实例的等待时间。0 表示不提前移除，其他值至少为 1000}
+        healthChecks: {type: boolean, nullable: true, description: false 表示暂停检查持久实例的健康状态}
+        readCache: {type: boolean, nullable: true, description: false 表示暂停使用读取内存，全部读取数据库}
+    RuntimeRecord:
+      type: object
+      required: [logLevels, logsUntil, limits, disconnectGraceMs, healthChecks, readCache, revision, updatedAt, actor]
+      properties:
+        logLevels:
+          type: object
+          nullable: true
+          additionalProperties: {type: string, enum: [Debug, Information, Warning, Error]}
+        logsUntil: {type: integer, format: int64, nullable: true, description: 日志级别的截止时间，UTC Unix 毫秒。为空表示一直有效}
+        limits:
+          nullable: true
+          allOf: [{$ref: '#/components/schemas/TrafficLimits'}]
+        disconnectGraceMs: {type: integer, nullable: true}
+        healthChecks: {type: boolean, nullable: true}
+        readCache: {type: boolean, nullable: true}
+        revision: {type: integer, format: int64, description: 每次修改后增加}
+        updatedAt: {type: integer, format: int64, description: 修改时间，UTC Unix 毫秒}
+        actor: {type: string}
+    RuntimeOverview:
+      type: object
+      required: [cluster, nodes, startup]
+      properties:
+        cluster:
+          nullable: true
+          description: 全部节点共用的设置，没有修改过时为空
+          allOf: [{$ref: '#/components/schemas/RuntimeRecord'}]
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [nodeId, online, applied, settings]
+            properties:
+              nodeId: {type: string}
+              online: {type: boolean}
+              applied: {type: boolean, nullable: true, description: 最近一次修改是否已经生效。节点离线或版本低于 0.0.7 时为空}
+              settings:
+                nullable: true
+                description: 此节点的单独设置，没有修改过时为空
+                allOf: [{$ref: '#/components/schemas/RuntimeRecord'}]
+        startup:
+          type: object
+          description: 正在响应的节点的启动设置
+          required: [nodeId, limits, disconnectGraceMs, healthChecks, readCache]
+          properties:
+            nodeId: {type: string}
+            limits: {$ref: '#/components/schemas/TrafficLimits'}
+            disconnectGraceMs: {type: integer}
+            healthChecks: {type: boolean, description: 是否设置了健康检查的目标}
+            readCache: {type: boolean}
     DrainRequest:
       type: object
       additionalProperties: false
