@@ -83,7 +83,7 @@
 | 容量管理 | 部分 | 有命名空间的正式版键数、UTF-8 正文总字节数上限。单条固定 256 KiB。缺集群总数、分组配额和按范围配置单条大小上限 | [配额规则](../src/Orbit.Domain/Configuration/ConfigQuota.cs) · [配额与并发测试](../tests/quota.py) |
 | 指定键监听 | 已实现 | 单键 SSE、批量长轮询、客户端断线重连。通知包含修订号与删除状态，调用方按需读取正文 | [C# 配置客户端](../src/Orbit.Client/Configuration/ConfigClient.cs) · [进程测试](../tests/streams.py) |
 | 模式订阅 | 已实现 | [按模式监听](streams.md#按模式订阅一批服务或配置)一批键，包括以后新建和删除的键，重连后能找出断线期间的变化。模式只匹配键名，不匹配分组 | [匹配规则](../src/Orbit.Domain/Common/NamePattern.cs) · [进程测试](../tests/streams.py) |
-| 监听诊断 | 部分 | 可按资源和应用查活跃连接、身份和所在节点。缺按订阅端 IP 反查及其持有版本的对比。看到连接不代表业务进程已应用新配置 | [目录字段](../src/Orbit.Application/Streaming/Subscription.cs) · [查询条件](../src/Orbit.Application/Streaming/SubscriptionFilter.cs) |
+| 监听诊断 | 部分 | 可按资源和应用查活跃连接、身份和所在节点。可以[查看每个客户端收到的版本](streams.md#查看每个客户端的配置版本)，汇总各版本的客户端数量。缺按订阅端 IP 反查。看到连接不代表业务进程已应用新配置 | [目录字段](../src/Orbit.Application/Streaming/Subscription.cs) · [查询条件](../src/Orbit.Application/Streaming/SubscriptionFilter.cs) |
 | 离线读取 | 部分 | 五种语言的客户端都能在远端故障时使用[加密快照](sdks.md#离线快照)，.NET 客户端还可以限制时效。缺独立的人工应急覆盖文件及本地优先读取策略 | [快照实现](../src/Orbit.Client/Snapshots/SnapshotStore.cs) · [读取逻辑](../src/Orbit.Client/Configuration/ConfigClient.cs) |
 | 配置读缓存 | 设计差异 | Orbit 用[节点内存](architecture.md#节点内存中的读取)响应可以接受 1 秒内内容的读取，其他读取来自数据库的事务快照，数据库中断时使用节点内存中的[副本](operations.md#数据库中断时继续工作)，默认最长 30 分钟，节点重启后丢失。没有服务端逐项落盘的查询缓存或强制刷新该缓存的操作。数据库灾备快照与客户端离线快照用途不同 | [读取流程](../src/Orbit.Application/Configuration/ConfigurationCenter.cs) · [数据访问](../src/Orbit.Infrastructure/Persistence/ConfigRepository.cs) |
 | 命名空间 | 部分 | 支持创建、描述编辑、非默认空空间删除与隔离。缺独立显示名、自动生成 ID 和空间列表内的数量及配额汇总。当前需按空间单独读取用量 | [空间接口](../src/Orbit/Http/Management/ManagementEndpoints.cs) · [测试](../tests/cluster.py) |

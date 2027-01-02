@@ -85,14 +85,17 @@ public sealed class ManagementClientTests
             JsonBody = _ => """
                 {"total":21,"page":2,"pageSize":20,"items":[{"id":"s1","namespaceId":"dev","group":"a/b",
                 "name":"k&1","kind":"config","appId":"shop","clientId":null,"actor":"bot",
-                "nodeId":"n1","connectedAt":123,"lastSeen":125,"protocol":"sse"}]}
+                "nodeId":"n1","connectedAt":123,"lastSeen":125,"protocol":"sse","revision":7,"state":"behind"}],
+                "versions":[{"revision":8,"clients":20,"state":"current"},{"revision":null,"clients":1,"state":null}],"latest":8}
                 """
         };
         using var http = new HttpClient(handler);
         var directory = new OrbitClient(http, Nodes, appId: "caller").Subscriptions;
         var page = await directory.ListAsync("dev", "config", "a/b", "k&1", "shop", 2, 20);
         Assert.Equal(21, page.Total);
-        Assert.Equal("bot", Assert.Single(page.Items).Actor);
+        var row = Assert.Single(page.Items);
+        Assert.Equal(("bot", 7L, "behind", 8L), (row.Actor, row.Revision, row.State, page.Latest));
+        Assert.Equal([new(8, 20, "current"), new(null, 1)], page.Versions);
         Assert.Equal("/api/v1/subscriptions?namespaceId=dev&kind=config&group=a%2Fb&name=k%261&appId=shop&page=2&pageSize=20",
             handler.Calls[0].Uri.PathAndQuery);
         await directory.ListAsync();

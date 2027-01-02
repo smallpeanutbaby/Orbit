@@ -55,6 +55,24 @@ public sealed class ConnectionChecksTests
         Assert.Equal(["lost"], _storage.Registered);
     }
 
+    /// <summary>通知过新修订号的连接随下一次续约写入目录，写入失败时保留到下次，没有变化时不重复写入。</summary>
+    [Fact]
+    public async Task SavesOnlyChangedRevisions()
+    {
+        var (first, second) = (Lease("a"), Lease("b"));
+        Task Check() => Task.WhenAll(_checks.CheckAsync(first, null, default), _checks.CheckAsync(second, null, default));
+        first.Notified(12);
+        await Check();
+        await Check();
+        second.Notified(0);
+        first.Notified(13);
+        _storage.Failures = int.MaxValue;
+        await Assert.ThrowsAsync<IOException>(Check);
+        _storage.Failures = 0;
+        await Check();
+        Assert.Equal(["a=12", "", "a=13,b=0"], _storage.Revisions);
+    }
+
     private static StreamLease Lease(string id, bool saved = true)
     {
         var lease = new StreamLease(id, new UserScope("alpha", "reader"), "node-1", "sse",
@@ -67,14 +85,16 @@ public sealed class ConnectionChecksTests
     private sealed class Storage : IStreamStore, IIdentityStore
     {
         internal readonly List<int> Renewals = [];
+        internal readonly List<string> Revisions = [];
         internal readonly List<string[]> Lookups = [];
         internal readonly List<string> Registered = [];
         internal int Failures;
 
-        public Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, CancellationToken ct)
+        public Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, IReadOnlyDictionary<string, long> revisions, CancellationToken ct)
         {
             if (Failures > 0 && Failures-- > 0) throw new IOException("数据库不可用");
             Renewals.Add(leases.Count);
+            Revisions.Add(string.Join(',', revisions.OrderBy(item => item.Key).Select(item => $"{item.Key}={item.Value}")));
             return Task.FromResult<IReadOnlySet<string>>(leases.Where(id => id != "lost").ToHashSet());
         }
 

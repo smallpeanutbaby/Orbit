@@ -87,7 +87,7 @@ public sealed class SubscriptionsTests
             }
         }
 
-        public Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, IReadOnlyDictionary<string, long> revisions, CancellationToken ct) => throw new NotSupportedException();
         public Task<SubscriptionPage> List(string cluster, SubscriptionFilter filter, CancellationToken ct) => throw new NotSupportedException();
     }
 }

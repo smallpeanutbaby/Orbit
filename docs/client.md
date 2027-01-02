@@ -327,6 +327,9 @@ Console.WriteLine($"当前 {usage.UsedKeys} 个配置，正文占 {usage.UsedByt
 var connections = await management.Subscriptions.ListAsync("staging",
     kind: "config", group: "shop", name: "orders.json", appId: "shop-web", ct: ct);
 Console.WriteLine($"匹配的在线监听共 {connections.Total} 条");
+// 0.0.7 起可以看到各客户端收到的修订号，behind 表示还没有收到最新内容。
+foreach (var item in connections.Versions ?? [])
+    Console.WriteLine($"修订 {item.Revision} · {item.Clients} 个客户端 · {item.State}");
 ```
 
 - `CloneAsync` 默认仅新建。覆盖已有配置须传 `expectedRevision`，值为目标当前修订号。来源已变化、目标冲突或容量不足时，重新读取再处理 HTTP 409。

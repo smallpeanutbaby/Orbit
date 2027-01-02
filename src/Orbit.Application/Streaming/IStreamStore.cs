@@ -7,7 +7,10 @@ public interface IStreamStore
     Task Register(IReadOnlyCollection<StreamLease> leases, CancellationToken ct);
 
     /// <summary>成批续约只含一个目标的连接，返回仍然有效的租约。已被清理的连接应关闭，让客户端重新登记。</summary>
-    Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, CancellationToken ct);
+    /// <param name="leases">要续约的全部连接。</param>
+    /// <param name="revisions">上次续约之后又通知过新修订号的连接，以连接标识为键。</param>
+    /// <param name="ct">取消本次写入。</param>
+    Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, IReadOnlyDictionary<string, long> revisions, CancellationToken ct);
 
     /// <summary>移除已经关闭的连接及其全部目标。</summary>
     Task Remove(IReadOnlyCollection<StreamLease> leases, CancellationToken ct);

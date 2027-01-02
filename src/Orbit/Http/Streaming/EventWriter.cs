@@ -21,7 +21,7 @@ internal static class EventWriter
 
     internal static async Task Run(HttpRequest request, StreamTarget target, StreamClient client, Func<Permissions, bool> allows,
         Func<StreamSnapshot, Permissions, IReadOnlyList<byte[]>> select,
-        bool paced = false, bool compressible = false)
+        bool paced = false, bool compressible = false, Func<long>? revision = null)
     {
         var context = request.HttpContext;
         var services = context.RequestServices;
@@ -116,6 +116,8 @@ internal static class EventWriter
                     throw;
                 }
                 metrics.Record(size, changedAt);
+                // 写出之后才记录，管理员看到的是已经发给客户端的修订号。
+                if (revision is not null) connection.Lease.Notified(revision());
             }
         }
     }

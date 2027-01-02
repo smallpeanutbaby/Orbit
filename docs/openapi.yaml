@@ -2550,6 +2550,12 @@ components:
         page: {type: integer}
         pageSize: {type: integer}
         items: {type: array, items: {$ref: '#/components/schemas/Subscription'}}
+        versions:
+          type: array
+          nullable: true
+          description: "同时指定 kind=config、group 和 name 时，汇总全部页中各修订号的连接数，按修订号倒序。其他查询为空。"
+          items: {$ref: '#/components/schemas/RevisionCount'}
+        latest: {type: integer, format: int64, nullable: true, description: "正式版的修订号，配置不存在时为 0。只在返回 versions 时提供。"}
     Subscription:
       type: object
       required: [id, namespaceId, kind, group, name, pattern, actor, nodeId, protocol, connectedAt, lastSeen]
@@ -2567,6 +2573,16 @@ components:
         protocol: {type: string, enum: [sse, watch]}
         connectedAt: {type: integer, format: int64, description: 接入时刻的 Unix 毫秒}
         lastSeen: {type: integer, format: int64, description: 最近一次续约的 Unix 毫秒}
+        revision: {type: integer, format: int64, nullable: true, description: "已经通知此连接的配置修订号，长轮询为请求中说明的修订号，配置不存在时为 0。服务订阅、按模式订阅和 0.0.7 之前的节点为空。"}
+        state: {type: string, nullable: true, enum: [current, canary, behind, null], description: "current 与正式版相同，canary 是正在灰度的版本，behind 还没有收到最新内容。修订号为空时为空。"}
+    RevisionCount:
+      type: object
+      description: "收到同一修订号的连接数。"
+      required: [revision, clients, state]
+      properties:
+        revision: {type: integer, format: int64, nullable: true}
+        clients: {type: integer, format: int64, description: "连接数。"}
+        state: {type: string, nullable: true, enum: [current, canary, behind, null]}
     CloneRequest:
       type: object
       additionalProperties: false

@@ -89,8 +89,9 @@ internal static class ConfigEndpoints
         if (body.TimeoutMs is < 0 or > 30_000 || watches.Any(w => w.Revision < 0))
             throw Fault.Invalid("timeoutMs 须在 0 到 30000 之间，revision 不能为负。");
         // 立即比较不构成持续监听。批量监听的每个键都必须获得授权，返回前再次核对。
+        var held = watches.DistinctBy(w => w.Key).ToDictionary(w => StreamTarget.Config(w.Key), w => w.Revision);
         await using var lease = body.TimeoutMs == 0 ? null : await ActiveConnection.Open(request, subscriptions,
-            client, "watch", watches.Select(w => StreamTarget.Config(w.Key)), stop.Token);
+            client, "watch", held.Keys, stop.Token, held);
         var updates = await center.Listen(request.Scope(), watches, body.TimeoutMs, stop.Token, reader);
         if (!await new StreamAccess(request, p => watches.All(w => p.Allows(w.Key))).Current(stop.Token))
             throw new ApiError(ApiErrorCode.PermissionDenied, "监听授权已失效。");

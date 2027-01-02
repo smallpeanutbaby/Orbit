@@ -88,6 +88,42 @@ curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/configs/stream?pattern=app-*
 - **Directory.** One pattern subscription takes one row, with `pattern` set to true. Filtering by name also lists the pattern subscriptions that cover it.
 - **Volume.** One connection receives everything that matches. A broad pattern such as `*` receives every change in the group. Use a more specific one if you need only a few services.
 
+## See which configuration version each client has
+
+Available from 0.0.7. The directory records the configuration revision that each watcher received. After a publication, use it to confirm which clients were notified.
+
+```bash
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsS -u "$auth" 'http://127.0.0.1:8848/api/v1/subscriptions?kind=config&group=DEFAULT_GROUP&name=checkout'
+```
+
+```json
+{
+  "total": 3, "page": 1, "pageSize": 50,
+  "items": [{"clientId": "shop-web-1", "revision": 42, "state": "current"}],
+  "versions": [
+    {"revision": 42, "clients": 2, "state": "current"},
+    {"revision": 41, "clients": 1, "state": "behind"}
+  ],
+  "latest": 42
+}
+```
+
+The example lists only the fields related to versions.
+
+| `state` | Meaning |
+| --- | --- |
+| `current` | Equals the stable version |
+| `canary` | An active canary version |
+| `behind` | Neither the stable version nor an active canary. Usually the client has not received the latest content yet |
+| `null` | No revision is recorded |
+
+- **Summary.** With `kind=config`, `group`, and `name`, the response contains `versions` and `latest`. The counts include connections on other pages. Both are `null` for other queries.
+- **Delay.** The revision is written together with the renewal of the connection and is visible within about 5 seconds after the notification. `behind` right after a publication is normal. Investigate only if it lasts.
+- **What it means.** For an SSE connection, this is the revision Orbit has sent. For long polling, it is the revision the client stated in its request. Use the logs or metrics of the application to confirm that it uses the new value.
+- **No revision.** Service subscriptions, clients that watch a pattern, and connections on nodes before 0.0.7 show `null`. Programs that read a configuration once do not appear in the directory.
+- **Console.** Select **Watchers** in the configuration list to see the number of clients per version. Each row shows the version of that client.
+
 ## Compression and reconnecting
 
 The complete list of a service can reach several hundred KB. If the request sends `Accept-Encoding: gzip`, a service subscription returns `Content-Encoding: gzip`, and each event can be decompressed as soon as it is written. Configuration subscriptions carry only a revision and are not compressed.
@@ -153,7 +189,7 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 | `GET /api/v1/services/stream` | Requires `service` or [`pattern`](#subscribe-to-many-services-or-configurations-by-pattern). Accepts `zones`, `availableOnly`, and `incremental`. Supports [gzip](#compression-and-reconnecting). HTTP defaults to all unexpired instances. The `service` event uses the standard discovery response structure plus a `service` field. For `service-changes`, see [Receive only the instances that changed](#receive-only-the-instances-that-changed) |
 | `GET /api/v1/configs/stream` | Requires `key` or [`pattern`](#subscribe-to-many-services-or-configurations-by-pattern), and configuration read access. The `config` event has the same shape as one item in a batch watch |
 | `POST /api/v1/configs/watch` | The batch watch body also accepts `appId`. Repeated keys in one request share a single directory entry. An immediate comparison with `timeoutMs=0` creates no entry |
-| `GET /api/v1/subscriptions` | Administrators inspect current connections by `namespaceId`. Exact filters include `kind=service` or `kind=config`, `group`, `name`, and `appId`. `name` also finds pattern subscriptions that cover it. Defaults to page 1 with 50 rows per page, maximum 500 |
+| `GET /api/v1/subscriptions` | Administrators inspect current connections by `namespaceId`. Exact filters include `kind=service` or `kind=config`, `group`, `name`, and `appId`. `name` also finds pattern subscriptions that cover it. Configuration watchers include the [revision they received](#see-which-configuration-version-each-client-has). Defaults to page 1 with 50 rows per page, maximum 500 |
 
 Both SSE endpoints accept `namespaceId`, `group`, `appId`, and `clientId`. Configuration subscriptions also accept [canary labels](releases.en.md#target-ips-or-labels) in `labels`. Clients declare the application code and canary identifier. The authenticated username determines the actual access identity. The directory separates connections by target cluster and namespace. Both `connectedAt` and `lastSeen` use the database clock in Unix milliseconds. One-off reads and legacy `SubscribeAsync` service polling create no long-lived session.
 

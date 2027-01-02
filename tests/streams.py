@@ -413,6 +413,63 @@ class Streams(unittest.TestCase):
             self.assertEqual(receive(first, "config"), dict(key, revision=0, deleted=True))
         eventually(lambda: self.a.get(DIRECTORY, SCOPE)["total"] == 0, "监听者未移除")
 
+    def test_revision_of_each_watcher(self):
+        """管理员可以看到每个客户端收到的修订号，区分已经更新、正在灰度和还没有更新的客户端。"""
+        key = dict(SCOPE, key="rollout.json")
+        filters = dict(SCOPE, kind="config", name="rollout.json")
+
+        def put(content, expected):
+            return self.a.call("PUT", CONFIGS, dict(key, content=content, expectedRevision=expected))["revision"]
+
+        def watchers():
+            return {row["clientId"]: (row["revision"], row["state"]) for row in self.b.get(DIRECTORY, filters)["items"]}
+
+        def expect(rows, latest, versions):
+            eventually(lambda: watchers() == rows, "目录中的修订号没有更新", timeout=15)
+            page = self.b.get(DIRECTORY, dict(filters, pageSize=1))
+            self.assertEqual(page["latest"], latest)
+            self.assertEqual({(item["revision"], item["clients"], item["state"]) for item in page["versions"]}, versions)
+
+        with connect(self.a, CONFIG, dict(key, clientId="hz-1", appId="shop", labels="region=hz")) as hz, \
+                connect(self.b, CONFIG, dict(key, clientId="bj-1", appId="shop", labels="region=bj")) as bj, \
+                connect(self.b, CONFIG, dict(SCOPE, clientId="all-1", appId="shop", pattern="rollout*")) as pattern:
+            for stream in (hz, bj):
+                self.assertEqual(receive(stream, "config")["revision"], 0)
+            receive(pattern, "configs")
+            # 按模式监听的客户端不对应单个配置，不显示修订号。
+            expect({"hz-1": (0, "current"), "bj-1": (0, "current"), "all-1": (None, None)}, 0, {(0, 2, "current"), (None, 1, None)})
+            first = put("{}", 0)
+            expect({"hz-1": (first, "current"), "bj-1": (first, "current"), "all-1": (None, None)}, first,
+                   {(first, 2, "current"), (None, 1, None)})
+
+            # 长轮询显示客户端自己说明的修订号，等待期间发布的新版本随即返回，目录中的记录随请求结束移除。
+            with ThreadPoolExecutor(1) as pool:
+                held = pool.submit(self.a.call, "POST", WATCH, dict(
+                    timeoutMs=20000, clientId="poll-1", appId="shop", items=[dict(key, revision=first), dict(SCOPE, key="absent.json", revision=0)]))
+                eventually(lambda: watchers().get("poll-1") == (first, "current"), "长轮询没有登记修订号")
+                draft = self.a.call("POST", RELEASES, dict(key, content='{"a":1}', expectedRevision=first,
+                                                          targets=dict(labels=dict(region=["hz"]))), token=WRITER)
+                decide = lambda action: self.a.call("POST", f"{RELEASES}/{draft['id']}/{action}?" + urlencode(dict(namespaceId=SCOPE["namespaceId"])))
+                decide("approve")
+                while (canary := receive(hz, "config")["revision"]) <= first:
+                    pass
+                expect({"hz-1": (canary, "canary"), "bj-1": (first, "current"), "all-1": (None, None), "poll-1": (first, "current")}, first,
+                       {(canary, 1, "canary"), (first, 2, "current"), (None, 1, None)})
+                # 全量发布后，原来停留在正式版的客户端也收到新的修订号。
+                decide("promote")
+                second = self.a.get(CONFIGS, key)["revision"]
+                self.assertNotIn(second, (first, canary))
+                held.result()
+            expect({"hz-1": (second, "current"), "bj-1": (second, "current"), "all-1": (None, None)}, second,
+                   {(second, 2, "current"), (None, 1, None)})
+
+        # 其他查询不汇总，服务订阅没有修订号。
+        with connect(self.a, SERVICE, dict(SCOPE, service="rollout", clientId="svc-1")) as stream:
+            receive(stream, "service")
+            page = self.b.get(DIRECTORY, dict(SCOPE, kind="service", name="rollout"))
+            self.assertEqual((page["items"][0]["revision"], page["items"][0]["state"], page["versions"], page["latest"]),
+                             (None, None, None, None))
+
     def test_push_metrics(self):
         """记录推送次数、失败和从提交到写出的时间。其他节点提交的变更同样计入，心跳和首次内容不计入延迟。"""
         def metrics(node):

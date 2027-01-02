@@ -67,11 +67,17 @@ public sealed class ConnectionChecks(IStreamStore directory, IIdentityStore acco
     // 中断期间没有续约的记录已经被清理，重新登记即可，不必让全部连接同时重连。
     private async Task<IReadOnlySet<string>> RenewAsync(Dictionary<string, StreamLease> leases, CancellationToken ct)
     {
-        var alive = (await directory.Renew(leases.Keys, ct)).ToHashSet();
+        var revisions = leases.Values.Select(lease => (lease.Id, Revision: lease.Unreported)).Where(item => item.Revision is not null)
+            .ToDictionary(item => item.Id, item => item.Revision!.Value);
+        var alive = (await directory.Renew(leases.Keys, revisions, ct)).ToHashSet();
         StreamLease[] lost = [.. leases.Values.Where(lease => !alive.Contains(lease.Id) && lease.IsOverdue(Interrupted))];
         if (lost.Length > 0) await directory.Register(lost, ct);
         alive.UnionWith(lost.Select(lease => lease.Id));
-        foreach (var id in alive) leases[id].Saved();
+        foreach (var id in alive)
+        {
+            leases[id].Saved();
+            if (revisions.TryGetValue(id, out var revision)) leases[id].Reported(revision);
+        }
         return alive;
     }
 }

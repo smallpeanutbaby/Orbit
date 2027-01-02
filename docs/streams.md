@@ -88,6 +88,42 @@ curl -fsSN -u "$auth" 'http://127.0.0.1:8848/api/v1/configs/stream?pattern=app-*
 - **订阅目录。** 一条模式订阅占一行，`pattern` 为 true。按名称查找时，也会列出匹配该名称的模式订阅。
 - **数量。** 一条连接接收全部匹配的内容。`*` 这类很宽的模式会收到整个分组的变化，只需要几个服务时请写得更具体。
 
+## 查看每个客户端的配置版本
+
+从 0.0.7 起，订阅目录会记录每个监听者收到的配置修订号。发布后可以用它确认哪些客户端已经收到通知。
+
+```bash
+auth="admin:$(cat src/Orbit/data/admin-password)"
+curl -fsS -u "$auth" 'http://127.0.0.1:8848/api/v1/subscriptions?kind=config&group=DEFAULT_GROUP&name=checkout'
+```
+
+```json
+{
+  "total": 3, "page": 1, "pageSize": 50,
+  "items": [{"clientId": "shop-web-1", "revision": 42, "state": "current"}],
+  "versions": [
+    {"revision": 42, "clients": 2, "state": "current"},
+    {"revision": 41, "clients": 1, "state": "behind"}
+  ],
+  "latest": 42
+}
+```
+
+上面只列出与版本有关的字段。
+
+| `state` | 含义 |
+| --- | --- |
+| `current` | 与正式版相同 |
+| `canary` | 正在灰度的版本 |
+| `behind` | 既不是正式版，也不是正在灰度的版本。通常是还没有收到最新内容 |
+| `null` | 没有记录修订号 |
+
+- **汇总。** 同时指定 `kind=config`、`group` 和 `name` 时返回 `versions` 和 `latest`，统计包含其他页的连接。其他查询中两者为 `null`。
+- **更新时间。** 修订号随连接的续约写入数据库，通知后约 5 秒内可以看到。刚发布时显示 `behind` 是正常的，持续很久才需要排查。
+- **准确含义。** SSE 连接显示 Orbit 已经发出的修订号，长轮询显示客户端在请求中说明的修订号。应用是否已经使用新值，需要由应用自己的日志或指标确认。
+- **没有记录的情况。** 服务订阅、按模式监听的客户端和 0.0.7 之前的节点上的连接显示 `null`。一次性读取配置的程序不在目录中。
+- **控制台。** 在配置列表点“监听者”，可以看到各版本的客户端数量，每一行显示该客户端的版本。
+
 ## 压缩和重连
 
 服务的完整列表可能有几百 KB。请求带上 `Accept-Encoding: gzip` 时，服务订阅返回 `Content-Encoding: gzip`，每个事件写出后立即可以解压。配置订阅只有修订号，不压缩。
@@ -153,7 +189,7 @@ await foreach (var change in orbit.Configs.StreamAsync(key, ct))
 | `GET /api/v1/services/stream` | 填写 `service` 或 [`pattern`](#按模式订阅一批服务或配置)，可传 `zones`、`availableOnly`、`incremental`，支持 [gzip](#压缩和重连)。HTTP 默认显示全部未过期实例。`service` 事件的结构与普通服务发现一致，另有 `service` 字段，`service-changes` 事件见[只接收变化的实例](#只接收变化的实例) |
 | `GET /api/v1/configs/stream` | 填写 `key` 或 [`pattern`](#按模式订阅一批服务或配置)。事件名为 `config`，结构与批量监听中的一项一致。需要配置读取权限 |
 | `POST /api/v1/configs/watch` | 批量监听请求体另可传 `appId`。同一请求内对重复键去重登记，`timeoutMs=0` 的立即比较不登记 |
-| `GET /api/v1/subscriptions` | 管理员按 `namespaceId` 查看当前连接。可按 `kind=service` 或 `kind=config`、`group`、`name`、`appId` 精确筛选，`name` 还会找出匹配它的模式订阅。默认第 1 页，每页 50 行，最多 500 行 |
+| `GET /api/v1/subscriptions` | 管理员按 `namespaceId` 查看当前连接。可按 `kind=service` 或 `kind=config`、`group`、`name`、`appId` 精确筛选，`name` 还会找出匹配它的模式订阅。监听配置的连接附带[收到的修订号](#查看每个客户端的配置版本)。默认第 1 页，每页 50 行，最多 500 行 |
 
 两个 SSE 地址均可传 `namespaceId`、`group`、`appId` 和 `clientId`，配置订阅另可传[灰度标签](releases.md#指定-ip-或标签) `labels`。应用编码和灰度标识由客户端声明，真实访问身份由认证结果中的用户名决定。目录按目标集群与空间隔离，`connectedAt` 和 `lastSeen` 使用数据库 Unix 毫秒时间。一次性读取以及旧版 `SubscribeAsync` 服务轮询不建立长期会话。
 

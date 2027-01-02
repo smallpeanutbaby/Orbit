@@ -9,10 +9,11 @@ namespace Orbit.Http.Streaming;
 internal sealed class ActiveConnection(Subscriptions subscriptions, StreamLease lease, PushMetrics metrics, ILogger logger) : IAsyncDisposable
 {
     internal static async Task<ActiveConnection> Open(HttpRequest request, Subscriptions subscriptions,
-        StreamClient client, string protocol, IEnumerable<StreamTarget> targets, CancellationToken ct)
+        StreamClient client, string protocol, IEnumerable<StreamTarget> targets, CancellationToken ct,
+        IReadOnlyDictionary<StreamTarget, long>? held = null)
     {
         var services = request.HttpContext.RequestServices;
-        var lease = await subscriptions.Open(request.Scope(), client, protocol, targets, ct);
+        var lease = await subscriptions.Open(request.Scope(), client, protocol, targets, ct, held);
         var metrics = services.GetRequiredService<RuntimeMetrics>().Push(lease.Targets[0].Kind);
         metrics.Open();
         return new(subscriptions, lease, metrics, services.GetRequiredService<ILogger<ActiveConnection>>());

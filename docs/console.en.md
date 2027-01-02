@@ -72,6 +72,8 @@ Administrators can open **Subscriptions** from three places.
 - Choose **Subscriptions** on an application’s details page to filter by the application code clients report. Clients that omit this code do not appear under a specific application.
 - Open the page from the sidebar to see the whole namespace. Type, group, resource name, and application code all use exact matching. Each page contains up to 50 entries. Choose **Reset** to clear all filters.
 
+For the watchers of one configuration, the number of clients per version appears above the list, and each row shows the version that client received: **up to date**, **Canary active**, or **outdated**. It updates within about 5 seconds after a publication. See [which configuration version each client has](streams.en.md#see-which-configuration-version-each-client-has) for the rules.
+
 `SSE` identifies a push connection. `WATCH` identifies a request waiting for a configuration change. One batch request can produce several entries. Allow time for the list to update after clients stop, disconnect, or switch nodes. Clients declare their own application and client IDs. Check **Identity** and the **Audit log** when investigating access.
 
 ## Verify service discovery with one instance

@@ -327,6 +327,9 @@ Console.WriteLine($"{usage.UsedKeys} configurations using {usage.UsedBytes} byte
 var connections = await management.Subscriptions.ListAsync("staging",
     kind: "config", group: "shop", name: "orders.json", appId: "shop-web", ct: ct);
 Console.WriteLine($"Matching live subscriptions: {connections.Total}");
+// From 0.0.7, see which revision each client received. behind means it has not received the latest content.
+foreach (var item in connections.Versions ?? [])
+    Console.WriteLine($"Revision {item.Revision}, {item.Clients} clients, {item.State}");
 ```
 
 - `CloneAsync` allows only new keys by default. To overwrite an existing configuration, set `expectedRevision` to the current target revision. If the source has changed, the target conflicts, or capacity is insufficient, read the latest state before resolving HTTP 409.

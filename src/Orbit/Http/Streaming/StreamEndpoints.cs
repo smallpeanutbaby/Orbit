@@ -40,7 +40,8 @@ internal static class StreamEndpoints
             return [ConfigFamily.Changed(key, revision)];
         }
 
-        return EventWriter.Run(request, StreamTarget.Config(key), client, p => p.Allows(key), Select);
+        return EventWriter.Run(request, StreamTarget.Config(key), client, p => p.Allows(key), Select,
+            revision: () => previous ?? 0);
     }
 
     private static Task Service(HttpRequest request)
@@ -85,7 +86,7 @@ internal static class StreamEndpoints
         bool.TryParse(request.Field(name) ?? "false", out var value) ? value
             : throw Fault.Invalid(name + " 只能为 true 或 false。");
 
-    private static async Task<IResult> List(HttpRequest request, Subscriptions subscriptions, CancellationToken ct)
+    private static async Task<IResult> List(HttpRequest request, Subscriptions subscriptions, RevisionCheck revisions, CancellationToken ct)
     {
         var kind = request.Field("kind");
         if (kind is not (null or StreamTarget.ServiceKind or StreamTarget.ConfigKind)) throw Fault.Invalid("kind 须为 service 或 config。");
@@ -94,6 +95,7 @@ internal static class StreamEndpoints
             request.Field("name") is { } name ? ApiInput.Name(name, "name") : null,
             new StreamClient(request.Field("appId"), null).AppId,
             request.PageField("page", 1, 1_000_000), request.PageField("pageSize", 50, 500));
-        return Results.Ok(await subscriptions.List(request.Scope(), filter, ct));
+        var page = await subscriptions.List(request.Scope(), filter, ct);
+        return Results.Ok(await revisions.Apply(request.Scope(), filter, page, ct));
     }
 }

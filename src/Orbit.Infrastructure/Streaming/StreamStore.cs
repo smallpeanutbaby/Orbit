@@ -12,20 +12,21 @@ namespace Orbit.Infrastructure.Streaming;
 public sealed class StreamStore(DatabaseOptions options) : IStreamStore
 {
     internal const string Columns = """
-        lease_id,item_id,cluster_id,ns,grp,kind,resource_name,app_id,client_id,actor,node_id,connected_at,last_seen,protocol
+        lease_id,item_id,cluster_id,ns,grp,kind,resource_name,app_id,client_id,actor,node_id,connected_at,last_seen,protocol,revision
         """;
     internal const string Fields = """
         lease_id CHAR(32) NOT NULL, item_id CHAR(32) NOT NULL, cluster_id VARCHAR(100) NOT NULL,
         ns VARCHAR(200) NOT NULL, grp VARCHAR(200) NOT NULL, kind VARCHAR(16) NOT NULL,
         resource_name VARCHAR(200) NOT NULL, app_id VARCHAR(64), client_id VARCHAR(200),
         actor VARCHAR(100) NOT NULL, node_id VARCHAR(100) NOT NULL, connected_at BIGINT NOT NULL,
-        last_seen BIGINT NOT NULL, protocol VARCHAR(16) NOT NULL, PRIMARY KEY(lease_id,item_id)
+        last_seen BIGINT NOT NULL, protocol VARCHAR(16) NOT NULL, revision BIGINT, PRIMARY KEY(lease_id,item_id)
         """;
 
     // 最长批量监听为 30 秒。崩溃后记录最多可见 45 秒，再过一个有效期后由其他接入或续约触发物理删除。
     private const int LifetimeMs = 45_000;
-    // SQL Server 一条语句最多 2100 个参数，每行使用 12 个。
+    // SQL Server 一条语句最多 2100 个参数，每行使用 13 个。
     private const int RowsPerInsert = 100;
+    private const int RowsPerUpdate = 200;
     // 按模式订阅在类型后附加此后缀，避免与名称本身含有星号的订阅混淆。
     private const string Suffix = "-pattern";
     // 同时符合一个名称的不同模式通常只有几个，限制数量以免参数过多。
@@ -53,8 +54,9 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
                 object?[] fields = [lease.Id, Guid.NewGuid().ToString("N"), lease.Scope.ClusterId, target.NamespaceId, target.Group,
                     target.IsPattern ? target.Kind + Suffix : target.Kind, target.Name, lease.Client.AppId, lease.Client.ClientId, lease.Scope.Actor, lease.NodeId, lease.Protocol];
                 for (var n = 0; n < fields.Length; n++) values.Add($"p{i}_{n}", fields[n], DbType.String);
+                values.Add($"p{i}_r", lease.RevisionOf(target), DbType.Int64);
                 string Name(int n) => $"@p{i}_{n}";
-                return $"({string.Join(',', Enumerable.Range(0, 11).Select(Name))},@now,@now,{Name(11)})";
+                return $"({string.Join(',', Enumerable.Range(0, 11).Select(Name))},@now,@now,{Name(11)},@p{i}_r)";
             });
             await db.ExecuteAsync(new CommandDefinition($"INSERT INTO orbit_streams({Columns}) VALUES {string.Join(',', lines)}",
                 values, tx.Current, cancellationToken: ct));
@@ -63,7 +65,8 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, CancellationToken ct)
+    public async Task<IReadOnlySet<string>> Renew(IReadOnlyCollection<string> leases, IReadOnlyDictionary<string, long> revisions,
+        CancellationToken ct)
     {
         using var turn = await options.EnterWrite(ct);
         await using var db = options.Create();
@@ -82,7 +85,25 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
                 new { valid, now }, ct);
             alive.UnionWith(valid);
         }
+        foreach (var chunk in revisions.Where(item => alive.Contains(item.Key)).Chunk(RowsPerUpdate)) await SaveRevisions(db, chunk, ct);
         return alive;
+    }
+
+    // 发布一个配置时，全部监听者收到同一个修订号。许多客户端刚连接时各不相同，用一条语句分别写入。
+    private Task SaveRevisions(DbConnection db, KeyValuePair<string, long>[] items, CancellationToken ct)
+    {
+        var values = new DynamicParameters(new { ids = items.Select(item => item.Key).ToArray(), revision = items[0].Value });
+        var value = "@revision";
+        if (items.Any(item => item.Value != items[0].Value))
+        {
+            value = "CASE lease_id " + string.Join(' ', items.Select((_, i) => $"WHEN @k{i} THEN @r{i}")) + " ELSE revision END";
+            for (var i = 0; i < items.Length; i++)
+            {
+                values.Add("k" + i, items[i].Key, DbType.String);
+                values.Add("r" + i, items[i].Value, DbType.Int64);
+            }
+        }
+        return Write(db, $"UPDATE orbit_streams SET revision={value} WHERE lease_id" + _dialect.AnyKey("@ids", 32), values, ct);
     }
 
     /// <inheritdoc />
@@ -125,21 +146,31 @@ public sealed class StreamStore(DatabaseOptions options) : IStreamStore
         var rows = await db.QueryAsync<Row>(new CommandDefinition("""
             SELECT item_id AS Id, ns AS NamespaceId, kind, grp AS GroupName, resource_name AS Name,
                 app_id AS AppId, client_id AS ClientId, actor, node_id AS NodeId, connected_at AS ConnectedAt,
-                last_seen AS LastSeen, protocol
+                last_seen AS LastSeen, protocol, revision
             """ + where + " ORDER BY connected_at DESC,item_id" +
             _dialect.Page("@PageSize", "@skip"), args, tx.Current, cancellationToken: ct));
+        var versions = filter.Single is null ? null : await db.QueryAsync<CountRow>(new CommandDefinition(
+            "SELECT revision, COUNT(*) AS Clients" + where + " GROUP BY revision ORDER BY revision DESC", args,
+            tx.Current, cancellationToken: ct));
         await tx.CommitAsync(ct);
         return new(total, filter.Page, filter.PageSize, rows.Select(row =>
         {
             var pattern = row.Kind.EndsWith(Suffix, StringComparison.Ordinal);
             return new Subscription(row.Id, row.NamespaceId, pattern ? row.Kind[..^Suffix.Length] : row.Kind, row.GroupName, row.Name,
-                row.AppId, row.ClientId, row.Actor, row.NodeId, row.ConnectedAt, row.LastSeen, row.Protocol, pattern);
-        }).ToArray());
+                row.AppId, row.ClientId, row.Actor, row.NodeId, row.ConnectedAt, row.LastSeen, row.Protocol, pattern, row.Revision);
+        }).ToArray(), versions?.Select(row => new RevisionCount(row.Revision, row.Clients)).ToArray());
     }
 
     // Group 是 SQL 保留字，在存储映射中使用 GroupName。
     private sealed record Row(string Id, string NamespaceId, string Kind, string GroupName, string Name,
-        string? AppId, string? ClientId, string Actor, string NodeId, long ConnectedAt, long LastSeen, string Protocol);
+        string? AppId, string? ClientId, string Actor, string NodeId, long ConnectedAt, long LastSeen, string Protocol, long? Revision);
+
+    // 计数在各数据库中的类型不同，按属性赋值时才会转换。
+    private sealed class CountRow
+    {
+        public long? Revision { get; init; }
+        public long Clients { get; init; }
+    }
 
     private Task<long> Clock(DbConnection db, CancellationToken ct) =>
         db.ExecuteScalarAsync<long>(new CommandDefinition(_dialect.Clock, cancellationToken: ct));

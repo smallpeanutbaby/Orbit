@@ -113,6 +113,8 @@
 .subscription-filters input,.subscription-filters select{flex:1 1 130px;min-width:100px;max-width:100%}
 .subscription-note{padding:0 22px 18px}
 .subscription-list{border-top:1px solid var(--edge)}
+.revision-summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:14px 22px;border-bottom:1px solid var(--edge)}
+.subscription-row .resource-info .status{margin-top:6px}
 .subscription-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(240px,1fr)}
 .voter-list{flex-wrap:wrap;padding-top:12px}
 .voter-list .status{white-space:normal;overflow-wrap:anywhere}

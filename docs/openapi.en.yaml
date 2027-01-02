@@ -2550,6 +2550,12 @@ components:
         page: {type: integer}
         pageSize: {type: integer}
         items: {type: array, items: {$ref: '#/components/schemas/Subscription'}}
+        versions:
+          type: array
+          nullable: true
+          description: "With kind=config, group, and name, the number of connections per revision across all pages, highest revision first. Null for other queries."
+          items: {$ref: '#/components/schemas/RevisionCount'}
+        latest: {type: integer, format: int64, nullable: true, description: "Revision of the stable version, 0 if the configuration does not exist. Only present together with versions."}
     Subscription:
       type: object
       required: [id, namespaceId, kind, group, name, pattern, actor, nodeId, protocol, connectedAt, lastSeen]
@@ -2567,6 +2573,16 @@ components:
         protocol: {type: string, enum: [sse, watch]}
         connectedAt: {type: integer, format: int64, description: "Connection time in Unix milliseconds."}
         lastSeen: {type: integer, format: int64, description: "Last renewal time in Unix milliseconds."}
+        revision: {type: integer, format: int64, nullable: true, description: "Configuration revision this connection was notified of. For long polling, the revision stated in the request. 0 if the configuration does not exist. Null for service and pattern subscriptions and for nodes before 0.0.7."}
+        state: {type: string, nullable: true, enum: [current, canary, behind, null], description: "current equals the stable version, canary is an active canary, and behind has not received the latest content. Null when the revision is null."}
+    RevisionCount:
+      type: object
+      description: "Number of connections that received the same revision."
+      required: [revision, clients, state]
+      properties:
+        revision: {type: integer, format: int64, nullable: true}
+        clients: {type: integer, format: int64, description: "Number of connections."}
+        state: {type: string, nullable: true, enum: [current, canary, behind, null]}
     CloneRequest:
       type: object
       additionalProperties: false

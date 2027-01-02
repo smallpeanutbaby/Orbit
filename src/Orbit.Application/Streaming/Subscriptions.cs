@@ -20,11 +20,17 @@ public sealed class Subscriptions(IStreamStore directory, Deployment server, Str
     private readonly SharedCalls<StreamLease, bool> _closing = new(batch => Write(batch, directory.Remove, outage), BatchSize);
 
     /// <summary>为 SSE 或批量长轮询登记临时租约。重复的查询项只计一次。</summary>
+    /// <param name="scope">集群和访问身份。</param>
+    /// <param name="client">客户端自行说明的应用和标识。</param>
+    /// <param name="protocol">接入方式。</param>
+    /// <param name="targets">监听的全部目标。</param>
+    /// <param name="ct">只取消本次等待。</param>
+    /// <param name="held">客户端已经拿到的修订号，只用于长轮询。</param>
     public async Task<StreamLease> Open(UserScope scope, StreamClient client, string protocol,
-        IEnumerable<StreamTarget> targets, CancellationToken ct)
+        IEnumerable<StreamTarget> targets, CancellationToken ct, IReadOnlyDictionary<StreamTarget, long>? held = null)
     {
         var lease = new StreamLease(Guid.NewGuid().ToString("N"), scope, server.NodeId, protocol, client,
-            targets.Distinct().ToArray());
+            targets.Distinct().ToArray()) { Held = held };
         var saved = _opening.Run(lease);
         try
         {

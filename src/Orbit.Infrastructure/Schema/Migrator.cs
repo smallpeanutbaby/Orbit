@@ -125,6 +125,7 @@ internal sealed class Migrator(SqlDialect sql, Deployment server, ConfigProtecti
             """);
         await Table("orbit_streams", Orbit.Infrastructure.Streaming.StreamStore.Fields,
             ("ix_stream_ns", "cluster_id,ns,kind"), ("ix_stream_seen", "last_seen"));
+        await sql.AddColumn(db, tx, "orbit_streams", "revision", "BIGINT");
         await Table("orbit_nodes", $"""
             {cluster}, node_id VARCHAR(100) NOT NULL, address VARCHAR(512) NOT NULL,
             version_text VARCHAR(32) NOT NULL, last_seen BIGINT NOT NULL, timeout_ms BIGINT NOT NULL,
